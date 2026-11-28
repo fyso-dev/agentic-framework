@@ -46,6 +46,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Versioning: snapshot, memory, replication | [PLAN §6](PLAN.md#6-versioning--the-simple-model) |
 | Instance feedback: report issues and corrections to GitHub through Biz | [Agent surface](agent-surface.md#instance-feedback-format) · [Coordinated delivery and activation](biz-feedback-delivery.md) |
 | Bots and the `dev-task` flow | [PLAN §7](PLAN.md#7-bots) |
+| Recover a failed extension installation or update from the host | [Operations assistant](owner-extensions.md#ops-assistant) |
 | Engine and model selection: Pi beta integration in progress (D77), switching, mixed providers and recommendations (open issue) | [engine-selection.md](engine-selection.md) |
 | Local web users, shared sessions, application ACLs and future identity providers (D40) | [web-auth.md](web-auth.md) |
 | Biz-managed access: delivery scope, identity proof and [access by department](biz-access-delivery.md#access-by-department-replaces-project-binding) | [Delivery brief](biz-access-delivery.md) · [proposed policy capability slot](extensions-contract.md#proposed-policy-capability-slot) |
@@ -136,6 +137,12 @@ contract slot and are not enforced by the core yet.
 [Delivery](biz-access-delivery.md#access-by-department-replaces-project-binding)
 
 See the [feedback delivery checkpoint](biz-feedback-delivery.md#checkpoint) for gateway verification and deployment status.
+
+On 2026-11-21, an isolated project recovered an installed extension through
+the authenticated Dagu API and passed `doctor`. Dagu rejected an operation
+outside the maintenance allowlist with HTTP 400. The extension install DAG
+passes the project age key path explicitly so mise can load its encrypted
+configuration on the host. [Operations assistant](owner-extensions.md#ops-assistant)
 
 2026-11-21: The individual agent form accepts edits in one action using the native plan and apply workflows. Pending team drafts and bot removal continue through explicit review. [Panel contract](panel-contract.md#4-editing-teamyaml-in-the-browser)
 
