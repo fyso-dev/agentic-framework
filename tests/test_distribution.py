@@ -11,7 +11,7 @@ import json
 import os
 import threading
 from urllib.parse import parse_qs
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import ThreadingUnixStreamServer
 from pathlib import Path
 import shutil
@@ -40,11 +40,11 @@ def write(root, rel, text):
 
 
 class FakeBiz:
-    """The three Biz endpoints dist.cjs talks to, over a local Unix socket."""
+    """The three Biz endpoints dist.cjs talks to, over a local socket."""
     TOKEN = "fixture-access-token"
     ORG = "acme"
 
-    def __init__(self, tmp):
+    def __init__(self, tmp, *, native_fetch=False):
         self.setup = None            # dict(version, body, sha256, manifest)
         self.recipients = []
         self.deny = False
@@ -54,6 +54,8 @@ class FakeBiz:
         biz = self
 
         class Handler(BaseHTTPRequestHandler):
+            timeout = 5 if native_fetch else None
+
             def log_message(self, *args):
                 pass
 
@@ -118,12 +120,18 @@ class FakeBiz:
             def do_PUT(self):
                 self.handle_any("PUT")
 
-        self.socket_dir = tempfile.TemporaryDirectory(prefix="biz-")
-        socket = Path(self.socket_dir.name).resolve() / "s"
-        self.server = ThreadingUnixStreamServer(str(socket), Handler)
-        self.url = "http://biz.test"
-        preload = tmp / "biz-fetch.cjs"
-        preload.write_text("""
+        self.socket_dir = None
+        if native_fetch:
+            self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.url = f"http://127.0.0.1:{self.server.server_port}"
+            self.env = {"NODE_OPTIONS": ""}
+        else:
+            self.socket_dir = tempfile.TemporaryDirectory(prefix="biz-")
+            socket = Path(self.socket_dir.name).resolve() / "s"
+            self.server = ThreadingUnixStreamServer(str(socket), Handler)
+            self.url = "http://biz.test"
+            preload = tmp / "biz-fetch.cjs"
+            preload.write_text("""
 const http = require('node:http');
 globalThis.fetch = (url, {method, headers, body}) => new Promise((resolve, reject) => {
   const endpoint = new URL(url);
@@ -143,7 +151,7 @@ globalThis.fetch = (url, {method, headers, body}) => new Promise((resolve, rejec
   request.end(body);
 });
 """)
-        self.env = {"FIXTURE_BIZ_SOCKET": str(socket), "NODE_OPTIONS": f'--require "{preload}"'}
+            self.env = {"FIXTURE_BIZ_SOCKET": str(socket), "NODE_OPTIONS": f'--require "{preload}"'}
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     def puts(self):
@@ -152,7 +160,8 @@ globalThis.fetch = (url, {method, headers, body}) => new Promise((resolve, rejec
     def stop(self):
         self.server.shutdown()
         self.server.server_close()
-        self.socket_dir.cleanup()
+        if self.socket_dir:
+            self.socket_dir.cleanup()
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in TOOLS), "needs distribution tools on PATH")
@@ -398,7 +407,7 @@ class DistributionTests(DistBase):
         self.assertEqual((report["base"], report["version"], report["files"]["modified"]), ("v1", "v2", ["project/wiki/index.md"]))
         self.assertNotIn("v2", subprocess.run(["git", "-C", str(self.repo), "tag"], capture_output=True, text=True).stdout)
 
-    def test_regression_preview_digest_ignores_git_tree_mtime_path_and_memory_logs(self):
+    def test_regression_preview_json_ignores_git_tree_mtime_path_and_memory_logs(self):
         p, pe = self.publisher, self.publisher_env
         wiki = "project/wiki/index.md"
         memory = "state/memory/Bot/MEMORY.md"
@@ -409,29 +418,27 @@ class DistributionTests(DistBase):
         self.commit(p, pe, "publisher")
         self.dist(p, pe, "publish")
 
-        def preview_digest(root=p, env=pe):
-            report = json.loads(self.dist(root, env, "publish", "--dry-run", "--json").stdout)
-            # Biz hashes the preview fields. On a clean preview the same report must be reproducible.
-            return hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+        def preview_json(root=p, env=pe):
+            return json.loads(self.dist(root, env, "publish", "--dry-run", "--json").stdout)
 
-        baseline = preview_digest()
-        self.assertEqual(preview_digest(), baseline)
+        baseline = preview_json()
+        self.assertEqual(preview_json(), baseline)
         write(p, "unrelated.md", "Changes the source Git tree\n")
         self.commit(p, pe, "unrelated")
-        self.assertEqual(preview_digest(), baseline)
+        self.assertEqual(preview_json(), baseline)
 
         clone = self.tmp / "relocated"
         subprocess.run(["git", "clone", "-q", str(p), str(clone)], check=True)
         os.utime(clone / wiki, (1, 1))
         clone_env = dict(pe, FYSO_ROOT=str(clone), FYSO_DATA=str(clone / ".data"))
-        self.assertEqual(preview_digest(clone, clone_env), baseline)
+        self.assertEqual(preview_json(clone, clone_env), baseline)
 
         write(p, log, "Private daily log\n")
         self.commit(p, pe, "daily memory log")
-        self.assertEqual(preview_digest(), baseline)
+        self.assertEqual(preview_json(), baseline)
         write(p, wiki, "# Changed\n")
         self.commit(p, pe, "published content changed")
-        self.assertNotEqual(preview_digest(), baseline)
+        self.assertNotEqual(preview_json(), baseline)
         self.assertIn("published v2", self.dist(p, pe, "publish").stdout)
 
         def bundle_git(*args):
@@ -461,6 +468,46 @@ class BizDistributionTests(DistBase):
                       env=dict(env, **self.biz.env), check=check)
         self.tokens.append(result.stdout + result.stderr)
         return result
+
+    @unittest.expectedFailure
+    def test_known_gap_preview_should_change_after_second_edit_to_same_file(self):
+        """An unchanged file list currently lets confirmation publish unpreviewed content.
+
+        Bind the confirmation to a fingerprint of the distributable inputs.
+        """
+        p, pe = self.publisher, self.publisher_env
+        wiki = "project/wiki/index.md"
+        write(p, "project/distribution.yaml", "repo: biz\n")
+        write(p, wiki, "published content\n")
+        self.commit(p, pe, "publisher")
+        self.assertIn("published v1", self.run_dist(p, pe, "publish").stdout)
+
+        previews = []
+        for edit in ("first edit", "second edit"):
+            write(p, wiki, edit + "\n")
+            self.commit(p, pe, edit)
+            _, report = self.dry_run(p, pe, "--json")
+            self.assertEqual((report["base"], report["version"], report["changed"]), ("v1", "v2", True))
+            self.assertEqual(report["files"], {"added": [], "modified": [wiki], "removed": []})
+            previews.append(report)
+
+        self.assertEqual(len(self.biz.puts()), 1)
+        # Identical input JSON produces identical preview fields and digest in Biz.
+        self.assertNotEqual(*previews, "the second edit must invalidate the first preview")
+
+    def test_dry_run_blocks_gitleaks_without_machine_paths(self):
+        p, pe = self.publisher, self.publisher_env
+        token = "ghp_" + "Z3kQ9mVt7RbX2pLw8NcY5hJd4FsA6uEo1TiG"
+        write(p, "project/distribution.yaml", "repo: biz\n")
+        write(p, "project/apps/svc/config.env", f"GITHUB_TOKEN={token}\n")
+        self.commit(p, pe, "fixture token")
+
+        result, report = self.dry_run(p, pe, "--json", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(report["checks"]["gitleaks"], "failed")
+        self.assertEqual(report["checks"]["machine_paths"], "ok")
+        self.assertIsNone(self.biz.setup)
+        self.assertEqual(self.biz.puts(), [])
 
     def test_publish_add_republish_for_new_recipient_update_and_plan(self):
         p, pe, c, ce = self.publisher, self.publisher_env, self.client, self.client_env
@@ -583,6 +630,20 @@ class BizDistributionTests(DistBase):
         # Tokens never reach output; every request carried the bearer token.
         self.assertFalse(any(FakeBiz.TOKEN in text for text in self.tokens))
         self.assertTrue(all(h.get("Authorization") == f"Bearer {FakeBiz.TOKEN}" for _, _, h in self.biz.requests))
+
+        # Remove the third recipient without changing the distributable files or secrets.
+        self.biz.recipients.remove(public3)
+        self.assertIn("published v4", self.run_dist(p, pe, "publish").stdout)
+        self.assertEqual(self.biz.setup["version"], "v4")
+        uploaded.write_bytes(self.biz.setup["body"])
+        bundle = self.tmp / "uploaded-v4"
+        subprocess.run(["git", "clone", "-q", str(uploaded), str(bundle)], check=True)
+        ciphertext = bundle / "template/state/dist/secrets.sops.yaml"
+        decrypt = ("sops", "decrypt", "--output-type", "json", str(ciphertext))
+        self.assertEqual(json.loads(run_tool(*decrypt, cwd=bundle, env=ce).stdout), {"API_KEY": "key-2"})
+        removed = run_tool(*decrypt, cwd=bundle, env=new_recipient, check=False)
+        self.assertNotEqual(removed.returncode, 0)
+        self.assertIn("no identity matched any of the recipients", removed.stderr)
 
     def test_secrets_pending_until_this_key_is_a_recipient(self):
         p, pe, c, ce = self.publisher, self.publisher_env, self.client, self.client_env
@@ -943,6 +1004,28 @@ class BizDistributionTests(DistBase):
         self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=b, capture_output=True, text=True).stdout, "")
         self.assertIn("published v3", self.run_dist(b, be, "publish").stdout)
         self.assertEqual(self.biz.requests[-1][2]["X-Setup-Base"], "v2")
+
+
+class BizNativeTransportTests(DistBase):
+    def test_native_fetch_upload_headers_match_body(self):
+        biz = FakeBiz(self.tmp, native_fetch=True)
+        self.addCleanup(biz.stop)
+        p = self.publisher
+        env = dict(self.publisher_env, **biz.env, FYSO_DIST_BIZ_URL=biz.url,
+                   FYSO_DIST_BIZ_TOKEN_CMD=f"echo {FakeBiz.TOKEN}", FYSO_DIST_BIZ_ORGANIZATION=FakeBiz.ORG)
+        write(p, "project/distribution.yaml", "repo: biz\n")
+        write(p, "project/wiki/index.md", "native fetch upload\n")
+        self.commit(p, env, "publisher")
+        self.assertIn("published v1", self.dist(p, env, "publish").stdout)
+
+        [(_, _, request_headers)] = biz.puts()
+        headers = {name.lower(): value for name, value in request_headers.items()}
+        body = biz.setup["body"]
+        self.assertGreater(len(body), 0)
+        self.assertEqual(headers["x-setup-base"], "none")
+        self.assertEqual(headers["x-setup-version"], "v1")
+        self.assertEqual(int(headers["content-length"]), len(body))
+        self.assertEqual(headers["x-setup-sha256"], hashlib.sha256(body).hexdigest())
 
 
 class DistributionUnitTests(unittest.TestCase):
