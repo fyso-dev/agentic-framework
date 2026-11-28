@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import threading
 from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -695,7 +696,12 @@ class BizDistributionTests(DistBase):
         self.assertEqual(json.loads(run_tool(*decrypt, cwd=bundle, env=ce).stdout), {"API_KEY": "key-2"})
         removed = run_tool(*decrypt, cwd=bundle, env=new_recipient, check=False)
         self.assertNotEqual(removed.returncode, 0)
-        self.assertIn("no identity matched any of the recipients", removed.stderr)
+        # SOPS prefixes wrapped diagnostic lines with a pipe.
+        diagnostic = " ".join(re.sub(r"(?m)^[ \t]*\|[ \t]*", "", removed.stderr).split())
+        self.assertRegex(
+            diagnostic,
+            r"\b(?:no identity matched|identity did not match) any of the recipients\b",
+        )
 
     def test_secrets_pending_until_this_key_is_a_recipient(self):
         p, pe, c, ce = self.publisher, self.publisher_env, self.client, self.client_env
