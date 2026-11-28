@@ -132,10 +132,11 @@ Exit codes of `dist.sh`: 0 ok, 1 error, 3 `stale_base`, 4 `merge_conflict`, 5 pu
 
 `mise run dist:publish --dry-run [--json] [version]` builds exactly what publish would build (committed files, the same exclusions such as `memory/log/**`, the same gitleaks and machine-path checks, the same manifest and recipients) and stops there. Nothing is uploaded, pushed, committed or tagged, and the project and its tracked files are untouched: everything happens in temporary directories. With Biz, the current setup is downloaded into a temporary clone, so even `.data/dist/biz-mirror` is not modified. It works for `repo: biz` and for git repositories.
 
-`--json` prints (names only, never secret values):
+`--json` reports names and a fingerprint. It never prints secret values.
 
 ```json
 {"transport":"biz","base":"v3","version":"v4","changed":true,
+ "inputs":"9288fb6923a839a454491af615c0e879ff855b4b70642f7e8ab900d6278944be",
  "files":{"added":[],"modified":[],"removed":[]},"files_count":234,
  "bots":{"added":[],"modified":[],"removed":[]},
  "extensions":{"added":[],"removed":[]},"mcp_servers":{"added":[],"removed":[]},
@@ -143,6 +144,8 @@ Exit codes of `dist.sh`: 0 ok, 1 error, 3 `stale_base`, 4 `merge_conflict`, 5 pu
  "framework":"0.1.15","checks":{"gitleaks":"ok","machine_paths":"ok"}}
 ```
 
+- `inputs` is a SHA-256 hex fingerprint of the sorted distributable paths, their content hashes and modes, and the effective recipient set. For shared secrets it uses the encrypted source file and selected names so fresh encryption does not change the fingerprint. Excluded committed files, Git commit and tree IDs, checkout paths and mtimes do not contribute.
+- Set `FYSO_DIST_EXPECT_INPUTS` to the preview fingerprint when publishing. A mismatch exits 3 with `preview_stale` before committing or uploading the bundle.
 - `base` is the version this project is built on (`none` if none). For a git repository, which has no such record, it is the repository's latest tag.
 - Files are compared with the latest published version (Biz: its current setup; git: the repository's latest tag). The first publish lists everything as `added`. A bot is `modified` when its team entry, its soul file or its delivered memory changed.
 - `changed: false` means nothing differs (files and recipients): publish would do nothing, and `version` is the latest published one.

@@ -18,7 +18,7 @@ const PRIVATE=new Set(['FYSO_ADMIN_PASSWORD','FYSO_AUTH_USERS']);
 const NAME=/^[A-Za-z_][A-Za-z0-9_]*$/;
 const MACHINE_PATH=/\/Users\/[A-Za-z0-9._-]+|\/home\/[A-Za-z0-9._-]+\/|\/private\/tmp\/|\/var\/folders\/|\/opt\/homebrew\/|C:\\Users\\/;
 
-// `exit` is the process exit code the command ends with (default 1): 3 stale_base, 4 merge conflict.
+// `exit` is the process exit code the command ends with (default 1): 3 stale base or inputs, 4 merge conflict.
 const fail=(message,exit)=>{const error=new Error(message);error.user=true;if(exit)error.exit=exit;throw error;};
 const run=(bin,args,options={})=>execFileSync(bin,args,{stdio:['pipe','pipe','pipe'],maxBuffer:1<<28,...options});
 const git=(args,options)=>run('git',args,options);
@@ -350,11 +350,17 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     // Rebuild from scratch, so files removed here disappear from the distribution too.
     for(const entry of fs.readdirSync(work))if(entry!=='.git')fs.rmSync(path.join(work,entry),{recursive:true,force:true});
     const template=path.join(work,'template'),files=[];
+    const expected=dryRun?null:process.env.FYSO_DIST_EXPECT_INPUTS;
+    const fingerprint=json||expected?new Map():null;
+    const writeInput=(file,content,mode=0o644)=>{
+      fs.writeFileSync(path.join(work,file),content,{mode});
+      fingerprint?.set(file,[sha256(content),mode]);
+    };
     for(const {mode,sha,file} of committed()) {
       const dest=target(file);if(!dest)continue;
       const out=path.join(template,dest);
       fs.mkdirSync(path.dirname(out),{recursive:true});
-      fs.writeFileSync(out,git(['cat-file','blob',sha]),{mode:mode==='100755'?0o755:0o644});
+      writeInput(`template/${dest}`,git(['cat-file','blob',sha]),mode==='100755'?0o755:0o644);
       files.push(dest);
     }
     if(!files.length)fail('nothing to publish: commit the project configuration first');
@@ -370,9 +376,16 @@ async function publish(requested,{dryRun=false,json=false}={}) {
         fail(`${message}; dry run`);
       }
     } else scan(template,files);
-    let recipientsInfo={count:0,changed:previous!==null};
+    let recipientsInfo={count:0,changed:previous!==null},everyone=[];
     if(secrets.length) {
-      const values=decrypt('secrets.enc.yaml'),picked={};
+      // Use the exact encrypted source read for this publish in place of randomized bundle ciphertext.
+      const source=path.join(work,'.git','fyso-dist-source.enc.yaml');
+      const ciphertext=fs.readFileSync('secrets.enc.yaml');
+      fs.writeFileSync(source,ciphertext,{mode:0o600});
+      let values;
+      try {values=decrypt(source);} finally {fs.rmSync(source,{force:true});}
+      const picked={};
+      fingerprint?.set(`template/${SECRETS}`,[sha256(ciphertext),0o644,secrets]);
       const missing=secrets.filter(name=>!(name in values));
       if(missing.length)fail(`not in secrets.enc.yaml: ${missing.join(', ')}`);
       for(const name of secrets)picked[name]=values[name];
@@ -380,7 +393,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
       // The publisher is a recipient too, so it can tell whether anything changed: SOPS output
       // differs on every run, and an unchanged version must not be published again.
       const own=run('age-keygen',['-y',keyFile()]).toString().trim();
-      const everyone=[...new Set([...recipients,own])].sort();
+      everyone=[...new Set([...recipients,own])].sort();
       recipientsInfo={count:everyone.length,changed:true};
       if(previous){try {recipientsInfo.changed=JSON.stringify((()=>{const f=path.join(work,'.git','fyso-dist-recipients.yaml');fs.writeFileSync(f,previous);try {return (readYaml(f)?.sops?.age||[]).map(entry=>entry.recipient).sort();} finally {fs.rmSync(f,{force:true});}})())!==JSON.stringify(everyone);} catch {/* unreadable: changed */}}
       let encrypted=previous&&sameSecrets(previous,picked,everyone,work)?previous:null;
@@ -396,15 +409,21 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     }
     files.sort();
     fs.mkdirSync(path.join(template,DIST),{recursive:true});
-    fs.writeFileSync(path.join(template,MANIFEST),JSON.stringify({framework:frameworkVersion(),files},null,2)+'\n');
-    fs.writeFileSync(path.join(work,'copier.yml'),COPIER_YML);
-    fs.writeFileSync(path.join(template,`{{_copier_conf.answers_file}}.fyso-dist-jinja`),'# Installed distribution (D56). Updated by `mise run dist:update`; do not edit.\n{{ _copier_answers|to_nice_yaml }}');
-    fs.writeFileSync(path.join(work,'README.md'),`# ${process.env.FYSO_PROJECT_NAME||'Fyso'} distribution\n\nConfiguration, documents and bot memory of a Fyso project, published with \`mise run dist:publish\`.\n\nIn a Fyso project: \`mise run dist:add <this repository>\`, later \`mise run dist:update\`.\nThe distribution's files replace local edits; delivered memory is merged with each project's own.\n`);
+    writeInput(`template/${MANIFEST}`,JSON.stringify({framework:frameworkVersion(),files},null,2)+'\n');
+    writeInput('copier.yml',COPIER_YML);
+    writeInput('template/{{_copier_conf.answers_file}}.fyso-dist-jinja','# Installed distribution (D56). Updated by `mise run dist:update`; do not edit.\n{{ _copier_answers|to_nice_yaml }}');
+    writeInput('README.md',`# ${process.env.FYSO_PROJECT_NAME||'Fyso'} distribution\n\nConfiguration, documents and bot memory of a Fyso project, published with \`mise run dist:publish\`.\n\nIn a Fyso project: \`mise run dist:add <this repository>\`, later \`mise run dist:update\`.\nThe distribution's files replace local edits; delivered memory is merged with each project's own.\n`);
     git(['-C',work,'add','-A']);
+    let inputs;
+    if(fingerprint) {
+      const staged=git(['-C',work,'ls-files','-z']).toString('utf8').split('\0').filter(Boolean).sort();
+      inputs=sha256(JSON.stringify([staged.map(file=>[file,...fingerprint.get(file)]),everyone]));
+      if(expected&&inputs!==expected)fail('preview_stale: distribution inputs changed since preview',3);
+    }
     const tags=git(['-C',work,'tag','--list']).toString().split('\n').filter(Boolean);
     const unchanged=spawnSync('git',['-C',work,'diff','--cached','--quiet']).status===0;
     if(dryRun) {
-      const report=dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks});
+      const report=dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks,inputs});
       if(json)console.log(JSON.stringify(report,null,2));else printDryRun(report);
       return;
     }
@@ -433,8 +452,8 @@ async function publish(requested,{dryRun=false,json=false}={}) {
 
 const hashes=(dir,ref)=>{const map=tree(dir,ref,'template/'),shas=new Map();for(const [file,sha] of map)shas.set(file,sha);return shas;};
 
-/** What publish would send, compared with the latest published version in `work`. Names only. */
-function dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks}) {
+/** What publish would send, compared with the latest published version in `work`. */
+function dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks,inputs}) {
   const latest=latestTag(versionTags(tags));
   const old=latest?hashes(work,latest):new Map();
   const oldFiles=old.has(MANIFEST)?JSON.parse(blob(work,old.get(MANIFEST)).toString('utf8')).files||[]:[];
@@ -471,7 +490,7 @@ function dryRunReport({work,template,files,tags,unchanged,requested,biz,base,sec
   const changed=!(unchanged&&tags.length);
   const manifest=JSON.parse(fs.readFileSync(path.join(template,MANIFEST),'utf8'));
   const [newExt,oldExt]=[extensionIds(files),extensionIds(oldFiles)];
-  return {transport:biz?'biz':'git',base:biz?base:(latest||'none'),version:changed?nextVersion(requested,tags):latest,changed,
+  return {transport:biz?'biz':'git',base:biz?base:(latest||'none'),version:changed?nextVersion(requested,tags):latest,changed,inputs,
     files:{added:added.sort(),modified:modified.sort(),removed:removed.sort()},files_count:manifest.files.length,bots,
     extensions:{added:newExt.filter(id=>!oldExt.includes(id)),removed:oldExt.filter(id=>!newExt.includes(id))},mcp_servers:mcp,
     secrets,recipients:recipientsInfo,framework:manifest.framework??null,checks};

@@ -113,6 +113,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+Distribution previews include a fingerprint of the distributable inputs, so successive edits to the same listed file invalidate confirmation. [Dry-run contract](distribution.md#9-publish-dry-run)
+
 2026-11-25: Stack recovery under host load. process-compose probes had no `timeout_seconds`
 (default 1 s), so on a loaded host (load average 40–60) `health.sh` was killed, `web-auth` was
 restarted, and Caddy and the apps got SIGTERM, exited 0 and stayed `Completed`, because

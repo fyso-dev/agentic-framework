@@ -422,6 +422,7 @@ class DistributionTests(DistBase):
             return json.loads(self.dist(root, env, "publish", "--dry-run", "--json").stdout)
 
         baseline = preview_json()
+        self.assertRegex(baseline["inputs"], r"^[a-f0-9]{64}$")
         self.assertEqual(preview_json(), baseline)
         write(p, "unrelated.md", "Changes the source Git tree\n")
         self.commit(p, pe, "unrelated")
@@ -469,12 +470,7 @@ class BizDistributionTests(DistBase):
         self.tokens.append(result.stdout + result.stderr)
         return result
 
-    @unittest.expectedFailure
-    def test_known_gap_preview_should_change_after_second_edit_to_same_file(self):
-        """An unchanged file list currently lets confirmation publish unpreviewed content.
-
-        Bind the confirmation to a fingerprint of the distributable inputs.
-        """
+    def test_preview_inputs_change_after_second_edit_to_same_file(self):
         p, pe = self.publisher, self.publisher_env
         wiki = "project/wiki/index.md"
         write(p, "project/distribution.yaml", "repo: biz\n")
@@ -492,8 +488,16 @@ class BizDistributionTests(DistBase):
             previews.append(report)
 
         self.assertEqual(len(self.biz.puts()), 1)
-        # Identical input JSON produces identical preview fields and digest in Biz.
-        self.assertNotEqual(*previews, "the second edit must invalidate the first preview")
+        first, second = (preview.pop("inputs") for preview in previews)
+        self.assertEqual(*previews)
+        self.assertNotEqual(first, second)
+
+        stale = self.run_dist(p, dict(pe, FYSO_DIST_EXPECT_INPUTS=first), "publish", "v2", check=False)
+        self.assertEqual(stale.returncode, 3)
+        self.assertIn("preview_stale:", stale.stderr)
+        self.assertEqual(len(self.biz.puts()), 1)
+        self.assertIn("published v2", self.run_dist(
+            p, dict(pe, FYSO_DIST_EXPECT_INPUTS=second), "publish", "v2").stdout)
 
     def test_dry_run_blocks_gitleaks_without_machine_paths(self):
         p, pe = self.publisher, self.publisher_env
@@ -761,6 +765,16 @@ class BizDistributionTests(DistBase):
         self.assertNotIn("key-1", result.stdout + result.stderr)
         self.assertFalse((p / ".data/dist/biz-mirror/.git").exists() and
                          "v1" in subprocess.run(["git", "tag"], cwd=p / ".data/dist/biz-mirror", capture_output=True, text=True).stdout)
+
+        # Re-encryption changes the bundle ciphertext each time. The preview stays stable.
+        self.assertEqual(self.dry_run(p, pe, "--json")[1]["inputs"], report["inputs"])
+        other_key = self.tmp / "other.age"
+        run_tool("age-keygen", "-o", str(other_key), cwd=self.tmp)
+        self.biz.recipients = [run_tool("age-keygen", "-y", str(other_key), cwd=self.tmp).stdout.strip()]
+        _, with_other_recipient = self.dry_run(p, pe, "--json")
+        self.assertEqual(with_other_recipient["recipients"], report["recipients"])
+        self.assertNotEqual(with_other_recipient["inputs"], report["inputs"])
+        self.biz.recipients = [self.client_key]
 
         # Human summary.
         self.assertIn("Dry run", self.dry_run(p, pe)[0].stdout)
