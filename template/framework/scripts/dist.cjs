@@ -18,7 +18,7 @@ const PRIVATE=new Set(['FYSO_ADMIN_PASSWORD','FYSO_AUTH_USERS']);
 const NAME=/^[A-Za-z_][A-Za-z0-9_]*$/;
 const MACHINE_PATH=/\/Users\/[A-Za-z0-9._-]+|\/home\/[A-Za-z0-9._-]+\/|\/private\/tmp\/|\/var\/folders\/|\/opt\/homebrew\/|C:\\Users\\/;
 
-// `exit` is the process exit code the command ends with (default 1): 3 stale base or inputs, 4 merge conflict.
+// `exit` is the process exit code the command ends with (default 1): 3 stale base, 4 merge conflict, 5 setup not installed, 6 stale preview.
 const fail=(message,exit)=>{const error=new Error(message);error.user=true;if(exit)error.exit=exit;throw error;};
 const run=(bin,args,options={})=>execFileSync(bin,args,{stdio:['pipe','pipe','pipe'],maxBuffer:1<<28,...options});
 const git=(args,options)=>run('git',args,options);
@@ -351,11 +351,8 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     for(const entry of fs.readdirSync(work))if(entry!=='.git')fs.rmSync(path.join(work,entry),{recursive:true,force:true});
     const template=path.join(work,'template'),files=[];
     const expected=dryRun?null:process.env.FYSO_DIST_EXPECT_INPUTS;
-    const fingerprint=json||expected?new Map():null;
-    const writeInput=(file,content,mode=0o644)=>{
-      fs.writeFileSync(path.join(work,file),content,{mode});
-      fingerprint?.set(file,[sha256(content),mode]);
-    };
+    let secretSourceHash;
+    const writeInput=(file,content,mode=0o644)=>fs.writeFileSync(path.join(work,file),content,{mode});
     for(const {mode,sha,file} of committed()) {
       const dest=target(file);if(!dest)continue;
       const out=path.join(template,dest);
@@ -385,7 +382,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
       let values;
       try {values=decrypt(source);} finally {fs.rmSync(source,{force:true});}
       const picked={};
-      fingerprint?.set(`template/${SECRETS}`,[sha256(ciphertext),0o644,secrets]);
+      if(json||expected)secretSourceHash=sha256(ciphertext);
       const missing=secrets.filter(name=>!(name in values));
       if(missing.length)fail(`not in secrets.enc.yaml: ${missing.join(', ')}`);
       for(const name of secrets)picked[name]=values[name];
@@ -415,10 +412,22 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     writeInput('README.md',`# ${process.env.FYSO_PROJECT_NAME||'Fyso'} distribution\n\nConfiguration, documents and bot memory of a Fyso project, published with \`mise run dist:publish\`.\n\nIn a Fyso project: \`mise run dist:add <this repository>\`, later \`mise run dist:update\`.\nThe distribution's files replace local edits; delivered memory is merged with each project's own.\n`);
     git(['-C',work,'add','-A']);
     let inputs;
-    if(fingerprint) {
-      const staged=git(['-C',work,'ls-files','-z']).toString('utf8').split('\0').filter(Boolean).sort();
-      inputs=sha256(JSON.stringify([staged.map(file=>[file,...fingerprint.get(file)]),everyone]));
-      if(expected&&inputs!==expected)fail('preview_stale: distribution inputs changed since preview',3);
+    if(json||expected) {
+      const entries=git(['-C',work,'ls-files','-s','-z']).toString('utf8').split('\0').filter(Boolean);
+      const staged=entries.map(entry=>{
+        const match=/^(\d+) ([0-9a-f]+) 0\t([\s\S]+)$/.exec(entry);
+        if(!match)fail('cannot fingerprint distribution inputs: invalid staging index entry');
+        const [,mode,blob,file]=match;
+        if(file===`template/${SECRETS}`&&secretSourceHash) {
+          const hash=secretSourceHash;
+          secretSourceHash=undefined;
+          return [file,mode,hash,secrets];
+        }
+        return [file,mode,blob];
+      });
+      if(secretSourceHash)fail('cannot fingerprint distribution inputs: encrypted secrets bundle is missing from the staging index');
+      inputs=sha256(JSON.stringify([staged,everyone]));
+      if(expected&&inputs!==expected)fail('preview_stale: distribution inputs changed since preview',6);
     }
     const tags=git(['-C',work,'tag','--list']).toString().split('\n').filter(Boolean);
     const unchanged=spawnSync('git',['-C',work,'diff','--cached','--quiet']).status===0;

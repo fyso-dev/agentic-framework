@@ -137,9 +137,9 @@ processes:
 
 **Keep `$VARS` away from process-compose's shell.** process-compose stores the command as written and runs it with `bash -c` and the environment of the last `mise run up`. An extension installed from the panel is loaded with `process-compose project update`, so that environment lacks its port and secrets. Put variables in single quotes after `run-ext.sh` (or in a script started by it), and run readiness probes through `run-ext.sh` too.
 
-`run-ext.sh <ext> -- <cmd…>` loads the project's mise environment (Dagu steps run with a cleared one, so ports and secrets would be missing otherwise). To keep ambient credentials out of extension processes, the wrapper allowlists `PATH`, `HOME`, `SOPS_AGE_KEY_FILE`, `FYSO_*` except `FYSO_AUTH_*`, and the names listed in `extensions/<ext>/secrets.yaml`.
+`run-ext.sh <ext> -- <cmd…>` loads the project's mise environment (Dagu steps run with a cleared one, so ports and secrets would be missing otherwise). To keep ambient credentials out of extension processes, the wrapper allowlists `PATH`, `HOME`, `SOPS_AGE_KEY_FILE`, `MISE_SOPS_AGE_KEY_FILE`, `FYSO_*` except `FYSO_AUTH_*`, and the names listed in `extensions/<ext>/secrets.yaml`.
 
-Set `SOPS_AGE_KEY_FILE` in mise or in the wrapper's environment when an extension needs SOPS with an age key file at a custom location, for example when running `mise run dist:key` or `mise run dist:publish`. Raw key material (`SOPS_AGE_KEY`) and key commands (`SOPS_AGE_KEY_CMD`) are outside the default allowlist.
+Set `SOPS_AGE_KEY_FILE` in mise or in the wrapper's environment when an extension needs SOPS with an age key file at a custom location, for example when running `mise run dist:key` or `mise run dist:publish`. The wrapper also forwards `MISE_SOPS_AGE_KEY_FILE` for tools that use that setting. Raw key material (`SOPS_AGE_KEY` and `MISE_SOPS_AGE_KEY`) and key commands (`SOPS_AGE_KEY_CMD`) are outside the default allowlist.
 
 The wrapper fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
 

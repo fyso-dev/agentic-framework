@@ -51,14 +51,16 @@ test('run-ext forwards the SOPS age key file path while filtering other age vari
   const keyFile=path.join(root,'custom keys','age.txt');
   const result=run([
     'bash','framework/scripts/run-ext.sh','sample','--',process.execPath,'-e',
-    'console.log(JSON.stringify({keyFile: process.env.SOPS_AGE_KEY_FILE, rawKey: process.env.SOPS_AGE_KEY, keyCommand: process.env.SOPS_AGE_KEY_CMD}))',
+    'console.log(JSON.stringify({keyFile: process.env.SOPS_AGE_KEY_FILE, miseKeyFile: process.env.MISE_SOPS_AGE_KEY_FILE, miseRawKey: process.env.MISE_SOPS_AGE_KEY, rawKey: process.env.SOPS_AGE_KEY, keyCommand: process.env.SOPS_AGE_KEY_CMD}))',
   ],{
     SOPS_AGE_KEY_FILE:keyFile,
+    MISE_SOPS_AGE_KEY_FILE:keyFile,
+    MISE_SOPS_AGE_KEY:'private-mise-key-canary',
     SOPS_AGE_KEY:'private-key-canary',
     SOPS_AGE_KEY_CMD:'key-command-canary',
   });
   assert.equal(result.status,0,result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout),{keyFile});
+  assert.deepEqual(JSON.parse(result.stdout),{keyFile,miseKeyFile:keyFile});
 }));
 test('extension sockets accept only valid ids and numeric ports',()=>fixture(({run})=>{
   const script=`const {extensionSocket}=require("./framework/scripts/extensions.cjs");

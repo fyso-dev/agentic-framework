@@ -1,9 +1,9 @@
 """Project distributions (D56): publish → add → local changes → publish v2 → update.
 
 Real git, Copier 9.19.1 (uvx), SOPS and age; no running stack (the client has never
-started, so `up` would restore bots and memory from git). Put the pinned tools
-on PATH and cache Copier before running this suite offline.
-Run: python3 -m unittest tests.test_distribution -v
+started, so `up` would restore bots and memory from git). The script loads the
+pinned tools. To run offline, cache Copier and set UV_OFFLINE=1.
+Run from the repository root: bash scripts/test-distribution.sh -v
 """
 import base64
 import hashlib
@@ -16,8 +16,11 @@ from socketserver import ThreadingUnixStreamServer
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import unicodedata
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ("node", "uvx", "sops", "age-keygen", "yaml", "gitleaks")
@@ -164,9 +167,19 @@ globalThis.fetch = (url, {method, headers, body}) => new Promise((resolve, rejec
             self.socket_dir.cleanup()
 
 
-@unittest.skipUnless(all(shutil.which(tool) for tool in TOOLS), "needs distribution tools on PATH")
-class DistBase(unittest.TestCase):
+class ToolTestCase(unittest.TestCase):
     def setUp(self):
+        missing = [tool for tool in TOOLS if not shutil.which(tool)]
+        if missing:
+            message = "missing distribution tools on PATH: " + ", ".join(missing)
+            if "CI" in os.environ:
+                self.fail(message)
+            self.skipTest(message)
+
+
+class DistBase(ToolTestCase):
+    def setUp(self):
+        super().setUp()
         self.tmp = Path(tempfile.mkdtemp(prefix="fyso-dist-"))
         # dist.sh trusts delivered extension TOML. Fixtures use no mise environment.
         write(self.tmp, "bin/mise", '#!/bin/sh\n[ "$1" = trust ] && [ "$2" = -q ] && [ -f "$3" ]\n')
@@ -189,8 +202,7 @@ class DistBase(unittest.TestCase):
         public = run_tool("age-keygen", "-y", str(key), cwd=self.tmp).stdout.strip()
         write(root, ".sops.yaml", f"creation_rules:\n  - path_regex: secrets\\.enc\\.yaml$\n    age: {public}\n")
         env = dict(os.environ, **IDENTITY, FYSO_ROOT=str(root), FYSO_DATA=str(root / ".data"),
-                   FYSO_PROJECT=name, FYSO_HTTP_PORT=port_base, SOPS_AGE_KEY_FILE=str(key),
-                   UV_OFFLINE="1")
+                   FYSO_PROJECT=name, FYSO_HTTP_PORT=port_base, SOPS_AGE_KEY_FILE=str(key))
         env["PATH"] = f'{self.tmp / "bin"}{os.pathsep}{env["PATH"]}'
         env.pop("MISE_SOPS_AGE_KEY_FILE", None)
         setattr(self, f"{name}_env", env)
@@ -407,6 +419,42 @@ class DistributionTests(DistBase):
         self.assertEqual((report["base"], report["version"], report["files"]["modified"]), ("v1", "v2", ["project/wiki/index.md"]))
         self.assertNotIn("v2", subprocess.run(["git", "-C", str(self.repo), "tag"], capture_output=True, text=True).stdout)
 
+    def test_preview_and_publish_path_committed_in_nfd(self):
+        p, pe = self.publisher, self.publisher_env
+        wiki = unicodedata.normalize("NFD", "project/wiki/café.md")
+        write(p, wiki, "shared content\n")
+        write(p, "project/distribution.yaml", f"repo: {self.repo}\n")
+        run_tool("git", "config", "core.precomposeunicode", "false", cwd=p)
+        self.commit(p, pe, "NFD path")
+        self.assertIn(wiki, run_tool("git", "ls-tree", "-r", "-z", "--name-only", "HEAD", cwd=p).stdout.split("\0"))
+
+        # Let Git precompose paths in the distribution checkout on macOS.
+        publish_env = dict(pe, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.precomposeunicode",
+                           GIT_CONFIG_VALUE_0="true")
+
+        def preview():
+            return json.loads(self.dist(p, publish_env, "publish", "--dry-run", "--json").stdout)
+
+        inputs = preview()["inputs"]
+        self.assertRegex(inputs, r"^[a-f0-9]{64}$")
+        self.assertEqual(preview()["inputs"], inputs)
+        result = self.dist(p, dict(publish_env, FYSO_DIST_EXPECT_INPUTS=inputs), "publish")
+        self.assertIn("published v1", result.stdout)
+        files = run_tool("git", "ls-tree", "-r", "-z", "--name-only", "v1", cwd=self.repo).stdout.split("\0")
+        self.assertIn(unicodedata.normalize("NFC", f"template/{wiki}"),
+                      [unicodedata.normalize("NFC", file) for file in files])
+
+    def test_project_inherits_uv_offline_only_when_set(self):
+        with patch.dict(os.environ):
+            os.environ.pop("UV_OFFLINE", None)
+            self.project("publisher2")
+            self.assertFalse("UV_OFFLINE" in self.publisher2_env, "UV_OFFLINE was injected")
+            shutil.rmtree(self.tmp / "publisher2")
+            (self.tmp / "publisher2.age").unlink()
+            os.environ["UV_OFFLINE"] = "0"
+            self.project("publisher2")
+            self.assertEqual(self.publisher2_env["UV_OFFLINE"], "0")
+
     def test_regression_preview_json_ignores_git_tree_mtime_path_and_memory_logs(self):
         p, pe = self.publisher, self.publisher_env
         wiki = "project/wiki/index.md"
@@ -493,7 +541,7 @@ class BizDistributionTests(DistBase):
         self.assertNotEqual(first, second)
 
         stale = self.run_dist(p, dict(pe, FYSO_DIST_EXPECT_INPUTS=first), "publish", "v2", check=False)
-        self.assertEqual(stale.returncode, 3)
+        self.assertEqual(stale.returncode, 6)
         self.assertIn("preview_stale:", stale.stderr)
         self.assertEqual(len(self.biz.puts()), 1)
         self.assertIn("published v2", self.run_dist(
@@ -818,7 +866,7 @@ class BizDistributionTests(DistBase):
         self.assertEqual(report["mcp_servers"], {"added": ["api"], "removed": ["docs"]})
         self.assertEqual(report["recipients"], {"count": 3, "changed": True})
 
-    def test_regression_machine_paths_accepts_extension_source_and_reports_real_leaks(self):
+    def test_machine_paths_accepts_biz_redactor_and_rejects_its_historical_path_literal(self):
         p, pe = self.publisher, self.publisher_env
         # The Biz redactor builds its pattern from path fragments in shippable source.
         extension = "extensions/biz/managed-setup.cjs"
@@ -830,12 +878,14 @@ class BizDistributionTests(DistBase):
         self.assertEqual(report["checks"]["machine_paths"], "ok")
         self.assertIn(extension, report["files"]["added"])
 
+        # The original Biz source comment (before 2d9df0c) contained this literal.
+        write(p, extension, "// temporary ones (`" + "/".join(("", "var", "folders", "...", "T", ".tmpX")) + "`)\n")
         write(p, "project/wiki/index.md", "see /Users/" + "someone/project\n")
-        self.commit(p, pe, "bad path")
+        self.commit(p, pe, "historical extension source and local path")
         result, report = self.dry_run(p, pe, "--json", check=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(report["checks"], {"machine_paths": "failed", "gitleaks": "ok",
-                                            "error": "machine-specific paths in: project/wiki/index.md"})
+                                            "error": f"machine-specific paths in: {extension}, project/wiki/index.md"})
         self.assertIsNone(self.biz.setup)
         self.assertEqual(self.biz.puts(), [])
 
@@ -1042,7 +1092,15 @@ class BizNativeTransportTests(DistBase):
         self.assertEqual(headers["x-setup-sha256"], hashlib.sha256(body).hexdigest())
 
 
-class DistributionUnitTests(unittest.TestCase):
+class DistributionUnitTests(ToolTestCase):
+    def test_ci_fails_when_distribution_tools_are_missing(self):
+        result = run_tool(sys.executable, "-m", "unittest",
+                          "tests.test_distribution.DistributionTests.test_preview_and_publish_path_committed_in_nfd",
+                          cwd=ROOT, env=dict(os.environ, CI="true", PATH=""), check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing distribution tools", result.stderr)
+        self.assertNotIn("skipped=", result.stderr)
+
     def test_targets(self):
         script = ROOT / "template/framework/scripts/dist.cjs"
         code = ("const d=require(process.argv[1]);console.log(JSON.stringify(['project/bots/team.yaml','project/distribution.yaml',"
@@ -1051,8 +1109,7 @@ class DistributionUnitTests(unittest.TestCase):
                 ".map(d.target)));console.log(d.cloneUrl('gh:org/repo'));console.log(d.nextVersion('',['v1','v9','x']))")
         result = subprocess.run(["node", "-e", code, str(script)], capture_output=True, text=True,
                                 env=dict(os.environ, PATH=os.environ["PATH"]))
-        if result.returncode and "yaml" in result.stderr:
-            self.skipTest("needs the yaml CLI (mise)")
+        self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(json.loads(lines[0]), [
             "project/bots/team.yaml", None, None, "state/dist/memory/A/MEMORY.md", None,
