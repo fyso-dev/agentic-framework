@@ -1,9 +1,10 @@
 // Fixed extension slots; no registry or secret values on disk.
 const fs = require('node:fs');
 const {createRequire} = require('node:module');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {execFileSync, spawn} = require('node:child_process');
 const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
+const parse = text => yaml.parse(text);
 function setSource(file, source) {
   const answers = yaml.parseDocument(fs.readFileSync(file, 'utf8'));
   answers.set('_src_path', source);
@@ -147,11 +148,24 @@ function run(id, command) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FYSO_AUTH_') && (names.has(k) || k.startsWith('FYSO_'))));
   // The private socket behind /api/ext/<id>/ (D79); the extension creates it with mode 0600.
   if (/^[0-9]+$/.test(process.env.FYSO_HTTP_PORT || '')) env.FYSO_EXT_SOCKET = extensionSocket(id);
-  const child = spawnSync(command[0],command.slice(1),{env,stdio:'inherit'});
-  if (child.error) throw child.error;
-  process.exit(child.status ?? 1);
+  // The child leads its own process group so a signal reaches intermediate shells and their
+  // children too. Never block the event loop (spawnSync): a SIGTERM to this wrapper would kill
+  // it without reaching the service, which keeps running with the supervisor's pipes open.
+  const child = spawn(command[0],command.slice(1),{env,stdio:'inherit',detached:true});
+  const forward = signal => {
+    try {process.kill(-child.pid,signal);} catch {try {child.kill(signal);} catch {/* already gone */}}
+  };
+  for (const signal of ['SIGTERM','SIGINT','SIGHUP']) process.on(signal,() => forward(signal));
+  child.on('error',error => {console.error(error.message); process.exit(1);});
+  child.on('exit',(code,signal) => {
+    // Mirror the child's status: re-raise its terminating signal, or exit with its code.
+    if (signal) {
+      for (const name of ['SIGTERM','SIGINT','SIGHUP']) process.removeAllListeners(name);
+      process.kill(process.pid,signal);
+    } else process.exit(code ?? 1);
+  });
 }
-module.exports = {read, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket};
+module.exports = {read, parse, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));

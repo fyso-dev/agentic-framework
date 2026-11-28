@@ -93,6 +93,20 @@ An extension writes **only** these paths. It never edits a file that another tem
 
 One department template per directory, in OpenMausBot's own team file format: `team.yaml` declares exactly one `teams:` entry, the bots whose `team:` is that department and its rooms, with no `cwd`, machine path, `chief` or `manages`. Skill entries are relative, `skills/<bot-slug>/<skill>/SKILL.md`, and each file lives beside `team.yaml`. Limits: 512 KB and 64 skills ([department templates](team-templates.md)). `extensions.json` lists the slugs as `teams`; `OP=team-templates` lists an invalid template with its error, and it cannot be added. The extension never writes `project/bots/team.yaml`: adding a department is the person's action (`OP=team-import SOURCE=extension:<ext>/<slug>`), which copies the skills to `project/bots/teams/<slug>/` and opens the proposed `team.yaml` as a draft.
 
+### Managed bots (`project/bots/managed.json`)
+
+An extension that keeps departments in sync with an outside source of truth, such as
+Fyso Biz (D89), can lock those bots in the project. `framework/scripts/managed-bots.cjs`
+`record({root, owner, teamYaml, departments, bots})` digests each named bot's declared
+entry from the team file about to be applied. A referenced `file` contributes its
+content. The function replaces the owner's record and commits only `managed.json`.
+The core then refuses any change that differs from the record. This covers Bot
+Architect `update` and `delete`, the panel's team-wide plan and apply, and
+`OP=team-import` of a managed department. New bots and the person's own bots remain
+editable. The owner changes its bots by recording first and then applying the same
+declaration. No request parameter can bypass this check. Without the file, no bot is
+managed.
+
 ### `app.yaml`
 
 Same shape as `project/apps/*/app.yaml` (panel-contract §1). `url` is required and is usually the extension's route, e.g. `http://sample.localhost:${FYSO_HTTP_PORT}`. `panel-data.cjs` replaces `${VAR}` with values from `FYSO_*` env vars only.
@@ -113,11 +127,17 @@ processes:
     command: framework/scripts/run-ext.sh sample -- bash -c 'exec miniserve --port "$FYSO_EXT_SAMPLE_PORT" extensions/sample/public'
     readiness_probe:
       exec: { command: framework/scripts/run-ext.sh sample -- extensions/sample/doctor.sh }
+      timeout_seconds: 10
+    availability:
+      restart: always
+      backoff_seconds: 3
 ```
+
+**Survive a loaded host.** Give every probe `timeout_seconds` (process-compose defaults to 1 s) and every process `restart: always`. A dependency restart sends SIGTERM, the process exits 0, and `on_failure` would leave it stopped.
 
 **Keep `$VARS` away from process-compose's shell.** process-compose stores the command as written and runs it with `bash -c` and the environment of the last `mise run up`. An extension installed from the panel is loaded with `process-compose project update`, so that environment lacks its port and secrets. Put variables in single quotes after `run-ext.sh` (or in a script started by it), and run readiness probes through `run-ext.sh` too.
 
-`run-ext.sh <ext> -- <cmd…>` loads the project's mise environment (Dagu steps run with a cleared one, so ports and secrets would be missing otherwise), then runs `<cmd>` with only `PATH`, `HOME`, `FYSO_*`, and the names listed in `extensions/<ext>/secrets.yaml`. It fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
+`run-ext.sh <ext> -- <cmd…>` loads the project's mise environment (Dagu steps run with a cleared one, so ports and secrets would be missing otherwise), then runs `<cmd>` with only `PATH`, `HOME`, `FYSO_*`, and the names listed in `extensions/<ext>/secrets.yaml`. It fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`. The wrapper stays the supervised pid: it starts `<cmd>` in its own process group, forwards SIGTERM/SIGINT/SIGHUP to that group, and exits with the child's status (or re-raises the child's terminating signal), so a stop or restart always reaches the real service.
 
 ## 4. `.mcp.json` is generated
 
@@ -412,3 +432,38 @@ authorization, permission report, and remote MCP authorization slots.
 Extensions that enable managed access should require this marker during
 installation. Installing a policy extension into an older gateway must not
 silently enable a mode that the gateway cannot enforce.
+
+The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes Copier
+answers to the panel's install path. The menu bar app uses this path to connect a new
+instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
+
+### Proposed policy capability slot
+
+Status: proposal, not implemented. A policy extension such as Fyso Biz can report a
+person's framework freedom as capability strings through the panel permission report
+and remote MCP authorization slots above. Those slots already carry any string. The
+core enforces only the capabilities it understands today, so the table lists what a
+generic capability gate would need. Following "grow extensibility before
+functionality", the core would add one generic contract, not Biz-specific flags: a
+capability check that a core action calls before it runs, answered by the same
+provider. Each row is a core action that would call it.
+
+| Capability (provider-defined strings) | Core action that needs a hook | Today |
+| --- | --- | --- |
+| `framework:shell`, `framework:shell:ask` | Shell and command execution by an agent or the panel, including confirmation when `:ask` | Not gated; the sandbox ([confinement](confinement.md)) is the only limit |
+| `framework:publish` | Publishing a running panel through the managed relay ([ADR 0004](adr/0004-biz-publication-relay.md)) | Not gated by policy |
+| `framework:ai:standard`, `framework:ai:high` | Engine and model choice for bots and Bot Architect | Not gated |
+| `framework:extensions:catalog`, `framework:extensions:any` | `ext.sh apply add` and the panel's Extensions install, catalog versus any source | Not gated by policy |
+| `framework:mcp_servers:catalog`, `framework:mcp_servers:any` | Adding project MCP servers (`project/mcp.json`) and panel-created connectors | Not gated by policy |
+| `framework:bots:create` | Bot Architect `create` | Existing managed-bot lock only |
+| `framework:machine:read`, `framework:machine:write`, `:ask` | File access by agents outside `project/` | Sandbox only |
+
+Open decisions before any enforcement: whether the check is a synchronous call to the
+provider or a cached permission report, how a `:ask` confirmation reaches the person,
+and the fail-closed behavior when the provider is down. Record the decision in the
+PLAN decisions log or in an ADR when implementing. Extensions must not present these
+levels as enforced until the core hook exists.
+
+## Distribution transport from an extension (Biz)
+
+An extension can drive `mise run dist:*` against Fyso Biz without any new slot: its `.config/mise/conf.d/ext-<id>.toml` sets `FYSO_DIST_BIZ_URL`, `FYSO_DIST_BIZ_ORGANIZATION` (the tenant slug) and `FYSO_DIST_BIZ_TOKEN_CMD` (a command that prints a fresh access token), and the project's `project/distribution.yaml` uses `repo: biz`. Commands: `dist:key`, `dist:plan [biz] [version] --json` (read-only), `dist:add biz [version]`, `dist:update [version]`, `dist:publish`. Details and the plan JSON: [distribution.md](distribution.md) §6-7.

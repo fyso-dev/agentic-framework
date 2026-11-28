@@ -238,3 +238,144 @@ operator's authorized execution reached `succeeded`. The reader could neither
 start that workflow nor read the operator's run, and revocation immediately
 blocked another start. The control-plane identity and consent are still
 fixture-managed.
+
+## Managed instance from a Biz project
+
+### Outcome and delivery level
+
+Testable beta. An administrator builds a department locally and publishes it to
+Fyso Biz (D89). In Biz, the administrator links published teams to a framework
+project and assigns a person a level. That person signs in to `Fyso Biz.app`,
+creates an instance, and selects one of their assigned projects. The instance
+starts bound to that project, with the linked teams already applied. The bots
+from Biz are read-only in that instance. The person can add their own bots and
+change them within their level's permissions.
+
+### Contracts
+
+- **Biz MCP tool `proyectos_framework`** (the app's `mcp` grant). Optional input is
+  `proyecto_id`. It returns `{organizacion, proyectos: [{proyecto_id, nombre,
+  nivel: {id, nombre}, equipos: [{equipo_id, nombre}]}]}` and includes only
+  the caller's active assignments in the grant's organization.
+- **Biz project teams.** A new migration links `framework_proyectos` to published
+  teams using organization RLS. The Project access screen lets an administrator
+  choose them.
+- **Managed bots (framework core, generic).** `project/bots/managed.json` lists, per
+  owner, the departments and the rendered native entry digest of each bot.
+  `framework/scripts/managed-bots.cjs` records it, and the core refuses a change
+  that differs from it. This covers Bot Architect update and delete, team-wide
+  panel plan and apply, and `team-import` over a managed department. An owner can
+  change its bots only by recording new digests in a commit first, so no request
+  parameter can bypass the check.
+- **Biz extension.** When managed access is enabled, the connection hook reads the
+  project's teams. It pulls each team, records the managed bots, and applies the
+  proposed team through the framework's panel apply.
+- **App.** After sign-in, `create` lists the person's projects. It selects the only
+  project or asks the person to choose one. It then installs the extension with
+  `biz_access_organization` and `biz_access_project`.
+
+### Acceptance
+
+- A generated instance created through the app CLI with a local Biz is bound to the
+  selected project and runs the linked team's bots.
+- For a restricted level, Bot Architect creates a bot, refuses to update or delete
+  a Biz bot, and accepts changes to the person's own bot. A team-wide apply that
+  changes a Biz bot is refused.
+- A project without the extension and an administrator's authoring project, which
+  has no managed access, keep their current behavior.
+- Framework, extension and Biz unit tests pass, and the generated project passes
+  `mise run doctor`.
+
+### Checkpoint
+
+Framework, extension (fyso-ext-biz #18) and Biz (fyso-business #632) CI passed.
+In a generated project with the real Dagu and OpenMausBot, a Biz department was
+recorded and applied through the panel workflows. Bot Architect refused update and
+delete of its bot. The panel plan refused a change to that bot and accepted a change
+to the person's own bot. `team-import` refused the managed department. `doctor`
+passed. The real team files' unquoted `${FYSO_ROOT}` exposed a parser bug, which is
+now covered by the tests. In this agent session, Dagu steps could not spawn `which`
+with the session's full `PATH`, and Xcode's `git` could not write its cache. Both
+are environment findings that occur outside this change. Live acceptance with
+fyso.biz, after migration 0006, is the remaining step.
+
+### Exclusions
+
+Automatic re-pull of later Biz versions. The administrator level applies them from
+the Teams screen. Locking a managed department's skill files beyond `team-import`
+is also excluded. Selecting a project in the app's GUI menu is limited to the
+`swiftDialog` list, and the CLI takes `--project`.
+
+## Access by department (replaces project binding)
+
+### Outcome and delivery level
+
+Testable beta, additive. A person's framework access comes from the **departments**
+they belong to and a per-person **framework freedom** policy, not from a Biz project.
+An organization administrator assigns a role per department and chooses the person's
+policy in Fyso Biz. `Fyso Biz.app` connects with the organization only. The project
+form of access keeps working for installs that already bind a project, and for an older
+Biz that has no department tool.
+
+Exclusions: core enforcement of the policy capabilities listed below (a proposed
+contract, see [extensions-contract](extensions-contract.md#proposed-policy-capability-slot)),
+removing the project UI in Biz, and migrating existing project-bound instances.
+
+### Contract with Biz
+
+Everything is additive; the old forms still answer.
+
+- **`GET /oauth/framework-access`**: `organization` is required, `project` is optional
+  (legacy), `capability` is optional. With `capability` it answers `{allowed}`.
+  Without it, it answers `capabilities` (`string[]`), `admin`, `departments`
+  (`id`, `name`, `role` with its levels, `teams`) and `policy`. Without `project`, the
+  capabilities derive from the role per department plus the person's policy; an
+  organization administrator gets all of them. The extension fails closed when
+  `capabilities` is not a string array. An administrator or owner reports the `libre`
+  preset with every setting at its maximum, consistent with `capabilities`; a person with
+  no stored policy is `equilibrado`. A grant from before departments, whose identity Biz
+  cannot recover, answers HTTP 200 with `{capabilities: [], reauthorize_required: true}`
+  (`{allowed: false, reauthorize_required: true}` with `capability`). That is not a person
+  without departments: the extension asks the person to reconnect Fyso Biz and skips the
+  managed-teams delivery without changing anything.
+- **Biz MCP tool `departamentos_framework`** (the app's `mcp` grant). No input. It
+  returns `{organizacion, departamentos: [{departamento_id, nombre, rol, equipos:
+  [{equipo_id, nombre}]}]}`. `proyectos_framework` stays until Biz deprecates it. The tool carries no reauthorization signal: a grant that must be renewed is reported by the extension through `reauthorize_required` (above), not by this tool.
+- **App.** After sign-in, `create` calls `departamentos_framework`, never shows a
+  project chooser, and installs the extension with `biz_access_organization` only. The
+  extension reads the departments and the policy itself. Only when the tool is
+  unavailable (an older Biz), or `create --project <id>` is given, does the app use
+  `proyectos_framework`, select or ask for a project and also pass
+  `biz_access_project`. The macOS test suite covers both paths.
+
+### Framework freedom policy
+
+A person's policy has three presets and eight settings. Each setting is an integer
+level, with the same meaning as the presets in Biz.
+
+| Setting | Cuidado | Equilibrado | Libre | Levels |
+| --- | --- | --- | --- | --- |
+| `extensions` | 0 | 1 | 2 | 0 none, 1 from the catalog, 2 any |
+| `mcp_servers` | 0 | 1 | 2 | 0 none, 1 from the catalog, 2 any |
+| `bots` | 0 | 1 | 1 | 0 cannot create, 1 can create |
+| `read` | 1 | 1 | 1 | machine files: 0 none, 1 read |
+| `write` | 0 | 1 | 2 | 0 none, 1 with confirmation, 2 free |
+| `shell` | 0 | 1 | 2 | 0 none, 1 with confirmation, 2 free |
+| `publish` | 0 | 0 | 1 | 0 no, 1 yes |
+| `ai` | 0 | 1 | 2 | 0 none, 1 standard models, 2 high-cost models |
+
+A person with no stored policy is `equilibrado`, and an organization administrator is `libre` at the maximum (no limits). A `personalizado` preset means the administrator changed individual settings. Biz turns
+the policy into capability strings, additional to those the project form already used:
+`framework:extensions:catalog` and `:any`, `framework:mcp_servers:catalog` and `:any`,
+`framework:bots:create`, `framework:machine:read`, `framework:machine:write` (and
+`:ask`), `framework:shell` (and `:ask`), `framework:publish`, `framework:ai:standard`
+and `framework:ai:high`.
+
+### What the core already honors, and what it does not
+
+The existing slots (panel permission report, browser authorization, remote MCP
+authorization) carry capability strings and ignore unknown ones, so the new
+capabilities are safe to send today. They gate nothing else until the core adds hooks.
+The policy is therefore **advisory** outside the slots listed in the contract until the
+proposed slot is accepted. Do not describe a policy level as enforced for shell,
+publish, AI use or installing extensions and MCP servers before then.

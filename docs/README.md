@@ -44,11 +44,12 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | macOS menu bar app and `fyso` CLI: one native app lists, opens, creates, switches, starts and stops instances; Biz edition with sign-in hand-off, signing/notarization, updates from GitHub Releases (D85, D86) | [ADR 0003](adr/0003-menu-bar-app.md) · [installer.md](installer.md#menu-bar-app-and-cli--d85) |
 | Configuration (native formats only) | [PLAN §5](PLAN.md#5-configuration--native-formats-only) |
 | Versioning: snapshot, memory, replication | [PLAN §6](PLAN.md#6-versioning--the-simple-model) |
+| Instance feedback: report issues and corrections to GitHub through Biz | [Agent surface](agent-surface.md#instance-feedback-format) · [Coordinated delivery and activation](biz-feedback-delivery.md) |
 | Bots and the `dev-task` flow | [PLAN §7](PLAN.md#7-bots) |
 | Recover a failed extension installation or update from the host | [Operations assistant](owner-extensions.md#ops-assistant) |
 | Engine and model selection: Pi beta integration in progress (D77), switching, mixed providers and recommendations (open issue) | [engine-selection.md](engine-selection.md) |
 | Local web users, shared sessions, application ACLs and future identity providers (D40) | [web-auth.md](web-auth.md) |
-| Biz-managed project access: delivery scope and identity proof | [Delivery brief](biz-access-delivery.md) |
+| Biz-managed access: delivery scope, identity proof and [access by department](biz-access-delivery.md#access-by-department-replaces-project-binding) | [Delivery brief](biz-access-delivery.md) · [proposed policy capability slot](extensions-contract.md#proposed-policy-capability-slot) |
 | Private HTTPS with Cloudflare DNS-01 (D78; implementation in progress) | [cloudflare-extension.md](cloudflare-extension.md) |
 | Shared-access people directory, a page of the human-requests extension, without login accounts (D76) | [people-directory.md](people-directory.md) |
 | Human requests: extension published as [fyso-ext-human-requests v0.1.0](https://github.com/fyso-dev/fyso-ext-human-requests/releases/tag/v0.1.0) in the official catalog, with inbox, structured requests, questions to the agent and a menu counter (D76; beta) | [proposal](human-requests-proposal.md) · [Dagu spike](adr/spikes/human-requests.md) · [historical brief](human-requests-next-steps.md) |
@@ -112,6 +113,30 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-11-25: Stack recovery under host load. process-compose probes had no `timeout_seconds`
+(default 1 s), so on a loaded host (load average 40–60) `health.sh` was killed, `web-auth` was
+restarted, and Caddy and the apps got SIGTERM, exited 0 and stayed `Completed`, because
+`restart: on_failure` ignores a clean exit. The gateway returned 502 until someone restarted it by
+hand. `process-compose.yaml`, the extension template and the bundled Silverbullet extension now give
+every probe `timeout_seconds: 10` and every process `restart: always`; the extension contract states the rule. Seen on a generated project on macOS.
+
+2026-11-24: Biz-managed instances. `Fyso Biz.app` now lists the signed-in person's
+assigned Biz projects and binds the new instance to the selected project. The
+extension applies that project's teams. The core locks those bots through
+`project/bots/managed.json`, and the person can still add their own bots. A
+generated stack verified the refusals and the allowed operations through the real
+Dagu and OpenMausBot, and `doctor` passed. Live acceptance with fyso.biz remains.
+[Delivery](biz-access-delivery.md#managed-instance-from-a-biz-project)
+
+2026-11-26: Biz access by department. `Fyso Biz.app` no longer asks for a project: it
+connects with the organization and the Biz extension reads the person's departments and
+framework freedom policy. The project form stays as a fallback for an older Biz. The policy
+capabilities (shell, publish, AI, extensions, MCP servers) are documented as a proposed core
+contract slot and are not enforced by the core yet.
+[Delivery](biz-access-delivery.md#access-by-department-replaces-project-binding)
+
+See the [feedback delivery checkpoint](biz-feedback-delivery.md#checkpoint) for gateway verification and deployment status.
 
 On 2026-11-21, an isolated project recovered an installed extension through
 the authenticated Dagu API and passed `doctor`. Dagu rejected an operation
