@@ -143,6 +143,8 @@ Set `SOPS_AGE_KEY_FILE` in mise or in the wrapper's environment when an extensio
 
 The wrapper fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
 
+The wrapper remains the PID tracked by the supervisor. It starts the command in a separate process group and forwards SIGTERM, SIGINT, and SIGHUP to that group so that stops and restarts reach the service. It exits with the child's exit code or re-raises the signal that terminated the child.
+
 ## 4. `.mcp.json` is generated
 
 `.mcp.json` stops being a template file. `framework/scripts/mcp-config.cjs` writes it on `up`, `ext:add` and `ext:remove` by merging `mcpServers` from, in order:
