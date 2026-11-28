@@ -29,3 +29,12 @@ jobs:
           node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs
       - run: bash scripts/check-paths.sh
       - run: git diff --check
+  distribution:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.11.2
+          install: false
+      - run: bash scripts/test-distribution.sh

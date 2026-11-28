@@ -144,7 +144,7 @@ function run(id, command) {
   if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> -- <cmd…>');
   const absent = missing(id);
   if (absent.length) throw Error(`${id}: required secret(s) empty: ${absent.join(', ')}`);
-  const names = new Set(['PATH','HOME',...secrets(id).map(s => s.name)]);
+  const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE',...secrets(id).map(s => s.name)]);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FYSO_AUTH_') && (names.has(k) || k.startsWith('FYSO_'))));
   // The private socket behind /api/ext/<id>/ (D79); the extension creates it with mode 0600.
   if (/^[0-9]+$/.test(process.env.FYSO_HTTP_PORT || '')) env.FYSO_EXT_SOCKET = extensionSocket(id);

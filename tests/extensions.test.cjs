@@ -47,6 +47,21 @@ test('run-ext filters ambient variables and preserves declared multiline secrets
   // D79: the private socket behind /api/ext/sample/, derived like the framework's other sockets.
   assert.equal(data.env.FYSO_EXT_SOCKET,'/tmp/fyso-ext-sample-19400.sock');
 }));
+test('run-ext forwards the SOPS age key file path while filtering other age variables',()=>fixture(({root,run})=>{
+  const keyFile=path.join(root,'custom keys','age.txt');
+  const result=run([
+    'bash','framework/scripts/run-ext.sh','sample','--',process.execPath,'-e',
+    'console.log(JSON.stringify({keyFile: process.env.SOPS_AGE_KEY_FILE, miseKeyFile: process.env.MISE_SOPS_AGE_KEY_FILE, miseRawKey: process.env.MISE_SOPS_AGE_KEY, rawKey: process.env.SOPS_AGE_KEY, keyCommand: process.env.SOPS_AGE_KEY_CMD}))',
+  ],{
+    SOPS_AGE_KEY_FILE:keyFile,
+    MISE_SOPS_AGE_KEY_FILE:keyFile,
+    MISE_SOPS_AGE_KEY:'private-mise-key-canary',
+    SOPS_AGE_KEY:'private-key-canary',
+    SOPS_AGE_KEY_CMD:'key-command-canary',
+  });
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),{keyFile,miseKeyFile:keyFile});
+}));
 /** Start run-ext.sh around a child script, wait for the child to publish its pid, signal the wrapper. */
 async function signalWrapper({root,put,env},script,signal='SIGTERM') {
   put('child.sh',script);
