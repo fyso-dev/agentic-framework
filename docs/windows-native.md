@@ -16,6 +16,26 @@ The installer must bootstrap from a clean Windows machine. Ship the bootstrap se
 
 The Windows installer uses the pinned SOPS executable for mise's encrypted environment files. Set `$env:MISE_SOPS_ROPS = 'false'` before running project tasks in a Windows session where mise cannot resolve the user's home directory. If the age key is stored outside its default location, point `MISE_SOPS_AGE_KEY_FILE` at that file.
 
+## Install from a local checkout
+
+Run from the framework checkout in PowerShell. Supply a source or ref you trust because Copier runs the template's tasks. The portable bootstrap reuses previously verified installs in the tools directory.
+
+```powershell
+$project = Join-Path (Split-Path -Parent $PWD.Path) 'fyso-demo'
+$installer = Join-Path $PWD.Path 'installer\windows'
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$installer\New-FysoNativeProject.ps1" -ProjectSlug fyso-demo -Destination $project -TemplateSource $PWD.Path -PortBase 8400
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$installer\Install-FysoNativeRuntime.ps1" -ProjectDirectory $project
+
+$git, $mise = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$installer\Install-FysoNativeTools.ps1"
+$env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$env:Path"
+$env:MISE_SOPS_ROPS = 'false'
+Set-Location $project
+& $mise run doctor
+& $mise run up
+```
+
+This revision stops at the strict startup gate while project confinement is pending. The unconfined smoke run below uses a disposable project with separate data, ports and empty engine credentials.
+
 ## Findings
 
 | Boundary | Evidence and remaining work |
