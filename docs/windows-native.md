@@ -38,6 +38,8 @@ Start-Process 'http://panel.fyso-demo-8400.localhost:8400'
 
 Use the panel URL printed by `mise run up` if your project name or port differs. Sign in with the local credentials printed by setup. Use `mise run down` to stop the project. Assign each concurrently running project a different ten-port block with `-PortBase`. For projects generated with the experimental Windows template, remove the old `FYSO_CONFINE = "strict"` setting from the project's mise configuration or explicitly set it to `"off"` in the Windows project.
 
+Use `mise run logs caddy`, `mise run logs dagu` or `mise run logs omb` to follow one project's logs. Use `mise run secrets` to edit encrypted settings. On Windows this opens Notepad by default. Set `SOPS_EDITOR` to use a different editor that waits for the file to close.
+
 ## Findings
 
 | Boundary | Evidence and remaining work |

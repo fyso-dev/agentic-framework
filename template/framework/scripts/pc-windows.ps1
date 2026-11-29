@@ -1,9 +1,10 @@
 # Control a generated Windows process-compose configuration over authenticated loopback.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('up', 'status', 'down')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('up', 'status', 'down', 'logs')][string]$Action,
     [string]$Config,
-    [ValidateRange(1024, 65535)][int]$ControlPort
+    [ValidateRange(1024, 65535)][int]$ControlPort,
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$ProcessName
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,10 +18,13 @@ if ($Action -ne 'up') {
     if (!(Test-Path -LiteralPath $portFile -PathType Leaf)) { throw 'This project has no Windows supervisor instance.' }
     $port = [int](Get-Content -LiteralPath $portFile -Raw)
     $client = @('--address', '127.0.0.1', '--port', $port, '--token-file', $tokenFile)
-    if ($Action -eq 'status') {
-        & $executable @client process list
-    } else {
-        & $executable @client down
+    switch ($Action) {
+        'status' { & $executable @client process list }
+        'down' { & $executable @client down }
+        'logs' {
+            if (!$ProcessName) { throw 'Specify a project process with mise run logs <process>.' }
+            & $executable @client process logs --follow -- $ProcessName
+        }
     }
     if ($LASTEXITCODE -ne 0) { throw "Supervisor $Action failed (exit code $LASTEXITCODE)." }
     if ($Action -eq 'down') {
