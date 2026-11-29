@@ -42,6 +42,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Publish a running panel via Fyso Biz | [Managed panel publication brief](biz-panel-publication.md) |
 | End-user installer: verified macOS swiftDialog prototype (D35); selected Linux Qt Installer Framework direction and proposed Windows/WSL2 architecture (D38); project creation without compiling the web login, bundled macOS binary and timings (D87) | [installer.md](installer.md) |
 | Windows command-line installation and project operations via Ubuntu on WSL 2 | [Windows guide](../installer/windows/README.md) |
+| Native Windows runtime prerequisites and integration test | [Native Windows runtime](windows-native.md) |
 | macOS menu bar app and `fyso` CLI: one native app lists, opens, creates, switches, starts and stops instances; Biz edition with sign-in hand-off, signing/notarization, updates from GitHub Releases (D85, D86) | [ADR 0003](adr/0003-menu-bar-app.md) · [installer.md](installer.md#menu-bar-app-and-cli--d85) |
 | Configuration (native formats only) | [PLAN §5](PLAN.md#5-configuration--native-formats-only) |
 | Versioning: snapshot, memory, replication | [PLAN §6](PLAN.md#6-versioning--the-simple-model) |
@@ -114,6 +115,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-11-28: The native Windows investigation found pinned ARM64 builds of Dagu and process-compose. Tinyauth packaging, private service transport and agent confinement remain open. [Native Windows runtime](windows-native.md)
 
 2026-11-28: Added a PowerShell and Bash entry point for the existing Copier and mise installation flow inside WSL 2. Windows runtime acceptance remains pending. [Windows guide](../installer/windows/README.md)
 

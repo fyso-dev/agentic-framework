@@ -1,5 +1,5 @@
 // Report committed native metadata only: file presence is not proof of versioning.
-const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 function collect(root,yaml) {
   const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
   const read=file=>{try{return yaml.parse(git(['show',`HEAD:${file}`]).replace(/\$\{([\w]+)\}/g,'__ENV_$1__')).bots||[];}catch{return [];}};
@@ -14,7 +14,7 @@ function collect(root,yaml) {
   return {collectedAt:new Date().toISOString(),commit,projectDirty,bots:[...entries.values()]};
 }
 function write(env=process.env) {
-  const yaml=createRequire(fs.realpathSync(execFileSync('which',['yaml'],{encoding:'utf8'}).trim()))('yaml');
+  const yaml=require('./yaml-lib.cjs')();
   const result=collect(env.FYSO_ROOT||process.cwd(),yaml);
   const target=path.join(env.FYSO_DATA||'.data','panel/bot-versioning.json');fs.mkdirSync(path.dirname(target),{recursive:true});
   const temporary=target+`.${process.pid}.tmp`;fs.writeFileSync(temporary,JSON.stringify(result),{mode:0o600});fs.renameSync(temporary,target);return result;

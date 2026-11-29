@@ -66,7 +66,7 @@ FYSO_AUTH_PORT = "{{ port_base + 9 }}"
 # desktop app it would otherwise auto-discover on 8799.
 # Coding agents opened in this project reach the Dagu MCP of .mcp.json with this header
 # (D33); OpenMausBot sets the same value for bots. Derived, never stored.
-DAGU_MCP_AUTH = "{% raw %}Basic {{ exec(command='printf %s:%s \"$FYSO_ADMIN_USER\" \"$FYSO_ADMIN_PASSWORD\" | base64 | tr -d \"\\n\"') }}{% endraw %}"
+DAGU_MCP_AUTH = "{% raw %}{% if env.FYSO_ADMIN_PASSWORD | default(value='') != '' %}Basic {{ (env.FYSO_ADMIN_USER ~ ':' ~ env.FYSO_ADMIN_PASSWORD) | b64_encode }}{% endif %}{% endraw %}"
 
 OPENMAUSBOT_URL = "http://127.0.0.1:{{ port_base + 4 }}"
 ALLOW_INSECURE_HTTP = "true"
@@ -74,18 +74,22 @@ ALLOW_INSECURE_HTTP = "true"
 [tasks.setup]
 description = "Create the age key (if missing), .sops.yaml and secrets.enc.yaml"
 run = "framework/scripts/setup.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/setup.ps1"
 
 [tasks.up]
 description = "Start web login, Dagu, OpenMausBot and Caddy in the background"
 run = "framework/scripts/up.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/up-windows.ps1"
 
 [tasks.down]
 description = "Stop every process of this project"
 run = "framework/scripts/pc.sh down"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/pc-windows.ps1 down"
 
 [tasks.status]
 description = "Show the state of each process"
 run = "framework/scripts/pc.sh process list"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/pc-windows.ps1 status"
 
 [tasks.logs]
 description = "Follow the logs of one process: mise run logs <dagu|omb|caddy>"
@@ -110,6 +114,7 @@ run = "framework/scripts/auth.sh"
 [tasks."web-auth:install"]
 description = "Install the pinned, unmodified native login service (upstream binary on Linux; bundled or built once per machine on macOS)"
 run = "framework/scripts/install-web-auth.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/install-web-auth.ps1"
 
 [tasks."web-auth:users"]
 description = "Manage local web users: add <username>, remove <username>; signs everyone out"
@@ -128,6 +133,7 @@ run = "framework/scripts/snapshot.sh bots && framework/scripts/snapshot.sh memor
 [tasks.doctor]
 description = "Check ports, logins, instances and routes"
 run = "framework/scripts/doctor.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/doctor-windows.ps1"
 
 [tasks."tray:install"]
 description = "List this project in the Fyso menu bar app (macOS)"

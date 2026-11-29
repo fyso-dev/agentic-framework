@@ -39,9 +39,7 @@ function withExtensionProviders(config, root, read, expand, env) {
 module.exports = {withExtensionApps, withExtensionProviders};
 
 if (require.main === module) {
-  const {createRequire} = require('node:module');
-  const {execFileSync} = require('node:child_process');
-  const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+  const yaml = require('./yaml-lib.cjs')();
   const env = process.env;
   const expand = value => {
     if (typeof value === 'string') return value.replace(/\$\{(FYSO_AUTH_[A-Z0-9_]+)\}/g, (_, name) => {

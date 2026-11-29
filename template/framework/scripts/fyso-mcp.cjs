@@ -25,8 +25,9 @@ const option = name => { const at = process.argv.indexOf(name); return at < 0 ? 
 const SCOPE = option('--scope');
 const scopeGuard = SCOPE === null ? null : require('./dagu-scope.cjs').guard(ROOT, SCOPE, (option('--system') || '').split(',').filter(Boolean));
 const HTTP_SOCKET = option('--http');
+const HTTP_PORT = option('--http-port');
 const DAGU_ONLY = process.argv.includes('--dagu-only');
-if (DAGU_ONLY && (SCOPE !== null || HTTP_SOCKET !== null || process.argv.includes('--no-dagu'))) throw Error('--dagu-only cannot be combined with scope, HTTP or no-dagu');
+if (DAGU_ONLY && (SCOPE !== null || HTTP_SOCKET !== null || HTTP_PORT !== null || process.argv.includes('--no-dagu'))) throw Error('--dagu-only cannot be combined with scope, HTTP or no-dagu');
 const FORWARD_DAGU = !!scopeGuard || !process.argv.includes('--no-dagu');
 const scopes = require('./workflow-scopes.cjs');
 let forwarder;
@@ -408,8 +409,12 @@ function serveStdio() {
 // Registration (D91): the own login's client for clients that register themselves, and
 // the login's authorization answers pass through here to carry `iss`.
 const MAX_BODY = 1024 * 1024;
-function serveHttp(socket, env = process.env, fetchImpl = fetch) {
+function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
   const crypto = require('node:crypto');
+  const loopback = typeof endpoint === 'number';
+  const proxyToken = env.FYSO_MCP_PROXY_TOKEN || '';
+  if (loopback && !/^[A-Za-z0-9_-]{32,}$/.test(proxyToken)) throw Error('A private MCP proxy token is required.');
+  const proxyCredential = Buffer.from(proxyToken);
   const oauth = require('./mcp-oauth.cjs');
   const token = env.FYSO_MCP_TOKEN || '';
   const withOAuth = oauth.enabled(env);
@@ -459,6 +464,13 @@ function serveHttp(socket, env = process.env, fetchImpl = fetch) {
       res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers});
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
+    if (loopback) {
+      const supplied = Buffer.from(String(req.headers['x-fyso-private-mcp'] || ''));
+      if (supplied.length !== proxyCredential.length || !crypto.timingSafeEqual(supplied, proxyCredential)) {
+        return reply(401, {error: 'Private gateway authorization is required.'});
+      }
+      delete req.headers['x-fyso-private-mcp'];
+    }
     const url = String(req.url || '').split('?')[0];
     if (url === '/health') return reply(200, {ok: true, enabled: !off, oauth: !off && withOAuth});
     // Public discovery documents: no credential, readable by any client.
@@ -517,9 +529,15 @@ function serveHttp(socket, env = process.env, fetchImpl = fetch) {
       reply(200, batch ? replies : replies[0]);
     });
   });
-  fs.rmSync(socket, {force: true});
-  const mask = process.umask(0o177);   // the socket is this user's only
-  server.listen(socket, () => { process.umask(mask); console.error(off || `Remote MCP ready on ${socket}.`); });
+  if (loopback) {
+    require('./private-loopback.cjs').listenLoopback(server, endpoint)
+      .then(() => console.error(off || 'Remote MCP ready on project loopback.'))
+      .catch(() => { console.error('Remote MCP loopback listener unavailable.'); process.exitCode = 1; });
+  } else {
+    fs.rmSync(endpoint, {force: true});
+    const mask = process.umask(0o177);   // the socket is this user's only
+    server.listen(endpoint, () => { process.umask(mask); console.error(off || `Remote MCP ready on ${endpoint}.`); });
+  }
   // Closing the server unlinks the socket; a default SIGTERM exit would leave it in /tmp.
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
     server.close(() => process.exit(0));
@@ -529,7 +547,11 @@ function serveHttp(socket, env = process.env, fetchImpl = fetch) {
 }
 
 if (require.main === module) {
-  if (HTTP_SOCKET === null) serveStdio();
+  if (HTTP_PORT !== null) {
+    if (HTTP_SOCKET !== null) throw Error('Choose a single HTTP transport.');
+    serveHttp(require('./private-loopback.cjs').loopbackPort(HTTP_PORT));
+  }
+  else if (HTTP_SOCKET === null) serveStdio();
   else if (!HTTP_SOCKET) { console.error('usage: fyso-mcp.cjs --http <unix socket path>'); process.exitCode = 1; }
   else serveHttp(HTTP_SOCKET);
 }

@@ -1,0 +1,79 @@
+# Native Windows runtime
+
+The target is a generated Fyso project that runs on Windows, opens the authenticated panel in a Windows browser, and starts and stops its own processes from PowerShell. The acceptance run must exercise the panel, Dagu, OpenMausBot, engine login, and project isolation on the Windows host. The current WSL installer is a separate delivery path.
+
+Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. Native ARM64 support is desirable. Record smoke results by architecture and verify the primary target on Windows 11 x64 before claiming support.
+
+Use PowerShell for Windows host operations such as prerequisite checks, installation and opening the browser. Keep shared application and lifecycle logic in Node.js as it is ported. Git Bash can run individual compatible scripts during development. Windows runtime acceptance requires the normal entry points to work without Git Bash, since the POSIX process, socket and confinement assumptions need Windows implementations.
+
+The installer must bootstrap from a clean Windows machine. Ship the bootstrap separately from the Git clone so it can find or install Git for Windows before fetching the Copier template. The bootstrap must provision mise and the selected engine CLI when needed. Use the generated mise tool pins for the rest of the runtime. Keep engine sign-in interactive. Verify a clean-machine run starting with Git absent and a repeat run with compatible tools already installed.
+
+`Install-FysoNativeTools.ps1` is the standalone bootstrap for pinned MinGit and mise. It checks the Windows build and CPU architecture, verifies the official ZIP archives with pinned SHA-256 hashes, and installs portable copies under the current user's local application data. It returns the executable paths for the next installer stage. Use `-ArchiveDirectory` to supply the original release ZIPs from a local cache.
+
+`New-FysoNativeProject.ps1` runs the bootstrap, pinned uv, Python and Copier, then initializes the generated directory as a Git repository. The ARM64 smoke generated a project from the published template into a path with spaces. The pinned uv selected its Windows x64 build, which ran under Windows ARM64 emulation.
+
+`Install-FysoNativeRuntime.ps1 -ProjectDirectory <path>` prepares an existing project generated from a revision containing the native Windows files. It verifies and links the pinned native SOPS, age and GitHub CLI release assets, lets mise install the remaining project dependencies, initializes encrypted project settings, and builds Tinyauth. A failed installation can be retried on the same generated project. [SOPS release assets](https://github.com/getsops/sops/releases/expanded_assets/v3.13.3) · [age release assets](https://github.com/FiloSottile/age/releases/expanded_assets/v1.3.2) · [GitHub CLI release assets](https://github.com/cli/cli/releases/expanded_assets/v2.95.0)
+
+The Windows installer uses the pinned SOPS executable for mise's encrypted environment files. Set `$env:MISE_SOPS_ROPS = 'false'` before running project tasks in a Windows session where mise cannot resolve the user's home directory. If the age key is stored outside its default location, point `MISE_SOPS_AGE_KEY_FILE` at that file.
+
+## Findings
+
+| Boundary | Evidence and remaining work |
+|---|---|
+| Process supervisor and workflows | The pinned [process-compose](https://github.com/F1bonacc1/process-compose/releases/expanded_assets/v1.124.0) and [Dagu](https://github.com/dagucloud/dagu/releases/expanded_assets/v2.24.0) releases publish Windows x64 and ARM64 builds. Verify startup, readiness and shutdown using Windows commands and paths. The Windows supervisor control endpoint needs a per-project address and access controls. |
+| Gateway and web login | [Caddy releases](https://github.com/caddyserver/caddy/releases/expanded_assets/v2.11.9) include Windows binaries. [Tinyauth v5.2.0](https://github.com/tinyauthapp/tinyauth/releases/expanded_assets/v5.2.0) ships Linux executables. The first integration test needs a pinned Windows build of the same Tinyauth source and a real login behind Caddy. |
+| Private service transport | The supervisor, connector setup and remote MCP use Unix socket paths. Prove a Windows transport with equivalent access controls before changing Caddy or exposing additional listeners. |
+| Agent confinement | Fyso currently uses Seatbelt on macOS and bubblewrap on Linux. The Windows implementation must enforce equivalent project, credential and IPC boundaries. The native acceptance run must keep confinement enabled. |
+| Project operations | The generated mise tasks, process configuration and several Dagu workflows run Bash scripts. Port required launch and workflow commands as they enter the acceptance path. Reuse shared JavaScript and generated configuration where they already work across platforms. |
+
+## First integration test
+
+Run the preliminary host diagnostic from the repository root in PowerShell:
+
+```powershell
+.\installer\windows\Test-FysoNativeHost.ps1 -PortBase 8400
+```
+
+This reports architecture, commands on PATH and whether Windows can reserve all ten project ports on IPv4 loopback. It releases the listeners before returning. The PATH inventory is diagnostic and does not resolve the tools installed in a particular mise project.
+
+The Windows ARM64 bootstrap installed and ran MinGit 2.56.1 and mise 2026.11.2 from SHA-256-verified archives with Git removed from PATH. A second run reused both installations with no archives available. The online download path and Windows x64 remain unverified.
+
+On ARM64, process-compose 1.124.0 supervised Caddy 2.11.9 in a directory with spaces. A list request without the control token returned HTTP 401. The authenticated client listed Caddy, shut down the supervisor and closed the gateway listener. Use an `entrypoint` array with forward slashes for Windows executable paths. The shell command form failed to launch a quoted executable path through `cmd /C`.
+
+The Windows supervisor helper starts process-compose on loopback with a token in an ACL-protected project directory. The generated Windows `status` and `down` tasks use that state. Two simultaneous Caddy fixtures returned HTTP 401 for unauthenticated control requests. Stopping one instance closed its listener and left the sibling reachable.
+
+The stock Caddy configuration now quotes project paths. ARM64 Caddy failed to adapt the old configuration when the project path contained spaces. It adapted the revised configuration and retained the panel path and a discovered extension route.
+
+The generated configuration derives Dagu's MCP authorization header directly in mise. A native ARM64 mise run produced the expected header from a disposable credential file and selected the Windows command for a task with `run_windows`. Dagu 2.24.0 executed a PowerShell step and wrote the expected output in its isolated run directory.
+
+The Windows setup script created a private age key and initialized encrypted Dagu and web credentials with the pinned Windows builds of age, SOPS and Caddy. The fixture verified the bcrypt hash, the age key's ACL and the unchanged encrypted file on rerun. SOPS receives the initial plaintext over stdin.
+
+The Tinyauth frontend and Go executable built successfully on Windows ARM64 using the pinned source and locked dependencies. The Windows preparation script applies a current-user ACL to the runtime directory and renders the configuration. With the stock Caddyfile, an isolated HTTP fixture verified the login redirect, unauthenticated API rejection, a successful login and access to the protected panel route. The authenticated HTTP test used a fixture page as the panel. A PowerShell wrapper left the child authority running on shutdown. Launching Tinyauth directly from process-compose closed the authority, gateway and supervisor listeners.
+
+The pinned OpenMausBot 0.1.141 package installed via mise and served its webhook health endpoint on native Windows ARM64 using an empty fixture profile. Both service ports closed after the fixture stopped. Engine sign-in, agent execution and confinement were outside this dependency smoke test.
+
+A Windows ARM64 HTTP run used the real compiled Fyso panel, Caddy, Tinyauth, Dagu and OpenMausBot on separate fixture ports. Anonymous requests to Dagu and OpenMausBot returned 401 through Caddy. The authenticated session loaded the panel and returned JSON from both native APIs. This fixture started Dagu and OpenMausBot as dedicated test processes with empty engine credentials and separate data directories.
+
+The pinned OpenMausBot CLI aborted during libuv shutdown after writing a working token. The Windows gateway preparation script uses the same pairing requests against the explicit project loopback port and adapts the stock Caddyfile into private JSON configuration. The HTTP fixture passed again with Caddy launched directly from that JSON and the service credentials removed from its parent environment.
+
+The Windows connector setup process listens on an explicit IPv4 loopback port and keeps its existing project authorization and origin checks. The integrated ARM64 fixture received HTTP 401 before login and reached the connector input validator after login through Caddy. The connector tests also confirmed that a port conflict leaves the existing listener in place.
+
+Remote MCP on Windows can use a dedicated loopback port with a private Caddy credential separate from the client bearer. A focused ARM64 test required both credentials for an enabled MCP request and still denied browser requests. The full HTTP fixture rejected direct access to the MCP listener and passed Caddy requests through to the standard no-HTTPS-provider response. A real Windows HTTPS provider and extension API transport still need verification.
+
+In the Windows Copier project, the startup preparation scripts generated MCP and panel metadata, validated extensions, and rendered the default OpenMausBot team using the mise-installed YAML package. Normalized glob results preserve framework and extension grouping on Windows.
+
+An isolation probe called `CreateRestrictedToken` with a project-specific SID and the Windows restricted-code SID. The managed session's caller token was already restricted and the call returned Win32 87 before starting a child. Project ACL isolation remains unverified. Test the restriction mechanism on a Windows 11 x64 desktop account and verify access to its own project, denial of sibling data and the required service communication. [Windows restricted tokens](https://learn.microsoft.com/en-us/windows/win32/secauthz/restricted-tokens)
+
+A separate AppContainer probe derived a disposable package SID without registering a user profile. Windows rejected the process launch with Win32 2 before either file operation. The follow-up profile registration also failed in this managed session with HRESULT 0x80070002, before it could start the child. A desktop-host experiment needs a registered AppContainer profile and the required network capability before testing the full runtime. [Launch an AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer)
+
+The Windows doctor command uses native health probes for Dagu, OpenMausBot, Tinyauth and connector setup. OpenMausBot must match the environment ID on disk for the active project. All four probes passed in the ARM64 HTTP fixture. The doctor command still reports confinement and engine sign-in as unverified.
+
+The generated Windows startup task renders the process-compose configuration and prepares Caddy after the backend readiness checks. Strict startup exits before running a service until a Windows confinement implementation is available. The Windows readiness probes now use the same failure budgets as the existing project tasks. With `FYSO_CONFINE=off` explicitly set in a disposable ARM64 project, the supervisor reached readiness, returned the panel URL and listed all seven processes. Authenticated HTTP tests then loaded the panel and accessed both real backend APIs. The fixture stopped the supervisor afterward.
+
+The Edge browser run reached the same passing startup and HTTP checks. Edge exited during launch with a Windows profile encryption error before it navigated to the panel. Browser sign-in therefore remains unverified in this managed environment.
+
+The clean-cache ARM64 install fetched pinned Windows assets for Dagu, process-compose, Caddy and Node. SOPS verification could not create its Sigstore TUF cache in the managed profile. GitHub CLI and the standalone pnpm executable also returned a release-attestation identity mismatch. The Tinyauth task now downloads the source with the installed Node runtime and keeps the source checksum check. The ARM64 download matched the pinned SHA-256. Frontend builds use Node's bundled Corepack with the pnpm version pinned by both Fyso and the upstream package manifest. Corepack resolved the expected version 11.1.2.
+
+The release-pin provisioner verified and linked SOPS 3.13.3, age 1.3.2 and GitHub CLI 2.95.0 on ARM64. Mise then confirmed all 14 pinned dependencies. The combined installer reran successfully on the generated project with its dependency cache, encrypted settings and built Tinyauth already present. A combined clean-machine run remains unverified.
+
+Finish the supervisor startup, add Windows confinement and verify the generated project with doctor and a browser. Complete the clean-machine install and runtime tests on Windows 11 x64.

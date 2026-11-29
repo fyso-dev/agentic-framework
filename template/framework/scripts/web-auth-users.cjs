@@ -4,23 +4,13 @@
 // terminal; nothing else prints credentials or decrypted YAML.
 // stdin for init/add: the native entry, then optionally a line with the password.
 const fs = require('node:fs'), path = require('node:path');
-const {createRequire} = require('node:module');
-const {spawnSync, execFileSync} = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const {spawnSync} = require('node:child_process');
+const yaml = require('./yaml-lib.cjs')();
 const [action, username] = process.argv.slice(2);
 function run(args, input) {
   const result = spawnSync('sops', args, {input, encoding:'utf8', maxBuffer:4 * 1024 * 1024});
   if (result.status !== 0) throw Error('SOPS could not update the encrypted users; secrets were not changed');
   return result.stdout;
-}
-// sops reads a file, and on Linux /dev/stdin cannot be opened when stdin is the socket node provides.
-function encrypt(args, text) {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fyso-sops-'));
-  try {
-    const file = path.join(dir, 'plain');
-    fs.writeFileSync(file, text, {mode:0o600});
-    return run([...args, file]);
-  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 }
 try {
   if (!['init','add','remove','show'].includes(action) || !/^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/.test(username || '')) throw Error('Invalid action or username');
@@ -55,7 +45,7 @@ try {
   }
   secrets.FYSO_AUTH_USERS = [...users.values()].join(',');
   if (Object.keys(passwords).length) secrets.FYSO_AUTH_PASSWORDS = JSON.stringify(passwords); else delete secrets.FYSO_AUTH_PASSWORDS;
-  const encrypted = encrypt(['encrypt', '--filename-override', 'secrets.enc.yaml', '--input-type', 'yaml', '--output-type', 'yaml'], yaml.stringify(secrets));
+  const encrypted = run(['encrypt', '--filename-override', 'secrets.enc.yaml', '--input-type', 'yaml', '--output-type', 'yaml'], yaml.stringify(secrets));
   // A concurrent editor must never be overwritten.
   if (fs.readFileSync('secrets.enc.yaml', 'utf8') !== original) throw Error('Secrets changed concurrently; retry');
   const temporary = `secrets.enc.yaml.${process.pid}.tmp`;
