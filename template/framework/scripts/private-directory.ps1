@@ -1,3 +1,5 @@
+param([string]$Create)
+
 function New-FysoPrivateDirectory {
     param([Parameter(Mandatory)][string]$Path)
 
@@ -13,4 +15,9 @@ function New-FysoPrivateDirectory {
     ))
     [IO.Directory]::SetAccessControl($directory.FullName, $acl)
     $directory.FullName
+}
+
+if ($Create) {
+    $ErrorActionPreference = 'Stop'
+    $null = New-FysoPrivateDirectory $Create
 }

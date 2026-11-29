@@ -14,7 +14,7 @@ The installer must bootstrap from a clean Windows machine. Ship the bootstrap se
 
 `Install-FysoNativeRuntime.ps1 -ProjectDirectory <path>` prepares an existing project generated from a revision containing the native Windows files. It verifies and links the pinned native SOPS, age and GitHub CLI release assets, lets mise install the remaining project dependencies, initializes encrypted project settings, and builds Tinyauth. A failed installation can be retried on the same generated project. [SOPS release assets](https://github.com/getsops/sops/releases/expanded_assets/v3.13.3) · [age release assets](https://github.com/FiloSottile/age/releases/expanded_assets/v1.3.2) · [GitHub CLI release assets](https://github.com/cli/cli/releases/expanded_assets/v2.95.0)
 
-The Windows installer uses the pinned SOPS executable for mise's encrypted environment files. Set `$env:MISE_SOPS_ROPS = 'false'` before running project tasks in a Windows session where mise cannot resolve the user's home directory. If the age key is stored outside its default location, point `MISE_SOPS_AGE_KEY_FILE` at that file.
+The Windows installer uses the pinned SOPS executable for mise's encrypted environment files. When running project tasks with the external SOPS executable, set `SOPS_AGE_KEY_FILE` to the age key used for setup. The installer uses `MISE_SOPS_AGE_KEY_FILE` when provided, then `SOPS_AGE_KEY_FILE`, then the user's default mise key path.
 
 ## Install from a local checkout
 
@@ -29,6 +29,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$installer\Instal
 $git, $mise = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$installer\Install-FysoNativeTools.ps1"
 $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$env:Path"
 $env:MISE_SOPS_ROPS = 'false'
+$env:SOPS_AGE_KEY_FILE = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.config/mise/age.txt'
 Set-Location $project
 & $mise run doctor
 & $mise run up
@@ -68,6 +69,8 @@ The generated configuration derives Dagu's MCP authorization header directly in 
 
 The Windows setup script created a private age key and initialized encrypted Dagu and web credentials with the pinned Windows builds of age, SOPS and Caddy. The fixture verified the bcrypt hash, the age key's ACL and the unchanged encrypted file on rerun. SOPS receives the initial plaintext over stdin.
 
+The Windows project-key helper creates a separate age recipient under `.data/confine` with a private inherited ACL. A fresh ARM64 fixture confirmed that this key decrypts the project's secrets and that a second run preserves the encrypted file. The AppContainer launcher still needs to grant the project identity access to this key.
+
 The Tinyauth frontend and Go executable built successfully on Windows ARM64 using the pinned source and locked dependencies. The Windows preparation script applies a current-user ACL to the runtime directory and renders the configuration. With the stock Caddyfile, an isolated HTTP fixture verified the login redirect, unauthenticated API rejection, a successful login and access to the protected panel route. The authenticated HTTP test used a fixture page as the panel. A PowerShell wrapper left the child authority running on shutdown. Launching Tinyauth directly from process-compose closed the authority, gateway and supervisor listeners.
 
 The pinned OpenMausBot 0.1.141 package installed via mise and served its webhook health endpoint on native Windows ARM64 using an empty fixture profile. Both service ports closed after the fixture stopped. Engine sign-in, agent execution and confinement were outside this dependency smoke test.
@@ -90,7 +93,7 @@ On the same Windows ARM64 machine under its desktop user token, a registered App
 
 A round trip passed with anonymous pipe handles given explicitly to a Node process at launch. The host then sent a Dagu health request to a contained process over those handles. That process called Dagu on container loopback and returned the authenticated HTTP 200 response to the host. The gateway still needs a persistent bridge for concurrent HTTP requests and WebSockets.
 
-Dagu 2.24.0 ran `start-all` in the disposable AppContainer and returned HTTP 200 to a basic-authenticated health request from another process in that container. OpenMausBot's secondary Node process initially failed because module resolution tried to inspect the drive root. Applying the Node symlink-preservation options through the inherited environment allowed OpenMausBot to get past that failure. Its healthy startup remains unverified.
+Dagu 2.24.0 ran `start-all` in the disposable AppContainer and returned HTTP 200 to a basic-authenticated health request from another process in that container. OpenMausBot's secondary Node process initially failed because module resolution tried to inspect the drive root. Applying the Node symlink-preservation options through the inherited environment allowed OpenMausBot to get past that failure. A traced copy reached provider registry loading and stalled before opening its HTTP listener.
 
 The Windows doctor command uses native health probes for Dagu, OpenMausBot, Tinyauth and connector setup. OpenMausBot must match the environment ID on disk for the active project. All four probes passed in the ARM64 HTTP fixture. The doctor command still reports confinement and engine sign-in as unverified.
 

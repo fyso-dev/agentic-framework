@@ -15,11 +15,17 @@ if (!(Test-Path -LiteralPath (Join-Path $project $bootstrap) -PathType Leaf)) {
 $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDirectory $ToolsDirectory -ArchiveDirectory $ArchiveDirectory
 $oldPath = $env:Path
 $oldSopsRops = $env:MISE_SOPS_ROPS
+$oldAgeKey = $env:SOPS_AGE_KEY_FILE
 Push-Location $project
 try {
     $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$oldPath"
     # Use the pinned SOPS executable, including in profiles without a discoverable home directory.
     $env:MISE_SOPS_ROPS = 'false'
+    if ($env:MISE_SOPS_AGE_KEY_FILE) {
+        $env:SOPS_AGE_KEY_FILE = $env:MISE_SOPS_AGE_KEY_FILE
+    } elseif (!$env:SOPS_AGE_KEY_FILE) {
+        $env:SOPS_AGE_KEY_FILE = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.config/mise/age.txt'
+    }
     & $mise trust
     if ($LASTEXITCODE -ne 0) { throw 'Could not trust the generated project.' }
     & $mise exec core:node@24.15.0 -- node $bootstrap
@@ -33,5 +39,6 @@ try {
 } finally {
     $env:Path = $oldPath
     $env:MISE_SOPS_ROPS = $oldSopsRops
+    $env:SOPS_AGE_KEY_FILE = $oldAgeKey
     Pop-Location
 }

@@ -9,7 +9,7 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {createRequire} = require('node:module');
+const loadYaml = require('./yaml-lib.cjs');
 
 const root = process.env.FYSO_ROOT || process.cwd();
 const data = process.env.FYSO_DATA || path.join(root, '.data');
@@ -20,12 +20,16 @@ const adminKey = process.env.MISE_SOPS_AGE_KEY_FILE || process.env.SOPS_AGE_KEY_
 const fail = message => { console.error(`project-key: ${message}`); process.exit(1); };
 
 const publicKey = () => execFileSync('age-keygen', ['-y', keyFile], {encoding:'utf8'}).trim();
-const opens = key => spawnSync('sops', ['decrypt', secrets], {env:{...process.env, SOPS_AGE_KEY_FILE:key}, stdio:'ignore'}).status === 0;
+const ageEnvironment = key => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('SOPS_AGE_'))),
+  SOPS_AGE_KEY_FILE: key,
+});
+const opens = key => spawnSync('sops', ['decrypt', secrets], {env:ageEnvironment(key), stdio:'ignore'}).status === 0;
 
 // The recipient also goes into .sops.yaml, so files sops creates later include it.
 function addToSopsConfig(recipient) {
   if (!fs.existsSync(sopsConfig)) fail('.sops.yaml is missing; run mise run setup');
-  const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+  const yaml = loadYaml();
   const doc = yaml.parseDocument(fs.readFileSync(sopsConfig, 'utf8'));
   const rules = doc.get('creation_rules');
   const rule = rules && rules.items.find(item => new RegExp(String(item.get('path_regex') || '.*')).test('secrets.enc.yaml'));
@@ -41,9 +45,15 @@ function addToSopsConfig(recipient) {
 
 function ensure() {
   if (!fs.existsSync(keyFile)) {
-    fs.mkdirSync(path.dirname(keyFile), {recursive:true, mode:0o700});
+    const directory = path.dirname(keyFile);
+    if (process.platform === 'win32') {
+      execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File',
+        path.join(__dirname, 'private-directory.ps1'), '-Create', directory], {stdio:'inherit'});
+    } else {
+      fs.mkdirSync(directory, {recursive:true, mode:0o700});
+    }
     execFileSync('age-keygen', ['-o', keyFile], {stdio:'ignore'});
-    fs.chmodSync(keyFile, 0o600);
+    if (process.platform !== 'win32') fs.chmodSync(keyFile, 0o600);
     console.log(`✓ Created the project age key (${path.relative(root, keyFile)})`);
   }
   const recipient = publicKey();
@@ -51,7 +61,7 @@ function ensure() {
   if (fs.existsSync(secrets) && !opens(keyFile)) {
     if (!opens(adminKey)) fail(`cannot add the project key: your age key (${adminKey}) does not open secrets.enc.yaml`);
     // updatekeys re-encrypts the data key for the recipients .sops.yaml now lists.
-    const result = spawnSync('sops', ['updatekeys', '--yes', secrets], {env:{...process.env, SOPS_AGE_KEY_FILE:adminKey}, encoding:'utf8'});
+    const result = spawnSync('sops', ['updatekeys', '--yes', secrets], {env:ageEnvironment(adminKey), encoding:'utf8'});
     if (result.status !== 0) fail(`sops updatekeys failed: ${(result.stderr || '').trim()}`);
     if (!opens(keyFile)) fail('the project key still does not open secrets.enc.yaml');
     console.log('✓ secrets.enc.yaml can be opened with the project key (commit .sops.yaml and secrets.enc.yaml)');
