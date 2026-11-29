@@ -1,0 +1,33 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const {createHash, randomUUID} = require('node:crypto');
+
+const reference = /^\.\.\/\.\.\/framework\/workflows\/([a-z0-9][a-z0-9-]*\.ya?ml)\r?\n?$/;
+const generated = /^# Fyso Windows workflow: ([a-z0-9][a-z0-9-]*\.ya?ml) ([0-9a-f]{64})\r?\n/;
+const digest = contents => createHash('sha256').update(contents.replace(/\r\n/g, '\n')).digest('hex');
+
+const root = process.env.FYSO_ROOT || process.cwd();
+const project = path.join(root, 'project', 'workflows');
+const framework = path.join(root, 'framework', 'workflows');
+
+for (const file of fs.readdirSync(project, {withFileTypes: true})) {
+  if (!file.isFile() || !/\.ya?ml$/i.test(file.name)) continue;
+  const destination = path.join(project, file.name);
+  const current = fs.readFileSync(destination, 'utf8');
+  const link = reference.exec(current);
+  const marker = generated.exec(current);
+  if (!link && (!marker || digest(current.slice(marker[0].length)) !== marker[2])) continue;
+
+  const name = link?.[1] || marker[1];
+  const source = path.join(framework, name);
+  if (marker && !fs.existsSync(source)) continue;
+  const contents = fs.readFileSync(source, 'utf8');
+  if (marker?.[2] === digest(contents)) continue;
+  const temporary = path.join(project, `.${randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(temporary, `# Fyso Windows workflow: ${name} ${digest(contents)}\n${contents}`, {flag: 'wx'});
+    fs.renameSync(temporary, destination);
+  } finally {
+    fs.rmSync(temporary, {force: true});
+  }
+}

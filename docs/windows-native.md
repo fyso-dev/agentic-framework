@@ -58,7 +58,7 @@ Run the preliminary host diagnostic from the repository root in PowerShell:
 
 This reports architecture, commands on PATH and whether Windows can reserve all ten project ports on IPv4 loopback. It releases the listeners before returning. The PATH inventory is diagnostic and does not resolve the tools installed in a particular mise project.
 
-The Windows ARM64 bootstrap installed and ran MinGit 2.56.1 and mise 2026.11.2 from SHA-256-verified archives with Git removed from PATH. A second run reused both installations with no archives available. The online download path and Windows x64 remain unverified.
+The Windows ARM64 bootstrap installed and ran MinGit 2.56.1 and mise 2026.11.2 with Git removed from PATH. It passed both the local cache path and the online path into an empty tools directory, verifying the pinned SHA-256 digests in both cases. A rerun reused the installations with no archives available.
 
 The x64 bootstrap branch was exercised on Windows ARM64 using a disposable copy with only the architecture selector forced to x64. Both official release ZIPs matched the installer's pinned SHA-256 digests. MinGit and mise ran under x64 emulation and the second bootstrap reused both. The x64 Node 24.15.0 release passed the applicable MCP and connector tests. The x64 release-pin helper verified and linked age, SOPS and GitHub CLI, and all three reported the expected versions under mise. Mise fetched x64 binaries for Dagu, Caddy and process-compose, and x64 Dagu ran a PowerShell workflow that wrote the expected output inside the fixture. This run covers x64 assets and emulation on the ARM64 host. Validation on an x64 Windows 11 installation remains open.
 
@@ -113,6 +113,8 @@ A standalone AppContainer probe reproduced the stall with the pinned Node 24.15.
 The Windows doctor command uses native health probes for Dagu, OpenMausBot, Tinyauth and connector setup. OpenMausBot must match the environment ID on disk for the active project. All four probes passed in the ARM64 HTTP fixture.
 
 The generated Windows startup task renders the process-compose configuration and prepares Caddy after the backend readiness checks. In a disposable ARM64 project, the supervisor reached readiness, returned the panel URL and listed all seven processes. Authenticated HTTP tests then loaded the panel and accessed both real backend APIs. The fixture stopped the supervisor afterward.
+
+On Windows checkouts without symbolic links, startup materializes the framework workflow references into YAML files for Dagu. The next start refreshes a generated copy when its source changes and preserves project edits. An ARM64 runtime test verified that the authenticated Dagu catalog listed several framework workflows that previously appeared only as plain-text link targets.
 
 On Windows 11 ARM64, Firefox Nightly 163.0a1 ran in a desktop window with a disposable profile through Mozilla geckodriver 0.37.1. The browser opened the panel, followed the redirect to Tinyauth, submitted the project credentials, returned to the Fyso panel and received HTTP 200 from `/api/session`. The fixture used the checksum-verified Firefox archive and the Mozilla-signed executable. Edge automation remains unverified after a launch failure and a later timeout.
 

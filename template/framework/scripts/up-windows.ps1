@@ -23,7 +23,7 @@ try {
         return
     }
     Remove-Item -LiteralPath $config, $endpoints -ErrorAction SilentlyContinue
-    foreach ($task in @('mcp-config.cjs', 'extensions.cjs check', 'panel-data.cjs config', 'brand.cjs install')) {
+    foreach ($task in @('windows-workflows.cjs', 'mcp-config.cjs', 'extensions.cjs check', 'panel-data.cjs config', 'brand.cjs install')) {
         $file, $argument = $task -split ' ', 2
         $arguments = @(Join-Path $PSScriptRoot $file)
         if ($argument) { $arguments += $argument }
