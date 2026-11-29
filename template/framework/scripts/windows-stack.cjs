@@ -4,15 +4,25 @@ const net = require('node:net');
 const {randomBytes} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 
-async function privatePorts(inUse) {
+async function privatePorts(projectPorts, inUse) {
   const reservations = [];
+  async function reserve(port) {
+    const server = net.createServer();
+    await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
+    reservations.push(server);
+    return server.address().port;
+  }
   try {
+    for (const port of projectPorts) {
+      try {
+        await reserve(port);
+      } catch (error) {
+        throw Error(`Project port 127.0.0.1:${port} is unavailable (${error.code || error.message}). Choose a different project port block.`);
+      }
+    }
     const ports = [];
     while (ports.length < 3) {
-      const server = net.createServer();
-      await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-      reservations.push(server);
-      const {port} = server.address();
+      const port = await reserve(0);
       if (!inUse.has(port)) ports.push(port);
     }
     return ports;
@@ -30,7 +40,14 @@ async function writeStack(env) {
   const secretTools = use(['MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'SOPS_AGE_KEY_FILE',
     'MISE_SOPS_AGE_KEY_FILE', 'USERPROFILE']);
   const reserved = new Set(Object.entries(env).filter(([key]) => /^FYSO_.*_PORT$/.test(key)).map(([, value]) => Number(value)));
-  const [control, connector, mcp] = await privatePorts(reserved);
+  const portNames = ['HTTP', 'DAGU', 'DAGU_SCHEDULER', 'DAGU_WORKER_HEALTH', 'OMB',
+    'OMB_WEBHOOK', 'DAGU_COORDINATOR', 'DAGU_COORDINATOR_HEALTH', 'CADDY_ADMIN', 'AUTH'];
+  const projectPorts = portNames.map(name => Number(env[`FYSO_${name}_PORT`]));
+  if (projectPorts.some(port => !Number.isInteger(port) || port < 1024 || port > 65535) ||
+    new Set(projectPorts).size !== projectPorts.length) {
+    throw Error('Configure ten distinct project ports between 1024 and 65535.');
+  }
+  const [control, connector, mcp] = await privatePorts(projectPorts, reserved);
   const privateServices = {FYSO_CONNECTOR_SETUP_PORT: connector, FYSO_MCP_PORT: mcp,
     FYSO_MCP_PROXY_TOKEN: randomBytes(32).toString('base64url')};
   const auth = 'Basic ' + Buffer.from(`${admin.FYSO_ADMIN_USER}:${admin.FYSO_ADMIN_PASSWORD}`).toString('base64');

@@ -64,6 +64,8 @@ On ARM64, process-compose 1.124.0 supervised Caddy 2.11.9 in a directory with sp
 
 The Windows supervisor helper starts process-compose on loopback with a token in an ACL-protected project directory. The generated Windows `status` and `down` tasks use that state. Two simultaneous Caddy fixtures returned HTTP 401 for unauthenticated control requests. Stopping one instance closed its listener and left the sibling reachable.
 
+Windows startup checks the ten project ports before launching the supervisor. An ARM64 test held the OpenMausBot port in a separate listener and confirmed the startup configuration rejected the collision, left that listener open and released the ports it had already checked.
+
 The stock Caddy configuration now quotes project paths. ARM64 Caddy failed to adapt the old configuration when the project path contained spaces. It adapted the revised configuration and retained the panel path and a discovered extension route.
 
 The generated configuration derives Dagu's MCP authorization header directly in mise. A native ARM64 mise run produced the expected header from a disposable credential file and selected the Windows command for a task with `run_windows`. Dagu 2.24.0 executed a PowerShell step and wrote the expected output in its isolated run directory.
