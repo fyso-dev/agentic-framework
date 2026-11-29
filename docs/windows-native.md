@@ -122,4 +122,6 @@ The clean-cache ARM64 install fetched pinned Windows assets for Dagu, process-co
 
 The release-pin provisioner verified and linked SOPS 3.13.3, age 1.3.2 and GitHub CLI 2.95.0 on ARM64. Mise then confirmed all 14 pinned dependencies. The combined installer reran successfully on the generated project with its dependency cache, encrypted settings and built Tinyauth already present. A combined clean-machine run remains unverified.
 
+A new ARM64 project was generated from a local Git checkout while the caller was inside a separate encrypted Fyso project. The runtime installer used the existing dependency caches, downloaded Go 1.26.8, initialized fresh project secrets and built Tinyauth from source in the new project. The generated project passed normal startup, doctor, the authenticated panel, Dagu and OpenMausBot HTTP probes, desktop Firefox sign-in and shutdown. Rerunning the installer left the encrypted settings, age key and Tinyauth binary byte-for-byte unchanged.
+
 Complete the clean-machine install, browser sign-in and runtime tests on Windows 11 x64.
