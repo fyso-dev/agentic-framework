@@ -130,4 +130,9 @@ A new ARM64 project was generated from a local Git checkout while the caller was
 
 Native Windows tasks added a local web user, retrieved and rotated its generated password, and verified that the rotated password authenticated. The project's existing panel allowlist still denied the user access. Changing users while the project was running failed without altering the encrypted file. Removal succeeded after shutdown.
 
-Complete the clean-machine install, browser sign-in and runtime tests on Windows 11 x64.
+## Windows 11 x64 acceptance
+
+1. Use a Windows 11 x64 host or x64 VM. Confirm that `[Runtime.InteropServices.RuntimeInformation]::OSArchitecture` reports `X64`.
+2. Follow the local checkout installation with an empty tools directory. Confirm that the bootstrap downloads the requested tools and that setup builds Tinyauth.
+3. Run `mise run up` and `mise run doctor`. Open the printed URL and sign in through Tinyauth. Confirm that the panel loads and the Dagu and OpenMausBot interfaces open from the same session.
+4. Repeat with a second project on a different port block. Confirm that the first project's credentials fail on the second, then run `mise run down` in the first project and confirm the second still accepts its own login.
