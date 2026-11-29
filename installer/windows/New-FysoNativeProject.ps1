@@ -35,8 +35,9 @@ $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDi
 $oldPath = $env:Path
 try {
     $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$oldPath"
+    # The caller may already be inside a project with a different SOPS key.
     $arguments = @(
-        'exec', 'aqua:astral-sh/uv@0.5.1', '--', 'uvx', '--python', '3.12.7',
+        '--no-config', 'exec', 'aqua:astral-sh/uv@0.5.1', '--', 'uvx', '--python', '3.12.7',
         '--from', 'copier==9.19.1', 'copier', 'copy', '--trust', '--defaults'
     )
     if ($TemplateRef) { $arguments += "--vcs-ref=$TemplateRef" }
