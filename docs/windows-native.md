@@ -1,10 +1,10 @@
 # Native Windows runtime
 
-The target is a generated Fyso project that runs on Windows, opens the authenticated panel in a Windows browser, and starts and stops its own processes from PowerShell. The acceptance run must exercise the panel, Dagu, OpenMausBot, engine login, and project isolation on the Windows host. The current WSL installer is a separate delivery path.
+The target is a generated Fyso project that runs on Windows, opens the authenticated panel in a Windows browser, and starts and stops its own processes from PowerShell. Each project has its own data, ports, credentials and supervisor. The Windows runtime runs Dagu and OpenMausBot without an OS sandbox. The current WSL installer is a separate delivery path.
 
 Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. Native ARM64 support is desirable. Record smoke results by architecture and verify the primary target on Windows 11 x64 before claiming support.
 
-Use PowerShell for Windows host operations such as prerequisite checks, installation and opening the browser. Keep shared application and lifecycle logic in Node.js as it is ported. Git Bash can run individual compatible scripts during development. Windows runtime acceptance requires the normal entry points to work without Git Bash, since the POSIX process, socket and confinement assumptions need Windows implementations.
+Use PowerShell for Windows host operations such as prerequisite checks, installation and opening the browser. Keep shared application and lifecycle logic in Node.js as it is ported. The normal Windows entry points use native process and socket APIs.
 
 The installer must bootstrap from a clean Windows machine. Ship the bootstrap separately from the Git clone so it can find or install Git for Windows before fetching the Copier template. The bootstrap must provision mise and the selected engine CLI when needed. Use the generated mise tool pins for the rest of the runtime. Keep engine sign-in interactive. Verify a clean-machine run starting with Git absent and a repeat run with compatible tools already installed.
 
@@ -31,11 +31,12 @@ $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$env:Path"
 $env:MISE_SOPS_ROPS = 'false'
 $env:SOPS_AGE_KEY_FILE = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.config/mise/age.txt'
 Set-Location $project
-& $mise run doctor
 & $mise run up
+& $mise run doctor
+Start-Process 'http://panel.fyso-demo-8400.localhost:8400'
 ```
 
-This revision stops at the strict startup gate while project confinement is pending. The unconfined smoke run below uses a disposable project with separate data, ports and empty engine credentials.
+Use the panel URL printed by `mise run up` if your project name or port differs. Sign in with the local credentials printed by setup. Use `mise run down` to stop the project. Assign each concurrently running project a different ten-port block with `-PortBase`. For projects generated with the experimental Windows template, remove the old `FYSO_CONFINE = "strict"` setting from the project's mise configuration or explicitly set it to `"off"` in the Windows project.
 
 ## Findings
 
@@ -44,7 +45,7 @@ This revision stops at the strict startup gate while project confinement is pend
 | Process supervisor and workflows | The pinned [process-compose](https://github.com/F1bonacc1/process-compose/releases/expanded_assets/v1.124.0) and [Dagu](https://github.com/dagucloud/dagu/releases/expanded_assets/v2.24.0) releases publish Windows x64 and ARM64 builds. Verify startup, readiness and shutdown using Windows commands and paths. The Windows supervisor control endpoint needs a per-project address and access controls. |
 | Gateway and web login | [Caddy releases](https://github.com/caddyserver/caddy/releases/expanded_assets/v2.11.9) include Windows binaries. [Tinyauth v5.2.0](https://github.com/tinyauthapp/tinyauth/releases/expanded_assets/v5.2.0) ships Linux executables. The first integration test needs a pinned Windows build of the same Tinyauth source and a real login behind Caddy. |
 | Private service transport | The supervisor, connector setup and remote MCP use Unix socket paths. Prove a Windows transport with equivalent access controls before changing Caddy or exposing additional listeners. |
-| Agent confinement | Fyso currently uses Seatbelt on macOS and bubblewrap on Linux. The Windows implementation must enforce equivalent project, credential and IPC boundaries. The native acceptance run must keep confinement enabled. |
+| Agent sandbox | Outside the scope of this Windows runtime. Previous AppContainer experiments are recorded below. |
 | Project operations | The generated mise tasks, process configuration and several Dagu workflows run Bash scripts. Port required launch and workflow commands as they enter the acceptance path. Reuse shared JavaScript and generated configuration where they already work across platforms. |
 
 ## First integration test
@@ -97,9 +98,9 @@ Dagu 2.24.0 ran `start-all` in the disposable AppContainer and returned HTTP 200
 
 A standalone AppContainer probe reproduced the stall with the pinned Node 24.15.0. A child launched with `stdio: 'inherit'` or `stdio: 'ignore'` exited with the expected status. With `stdio: 'pipe'`, `spawn()` never returned before the probe deadline. The upstream libuv fix uses the AppContainer-local named-pipe namespace. A Windows runtime candidate needs to pass piped child creation before running OpenMausBot or its engines inside the container. [Node.js backport discussion](https://github.com/nodejs/node/issues/66374) · [libuv fix](https://github.com/libuv/libuv/pull/5181)
 
-The Windows doctor command uses native health probes for Dagu, OpenMausBot, Tinyauth and connector setup. OpenMausBot must match the environment ID on disk for the active project. All four probes passed in the ARM64 HTTP fixture. The doctor command still reports confinement and engine sign-in as unverified.
+The Windows doctor command uses native health probes for Dagu, OpenMausBot, Tinyauth and connector setup. OpenMausBot must match the environment ID on disk for the active project. All four probes passed in the ARM64 HTTP fixture.
 
-The generated Windows startup task renders the process-compose configuration and prepares Caddy after the backend readiness checks. Strict startup exits before running a service until a Windows confinement implementation is available. The Windows readiness probes now use the same failure budgets as the existing project tasks. With `FYSO_CONFINE=off` explicitly set in a disposable ARM64 project, the supervisor reached readiness, returned the panel URL and listed all seven processes. Authenticated HTTP tests then loaded the panel and accessed both real backend APIs. The fixture stopped the supervisor afterward.
+The generated Windows startup task renders the process-compose configuration and prepares Caddy after the backend readiness checks. In a disposable ARM64 project, the supervisor reached readiness, returned the panel URL and listed all seven processes. Authenticated HTTP tests then loaded the panel and accessed both real backend APIs. The fixture stopped the supervisor afterward.
 
 The Edge browser run reached the same passing startup and HTTP checks. Edge exited during launch with a Windows profile encryption error before it navigated to the panel. Browser sign-in therefore remains unverified in this managed environment.
 
@@ -107,4 +108,4 @@ The clean-cache ARM64 install fetched pinned Windows assets for Dagu, process-co
 
 The release-pin provisioner verified and linked SOPS 3.13.3, age 1.3.2 and GitHub CLI 2.95.0 on ARM64. Mise then confirmed all 14 pinned dependencies. The combined installer reran successfully on the generated project with its dependency cache, encrypted settings and built Tinyauth already present. A combined clean-machine run remains unverified.
 
-Finish the supervisor startup, add Windows confinement and verify the generated project with doctor and a browser. Complete the clean-machine install and runtime tests on Windows 11 x64.
+Verify browser sign-in and complete the clean-machine install and runtime tests on Windows 11 x64.

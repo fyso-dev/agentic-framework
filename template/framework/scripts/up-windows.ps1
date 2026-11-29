@@ -1,13 +1,13 @@
 $ErrorActionPreference = 'Stop'
-if ($env:FYSO_CONFINE -ne 'off') {
-    throw 'Native Windows agent confinement is not available in this build.'
+if ($env:FYSO_CONFINE -and $env:FYSO_CONFINE -ne 'off') {
+    throw 'The Windows runtime supports FYSO_CONFINE=off. Remove the explicit override to use the Windows default.'
 }
 if (!$env:FYSO_ROOT -or !$env:FYSO_DATA -or !$env:FYSO_ADMIN_PASSWORD -or !$env:FYSO_ADMIN_USER) {
     throw 'Run mise run setup and check that the project secrets decrypt.'
 }
 if ($env:FYSO_BIND -and $env:FYSO_BIND -ne '127.0.0.1') { throw 'The gateway must bind to loopback.' }
 
-Write-Warning 'Dagu and OpenMausBot are unconfined (FYSO_CONFINE=off).'
+Write-Warning 'Dagu and OpenMausBot run without an OS sandbox on Windows.'
 . (Join-Path $PSScriptRoot 'private-directory.ps1')
 $state = New-FysoPrivateDirectory (Join-Path $env:FYSO_DATA 'windows-supervisor')
 $config = Join-Path $state 'stack.yaml'

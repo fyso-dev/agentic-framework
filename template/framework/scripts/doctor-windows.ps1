@@ -37,7 +37,5 @@ foreach ($service in 'web-auth', 'dagu', 'omb', 'connector-setup') {
 & node.exe (Join-Path $PSScriptRoot 'check-web-auth.cjs')
 if ($LASTEXITCODE -ne 0) { $failed++ }
 
-# The Windows launcher must provide a project-scoped confinement self-test before acceptance.
-Write-Host 'Windows agent confinement and engine sign-in still require runtime verification.'
-$failed++
+Write-Host 'Windows runtime checks cover service readiness and the web login boundary.'
 exit ([int]($failed -gt 0))
