@@ -114,10 +114,10 @@ The Windows doctor command uses native health probes for Dagu, OpenMausBot, Tiny
 
 The generated Windows startup task renders the process-compose configuration and prepares Caddy after the backend readiness checks. In a disposable ARM64 project, the supervisor reached readiness, returned the panel URL and listed all seven processes. Authenticated HTTP tests then loaded the panel and accessed both real backend APIs. The fixture stopped the supervisor afterward.
 
-The Edge browser run reached the same passing startup and HTTP checks. Edge exited during launch with a Windows profile encryption error before it navigated to the panel. Browser sign-in therefore remains unverified in this managed environment.
+On Windows 11 ARM64, Firefox Nightly 163.0a1 ran in a desktop window with a disposable profile through Mozilla geckodriver 0.37.1. The browser opened the panel, followed the redirect to Tinyauth, submitted the project credentials, returned to the Fyso panel and received HTTP 200 from `/api/session`. The fixture used the checksum-verified Firefox archive and the Mozilla-signed executable. Edge automation remains unverified after a launch failure and a later timeout.
 
 The clean-cache ARM64 install fetched pinned Windows assets for Dagu, process-compose, Caddy and Node. SOPS verification could not create its Sigstore TUF cache in the managed profile. GitHub CLI and the standalone pnpm executable also returned a release-attestation identity mismatch. The Tinyauth task now downloads the source with the installed Node runtime and keeps the source checksum check. The ARM64 download matched the pinned SHA-256. Frontend builds use Node's bundled Corepack with the pnpm version pinned by both Fyso and the upstream package manifest. Corepack resolved the expected version 11.1.2.
 
 The release-pin provisioner verified and linked SOPS 3.13.3, age 1.3.2 and GitHub CLI 2.95.0 on ARM64. Mise then confirmed all 14 pinned dependencies. The combined installer reran successfully on the generated project with its dependency cache, encrypted settings and built Tinyauth already present. A combined clean-machine run remains unverified.
 
-Verify browser sign-in and complete the clean-machine install and runtime tests on Windows 11 x64.
+Complete the clean-machine install, browser sign-in and runtime tests on Windows 11 x64.
