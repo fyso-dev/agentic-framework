@@ -120,11 +120,13 @@ run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File fra
 description = "Manage local web users: add <username>, remove <username>; signs everyone out"
 raw = true   # a generated password is printed on purpose
 run = "framework/scripts/web-auth-users.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/web-auth-users-windows.ps1 users"
 
 [tasks."web-auth:password"]
 description = "Show the web login password (default: the administrator's); --new sets a new readable one"
 raw = true   # the password is printed on purpose; mise would redact it otherwise
 run = "framework/scripts/web-auth-users.sh password"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/web-auth-users-windows.ps1 password"
 
 [tasks.snapshot]
 description = "Save bots, memory and workflows to git now (also runs hourly in Dagu)"
