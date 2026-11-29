@@ -64,6 +64,8 @@ The x64 bootstrap branch was exercised on Windows ARM64 using a disposable copy 
 
 On the ARM64 host, an x64 mise cache reached all 14 pinned dependencies. The generated project then ran x64 mise, Node, Dagu, Caddy and process-compose under emulation, alongside the previously built ARM64 Tinyauth. Windows doctor passed. Authenticated HTTP requests reached the real panel and both service APIs, and the project shut down successfully.
 
+A subsequent run built Tinyauth 5.2.0 from the pinned source for Windows x64 and verified the executable's PE machine field. The same generated project then ran with x64 Tinyauth as well, passed Windows doctor and authenticated HTTP checks against the panel, Dagu and OpenMausBot. The build forced the x64 target in a disposable copy of the installer because the host was ARM64.
+
 On ARM64, process-compose 1.124.0 supervised Caddy 2.11.9 in a directory with spaces. A list request without the control token returned HTTP 401. The authenticated client listed Caddy, shut down the supervisor and closed the gateway listener. Use an `entrypoint` array with forward slashes for Windows executable paths. The shell command form failed to launch a quoted executable path through `cmd /C`.
 
 The Windows supervisor helper starts process-compose on loopback with a token in an ACL-protected project directory. The generated Windows `status` and `down` tasks use that state. Two simultaneous Caddy fixtures returned HTTP 401 for unauthenticated control requests. Stopping one instance closed its listener and left the sibling reachable.
