@@ -82,6 +82,8 @@ The Windows project-key helper creates a separate age recipient under `.data/con
 
 The Tinyauth frontend and Go executable built successfully on Windows ARM64 using the pinned source and locked dependencies. The Windows preparation script applies a current-user ACL to the runtime directory and renders the configuration. With the stock Caddyfile, an isolated HTTP fixture verified the login redirect, unauthenticated API rejection, a successful login and access to the protected panel route. The authenticated HTTP test used a fixture page as the panel. A PowerShell wrapper left the child authority running on shutdown. Launching Tinyauth directly from process-compose closed the authority, gateway and supervisor listeners.
 
+The installer checks the PE machine field before reusing a cached Tinyauth executable and before installing a new build. A same-version cache copied from the other Windows architecture is rebuilt for the current host.
+
 The pinned OpenMausBot 0.1.141 package installed via mise and served its webhook health endpoint on native Windows ARM64 using an empty fixture profile. Both service ports closed after the fixture stopped. Engine sign-in, agent execution and confinement were outside this dependency smoke test.
 
 A Windows ARM64 HTTP run used the real compiled Fyso panel, Caddy, Tinyauth, Dagu and OpenMausBot on separate fixture ports. Anonymous requests to Dagu and OpenMausBot returned 401 through Caddy. The authenticated session loaded the panel and returned JSON from both native APIs. This fixture started Dagu and OpenMausBot as dedicated test processes with empty engine credentials and separate data directories.
