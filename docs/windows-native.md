@@ -66,6 +66,8 @@ The Windows supervisor helper starts process-compose on loopback with a token in
 
 Windows startup checks the ten project ports before launching the supervisor. An ARM64 test held the OpenMausBot port in a separate listener and confirmed the startup configuration rejected the collision, left that listener open and released the ports it had already checked.
 
+Two generated Windows ARM64 projects ran simultaneously with separate ten-port blocks and fresh credentials. Each project authenticated to its own panel, Dagu and OpenMausBot, and the OpenMausBot environment IDs differed. Each rejected the other project's password and session token, including when the token was presented under the expected cookie name. Stopping one project closed its gateway and the sibling still accepted its own login.
+
 The stock Caddy configuration now quotes project paths. ARM64 Caddy failed to adapt the old configuration when the project path contained spaces. It adapted the revised configuration and retained the panel path and a discovered extension route.
 
 The generated configuration derives Dagu's MCP authorization header directly in mise. A native ARM64 mise run produced the expected header from a disposable credential file and selected the Windows command for a task with `run_windows`. Dagu 2.24.0 executed a PowerShell step and wrote the expected output in its isolated run directory.
