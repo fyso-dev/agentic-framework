@@ -11,7 +11,7 @@
 // The project goes to ~/Fyso (the form's default, inside WSL on Windows: a native folder dialog
 // is not driven), from FYSO_SOURCE/FYSO_REF when set. Evidence: <FYSO_SMOKE_DIR>/evidence/create.json and .png.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron } from "playwright-core";
 import { readPending } from "../src/create/pending.ts";
@@ -71,7 +71,10 @@ try {
   const pending = await readPending(home);
   result.pending = pending && { outcome: pending.outcome, phase: pending.phase, failedStep: pending.failedStep, checks: pending.checks ?? [] };
   result.registered = (await readRegistry(home)).environments.length;
-  if (pending) result.logTail = (await readFile(pending.log, "utf8").catch(() => "")).split("\n").slice(-60);
+  const logs = join(home, "logs");
+  const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
+  const log = pending?.log ?? (newest ? join(logs, newest) : null);
+  if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-60);
   // Expected on a machine with no signed-in engine: everything up to doctor worked, and doctor
   // failed only on the engine sign-in.
   assert.equal(result.final, "partial", `the create ended as ${String(result.final)}`);
