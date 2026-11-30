@@ -24,8 +24,8 @@ test("the bootstrap's output names git and mise; anything less is no answer", ()
 });
 
 test("mise runs with both tools first on PATH (whatever its spelling), the pinned SOPS and the age key", () => {
-  const env = nativeEnv({ PATH: "C:\\Git\\usr\\bin", SystemRoot: "C:\\Windows", Other: "1" }, { git: "C:\\g\\git.exe", mise: "C:\\m\\mise.exe" }, "C:\\Users\\a");
-  // Windows' own tar.exe before GNU tar from Git's Unix tools.
+  const env = nativeEnv({ PATH: "C:\\Users\\a\\AppData\\Local\\mise\\shims;C:\\Git\\usr\\bin", SystemRoot: "C:\\Windows", Other: "1" }, { git: "C:\\g\\git.exe", mise: "C:\\m\\mise.exe" }, "C:\\Users\\a");
+  // Windows' own tar.exe before GNU tar from Git's Unix tools; no mise shims (a second process-compose.exe).
   assert.equal(env.Path, "C:\\g;C:\\m;C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0;C:\\Git\\usr\\bin");
   assert.equal(env.PATH, undefined);
   assert.deepEqual([env.MISE_SOPS_ROPS, env.MISE_YES, env.SOPS_AGE_KEY_FILE, env.Other], ["false", "1", "C:\\Users\\a\\.config\\mise\\age.txt", "1"]);

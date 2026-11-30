@@ -72,7 +72,9 @@ export function ageKeyFile(env: NodeJS.ProcessEnv, home = homedir()): string {
 /**
  * The environment with Windows' own tools first on one `Path`, then `first`. The scripts call
  * `tar.exe` by name: GNU tar from Git's Unix tools, when on PATH before it, reads `C:\…` as a
- * remote host and fails (measured on the x64 runner).
+ * remote host and fails (measured on the x64 runner). mise's shims folder is left out: with it on
+ * PATH, pc-windows.ps1 finds process-compose.exe twice and passes the second path as the
+ * supervisor's working folder, which fails to start (ENOENT, measured on the x64 runner).
  */
 export function systemFirst(base: NodeJS.ProcessEnv, first: readonly string[] = []): NodeJS.ProcessEnv {
   const pathKey = Object.keys(base).find((k) => k.toUpperCase() === "PATH") ?? "Path";
@@ -80,7 +82,8 @@ export function systemFirst(base: NodeJS.ProcessEnv, first: readonly string[] = 
   delete env[pathKey];
   const root = base.SystemRoot ?? base.SYSTEMROOT ?? "C:\\Windows";
   const system = [win32.join(root, "System32"), win32.join(root, "System32", "WindowsPowerShell", "v1.0")];
-  return { ...env, Path: [...first, ...system, base[pathKey] ?? ""].filter(Boolean).join(";") };
+  const rest = (base[pathKey] ?? "").split(";").filter((dir) => dir && !/[\\/]mise[\\/]shims[\\/]?$/i.test(dir));
+  return { ...env, Path: [...first, ...system, ...rest].join(";") };
 }
 
 /** The environment `mise run` gets on Windows: both tools and Windows' own first on PATH, the pinned SOPS executable. */
