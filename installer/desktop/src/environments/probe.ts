@@ -3,6 +3,7 @@
 import { request } from "node:http";
 import { stat } from "node:fs/promises";
 import { parseProcesses, type Probe } from "./state.ts";
+import { askSupervisor, isNativeWindows } from "./windows-native.ts";
 import { askSocketsInWsl, type Place } from "./wsl.ts";
 
 const TIMEOUT_MS = 2000;
@@ -48,8 +49,12 @@ export async function probe(socket: string): Promise<Probe> {
   return toProbe(await askSocket(socket, "/processes"));
 }
 
-/** Ask a socket of an environment's host: this machine, or its WSL distribution. */
+/**
+ * Ask an environment's stack: its Unix socket on this machine or in its WSL distribution, or on
+ * native Windows its supervisor over loopback (the socket is then not used).
+ */
 export async function probeAt(place: Place, socket: string): Promise<Probe> {
+  if (isNativeWindows(place)) return toProbe(await askSupervisor(place.folder, "/processes", TIMEOUT_MS));
   if (!place.distribution) return probe(socket);
   const [asked] = await askSocketsInWsl(place.distribution, [socket], "/processes", TIMEOUT_MS);
   return toProbe(asked ?? { kind: "absent" });

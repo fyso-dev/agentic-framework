@@ -6,19 +6,24 @@
 // - macOS: Seatbelt is built in. Apple's Command Line Tools bring git and the python3 install.py
 //   runs on; without them /usr/bin/git and /usr/bin/python3 are stubs that only offer to install
 //   them, so being on PATH proves nothing (the macOS installer checks `xcode-select -p` too).
-// - Windows: everything runs in WSL2. installer/qt/runtime/windows.ps1 -Mode Check is the Qt
+// - Windows (native, the default for a local environment, docs/windows-native.md): Windows 11,
+//   room on the disk, the internet (the first install downloads its tools and builds the web
+//   login) and a free port block. Nothing to install by hand; agents run without an OS sandbox.
+// - Windows with WSL2 (a Fyso Business environment, and environments created before native): installer/qt/runtime/windows.ps1 -Mode Check is the Qt
 //   wizard's check: the distribution exists, runs WSL2, has a non-root user and python3. Then
 //   the Linux checks above run inside the distribution, where the environment is confined.
 import { execFile } from "node:child_process";
-import { access, constants } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { access, constants, statfs } from "node:fs/promises";
+import { get } from "node:https";
+import { release } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { withoutAppImage } from "../environments/mise.ts";
 import { runWsl, wslArgs, WSL_EXE, type WslExe } from "../environments/wsl.ts";
 
-export type Missing = "python3" | "git" | "bwrap" | "socat" | "userns" | "clt" | "wsl";
+export type Missing = "python3" | "git" | "bwrap" | "socat" | "userns" | "clt" | "wsl" | "windows11" | "disk" | "internet" | "ports";
 
-/** Which system's instructions the window shows next to what is missing. */
-export type PrerequisitesFix = "linux" | "darwin" | "win32";
+/** Which system's instructions the window shows next to what is missing; `windows`: native Windows. */
+export type PrerequisitesFix = "linux" | "darwin" | "win32" | "windows";
 
 export type HostFacts = {
   /** Which of the tools the install needs before its own checks run are on PATH. */
@@ -115,4 +120,61 @@ export function hostFactsFor(platform: NodeJS.Platform, options: { resources: st
   if (platform === "darwin") return macHostFacts;
   if (platform === "win32") return windowsHostFacts(join(options.resources, "windows.ps1"), options.distribution, options.lang);
   return hostFacts;
+}
+
+/** What native Windows needs before an install starts. */
+export type NativeFacts = {
+  /** The Windows build number (Windows 11 is 22000 and later; the owner's scripts check the same). */
+  readonly build: number;
+  /** The least free space among the drives the install writes to, in bytes; null when unknown. */
+  readonly freeBytes: number | null;
+  readonly internet: boolean;
+};
+
+/** Tools, project dependencies and the web login's build, with room to spare (measured on x64, docs/windows-native.md). */
+export const NATIVE_MIN_FREE_BYTES = 10 * 1024 ** 3;
+
+export function missingNative(facts: NativeFacts): Missing[] {
+  const missing: Missing[] = [];
+  if (facts.build < 22000) missing.push("windows11");
+  if (facts.freeBytes !== null && facts.freeBytes < NATIVE_MIN_FREE_BYTES) missing.push("disk");
+  if (!facts.internet) missing.push("internet");
+  return missing;
+}
+
+/** The build of `os.release()` ("10.0.22631" is build 22631). */
+export function windowsBuild(osRelease: string): number {
+  return Number(osRelease.split(".")[2]) || 0;
+}
+
+/** Whether GitHub answers over HTTPS (any status), where the tools come from. */
+export function reachesInternet(url = "https://github.com", timeoutMs = 10_000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = get(url, { timeout: timeoutMs }, (res) => {
+      res.resume();
+      resolve(true);
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", () => resolve(false));
+  });
+}
+
+/** Free bytes where `path` (or its nearest existing parent) lives; null when it cannot be read. */
+async function freeAt(path: string): Promise<number | null> {
+  for (let p = path; ; p = dirname(p)) {
+    try {
+      const s = await statfs(p);
+      return s.bavail * s.bsize;
+    } catch {
+      if (dirname(p) === p) return null;
+    }
+  }
+}
+
+/** Native Windows: the build, the free space where the project and the tools go, the internet. */
+export async function nativeHostFacts(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<NativeFacts> {
+  const places = [folder, env.LOCALAPPDATA ?? folder];
+  const [free, internet] = await Promise.all([Promise.all(places.map(freeAt)), reachesInternet()]);
+  const known = free.filter((f): f is number => f !== null);
+  return { build: windowsBuild(release()), freeBytes: known.length ? Math.min(...known) : null, internet };
 }

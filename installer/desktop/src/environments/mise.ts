@@ -5,6 +5,7 @@ import { mkdir, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { clearStaleSupervisor, isNativeWindows, killTree, nativeEnv, nativeTools } from "./windows-native.ts";
 import { miseArgv, wslArgs, WSL_EXE, type Place } from "./wsl.ts";
 
 const run = promisify(execFile);
@@ -79,9 +80,17 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   await handle.write(`\n[${new Date().toISOString()}] $ mise ${args.join(" ")}\n`);
   const stdio = ["ignore", handle.fd, handle.fd] as const;
   const [wsl, ...prefix] = WSL_EXE;
+  const native = isNativeWindows(place);
+  const tools = native ? await nativeTools().catch(async (error: Error) => (await handle.write(`${error.message}\n`), null)) : null;
+  if (native && !tools) {
+    await handle.close();
+    return { cancel: () => {}, exited: Promise.resolve(127) };
+  }
   const child = place.distribution
     ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
-    : spawn("mise", [...args], { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: true });
+    : tools
+      ? spawn(tools.mise, [...args], { cwd: place.folder, env: nativeEnv(process.env, tools), stdio: [...stdio], windowsHide: true })
+      : spawn("mise", [...args], { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: true });
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));
     child.on("exit", (status, signal) => resolve(status ?? (signal ? 1 : 0)));
@@ -93,6 +102,7 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   const cancel = () => {
     try {
       if (place.distribution) child.kill();
+      else if (native && child.pid) void killTree(child.pid);
       else if (child.pid) process.kill(-child.pid, "SIGTERM");
     } catch {
       // already gone
@@ -101,7 +111,18 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   return { cancel, exited };
 }
 
-/** Run a project task in the folder; resolves to its exit code (127: mise missing). */
+/**
+ * Run a project task in the folder; resolves to its exit code (127: mise missing). On Windows a
+ * supervisor that died without `down` is cleared first, so `up` starts it again and `down` has
+ * nothing left to stop.
+ */
 export async function runMiseTask(place: Place, task: MiseTask, log: string): Promise<number> {
+  if (isNativeWindows(place) && (task === "up" || task === "down") && (await clearStaleSupervisor(place.folder))) {
+    await mkdir(dirname(log), { recursive: true });
+    const handle = await open(log, "a", 0o600);
+    await handle.write(`[${new Date().toISOString()}] cleared the files of a supervisor that no longer runs\n`);
+    await handle.close();
+    if (task === "down") return 0;
+  }
   return (await spawnMise(place, TASKS[task], log)).exited;
 }

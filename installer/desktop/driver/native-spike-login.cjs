@@ -1,3 +1,4 @@
+// @ts-nocheck
 // TEMPORARY: sign in through Tinyauth and load the panel, as a browser would.
 const { request } = require('node:http');
 const port = Number(process.env.SPIKE_PORT);
