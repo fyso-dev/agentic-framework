@@ -130,11 +130,17 @@ jobs:
               sudo apt-get install -y ./.data/dist/fyso_*_amd64.deb
               echo "app=/opt/Fyso/fyso" >> "$GITHUB_OUTPUT" ;;
             macOS)
-              app=$(ls -d .data/dist/mac*/Fyso.app | head -1)
+              # As a person installs it: the app copied out of the disk image.
+              dmg=$(ls .data/dist/Fyso-*.dmg | head -1)
+              hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$dmg"
+              mkdir -p "$RUNNER_TEMP/Applications"
+              ditto "$RUNNER_TEMP/dmg/Fyso.app" "$RUNNER_TEMP/Applications/Fyso.app"
+              hdiutil detach "$RUNNER_TEMP/dmg"
+              app="$RUNNER_TEMP/Applications/Fyso.app"
               # A broken seal makes a downloaded copy "damaged" with no way to open it.
               codesign --verify --deep --strict --verbose=2 "$app"
               codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|TeamIdentifier|Runtime)' || true
-              echo "app=$PWD/$app/Contents/MacOS/Fyso" >> "$GITHUB_OUTPUT" ;;
+              echo "app=$app/Contents/MacOS/Fyso" >> "$GITHUB_OUTPUT" ;;
             Windows)
               # The per-user NSIS installer, silently, as a person's double click would install it.
               setup=$(ls .data/dist/Fyso-Setup-*.exe | head -1)
@@ -174,16 +180,17 @@ jobs:
           root 'useradd --create-home --shell /bin/bash fyso'
           root 'printf "[user]\ndefault=fyso\n" > /etc/wsl.conf'
           root 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 git curl rsync lsof bubblewrap socat >/dev/null'
+          # The live create clones this checkout from /mnt/d, which belongs to another user.
+          wsl.exe --distribution Ubuntu --user fyso --exec /usr/bin/git config --global --add safe.directory '*'
+          # Stopped, so wsl-check can show the app's poll does not start it.
           wsl.exe --terminate Ubuntu
           wsl.exe --list --verbose
-          # The live create clones this checkout from /mnt/d, which belongs to another user.
-          wsl.exe --distribution Ubuntu --exec /usr/bin/git config --global --add safe.directory '*'
           FYSO_WSL_CHECK_SCRIPT="$(cygpath -w "$PWD/.data/installer/package/packages/dev.fyso.setup/data/windows.ps1")" node driver/wsl-check.ts
           echo "source=$(wsl.exe --distribution Ubuntu --exec /usr/bin/wslpath -u "$(cygpath -w "$GITHUB_WORKSPACE")" | tr -d '\r')" >> "$GITHUB_OUTPUT"
       # A local environment end to end from the installed app (driver/live-create.ts): on a runner
-      # no coding engine is signed in, so doctor must fail on that alone. Long (the first create
-      # installs every tool, and on macOS builds the web login from source), so only on demand:
-      # manual runs, or a pull request labelled desktop-live-create.
+      # no coding engine is signed in, so doctor must fail on that alone; then Start, the panel and
+      # Stop from the list. About 4 minutes, so only on demand: manual runs, or a pull request
+      # labelled desktop-live-create.
       - name: Create a local environment
         if: >-
           ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'mac-arm64' || (matrix.name == 'windows-x64' && steps.wsl.outcome == 'success')) &&

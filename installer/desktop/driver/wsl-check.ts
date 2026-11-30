@@ -5,13 +5,23 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { missingPrerequisites, windowsHostFacts } from "../src/create/preflight.ts";
-import { askSocketsInWsl, runningDistributions, runWsl, wslArgs } from "../src/environments/wsl.ts";
+import { askSocketsInWsl, decodeWslOutput, runningDistributions, runWsl, wslArgs } from "../src/environments/wsl.ts";
 
 const distribution = process.env.FYSO_WSL_CHECK_DISTRIBUTION || "Ubuntu";
+// Run first, with the distribution stopped (the workflow terminates it): the app's poll must
+// see it stopped, cheaply, and must not start it.
+let t = performance.now();
+const whileStopped = [...(await runningDistributions())];
+const listMs = Math.round(performance.now() - t);
+const afterList = decodeWslOutput((await runWsl(["--list", "--verbose"], { timeoutMs: 30_000 })).stdout);
 const kernel = await runWsl(wslArgs(distribution, null, ["uname", "-r"]), { timeoutMs: 120_000 });
+t = performance.now();
 const running = [...(await runningDistributions())];
-const python = await runWsl(wslArgs(distribution, "/tmp", ["python3", "-c", "import sys, os; print(os.getcwd(), sys.stdin.read())"]), { input: "from stdin", timeoutMs: 60_000 });
+const listRunningMs = Math.round(performance.now() - t);
+t = performance.now();
 const sockets = await askSocketsInWsl(distribution, ["/tmp/fyso-none-12000.sock"], "/processes", 2000);
+const askMs = Math.round(performance.now() - t);
+const python = await runWsl(wslArgs(distribution, "/tmp", ["python3", "-c", "import sys, os; print(os.getcwd(), sys.stdin.read())"]), { input: "from stdin", timeoutMs: 60_000 });
 const script = process.env.FYSO_WSL_CHECK_SCRIPT;
 const facts = script ? await windowsHostFacts(script, distribution, "en")() : null;
 // What windows.ps1 itself said, to tell its verdict apart from how it was run.
@@ -24,6 +34,8 @@ const ps1 = script
   : null;
 const whoami = await runWsl(wslArgs(distribution, null, ["id", "-un"]), { timeoutMs: 30_000 });
 const result = {
+  stopped: { running: whileStopped, listMs, stillStopped: new RegExp(`${distribution}\\s+Stopped`).test(afterList) },
+  poll: { listRunningMs, askOneSocketMs: askMs },
   user: whoami.stdout.toString("utf8").trim(),
   windowsPs1: ps1,
   preflight: facts && { wsl: facts.wsl, tools: [...facts.tools], userNamespaces: facts.userNamespaces, missing: missingPrerequisites("win32", facts) },
@@ -34,6 +46,8 @@ const result = {
   sockets,
 };
 console.log(JSON.stringify(result, null, 2));
+assert.deepEqual(whileStopped, [], "a stopped distribution was listed as running");
+assert.ok(result.stopped.stillStopped, "asking which distributions run started one");
 assert.equal(kernel.code, 0, "the distribution ran uname");
 assert.ok(running.includes(distribution.toLowerCase()), "the running list names the distribution");
 assert.deepEqual(sockets, [{ kind: "absent" }]);

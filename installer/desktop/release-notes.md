@@ -9,7 +9,9 @@ The app creates, starts and stops Fyso environments on this computer and brings 
 3. Open **System Settings > Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the message about Fyso. The button stays there for about an hour after step 2.
 4. Click **Open**, and enter your login password if asked. Later launches open normally.
 
-Needs macOS 13 (Ventura) or later, as Electron 45 does, and Apple's Command Line Tools (the app says so and how to install them). The first environment builds the web login from source once, which takes several minutes.
+If macOS says instead that Fyso "is damaged and can't be opened", run `xattr -dr com.apple.quarantine /Applications/Fyso.app` in Terminal and open it again.
+
+Needs macOS 13 (Ventura) or later, as Electron 45 does, and Apple's Command Line Tools (the app says so and how to install them). The first environment builds the web login from source once; on a CI runner the whole first create took about 2.5 minutes.
 
 ### Windows (`Fyso-Setup-*-x64.exe`)
 

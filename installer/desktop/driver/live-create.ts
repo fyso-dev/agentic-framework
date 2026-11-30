@@ -1,8 +1,11 @@
 // A local environment created end to end from the packaged app on a machine with no coding
 // engine signed in (a CI runner): the install workflow generates, starts and checks the
 // project, and doctor's only failures must be the missing engine sign-in. The app then
-// leaves a stopped partial install to resume after signing in. Used on macOS and on Windows
-// (inside WSL2) by .github/workflows/desktop.yml; it runs on any system whose preflight passes.
+// leaves a stopped partial install to resume after signing in. Then, as if the person had
+// signed in and resumed, the project goes on the list, and the list's Start, the panel behind
+// the gateway (from this system, through WSL's localhost forwarding on Windows) and Stop are
+// checked. Used on macOS and on Windows (inside WSL2) by .github/workflows/desktop.yml; it runs
+// on any system whose preflight passes.
 //
 //   FYSO_LIVE_APP      the packaged executable
 //   FYSO_SMOKE_DIR     an empty folder for this run's app data and evidence
@@ -13,9 +16,15 @@
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { _electron as electron } from "playwright-core";
-import { readPending } from "../src/create/pending.ts";
-import { readRegistry } from "../src/registry/store.ts";
+import { request } from "node:http";
+import { _electron as electron, type ElectronApplication } from "playwright-core";
+import { clearPending, readPending } from "../src/create/pending.ts";
+import { readProjectInfo } from "../src/environments/project.ts";
+import { WSL_DISTRIBUTION } from "../src/environments/wsl.ts";
+import { canonicalFolder } from "../src/registry/legacy.ts";
+import { addEnvironment, type CanonicalFolder, type Environment, type PortBase } from "../src/registry/model.ts";
+import { newEnvironmentId, readRegistry, updateRegistry } from "../src/registry/store.ts";
+import { row, waitState } from "./helpers.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -33,7 +42,26 @@ const env: Record<string, string> = { ...(process.env as Record<string, string>)
 delete env.ELECTRON_RUN_AS_NODE;
 
 const result: Record<string, unknown> = { platform: process.platform, arch: process.arch };
-const app = await electron.launch({ executablePath, args: [], env, chromiumSandbox: true, timeout: 60_000 });
+const launch = () => electron.launch({ executablePath, args: [], env, chromiumSandbox: true, timeout: 60_000 });
+async function quit(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ app }) => app.quit()).catch(() => {});
+  await app.close().catch(() => {});
+}
+/** GET / on the gateway with the panel's host name, as a browser on this system would reach it. */
+function gateway(panelUrl: string): Promise<number> {
+  const url = new URL(panelUrl);
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: Number(url.port), path: "/", headers: { Host: url.host, Accept: "text/html" }, timeout: 15_000 }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+let pendingFolder: string | null = null;
+const app = await launch();
 try {
   const page = await app.firstWindow();
   await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
@@ -84,9 +112,38 @@ try {
   assert.ok(checks.length > 0, "doctor reported no failed check");
   assert.deepEqual(checks.filter((c) => !/signed in/.test(c)), [], "doctor failed on something other than the engine sign-in");
   assert.equal(result.registered, 0, "a partial install was registered");
+  pendingFolder = pending.folder;
 } finally {
   await writeFile(join(evidence, "create.json"), JSON.stringify(result, null, 2) + "\n");
-  await app.evaluate(({ app }) => app.quit()).catch(() => {});
-  await app.close().catch(() => {});
+  await quit(app);
+}
+
+// As after a sign-in and a resume: the project on the list, then Start, the panel, Stop.
+const distribution = process.platform === "win32" ? WSL_DISTRIBUTION : undefined;
+const folder = (distribution ? pendingFolder : await canonicalFolder(pendingFolder!)) as CanonicalFolder;
+const environment: Environment = { id: newEnvironmentId(), name: "CI Create", folder, ...(distribution ? { distribution } : {}), port: Number(port) as PortBase, origin: { kind: "local" } };
+await updateRegistry(home, (r) => addEnvironment(r, environment));
+await clearPending(home);
+const listed = await launch();
+const list: Record<string, unknown> = {};
+result.list = list;
+try {
+  const page = await listed.firstWindow();
+  await page.waitForSelector(`#list[data-ready="true"] article[data-env-id="${environment.id}"]`, { timeout: 30_000 });
+  list.before = await row(page, environment.id).locator("[data-state]").getAttribute("data-state");
+  await row(page, environment.id).locator('button[data-action="start"]').click();
+  list.start = await waitState(page, environment.id, "running", 5 * 60_000);
+  const info = await readProjectInfo(environment);
+  list.panelUrl = info.panelUrl;
+  list.gatewayStatus = await gateway(info.panelUrl);
+  await page.screenshot({ path: join(evidence, "list-running.png") });
+  await row(page, environment.id).locator('button[data-action="stop"]').click();
+  list.stop = await waitState(page, environment.id, "stopped", 3 * 60_000);
+  // The gateway answers a browser without a session with a redirect to the login, or a denial.
+  assert.ok([301, 302, 303, 307, 401, 403].includes(list.gatewayStatus as number), `the panel answered ${String(list.gatewayStatus)}`);
+} finally {
+  await writeFile(join(evidence, "create.json"), JSON.stringify(result, null, 2) + "\n");
+  await quit(listed);
 }
 console.log(`create: ${String(result.final)} after ${String(result.seconds)} s, doctor checks ${JSON.stringify((result.pending as { checks?: unknown } | null)?.checks)}`);
+console.log(`list: ${JSON.stringify(list)}`);

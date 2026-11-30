@@ -23,14 +23,14 @@ The builds are not signed with a certificate and do not update themselves.
 2. Open **System Settings > Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the message about Fyso. The button is there for about an hour after the first attempt.
 3. Click **Open** and enter your login password if asked. Fyso is then an exception, and opens normally from now on.
 
-Since macOS 15, Control-click > Open no longer skips this. The macOS builds are signed ad hoc (no certificate), which an Apple silicon Mac needs to run them at all.
+Since macOS 15, Control-click > Open no longer skips this. The browser marks the download with the quarantine attribute, which is what makes macOS ask. The macOS builds are signed ad hoc (no certificate), which an Apple silicon Mac needs to run them at all. If macOS instead says the app "is damaged and can't be opened", the step above is not offered; removing the quarantine attribute in Terminal opens it (`xattr -dr com.apple.quarantine /Applications/Fyso.app`). Neither dialog has been seen on a person's Mac yet: CI builds are never quarantined.
 
 **Windows** (10 or 11, x64). If SmartScreen shows "Windows protected your PC" when you run the installer, click **More info**, then **Run anyway**. The installer puts Fyso in your account only (`%LOCALAPPDATA%\Programs`) and needs no administrator rights.
 
 ## What each system needs
 
 - **Linux:** `bubblewrap socat python3 git`, and unprivileged user namespaces (stock Ubuntu 24.04 restricts them; the `.deb` brings its own AppArmor permission for the app, and creating an environment needs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`). The app checks before creating anything and says what is missing.
-- **macOS:** Apple's Command Line Tools (`xcode-select --install`), which bring git and Python 3. The app checks for them. The first environment on a Mac builds the web login (Tinyauth) from its pinned source once, which takes several minutes; the macOS menu bar app bundles a prebuilt copy instead.
+- **macOS:** Apple's Command Line Tools (`xcode-select --install`), which bring git and Python 3. The app checks for them. The first environment on a Mac builds the web login (Tinyauth) from its pinned source once (the macOS menu bar app bundles a prebuilt copy instead); on a CI runner the whole first create took about 2.5 minutes.
 - **Windows:** WSL2 with an Ubuntu distribution named `Ubuntu` that has a non-root user and Python 3 (`wsl --install -d Ubuntu`, restart, open Ubuntu once, then `sudo apt install python3 git curl rsync lsof bubblewrap socat` in it). The app checks this with `installer/qt/runtime/windows.ps1 -Mode Check`, as the Qt wizard does. Environments live inside the distribution (default `~/Fyso`); the app reaches their files through `\\wsl.localhost\Ubuntu\…`, and the panel opens at its `*.localhost` address through WSL's localhost forwarding.
 
 ## Development
@@ -42,7 +42,7 @@ mise -C installer/desktop run package   # this system's packages into .data/dist
 mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG_STATE_HOME)
 ```
 
-`.github/workflows/desktop.yml` runs on every pull request that touches the app: unit tests, type check, packages and a smoke run of each installed package (`driver/smoke.ts`) on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, plus a dry run of the release publication.
+`.github/workflows/desktop.yml` runs on every pull request that touches the app: unit tests, type check, packages and a smoke run of each installed package (`driver/smoke.ts`) on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, plus a dry run of the release publication. A pull request labelled `desktop-live-create` (or a manual run) also creates a local environment from the installed app on macOS and, inside WSL2, on Windows, then starts and stops it from the list (`driver/live-create.ts`).
 
 ## Signing
 
