@@ -44,11 +44,11 @@ const environments: EnvironmentView[] = [
 ];
 const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({ environments, traySupported: true, error: null, ...over });
 
-const form = (over: Partial<Extract<CreateView, { kind: "form" }>> = {}): CreateView => ({ kind: "form", folder: "~/Fyso/mi-proyecto", devSource: null, error: null, ...over });
+const form = (over: Partial<Extract<CreateView, { kind: "form" }>> = {}): CreateView => ({ kind: "form", folder: "~/Fyso/mi-proyecto", devSource: null, windowsNative: false, error: null, ...over });
 const stages = ["preparing", "generating", "configuring", "starting", "checking"] as const;
 const tail = ["Copying from template version 0.9.0", "    create  mise.toml", "    create  project/AGENTS.md", "mise install: node@24.15.0 ✓", "uv sync --frozen", "Resolved 42 packages in 1.2s"];
 const running = (over: Partial<Extract<CreateView, { kind: "running" }>> = {}): CreateView => ({
-  kind: "running", name: "Mi proyecto", folder: "~/Fyso/mi-proyecto", stage: "generating", stages, startedAt: Date.now() - 73_000, cancelling: false, tail, ...over,
+  kind: "running", name: "Mi proyecto", folder: "~/Fyso/mi-proyecto", stage: "generating", stages, startedAt: Date.now() - 73_000, cancelling: false, windowsNative: false, tail, ...over,
 });
 const partial = (over: Partial<Extract<CreateView, { kind: "partial" }>> = {}): CreateView => ({
   kind: "partial", name: "Mi proyecto", folder: "~/Fyso/mi-proyecto", reason: "failed", phase: "doctor", failedStep: "doctor",

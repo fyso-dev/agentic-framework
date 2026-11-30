@@ -63,7 +63,14 @@ export type CreateError =
  * process owns the folder (native dialog) and the partial install it may remove.
  */
 export type CreateView =
-  | { readonly kind: "form"; readonly folder: string; readonly devSource: string | null; readonly error: CreateError | null }
+  | {
+      readonly kind: "form";
+      readonly folder: string;
+      readonly devSource: string | null;
+      /** Windows without WSL: the form says agents run unconfined there, and offers no Fyso Business. */
+      readonly windowsNative: boolean;
+      readonly error: CreateError | null;
+    }
   | {
       readonly kind: "running";
       readonly name: string;
@@ -74,6 +81,8 @@ export type CreateView =
       /** Epoch milliseconds, for the elapsed time. */
       readonly startedAt: number;
       readonly cancelling: boolean;
+      /** Windows without WSL: the first install downloads its tools and builds the web login. */
+      readonly windowsNative: boolean;
       readonly tail: readonly string[];
     }
   | { readonly kind: "done"; readonly id: string; readonly name: string }
@@ -99,9 +108,11 @@ export type CreateCommand =
   | { readonly kind: "cancel" }
   | { readonly kind: "resume" }
   | { readonly kind: "remove" }
-  | { readonly kind: "reset" };
+  | { readonly kind: "reset" }
+  /** Windows without WSL: open the native runtime's guide in the browser. */
+  | { readonly kind: "open-docs" };
 
-export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset"];
+export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset", "open-docs"];
 
 /** The preload's `window.fyso`. */
 export type FysoApi = {

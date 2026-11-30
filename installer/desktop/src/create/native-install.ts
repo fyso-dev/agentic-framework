@@ -23,6 +23,26 @@ import type { CreateForm } from "./request.ts";
 /** The published template as Git reads it; the native generator takes a URL or a local folder. */
 export const PUBLISHED_TEMPLATE = "https://github.com/fyso-dev/agentic-framework.git";
 
+/**
+ * The template revision native Windows environments are generated from (ADR 0005 D6). The native
+ * Windows files exist only on the framework owner's branch until it merges (PR #135), so this is
+ * that branch's commit; once it is on main, set `ref` to "main" and nothing else changes. A
+ * rebase of that branch drops the commit: then pin its new head.
+ */
+export const NATIVE_TEMPLATE: TemplatePin = { source: PUBLISHED_TEMPLATE, ref: "33ad06bebd8018ad2c5676171d23b7163399cad0" };
+
+/** The pin, or FYSO_SOURCE and FYSO_REF (the Qt wizard's development overrides) when set. */
+export function nativeTemplate(env: NodeJS.ProcessEnv): TemplatePin & { readonly dev: boolean } {
+  const source = env.FYSO_SOURCE?.trim();
+  if (!source) return { ...NATIVE_TEMPLATE, dev: false };
+  return { source: templateUrl(source), ref: env.FYSO_REF?.trim() || null, dev: true };
+}
+
+/** The guide to the native runtime at the pinned revision (what agents can reach there). */
+export function nativeDocsUrl(pin: TemplatePin = NATIVE_TEMPLATE): string {
+  return `https://github.com/fyso-dev/agentic-framework/blob/${pin.ref ?? "main"}/docs/windows-native.md`;
+}
+
 /** `gh:owner/repo` (install.py's spelling) as the Git URL the native generator needs. */
 export function templateUrl(source: string): string {
   const gh = /^gh:([\w.-]+\/[\w.-]+)$/.exec(source);
@@ -200,8 +220,9 @@ export async function runNativeInstall(o: NativeInstallOptions): Promise<Install
         });
       }
       child.on("error", (error) => resolve({ code: (write(error.message), 127), out }));
-      // `exit`, not `close`: a stack started by `up` must not keep this step open.
-      child.on("exit", (code, signal) => resolve({ code: code ?? (signal ? 1 : 0), out }));
+      // A script's output is read to its end (the tools bootstrap prints its paths last); a
+      // project task ends at `exit`, so a stack started by `up` never keeps the step open.
+      child.on(s.command === "powershell.exe" ? "close" : "exit", (code, signal) => resolve({ code: code ?? (signal ? 1 : 0), out }));
     });
 
   const exited = (async (): Promise<number> => {
@@ -215,6 +236,7 @@ export async function runNativeInstall(o: NativeInstallOptions): Promise<Install
     };
     o.onEvent({ kind: "target", ...o.target });
     o.onEvent({ kind: "phase", phase });
+    await mkdir(o.dataDir, { recursive: true, mode: 0o700 });
     const secrets = await mkdtemp(join(o.dataDir, "password-"));
     const passwordFile = join(secrets, "initial-password");
     let tools: NativeTools | null = null;

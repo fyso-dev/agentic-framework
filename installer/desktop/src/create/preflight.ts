@@ -9,7 +9,7 @@
 // - Windows (native, the default for a local environment, docs/windows-native.md): Windows 11,
 //   room on the disk, the internet (the first install downloads its tools and builds the web
 //   login) and a free port block. Nothing to install by hand; agents run without an OS sandbox.
-// - Windows with WSL2 (a Fyso Business environment, and environments created before native): installer/qt/runtime/windows.ps1 -Mode Check is the Qt
+// - Windows with WSL2 (environments created before native; no longer for new ones): installer/qt/runtime/windows.ps1 -Mode Check is the Qt
 //   wizard's check: the distribution exists, runs WSL2, has a non-root user and python3. Then
 //   the Linux checks above run inside the distribution, where the environment is confined.
 import { execFile } from "node:child_process";
@@ -131,7 +131,7 @@ export type NativeFacts = {
   readonly internet: boolean;
 };
 
-/** Tools, project dependencies and the web login's build, with room to spare (measured on x64, docs/windows-native.md). */
+/** Tools, project dependencies and the web login's build, with room to spare (an estimate; the x64 CI run prints the real use). */
 export const NATIVE_MIN_FREE_BYTES = 10 * 1024 ** 3;
 
 export function missingNative(facts: NativeFacts): Missing[] {

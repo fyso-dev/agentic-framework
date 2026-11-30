@@ -44,6 +44,8 @@ let bizView = { kind: "idle" };
  * @type {"choice" | "local" | "biz"}
  */
 let step = "choice";
+/** Windows without WSL: no Fyso Business choice yet, so "New environment" is the local form. */
+let windowsNative = false;
 
 /** @param {"list" | "new"} view */
 function show(view) {
@@ -61,11 +63,12 @@ function show(view) {
 /** Which part of "New environment" shows. An install in progress always wins. */
 function renderNew() {
   const installing = createView !== null && createView.kind !== "form";
+  if (windowsNative) step = "local";
   const bizForm = step === "biz" && bizView.kind === "chosen";
   byId("new-choice").hidden = installing || step !== "choice";
   byId("biz-flow").hidden = installing || step !== "biz" || bizForm;
   local.hidden = !installing && step !== "local" && !bizForm;
-  byId("back-choice").hidden = installing || step === "choice";
+  byId("back-choice").hidden = installing || step === "choice" || windowsNative;
   byId("create-lead").hidden = bizForm;
   const banner = byId("create-biz-project");
   banner.hidden = !bizForm || installing;
@@ -267,7 +270,7 @@ function errorText(error) {
     case "invalid":
       return [t("create.invalid"), ...error.fields.map((f) => t(`create.invalid_${f}`))];
     case "prerequisites":
-      return [t("create.prerequisites"), ...error.missing.map((m) => t(`create.missing_${m}`)), t(`create.prerequisites_fix_${error.fix}`)];
+      return [t(error.fix === "windows" ? "create.prerequisites_windows" : "create.prerequisites"), ...error.missing.map((m) => t(`create.missing_${m}`)), t(`create.prerequisites_fix_${error.fix}`)];
     case "resources":
       return [t("create.resources")];
     case "biz-expired":
@@ -292,7 +295,9 @@ function renderCreate(view) {
   }
   if (elapsedTimer !== null) clearInterval(elapsedTimer);
   elapsedTimer = null;
+  if (view.kind === "form" || view.kind === "running") windowsNative = view.windowsNative;
   if (view.kind === "form") {
+    byId("create-windows").hidden = !view.windowsNative;
     byId("create-folder").textContent = view.folder;
     const dev = byId("create-dev-source");
     dev.hidden = view.devSource === null;
@@ -316,6 +321,7 @@ function renderCreate(view) {
     tick();
     elapsedTimer = window.setInterval(tick, 1000);
     byId("create-target").textContent = view.folder ? t("create.target", { folder: view.folder }) : "";
+    byId("create-running-slow").hidden = !view.windowsNative;
     const cancel = /** @type {HTMLButtonElement} */ (byId("create-cancel"));
     cancel.textContent = t(view.cancelling ? "create.cancelling" : "create.cancel");
     cancel.disabled = view.cancelling;
@@ -420,6 +426,7 @@ byId("back-choice").addEventListener("click", () => {
   renderNew();
 });
 byId("create-pending-open").addEventListener("click", () => show("new"));
+byId("create-windows-docs").addEventListener("click", () => void fyso.create({ kind: "open-docs" }));
 
 document.getElementById("new")?.addEventListener("click", () => show("new"));
 document.getElementById("back")?.addEventListener("click", () => {

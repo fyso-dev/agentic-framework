@@ -19,17 +19,35 @@ import { canonicalFolder } from "../registry/legacy.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
 import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mise.ts";
 import { probeAt } from "../environments/probe.ts";
-import { localFolder, runWsl, wslArgs, type Place } from "../environments/wsl.ts";
+import { localFolder, runWsl, WSL_DISTRIBUTION, wslArgs, type Place } from "../environments/wsl.ts";
 import { socketPath } from "../environments/project.ts";
 import type { CreateCommand, CreateError, CreateView } from "../shared/api.ts";
 import type { Bring } from "../biz/flow.ts";
 import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type Stage, type Target } from "./events.ts";
 import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
 import { atLaunch, canResume, clearPending, readPending, writePending, type PendingCreate } from "./pending.ts";
-import { missingPrerequisites, prerequisitesFix, type HostFacts } from "./preflight.ts";
+import { chooseTarget, runNativeInstall, type NativeInstallOptions, type TemplatePin } from "./native-install.ts";
+import { missingNative, missingPrerequisites, prerequisitesFix, type HostFacts, type NativeFacts } from "./preflight.ts";
 import { parseForm, requestLine, type CreateForm, type InstallSource } from "./request.ts";
 
 const TAIL_LINES = 20;
+
+/**
+ * Windows without WSL (ADR 0005 D6): the framework owner's scripts create the environment on
+ * this machine instead of install.py. Fyso Business is not offered there yet (its extension's
+ * scripts need a Linux shell).
+ */
+export type NativeCreate = {
+  readonly template: TemplatePin & { readonly dev?: boolean };
+  /** The folder with Install-FysoNativeTools.ps1 and its siblings. */
+  readonly scripts: string;
+  /** Null skips the preflight (development only, see main.ts). */
+  readonly facts: ((folder: string) => Promise<NativeFacts>) | null;
+  readonly openDocs: () => Promise<void>;
+  /** Tests: the port block check and the install itself. */
+  readonly blockFree?: (port: number) => Promise<boolean>;
+  readonly run?: (options: NativeInstallOptions) => Promise<InstallRun>;
+};
 
 export type CreatorDeps = {
   readonly dataDir: string;
@@ -64,6 +82,8 @@ export type CreatorDeps = {
   /** Revoke the grant a Biz partial install holds before its folder goes to the trash. */
   readonly forget?: (folder: string, origin: Origin) => Promise<void>;
   readonly onChange: (view: CreateView) => void;
+  /** Windows without WSL; then `distribution` is null and `resources` is not used. */
+  readonly native?: NativeCreate | null;
 };
 
 type Running = {
@@ -72,6 +92,7 @@ type Running = {
   readonly startedAt: number;
   readonly log: string;
   readonly bring: Bring | null;
+  readonly native: boolean;
   stage: Stage;
   phase: Phase;
   cancelling: boolean;
@@ -115,9 +136,14 @@ export class Creator {
     this.#folder = deps.defaultFolder ?? join(homedir(), "Fyso");
   }
 
-  /** A folder of this flow (a Linux path inside the distribution on Windows) where it lives. */
+  /**
+   * A folder of this flow (a Linux path inside the distribution on Windows) where it lives. With
+   * native Windows, an unfinished install an earlier app left in WSL keeps its Linux path there.
+   */
   #place(folder: string): Place {
-    return { folder, distribution: this.#deps.distribution ?? undefined };
+    const fromWsl = this.#deps.native && process.platform === "win32" && folder.startsWith("/");
+    const distribution = this.#deps.distribution ?? (fromWsl ? WSL_DISTRIBUTION : undefined);
+    return { folder, distribution };
   }
 
   /** The folder as this app's own file operations reach it. */
@@ -127,7 +153,7 @@ export class Creator {
 
   /** One spelling per project: symlinks resolved here; inside WSL (no realpath from Windows), normalized. */
   async #canonical(folder: string): Promise<CanonicalFolder | null> {
-    if (!this.#deps.distribution) return canonicalFolder(folder);
+    if (!this.#place(folder).distribution) return canonicalFolder(folder);
     return (await exists(this.#local(folder))) ? (posix.normalize(folder) as CanonicalFolder) : null;
   }
 
@@ -154,7 +180,7 @@ export class Creator {
     const s = this.#state;
     switch (s.kind) {
       case "form":
-        return { kind: "form", folder: this.#folder, devSource: this.#deps.source.dev ? `${this.#deps.source.source} @ ${this.#deps.source.ref}` : null, error: s.error };
+        return { kind: "form", folder: this.#folder, devSource: this.#devSource(), windowsNative: Boolean(this.#deps.native), error: s.error };
       case "running":
         return {
           kind: "running",
@@ -164,6 +190,7 @@ export class Creator {
           stages: stagesFor(s.bring !== null),
           startedAt: s.startedAt,
           cancelling: s.cancelling,
+          windowsNative: s.native,
           tail: this.#tail,
         };
       case "done":
@@ -186,6 +213,12 @@ export class Creator {
         };
       }
     }
+  }
+
+  #devSource(): string | null {
+    const native = this.#deps.native?.template;
+    if (native) return native.dev ? `${native.source} @ ${native.ref ?? "main"}` : null;
+    return this.#deps.source.dev ? `${this.#deps.source.source} @ ${this.#deps.source.ref}` : null;
   }
 
   async #partial(pending: PendingCreate, busy: "resuming" | "removing" | null = null): Promise<State> {
@@ -238,6 +271,9 @@ export class Creator {
       case "reset":
         if (s.kind === "done" || s.kind === "form") this.#set({ kind: "form", error: null });
         return;
+      case "open-docs":
+        await this.#deps.native?.openDocs();
+        return;
     }
   }
 
@@ -250,6 +286,7 @@ export class Creator {
   async #start(raw: CreateForm, origin: "local" | "biz"): Promise<void> {
     const parsed = parseForm(raw, this.#folder);
     if (!parsed.ok) return this.#set({ kind: "form", error: { kind: "invalid", fields: parsed.fields } });
+    if (this.#deps.native) return origin === "local" ? this.#startNative(parsed.form, this.#deps.native) : this.#set({ kind: "form", error: { kind: "biz-expired" } });
     const path = await this.#deps.path();
     if (this.#deps.hostFacts) {
       const missing = missingPrerequisites(this.#deps.platform, await this.#deps.hostFacts(path));
@@ -273,6 +310,7 @@ export class Creator {
       startedAt,
       log,
       bring,
+      native: false,
       stage: "preparing",
       phase: "prepare",
       cancelling: false,
@@ -306,6 +344,68 @@ export class Creator {
       await this.#fail(running, error);
     } finally {
       await bring?.release().catch(() => {}); // no-op once the grant was handed to the project
+      finish();
+    }
+  }
+
+  /**
+   * Windows without WSL: the preflight, a folder and port block chosen here (install.py chooses
+   * its own), then the owner's scripts and the project's tasks (native-install.ts). The same
+   * running, partial and done states follow as with install.py.
+   */
+  async #startNative(form: CreateForm, native: NativeCreate): Promise<void> {
+    const parent = this.#folder;
+    if (native.facts) {
+      const missing = missingNative(await native.facts(parent));
+      if (missing.length) return this.#set({ kind: "form", error: { kind: "prerequisites", missing, fix: "windows" } });
+    }
+    if (!(await exists(join(native.scripts, "Install-FysoNativeTools.ps1")))) return this.#set({ kind: "form", error: { kind: "resources" } });
+    const registry = await readRegistry(this.#deps.dataDir);
+    const excludedPorts = reservedPortBlocks(registry).flatMap((b) => [b.first, b.last]);
+    const target = await chooseTarget(form, parent, excludedPorts, native.blockFree);
+    if (!target) return this.#set({ kind: "form", error: { kind: "prerequisites", missing: ["ports"], fix: "windows" } });
+    const startedAt = Date.now();
+    const log = join(this.#deps.dataDir, "logs", `create-${new Date(startedAt).toISOString().replace(/[:.]/g, "-")}.log`);
+    const running: Running = {
+      kind: "running",
+      name: form.name,
+      startedAt,
+      log,
+      bring: null,
+      native: true,
+      stage: "preparing",
+      phase: "prepare",
+      cancelling: false,
+      target: null,
+      pending: null,
+      failedStep: null,
+      message: null,
+      run: null,
+    };
+    this.#tail = [];
+    this.#set(running);
+    let finish!: () => void;
+    this.#finished = new Promise((resolve) => (finish = resolve));
+    try {
+      running.run = await (native.run ?? runNativeInstall)({
+        form,
+        target,
+        template: native.template,
+        dataDir: this.#deps.dataDir,
+        log,
+        onEvent: (event) => this.#onEvent(running, event),
+        onLine: (line) => {
+          this.#tail = [...this.#tail, line].slice(-TAIL_LINES);
+          this.#emitSoon();
+        },
+        ...(this.#deps.spawn ? { spawn: this.#deps.spawn } : {}),
+        script: (name) => join(native.scripts, name),
+      });
+      if (running.cancelling) running.run.cancel();
+      await this.#finish(running, await running.run.exited);
+    } catch (error) {
+      await this.#fail(running, error);
+    } finally {
       finish();
     }
   }
@@ -445,7 +545,7 @@ export class Creator {
         id = same.id;
         return registry;
       }
-      const distribution = this.#deps.distribution;
+      const distribution = this.#place(folder).distribution;
       const environment: Environment = { id: newEnvironmentId(), name, folder, ...(distribution ? { distribution } : {}), port, origin };
       id = environment.id;
       return addEnvironment(registry, environment);

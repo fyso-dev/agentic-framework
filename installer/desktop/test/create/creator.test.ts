@@ -176,7 +176,7 @@ test("cancelling before the workflow created the folder leaves nothing to resume
   while (!(await readPending(h.data)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
   await h.creator.command({ kind: "cancel" });
   await h.waitFor("form");
-  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: null });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, windowsNative: false, error: null });
   assert.equal(await readPending(h.data), null);
   assert.deepEqual(h.mise, []);
 });
@@ -224,7 +224,7 @@ test("a refusal before any folder exists returns to the form with install.py's m
 test("the form refuses bad input and missing prerequisites before spawning anything", async () => {
   const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }) });
   await h.creator.command({ kind: "start", origin: "local", form: { ...form, password: "short" } });
-  assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["password"] } });
+  assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, windowsNative: false, error: { kind: "invalid", fields: ["password"] } });
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = h.creator.view();
   assert.ok(view.kind === "form" && view.error?.kind === "prerequisites");
@@ -269,7 +269,7 @@ test("Biz: after install.py the extension step runs, then the environment is reg
 test("Biz: a local start never shows the Biz stage, and a Biz start without a chosen project creates nothing", async () => {
   const h = await harness("done", { takeBring: () => null });
   await h.creator.command({ kind: "start", origin: "biz", form });
-  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "biz-expired" } });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, windowsNative: false, error: { kind: "biz-expired" } });
   await assert.rejects(readFile(h.record), "install.py was never started");
   await h.creator.command({ kind: "start", origin: "local", form });
   await h.waitFor("done");
