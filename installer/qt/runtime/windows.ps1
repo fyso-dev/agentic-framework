@@ -41,7 +41,8 @@ try {
     if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { throw $copy.wsl_missing }
     $kernel = & wsl.exe --distribution $Distribution --exec uname -r 2>$null
     if ($LASTEXITCODE -ne 0 -or ($kernel -join '') -notmatch '(?i)WSL2') { throw $copy.wsl_missing }
-    & wsl.exe --distribution $Distribution --exec sh -c 'test "$(id -u)" -ne 0 && command -v python3 >/dev/null'
+    # No double quotes inside: Windows PowerShell 5.1 passes them to native programs unescaped.
+    & wsl.exe --distribution $Distribution --exec sh -c 'test $(id -u) -ne 0 && command -v python3 >/dev/null'
     if ($LASTEXITCODE -ne 0) { throw $copy.wsl_user }
     if ($Mode -eq 'Check') { Write-Output 'WSL2 ready'; exit 0 }
     if (-not $RequestFile -or (Split-Path -Leaf $RequestFile) -ne 'request.json' -or

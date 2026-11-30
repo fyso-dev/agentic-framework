@@ -1,0 +1,432 @@
+{
+  "startedAt": "2026-11-29T21:18:25.036Z",
+  "source": {
+    "framework": "<repo>",
+    "ref": "356d1146e2bd5ea1529418b3b78fdd7ccdefa39d",
+    "described": "v0.1.13-37-g356d114"
+  },
+  "extension": {
+    "source": "<ext-checkout>",
+    "head": "7fff0a3646e031b017ce698e543dff0b6ae5c544",
+    "described": "v0.5.2-6-g7fff0a3"
+  },
+  "biz": "http://localhost:3000",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "confine": "on",
+  "devOnly": "FYSO_BIZ_URL and FYSO_EXT_BIZ_SOURCE overrides",
+  "cancelSignIn": {
+    "choiceScreen": [
+      "Crear un entorno local",
+      "Un entorno nuevo en esta computadora, con tus propios agentes y tu propio usuario del panel.",
+      "Traer mi entorno de Fyso Business",
+      "Inicia sesión en Fyso Business y elige un proyecto: sus equipos, personas y permisos llegan solos."
+    ],
+    "afterCancel": "back on the choice, registry empty, nothing pending"
+  },
+  "bring": {
+    "port": 10000,
+    "handedToBrowserMs": 135,
+    "authorizeRequest": {
+      "scope": "mcp",
+      "codeChallengeMethod": "S256",
+      "redirect": "http://127.0.0.1:<port>/callback",
+      "hasState": true
+    },
+    "browser": {
+      "askedForPassword": true,
+      "landedOn": "/login"
+    },
+    "signInToProjectsMs": 31161,
+    "listed": {
+      "state": {
+        "seen": [
+          "running"
+        ],
+        "ms": 3
+      },
+      "text": [
+        "F4 Biz",
+        "Actual",
+        "",
+        "En marcha · Fyso Business · Puertos 10000–10019",
+        "",
+        "Detener",
+        "Abrir panel",
+        "Abrir carpeta",
+        "Usar como actual"
+      ]
+    },
+    "banner": "Proyecto Spike desktop de test-org",
+    "prefilledName": "Spike desktop",
+    "install": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 65
+        },
+        {
+          "stage": "generating",
+          "atMs": 324
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4407
+        },
+        {
+          "stage": "starting",
+          "atMs": 6704
+        },
+        {
+          "stage": "checking",
+          "atMs": 16670
+        },
+        {
+          "stage": "connecting",
+          "atMs": 18713
+        }
+      ],
+      "ms": 48922,
+      "final": "done"
+    },
+    "totalMs": 80233,
+    "confineOffWrittenTo": [],
+    "registered": {
+      "id": "2260b399-57ec-462d-aaed-a450f9e5f68a",
+      "name": "F4 Biz",
+      "folder": "<run>/app/projects/f4-biz",
+      "port": 10000,
+      "origin": {
+        "kind": "biz",
+        "bizUrl": "http://localhost:3000",
+        "organization": "test-org",
+        "account": null,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "projectName": "Spike desktop"
+      }
+    },
+    "readBack": {
+      "extensionAnswers": {
+        "_commit": "v0.5.2-6-g7fff0a3",
+        "_src_path": ".data/src/fyso-ext-biz",
+        "biz_url": "http://localhost:3000",
+        "biz_access_organization": "test-org",
+        "biz_access_project": "00000000-0000-4000-8000-000000000001"
+      },
+      "extensionStepLog": [
+        "[2026-11-29T21:19:15.720Z] $ mise run ext:add .data/src/fyso-ext-biz -- --defaults --vcs-ref HEAD -d biz_url=http://localhost:3000 -d biz_access_organization=test-org -d biz_access_project=00000000-0000-4000-8000-000000000001",
+        "[2026-11-29T21:19:45.937Z] mise run: exit 0"
+      ],
+      "peopleSync": {
+        "ok": true,
+        "count": 2,
+        "created": 2
+      },
+      "bizTeams": {
+        "departments": {
+          "Soporte Desktop": {
+            "equipoId": "46381917-da2b-4b05-a2c2-785ef160518b",
+            "version": 1,
+            "digest": "38305a7c7332ad72a08b964ab359dd0ec42d13b4f6b37c5870c16d2687a6298d",
+            "bots": [
+              "Soporte Bot"
+            ],
+            "managed": true
+          }
+        }
+      },
+      "managedByBiz": {
+        "departments": [
+          "Soporte Desktop"
+        ],
+        "bots": [
+          "Soporte Bot"
+        ]
+      },
+      "peopleDirectory": [
+        "Persona A",
+        "Persona B"
+      ],
+      "panelUrl": "http://panel.f4-biz-10000.localhost:10000",
+      "openMausBotBots": [
+        "Soporte Bot — Answers support questions · team Soporte Desktop · idle · id e3708724-de9b-4ee2-b1ed-aa33a1f352e0"
+      ],
+      "openMausBotChannels": [
+        "Soporte Desktop · 1 members · idle · id e6285026-1931-4b4c-ab8c-f06d525f3882"
+      ]
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 2713,
+      "tail": [
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "biz": [
+        "Fyso Biz MCP: authenticated and context available"
+      ]
+    },
+    "confinement": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/app/projects/f4-biz (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 10000,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 10001,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz",
+          "hostSocketsMissingInside": [
+            "fyso-ext-biz-10000.sock"
+          ]
+        },
+        "omb": {
+          "port": 10004,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz",
+          "hostSocketsMissingInside": [
+            "fyso-ext-biz-10000.sock"
+          ]
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "stop": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 265
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 18772
+    }
+  },
+  "second": {
+    "port": 10020,
+    "handedToBrowserMs": 117,
+    "authorizeRequest": {
+      "scope": "mcp",
+      "codeChallengeMethod": "S256",
+      "redirect": "http://127.0.0.1:<port>/callback",
+      "hasState": true
+    },
+    "browser": {
+      "askedForPassword": false,
+      "landedOn": "/oauth/authorize"
+    },
+    "signInToProjectsMs": 1011,
+    "listed": {
+      "title": "Proyectos de test-org",
+      "projects": [
+        "Spike desktop\nNivel: Operador · Equipos: Soporte Desktop"
+      ]
+    },
+    "banner": "Proyecto Spike desktop de test-org",
+    "prefilledName": "Spike desktop",
+    "install": {
+      "stages": [
+        {
+          "stage": "connecting",
+          "atMs": 36
+        },
+        {
+          "stage": "generating",
+          "atMs": 364
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4441
+        },
+        {
+          "stage": "starting",
+          "atMs": 6479
+        },
+        {
+          "stage": "checking",
+          "atMs": 16681
+        },
+        {
+          "stage": "connecting",
+          "atMs": 18723
+        }
+      ],
+      "ms": 48910,
+      "final": "done"
+    },
+    "totalMs": 49995,
+    "clients": {
+      "first": "8QvtL-Hf7KB5CqFr",
+      "second": "mjpzsifbvPV0S3hC",
+      "distinct": true
+    },
+    "firstRefresh1": {
+      "doctorExit": 0,
+      "line": [
+        "Fyso Biz MCP: authenticated and context available"
+      ],
+      "rotated": true,
+      "expiresInS": 3600
+    },
+    "firstRefresh2": {
+      "doctorExit": 0,
+      "line": [
+        "Fyso Biz MCP: authenticated and context available"
+      ],
+      "rotated": true,
+      "expiresInS": 3600
+    },
+    "registered": {
+      "id": "64142251-9155-4df7-939e-10442c34a0d3",
+      "name": "F4 Biz dos",
+      "folder": "<run>/app/projects/f4-biz-dos",
+      "port": 10020,
+      "origin": {
+        "kind": "biz",
+        "bizUrl": "http://localhost:3000",
+        "organization": "test-org",
+        "account": null,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "projectName": "Spike desktop"
+      }
+    }
+  },
+  "permissions": {
+    "workflowCapability": "workflow:hello:run",
+    "personA": {
+      "profile": {
+        "status": 200,
+        "body": "{\"connected\":true}"
+      },
+      "control": 200,
+      "run": {
+        "status": 200,
+        "body": "{\"dagRunId\":\"0356Cb8btXBmNp9u244Rsm\"}\n"
+      },
+      "wiki": 200
+    },
+    "personB": {
+      "profile": {
+        "status": 200,
+        "body": "{\"connected\":true}"
+      },
+      "control": 200,
+      "run": {
+        "status": 403,
+        "body": ""
+      },
+      "wiki": 403
+    }
+  },
+  "cancelInstall": {
+    "port": 10040,
+    "handedToBrowserMs": 121,
+    "authorizeRequest": {
+      "scope": "mcp",
+      "codeChallengeMethod": "S256",
+      "redirect": "http://127.0.0.1:<port>/callback",
+      "hasState": true
+    },
+    "browser": {
+      "askedForPassword": false,
+      "landedOn": "/oauth/authorize"
+    },
+    "signInToProjectsMs": 1165,
+    "listed": {
+      "title": "Proyectos de test-org",
+      "projects": [
+        "Spike desktop\nNivel: Operador · Equipos: Soporte Desktop"
+      ]
+    },
+    "banner": "Proyecto Spike desktop de test-org",
+    "prefilledName": "Spike desktop",
+    "beforeCancel": {
+      "stages": [
+        {
+          "stage": "connecting",
+          "atMs": 37
+        },
+        {
+          "stage": "generating",
+          "atMs": 363
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4442
+        },
+        {
+          "stage": "starting",
+          "atMs": 6479
+        },
+        {
+          "stage": "checking",
+          "atMs": 16692
+        },
+        {
+          "stage": "connecting",
+          "atMs": 18990
+        }
+      ],
+      "ms": 18990,
+      "final": "running"
+    },
+    "afterCancel": {
+      "stages": [
+        {
+          "stage": "connecting",
+          "atMs": 22075
+        }
+      ],
+      "ms": 23923,
+      "final": "partial"
+    },
+    "pending": {
+      "phase": "extension",
+      "outcome": "cancelled",
+      "origin": {
+        "kind": "biz",
+        "bizUrl": "http://localhost:3000",
+        "organization": "test-org",
+        "account": null,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "projectName": "Spike desktop"
+      }
+    },
+    "partialView": [
+      "Cancelaste la creación de F4 Cancel",
+      "Quedó una carpeta a medio crear en <run>/app/projects/f4-cancel, detenida y fuera de tu lista. No se puede completar: elimínala y vuelve a crear el entorno.",
+      "Registro: <run>/app/<fyso-home>/logs/create-2026-11-29T21-21-20-419Z.log",
+      "Eliminar lo creado"
+    ],
+    "resumeOffered": false,
+    "portsAfterCancel": [],
+    "afterRemove": {
+      "pending": null,
+      "registered": 2,
+      "trashed": [
+        "<run>/app/projects/f4-cancel"
+      ]
+    }
+  },
+  "finishedAt": "2026-11-29T21:23:59.908Z",
+  "failures": []
+}

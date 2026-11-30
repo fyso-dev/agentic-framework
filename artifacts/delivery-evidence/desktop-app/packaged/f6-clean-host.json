@@ -1,0 +1,92 @@
+{
+  "startedAt": "2026-11-29T22:19:15.210Z",
+  "env": [
+    "DBUS_SESSION_BUS_ADDRESS",
+    "DISPLAY",
+    "FYSO_LANG",
+    "HOME",
+    "LANG",
+    "PATH",
+    "SHELL",
+    "XAUTHORITY",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_RUNTIME_DIR",
+    "XDG_SESSION_TYPE"
+  ],
+  "path": "/usr/bin:/bin",
+  "firstLaunch": {
+    "launchToChoiceMs": 1492,
+    "listHidden": true,
+    "chromiumSandbox": {
+      "anyNoSandboxFlag": false,
+      "renderers": 1,
+      "renderersSandboxed": true,
+      "processes": [
+        {
+          "type": "browser",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": false,
+          "ownUserNamespace": true,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": false,
+          "ownUserNamespace": true,
+          "seccomp": 0
+        },
+        {
+          "type": "gpu-process",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "utility",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "renderer",
+          "noSandboxFlag": false,
+          "ownUserNamespace": true,
+          "seccomp": 2
+        }
+      ]
+    },
+    "dataFolder": "<run>/person/.config/Fyso",
+    "dataFolderExists": true,
+    "appEnv": {
+      "home": "<run>/person",
+      "userData": "<run>/person/.config/Fyso"
+    }
+  },
+  "startWithoutMise": {
+    "waited": {
+      "seen": [
+        "starting",
+        "failed"
+      ],
+      "ms": 267
+    },
+    "hint": "No se encontró mise, que Fyso usa para arrancar y detener entornos. Instálalo (https://mise.jdx.dev) o crea un entorno nuevo desde Fyso, que lo instala, y vuelve a intentarlo.",
+    "logTail": [
+      "[2026-11-29T22:19:18.107Z] $ mise run up",
+      "[2026-11-29T22:19:18.136Z] mise run: exit 127"
+    ]
+  },
+  "finishedAt": "2026-11-29T22:19:18.532Z",
+  "failures": []
+}

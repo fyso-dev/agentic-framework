@@ -64,8 +64,22 @@ stops with the reason unless `FYSO_CONFINE=off`.
 
 ## Known limits
 
-- **Linux is not verified yet.** The policy is built and unit-tested; no generated
-  project has run confined on Linux. Abstract Unix sockets (Linux only) stay reachable.
+- **Linux: verified on Ubuntu 24.04 (2026-11-29)** with projects created by the desktop
+  app, a local one and one with fyso-ext-biz, after two fixes (the selftest's probe of the
+  project's parent, the stop signal below): doctor's selftest green, Dagu and OpenMausBot
+  in a bubblewrap sandbox, workflows and the extension hooks working
+  ([evidence](../artifacts/delivery-evidence/desktop-app/f3-confined.md)). Abstract Unix
+  sockets (Linux only) stay reachable. A project socket created after the sandbox started
+  (an extension installed while the project runs) is not visible inside:
+  `linuxSockets()` binds only the sockets that exist at start.
+- **Stopping on Linux.** bubblewrap runs with `--die-with-parent` and forwards no signal,
+  so process-compose stops `dagu` and `omb` through `confine.cjs` only
+  (`shutdown.parent_only`), which signals the command inside the sandbox. A group signal
+  SIGKILLed it, and OpenMausBot then kept a data-folder lease that a later sandbox (a new
+  PID namespace) cannot reclaim.
+- **PATH links widen what is readable.** Each link in a home-folder `PATH` entry makes
+  the folder it leads to readable (the claude CLI's case). A link into a personal folder
+  exposes that whole folder.
 - **Token refresh.** An engine that refreshes its login by replacing the credential file
   (instead of writing it in place) replaces the link in the private home: the project
   keeps the new token and the user's file keeps the old one. Claude Code was verified

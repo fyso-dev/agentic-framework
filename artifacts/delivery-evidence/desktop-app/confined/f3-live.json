@@ -1,0 +1,270 @@
+{
+  "startedAt": "2026-11-29T21:24:55.693Z",
+  "source": {
+    "source": "<repo>",
+    "ref": "356d1146e2bd5ea1529418b3b78fdd7ccdefa39d",
+    "described": "v0.1.13-37-g356d114",
+    "uncommittedTrackedChanges": true
+  },
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "confine": "on",
+  "devOnly": "none in create, cancel and perf; failure skips the preflight",
+  "create": {
+    "port": 10060,
+    "create": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 73
+        },
+        {
+          "stage": "generating",
+          "atMs": 331
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4484
+        },
+        {
+          "stage": "starting",
+          "atMs": 6778
+        },
+        {
+          "stage": "checking",
+          "atMs": 16546
+        }
+      ],
+      "ms": 18595,
+      "final": "done"
+    },
+    "argvSamples": {
+      "samples": 74,
+      "leaks": []
+    },
+    "confineOffWrittenTo": [],
+    "registered": {
+      "name": "F3 Live",
+      "folder": "<run>/create/projects/f3-live",
+      "port": 10060,
+      "origin": {
+        "kind": "local"
+      },
+      "current": true
+    },
+    "listedAfterCreate": {
+      "seen": [
+        "running"
+      ],
+      "ms": 2
+    },
+    "copierAnswers": {
+      "_commit": "v0.1.13-37-g356d114",
+      "_src_path": "<repo>",
+      "port_base": "10060",
+      "project_slug": "f3-live"
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 2130,
+      "tail": [
+        "  ✓ web login service answers",
+        "  ✓ gateway denies unauthenticated access",
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "warnings": []
+    },
+    "confinement": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 10060,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 10061,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "hostSocketsMissingInside": []
+        },
+        "omb": {
+          "port": 10064,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "hostSocketsMissingInside": []
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "stop1": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 266
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 8881
+    },
+    "confinementAfterStart": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 10060,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 10061,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "hostSocketsMissingInside": []
+        },
+        "omb": {
+          "port": 10064,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "hostSocketsMissingInside": []
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "panel": {
+      "panelUrl": "http://panel.f3-live-10060.localhost:10060",
+      "anonymousStatus": 302,
+      "loginStatus": 200,
+      "signedInStatus": 200,
+      "signedInTitle": "Fyso"
+    },
+    "stop2": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 267
+    },
+    "portsAfterStop": [],
+    "passwordFoundIn": []
+  },
+  "cancel": {
+    "port": 10080,
+    "untilCancel": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 77
+        },
+        {
+          "stage": "generating",
+          "atMs": 335
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4163
+        },
+        {
+          "stage": "starting",
+          "atMs": 6456
+        }
+      ],
+      "ms": 6456,
+      "final": "running"
+    },
+    "listenersBeforeCancel": [
+      10081,
+      10086,
+      10089
+    ],
+    "cancelledAtMs": 8471,
+    "partialAtMs": 10800,
+    "partialView": [
+      "Cancelaste la creación de F3 Cancel",
+      "Quedó una carpeta a medio crear en <run>/cancel/projects/f3-cancel, detenida y fuera de tu lista. No se puede completar: elimínala y vuelve a crear el entorno.",
+      "Registro: <run>/cancel/<fyso-home>/logs/create-2026-11-29T21-25-28-259Z.log",
+      "Eliminar lo creado"
+    ],
+    "pending": {
+      "outcome": "cancelled",
+      "phase": "workflow",
+      "folder": "<run>/cancel/projects/f3-cancel",
+      "slug": "f3-cancel",
+      "port": 10080
+    },
+    "inInstallPyRegistry": false,
+    "portsAfterCancel": [],
+    "socketAfterCancel": false,
+    "leftOnDisk": {
+      "folder": true,
+      "entries": [
+        ".copier-answers.yml",
+        ".data",
+        ".git",
+        ".gitignore",
+        ".mcp.json",
+        ".sops.yaml",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "Caddyfile",
+        "README.md",
+        "framework",
+        "mise.toml",
+        "process-compose.yaml",
+        "project",
+        "secrets.enc.yaml",
+        "state"
+      ],
+      "git": true
+    },
+    "nextLaunch": {
+      "registryEnvironments": 0,
+      "listNotice": "La creación de F3 Cancel quedó sin terminar. Ver"
+    },
+    "removeCalls": [
+      [
+        "message-box",
+        "¿Eliminar lo que se creó de F3 Cancel?"
+      ],
+      [
+        "trash",
+        "<run>/cancel/projects/f3-cancel"
+      ]
+    ],
+    "afterRemove": {
+      "pendingRecord": false,
+      "registryEnvironments": 0,
+      "folderMovedTo": "<run>/trash/f3-cancel"
+    }
+  },
+  "leftRunning": [],
+  "finishedAt": "2026-11-29T21:25:41.694Z",
+  "failures": []
+}

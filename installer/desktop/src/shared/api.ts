@@ -1,0 +1,125 @@
+// What the main process shows the window and the tray. The renderer (plain JS, checked by
+// tsc through JSDoc) imports these types only. It may show a folder, but sends back only
+// environment ids and create commands, never a folder or a URL.
+import type { Resource } from "i18next";
+import type { Phase, Stage } from "../create/events.ts";
+import type { Missing, PrerequisitesFix } from "../create/preflight.ts";
+import type { CreateForm, FormField } from "../create/request.ts";
+import type { Access } from "../environments/access.ts";
+import type { RunState } from "../environments/state.ts";
+import type { BizCommand, BizFailureReason, BizView } from "../biz/flow.ts";
+import type { BizDepartment, BizProject } from "../biz/reading.ts";
+
+export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, FormField, Missing, Phase, RunState, Stage };
+
+export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "remove";
+export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel", "open-folder", "remove"];
+
+export type EnvironmentView = {
+  readonly id: string;
+  readonly name: string;
+  readonly port: number;
+  readonly origin: "local" | "biz";
+  /** A Fyso Business environment's organization (its display name when known). Null when local. */
+  readonly organization: { readonly slug: string; readonly name: string | null } | null;
+  readonly state: RunState;
+  /** Shown, never sent back (for a folder that went missing). */
+  readonly folder: string;
+  /**
+   * A running Fyso Business environment's access, as its extension last reported it
+   * (`checking` until the first answer). Null for a local or stopped one: unknown, not guessed.
+   */
+  readonly access: Access | "checking" | null;
+  /** The log the start and stop commands write, shown when one fails. */
+  readonly log: string;
+  /** The last start or stop failed because mise is not installed. */
+  readonly miseMissing: boolean;
+  readonly can: { readonly start: boolean; readonly stop: boolean; readonly openPanel: boolean; readonly remove: boolean };
+};
+
+export type Snapshot = {
+  readonly environments: readonly EnvironmentView[];
+  /** False where the desktop has no tray area: the window is then the whole app. */
+  readonly traySupported: boolean;
+  /** Set when the registry cannot be read; the list is then empty on purpose. */
+  readonly error: string | null;
+};
+
+export type Texts = { readonly lng: string; readonly resources: Resource };
+
+export type View = "list" | "new";
+
+/** Why the create form could not start, or why an install that created nothing failed. */
+export type CreateError =
+  | { readonly kind: "invalid"; readonly fields: readonly FormField[] }
+  | { readonly kind: "prerequisites"; readonly missing: readonly Missing[]; readonly fix: PrerequisitesFix }
+  | { readonly kind: "resources" }
+  /** The Fyso Business sign-in or choice was no longer there when the form was sent. */
+  | { readonly kind: "biz-expired" }
+  | { readonly kind: "failed"; readonly message: string | null; readonly log: string };
+
+/**
+ * Creating a local environment (plan step F3). Folders are shown, never sent back: the main
+ * process owns the folder (native dialog) and the partial install it may remove.
+ */
+export type CreateView =
+  | { readonly kind: "form"; readonly folder: string; readonly devSource: string | null; readonly error: CreateError | null }
+  | {
+      readonly kind: "running";
+      readonly name: string;
+      readonly folder: string | null;
+      readonly stage: Stage;
+      /** The stages this install goes through (a Biz environment adds `connecting`). */
+      readonly stages: readonly Stage[];
+      /** Epoch milliseconds, for the elapsed time. */
+      readonly startedAt: number;
+      readonly cancelling: boolean;
+      readonly tail: readonly string[];
+    }
+  | { readonly kind: "done"; readonly id: string; readonly name: string }
+  | {
+      readonly kind: "partial";
+      readonly name: string;
+      readonly folder: string;
+      readonly reason: "failed" | "cancelled" | "interrupted";
+      readonly phase: Phase;
+      readonly failedStep: string | null;
+      readonly message: string | null;
+      /** The checks doctor failed (its own English lines), when the install stopped at doctor. */
+      readonly checks: readonly string[];
+      readonly log: string;
+      readonly canResume: boolean;
+      readonly busy: "resuming" | "removing" | null;
+      readonly tail: readonly string[];
+    };
+
+export type CreateCommand =
+  | { readonly kind: "choose-folder" }
+  | { readonly kind: "start"; readonly form: CreateForm; readonly origin: "local" | "biz" }
+  | { readonly kind: "cancel" }
+  | { readonly kind: "resume" }
+  | { readonly kind: "remove" }
+  | { readonly kind: "reset" };
+
+export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset"];
+
+/** The preload's `window.fyso`. */
+export type FysoApi = {
+  snapshot(): Promise<Snapshot>;
+  texts(): Promise<Texts>;
+  act(kind: ActionKind, id: string): Promise<void>;
+  onSnapshot(listener: (snapshot: Snapshot) => void): void;
+  onView(listener: (view: View) => void): void;
+  createView(): Promise<CreateView>;
+  create(command: CreateCommand): Promise<void>;
+  onCreate(listener: (view: CreateView) => void): void;
+  bizView(): Promise<BizView>;
+  biz(command: BizCommand): Promise<void>;
+  onBiz(listener: (view: BizView) => void): void;
+};
+
+declare global {
+  interface Window {
+    fyso: FysoApi;
+  }
+}
