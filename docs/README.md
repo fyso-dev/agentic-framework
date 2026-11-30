@@ -115,7 +115,7 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
-2026-11-30: **The desktop app builds, installs and runs on macOS and Windows, proven on CI runners.** Every pull request that touches it builds the packages on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, installs each and opens it with fresh data folders; on demand it also creates a local environment from the installed app. On Windows the environment lives in WSL2, which the hosted runner runs. Merging to `main` replaces the `desktop-preview` prerelease with the seven files. Findings:
+2026-11-30: **The desktop app builds, installs and runs on macOS and Windows, proven on CI runners.** Every pull request that touches it builds the packages on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, installs each and opens it with fresh data folders; on demand it also creates a local environment from the installed app and starts and stops it from the list. On Windows the environment lives in WSL2, which the hosted runner runs. Merging to `main` replaces the `desktop-preview` prerelease with the seven files. Findings:
 
 - electron-builder skips all signing in pull requests, ad hoc included, which left the macOS bundle's seal broken ("damaged" when downloaded). Pull requests now sign ad hoc like the release, and the job checks the seal.
 - `windows.ps1 -Mode Check` refused a ready distribution: Windows PowerShell 5.1 passed its quoted shell command to `wsl.exe` unescaped. Fixed for the app and the Qt wizard.
@@ -123,7 +123,7 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 - The registry lock returned EPERM instead of EEXIST on Windows while another process released it; it is retried.
 - Not proven: a person opening a downloaded copy (Gatekeeper, SmartScreen), the panel in a Windows browser, the release publication (it first runs on merge; its dry run passes).
 
-[Run](https://github.com/fyso-dev/agentic-framework/actions/runs/46466829819) · [plan](desktop-app-plan.md#f6a-design-macos-and-windows) · [installer/desktop/README.md](../installer/desktop/README.md)
+[Run](https://github.com/fyso-dev/agentic-framework/actions/runs/46469812479) · [plan](desktop-app-plan.md#f6a-design-macos-and-windows) · [installer/desktop/README.md](../installer/desktop/README.md)
 
 2026-11-30: **The desktop app no longer has a current environment.** "Usar como actual", the "Actual" pill, the row's accent edge and the tray's `✓` are gone; each environment keeps its own actions in its row and its tray submenu. The registry file still carries `current` for the macOS app and the framework's tools; the app keeps the value it finds. Rows now fit their four actions on one line at the minimum window width. Tray scenario and screenshots run live and isolated on port 11800.
 
