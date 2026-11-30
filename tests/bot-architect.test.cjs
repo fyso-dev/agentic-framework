@@ -54,3 +54,48 @@ test('large package travels through stdin and a short reference into the import 
     assert.equal(fs.readFileSync(path.join(root,'project/bots/teams/ventas/revisions',result.digest,'skills/a/guide/SKILL.md'),'utf8').length,160000);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
+
+// A generated project whose snapshot, CLI and git steps block longer than OpenMausBot keeps an idle
+// connection open, and whose .copier-answers.yml records the local template clone it came from.
+test('the first apply succeeds when slow sync steps outlast the OpenMausBot keep-alive',async t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http');
+  const {execFileSync,execFile}=require('node:child_process'),{promisify}=require('node:util');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-architect-apply-')),bin=path.join(root,'bin'),botsFile=path.join(root,'live.json');
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  for(const dir of ['bin','project/bots','framework/scripts'])fs.mkdirSync(path.join(root,dir),{recursive:true});
+  fs.writeFileSync(path.join(root,'.gitignore'),'bin/\n.data/\nlive.json\n');
+  fs.writeFileSync(path.join(root,'.copier-answers.yml'),`_src_path: ${'/'}home/someone/agentic-framework\n`);
+  fs.writeFileSync(path.join(root,'project/bots/team.yaml'),'version: 1\nbots: []\n');
+  fs.copyFileSync(require.resolve('../template/framework/scripts/check-paths.sh'),path.join(root,'framework/scripts/check-paths.sh'));
+  // The snapshot after the bots commit is the slow one: it outlasts the idle connection.
+  fs.writeFileSync(path.join(root,'framework/scripts/snapshot.sh'),'#!/bin/sh\n[ "$1" = commit ] || exit 0\n[ ! -f .data/committed ] || sleep 1.5\ntouch .data/committed\n',{mode:0o755});
+  fs.writeFileSync(path.join(bin,'gitleaks'),'#!/bin/sh\nexit 0\n',{mode:0o755});
+  fs.writeFileSync(path.join(bin,'openmausbot'),`#!/usr/bin/env node
+const fs=require('node:fs'),[cmd,sub,file,...rest]=process.argv.slice(2);
+if(cmd==='team'&&sub==='export'){fs.writeFileSync(rest[0],'version: 1\\nbots: []\\n');process.exit(0);}
+if(cmd==='team'&&sub==='apply'&&!rest.includes('--dry-run'))fs.writeFileSync(${JSON.stringify(botsFile)},JSON.stringify([{id:'bot-1',name:JSON.parse(fs.readFileSync(file,'utf8')).bots[0].name}]));
+console.log(JSON.stringify({created:1,changed:0,deleted:0,plan:[]}));
+`,{mode:0o755});
+  fs.writeFileSync(botsFile,'[]');
+  const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
+  git('init','-q');git('config','user.name','Test');git('config','user.email','test@example.invalid');git('add','.');git('commit','-qm','initial');
+  // Like OpenMausBot, keep connections alive and close an idle one after a timeout.
+  const idle=new WeakMap();
+  const server=http.createServer((req,res)=>{
+    clearTimeout(idle.get(req.socket));
+    res.on('finish',()=>idle.set(req.socket,setTimeout(()=>req.socket.end(),500)));
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify(req.url==='/api/bots'?{bots:JSON.parse(fs.readFileSync(botsFile,'utf8'))}:{}));
+  });
+  server.keepAliveTimeout=0;
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const env={...process.env,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_OMB_PORT:String(server.address().port),PATH:bin+path.delimiter+process.env.PATH};
+  const architect=async extra=>JSON.parse((await promisify(execFile)(process.execPath,[require.resolve('../template/framework/scripts/bot-architect.cjs')],{env:{...env,...extra}})).stdout);
+  const {planId}=await architect({OP:'plan',ACTION:'create',BOT_B64:Buffer.from(JSON.stringify({name:'Ventas',model:'claude/sonnet',soul:'Sells.'})).toString('base64')});
+  const result=await architect({OP:'apply',PLAN_ID:planId});
+  assert.equal(result.botId,'bot-1');
+  assert.equal(result.commit,git('rev-parse','HEAD'));
+  assert.equal(git('log','-1','--format=%s'),'bots: create through Bot Architect');
+  assert.match(git('show','HEAD:project/bots/team.yaml'),/name: Ventas/);
+});
