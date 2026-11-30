@@ -88,13 +88,17 @@ async function probeStart(log: string): Promise<void> {
   const exec = promisify(execFile);
   const env = { ...process.env, MISE_SOPS_ROPS: "false", MISE_YES: "1", Path: `${join(mise, "..")};${process.env.SystemRoot}\\System32;${process.env.PATH ?? process.env.Path ?? ""}` };
   const replay = `
-    const fs = require("fs"), cp = require("child_process");
-    const exe = cp.execFileSync("powershell.exe", ["-NoProfile", "-Command", "(Get-Command process-compose.exe -CommandType Application).Source"], { encoding: "utf8" }).trim();
+    const fs = require("fs"), cp = require("child_process"), path = require("path");
+    const exe = cp.execFileSync("powershell.exe", ["-NoProfile", "-Command", "(Get-Command process-compose.exe -CommandType Application | Select-Object -First 1).Source"], { encoding: "utf8" }).trim();
     const root = process.env.FYSO_ROOT;
-    console.log(JSON.stringify({ exe, exeExists: fs.existsSync(exe), root, rootExists: !!root && fs.existsSync(root), data: process.env.FYSO_DATA }));
-    const child = cp.spawn(exe, ["version"], { cwd: root, env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH }, stdio: "pipe", windowsHide: true, detached: true });
-    child.on("error", (e) => console.log("spawn error", e.code, e.syscall, e.path, e.message));
-    child.stdout.on("data", (d) => console.log("spawn ok", String(d).trim()));`;
+    const dir = path.dirname(exe);
+    console.log(JSON.stringify({ exe, root, rootExists: !!root && fs.existsSync(root), lstat: (() => { try { const s = fs.lstatSync(exe); return { size: s.size, link: s.isSymbolicLink() }; } catch (e) { return e.code; } })(), real: (() => { try { return fs.realpathSync(exe); } catch (e) { return e.code; } })() }));
+    console.log(cp.execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-ChildItem -Force -LiteralPath '" + dir + "' | ForEach-Object { $_.Name + ' ' + $_.Length + ' ' + $_.LinkType + ' ' + ($_.Target -join ',') + ' ' + $_.Attributes }; Get-Item -Force -LiteralPath '" + dir + "' | ForEach-Object { 'DIR ' + $_.LinkType + ' ' + ($_.Target -join ',') }"], { encoding: "utf8" }));
+    const tries = { plain: {}, cwd: { cwd: root }, env: { env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } }, detached: { detached: true }, all: { cwd: root, env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH }, detached: true, windowsHide: true } };
+    for (const [name, o] of Object.entries(tries)) {
+      try { console.log(name, "ok", cp.execFileSync(exe, ["version"], { ...o, encoding: "utf8", timeout: 20000 }).trim().split("\\n")[0]); }
+      catch (e) { console.log(name, "error", e.code, e.message.split("\\n")[0]); }
+    }`;
   const runIt = (args: string[]) =>
     exec(mise, args, { cwd: folder, env, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 16 << 20 }).then(
       ({ stdout, stderr }) => `${stdout}\n${stderr}`,
