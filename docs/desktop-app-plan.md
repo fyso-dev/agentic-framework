@@ -1,12 +1,12 @@
 # Desktop app plan: one Electron app, local or Fyso Business environments
 
-Status: F1 (registry), F2 (app shell), F3 (create a local environment), F4 (first run: local or Fyso Business), F5 (switching and persistence) and the Linux part of F6 (AppImage and .deb) are built and verified on Linux. macOS and Windows packaging, updates (F6c) and retiring the older installers (F7) have not started. The decision is [ADR 0005](adr/0005-desktop-app-electron.md) (D98, proposed).
+Status: F1 (registry), F2 (app shell), F3 (create a local environment), F4 (first run: local or Fyso Business), F5 (switching and persistence) are built and verified on Linux. F6: packages for Linux, macOS (arm64 and Intel) and Windows are built, installed and opened in CI on each system, and a local environment is created from the installed app on macOS and, inside WSL2, on Windows in CI; no person has run them on a Mac or PC. Updates (F6c) and retiring the older installers (F7) have not started. The decision is [ADR 0005](adr/0005-desktop-app-electron.md) (D98, proposed).
 
 ## Goal
 
 One downloadable desktop app for Linux, macOS and Windows. On first run the person chooses between **creating a local environment** and **bringing an environment from Fyso Business**. The second path signs in to Fyso Business and brings the organization's teams, people and permissions through `fyso-ext-biz`. Every environment stays available on later launches, and the person can move between them.
 
-Delivery level: testable beta on Linux. macOS and Windows packaging is later work with its own acceptance.
+Delivery level: testable beta on Linux; a preview on macOS and Windows, proven on CI runners only (F6a).
 
 ## Constraints
 
@@ -158,7 +158,7 @@ Status: built and verified live on Linux against a local Fyso Business, unpackag
 
 ### F6. Packaging and updates
 
-Status: the Linux packages are built and proven against the packaged AppImage on Ubuntu 24.04. The .deb is built but not installed. macOS, Windows (F6a) and updates (F6c) have not started. Evidence: [f6-linux.md](../artifacts/delivery-evidence/desktop-app/f6-linux.md). Build with `mise -C installer/desktop run package`; the output goes to `installer/desktop/.data/dist/`.
+Status: the Linux packages are built and proven against the packaged AppImage on Ubuntu 24.04, and the .deb is installed and opened in CI. macOS and Windows (F6a) are built, installed and opened in CI; see the design below. Updates (F6c) have not started. Evidence: [f6-linux.md](../artifacts/delivery-evidence/desktop-app/f6-linux.md). Build with `mise -C installer/desktop run package`; the output goes to `installer/desktop/.data/dist/`.
 
 - **Packager.** electron-builder 26.18.1 (pinned): one tool builds the AppImage and the .deb, and the .deb gets its chrome-sandbox handling and Ubuntu 24.04 AppArmor profile from electron-builder's own template. Electron Forge has no AppImage maker. Electron is reused from `node_modules`.
 - **No compile step.** The package ships the same TypeScript sources inside `app.asar`, and Electron's Node strips the types there as in dev.
@@ -166,10 +166,10 @@ Status: the Linux packages are built and proven against the packaged AppImage on
 - **Chromium sandbox.** It is on in the package. The AppImage launcher adds `--no-sandbox` by itself where `unshare -Ur` fails (stock Ubuntu 24.04), so a packaged app refuses `--no-sandbox` and shows a message that names the .deb or the sysctl. Everything the app starts drops the AppImage mount from its environment.
 - **Clean account.** The preflight asks for git, which the Ubuntu 24.04 desktop manifest lacks. A start without mise says so. On an account with no coding engine installed and signed in, every local create ends as a partial install at doctor; the window lists doctor's failed checks.
 
-- [x] Files: `installer/desktop/electron-builder.yml`, `build/icon.png`, the `package` task, `.github/workflows/desktop-linux-package.yml` (manual dispatch, keeps artifacts, publishes nothing; actionlint passes; not run yet).
-- [ ] Change: Linux AppImage and .deb (done), macOS dmg, Windows installer (the environment still runs inside WSL2, reusing `installer/qt/runtime/windows.ps1`).
+- [x] Files: `installer/desktop/electron-builder.yml`, `build/icon.png`, the `package` task, `.github/workflows/desktop.yml` (every pull request that touches the app, three systems) and `desktop-release.yml` (on `main`: the rolling `desktop-preview` prerelease).
+- [x] Change: Linux AppImage and .deb, macOS `.dmg` and `.zip` per architecture (ad hoc signed), Windows per-user NSIS installer (the environment runs inside WSL2; `windows.ps1 -Mode Check` checks it).
 - [x] Verify (live, packaged AppImage): a confined create with doctor green, start, panel, stop; the tray over D-Bus; a second launch focusing the first; sandboxed renderers. On a fresh account: the first-run choice, the mise-missing message, and a cold create that bootstrapped mise and every tool, then stopped at doctor because no engine was signed in. The Biz flows (F4, F5) also ran from the AppImage.
-- [ ] Not done: a second machine, an installed .deb. macOS and Windows need their own hosts.
+- [ ] Not done: a person's Mac or PC opening a downloaded copy (Gatekeeper, SmartScreen), the panel in a Windows browser, the release publication itself (runs first on merge).
 - [x] Perf baseline, AppImage: 113 MiB download, 1.19 s median from launch to the rendered list (warm cache); the unpacked tree takes 0.58 s, the difference is the squashfs mount. .deb: 97 MiB download, 274 MiB installed.
 
 #### F6a design: macOS and Windows
@@ -185,8 +185,8 @@ Each system-dependent concern has one module with a per-system branch and unit t
 - **Packages.** macOS: `.dmg` and `.zip` per architecture, each built on its own runner (arm64 on `macos-15`, Intel on `macos-15-intel`) with that runner's Electron. Signed ad hoc without a certificate. Windows: a per-user NSIS installer. No updates.
 - **What CI proves, and what it cannot.** Every system runs the unit tests, builds, installs its own package (Linux: the `.deb` with `apt`; Windows: the NSIS installer with `/S`) and opens it with fresh data folders: first-run choice shown, fonts and images loaded, no console errors, tray on (macOS, Windows) or the window-only path (Linux under xvfb), clean quit. The Windows runner (`windows-2025`) runs WSL2: the job installs Ubuntu, sets it up as a person would (a non-root user, the tools) and checks the app's WSL layer and preflight against it; the unit tests also run the layer against a stand-in `wsl.exe` that records the arguments and stdin it got through Windows' command line. CI cannot prove Gatekeeper or SmartScreen on a downloaded copy (runner builds are not quarantined), the panel from a Windows browser, or the release publication before merge (a dry run of the same script runs on pull requests).
 
-- [ ] F6a, platform operations: start, stop, state, open folder and recovery after a WSL restart, per platform; `windows.ps1` today only checks or installs.
-- [x] F6b, packages, Linux. macOS and Windows packages remain.
+- [x] F6a, platform operations: start, stop, state, open folder and recovery after a WSL restart, per platform (design above). Proven in CI ([run](https://github.com/fyso-dev/agentic-framework/actions/runs/46466829819)): the WSL layer and the Windows preflight against a real WSL2 distribution; a create from the installed app on macOS (142 s) and on Windows inside WSL2 (127 s), each confined (Seatbelt; bubblewrap inside WSL), started, checked by doctor, whose only failures were the engine sign-in, and stopped. The list's start, stop and open folder on macOS and Windows ran in unit tests only.
+- [x] F6b, packages for Linux, macOS and Windows.
 - [ ] F6c, updates: updating the app keeps every environment and credential. On Linux the registry stays in the app's data folder whatever the package file, but no update path exists.
 
 ### F7. Retire the Swift app and the Qt wizard
@@ -216,7 +216,7 @@ The framework repo has no project verification skill. The app has scripted drive
 
 ## Unproven
 
-- macOS and Windows behaviour, signing and notarization: need those hosts and certificates.
+- macOS and Windows on a person's machine: a downloaded copy through Gatekeeper and SmartScreen, the menu bar and notification-area icons as drawn, the panel in a Windows browser through WSL's localhost forwarding. Signing and notarization need certificates that do not exist.
 - Production fyso.biz and the published extension catalog. Beta acceptance used a local Fyso Business.
 - A bot turn through a model under confinement: the confined runs started no model session.
 - The `fyso-hub` panel switcher is out of scope; it switches between environments on one server, not on a person's machine.
