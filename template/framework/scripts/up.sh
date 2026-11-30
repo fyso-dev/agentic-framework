@@ -11,13 +11,21 @@ node framework/scripts/mcp-config.cjs
 node framework/scripts/extensions.cjs check
 node framework/scripts/panel-data.cjs config
 
+# Extension connection hooks sync with outside services (Fyso Biz). The stack works without
+# them and they run again on the next start, so a failed hook is reported, not a failed start.
+# Access decisions stay live and fail closed in each extension's own policy.
+connect_extensions() {
+  framework/scripts/connect-extensions.sh && return
+  printf "warning: an extension's connection step failed (see above). The services are running; it runs again on the next start. 'mise run doctor' to inspect.\n" >&2
+}
+
 if stack_running; then
   # After `copier update` with the stack up: still repair models the engines retired (D37).
   node framework/scripts/managed-mcp.cjs
   framework/scripts/bots.sh repair || true
   node framework/scripts/connector-preferences.cjs restore
   node framework/scripts/app-access.cjs restore
-  framework/scripts/connect-extensions.sh
+  connect_extensions
   echo "Already running. 'mise run status' to inspect, 'mise run down' to stop."
   exit 0
 fi
@@ -50,7 +58,7 @@ for _ in $(seq 1 120); do
     framework/scripts/bots.sh repair || true
     node framework/scripts/connector-preferences.cjs restore
     node framework/scripts/app-access.cjs restore
-    framework/scripts/connect-extensions.sh
+    connect_extensions
     # Fill the panel's checklist right away (runs in Dagu, in the background).
     curl -fsS -o /dev/null -u "$FYSO_ADMIN_USER:$FYSO_ADMIN_PASSWORD" -H 'Content-Type: application/json' \
       -d '{}' "http://127.0.0.1:$FYSO_DAGU_PORT/api/v1/dags/fyso-setup-check/enqueue" || true
