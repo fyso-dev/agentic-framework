@@ -38,6 +38,19 @@ The app owns only what nothing else has: the first-run choice, one environment r
 
 **Windows runs each environment inside WSL2** (2026-11-30), as the Qt wizard does. The app calls `wsl.exe --exec` itself for `install.py` and `mise`, with the install request on stdin, instead of `windows.ps1 -Mode Install`, which reads the request (password included) from a file on disk; `windows.ps1 -Mode Check` stays the WSL2 check. Its state comes from inside the distribution: one `wsl.exe` call per poll asks the stacks' sockets, after `wsl.exe --list --running`, so the app never starts a stopped WSL. One module holds this boundary (`installer/desktop/src/environments/wsl.ts`); the design is in the [plan](../desktop-app-plan.md#f6a-design-macos-and-windows).
 
+### Windows runs new environments natively (D99)
+
+2026-11-30, proposed, supersedes the WSL2 paragraph above for new environments. A person on Windows installs the app and creates an environment with nothing else to install: no WSL, no Ubuntu, no reboot, no terminal, no administrator rights.
+
+- **Create** runs the [native Windows runtime](../windows-native.md) scripts the app ships (`installer/windows`): `Install-FysoNativeTools.ps1` (portable MinGit and mise), `New-FysoNativeProject.ps1`, `Install-FysoNativeRuntime.ps1`, then the project's own `mise run up` and `mise run doctor`. Each is a hidden process (`windowsHide`, `powershell.exe -NoProfile -NonInteractive -File`); cancel stops its whole tree. The app picks the folder (`%USERPROFILE%\Fyso`), slug and port block as `install.py` would and emits the same events, so the creator's running, partial and resume states are shared. The panel password reaches the project only through `FYSO_INITIAL_PASSWORD_FILE`, a file in the app's data folder removed when the runtime installer exits.
+- **Start, stop and status** are the project's `mise run up|down` with the tools first on `Path` and the pinned SOPS settings; status is `GET /processes` on the supervisor's loopback port with its token (`.data/windows-supervisor`). A supervisor that died without `down` leaves its port file, so the app clears those files when nothing answers there before `up` or `down`.
+- **Preflight** in plain language: Windows 11, about 10 GB free, internet, a free port block.
+- **Template pin:** native files exist only on the framework owner's branch until PR #135 merges, so new Windows environments come from one commit of it (`NATIVE_TEMPLATE` in `installer/desktop/src/create/native-install.ts`). After the merge, its `ref` becomes `main`. A rebase of that branch drops the commit; then pin the new head.
+- **Isolation:** the native runtime has no agent sandbox. The create form says so once, neutrally, with a link to the guide.
+- **Kept, not extended:** environments registered inside WSL2 keep their distribution and run through `wsl.ts` as before.
+- **Not offered on Windows yet:** Fyso Business environments. Installing `fyso-ext-biz` runs Bash scripts that the native runtime does not port.
+- **Owner's scripts:** one change, `New-FysoNativeProject.ps1` takes optional `-ProjectName` and `-AdminUser`, because the form's name and panel user would otherwise be ignored.
+
 This is custom code beyond the panel and glue scripts, which is why it is recorded here. The 100 to 150 MB runtime that ADR 0003 objected to is accepted as the price of one codebase.
 
 ## Evidence
@@ -57,5 +70,6 @@ A throwaway prototype ran on Ubuntu 24.04 against a local Fyso Business (2026-11
 
 ## Not verified
 
+- Native Windows on a person's Windows 11 x64 PC (CI runs Windows Server 2025 x64), and a browser sign-in there.
 - macOS and Windows on a person's machine: CI builds, installs and opens the app on both, but no Mac or PC has run a downloaded copy. Signing and notarization: no certificates exist.
 - Production fyso.biz.

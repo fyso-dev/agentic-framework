@@ -11,7 +11,7 @@ Every change to this folder on `main` replaces the prerelease **desktop-preview*
 | Linux x64 | `Fyso-*.AppImage`, `fyso_*_amd64.deb` | natively, confined with bubblewrap |
 | macOS Apple silicon | `Fyso-*-arm64.dmg` (`.zip` too) | natively, confined with Seatbelt |
 | macOS Intel | `Fyso-*-x64.dmg` (`.zip` too) | natively, confined with Seatbelt |
-| Windows x64 | `Fyso-Setup-*-x64.exe` | inside WSL2 |
+| Windows x64 | `Fyso-Setup-*-x64.exe` | on Windows itself (earlier ones inside WSL2) |
 
 The builds are not signed with a certificate and do not update themselves.
 
@@ -25,13 +25,13 @@ The builds are not signed with a certificate and do not update themselves.
 
 Since macOS 15, Control-click > Open no longer skips this. The browser marks the download with the quarantine attribute, which is what makes macOS ask. The macOS builds are signed ad hoc (no certificate), which an Apple silicon Mac needs to run them at all. If macOS instead says the app "is damaged and can't be opened", the step above is not offered; removing the quarantine attribute in Terminal opens it (`xattr -dr com.apple.quarantine /Applications/Fyso.app`). Neither dialog has been seen on a person's Mac yet: CI builds are never quarantined.
 
-**Windows** (10 or 11, x64). If SmartScreen shows "Windows protected your PC" when you run the installer, click **More info**, then **Run anyway**. The installer puts Fyso in your account only (`%LOCALAPPDATA%\Programs`) and needs no administrator rights.
+**Windows** (11, x64). If SmartScreen shows "Windows protected your PC" when you run the installer, click **More info**, then **Run anyway**. The installer puts Fyso in your account only (`%LOCALAPPDATA%\Programs`) and needs no administrator rights.
 
 ## What each system needs
 
 - **Linux:** `bubblewrap socat python3 git`, and unprivileged user namespaces (stock Ubuntu 24.04 restricts them; the `.deb` brings its own AppArmor permission for the app, and creating an environment needs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`). The app checks before creating anything and says what is missing.
 - **macOS:** Apple's Command Line Tools (`xcode-select --install`), which bring git and Python 3. The app checks for them. The first environment on a Mac builds the web login (Tinyauth) from its pinned source once (the macOS menu bar app bundles a prebuilt copy instead); on a CI runner the whole first create took about 2.5 minutes.
-- **Windows:** WSL2 with an Ubuntu distribution named `Ubuntu` that has a non-root user and Python 3 (`wsl --install -d Ubuntu`, restart, open Ubuntu once, then `sudo apt install python3 git curl rsync lsof bubblewrap socat` in it). The app checks this with `installer/qt/runtime/windows.ps1 -Mode Check`, as the Qt wizard does. Environments live inside the distribution (default `~/Fyso`); the app reaches their files through `\\wsl.localhost\Ubuntu\…`, and the panel opens at its `*.localhost` address through WSL's localhost forwarding.
+- **Windows:** Windows 11, about 10 GB free and an internet connection; nothing to install by hand (D99). The app runs the [native Windows runtime](../../docs/windows-native.md) scripts it ships (`resources\windows`), hidden, and the project's own `mise run up|down|doctor`. New environments go to `%USERPROFILE%\Fyso`. The first create downloads portable Git and mise and builds the web login, so it is slow; later ones reuse them. Agents run without the OS sandbox they have on Linux and macOS, and Fyso Business environments are not offered on Windows yet. Environments an earlier version created inside WSL2 keep running there.
 
 ## Development
 
@@ -42,7 +42,7 @@ mise -C installer/desktop run package   # this system's packages into .data/dist
 mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG_STATE_HOME)
 ```
 
-`.github/workflows/desktop.yml` runs on every pull request that touches the app: unit tests, type check, packages and a smoke run of each installed package (`driver/smoke.ts`) on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, plus a dry run of the release publication. A pull request labelled `desktop-live-create` (or a manual run) also creates a local environment from the installed app on macOS and, inside WSL2, on Windows, then starts and stops it from the list (`driver/live-create.ts`).
+`.github/workflows/desktop.yml` runs on every pull request that touches the app: unit tests, type check, packages and a smoke run of each installed package (`driver/smoke.ts`) on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, plus a dry run of the release publication. A pull request labelled `desktop-live-create` (or a manual run) also creates a local environment from the installed app on macOS (`driver/live-create.ts`) and natively on Windows (`driver/live-create-windows.ts`: the signed-in panel, then Stop, Start and Stop from the list).
 
 ## Signing
 
