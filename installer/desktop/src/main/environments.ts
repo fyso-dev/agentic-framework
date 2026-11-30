@@ -1,0 +1,203 @@
+// The main process's view of the environments: read the registry and each stack, keep the
+// app's own start and stop in flight, and tell the window and the tray when anything changed.
+import { stat } from "node:fs/promises";
+import { findById, removeEnvironment, type Environment, type EnvironmentId } from "../registry/model.ts";
+import { readRegistry, updateRegistry } from "../registry/store.ts";
+import { bizSocket, checkAccess, type Access } from "../environments/access.ts";
+import { runMiseTask } from "../environments/mise.ts";
+import { probe, toProbe } from "../environments/probe.ts";
+import { projectInfo, readProjectInfo, type ProjectInfo } from "../environments/project.ts";
+import { buildSnapshot, type Observed } from "../environments/snapshot.ts";
+import { askSocketsInWsl, localFolder, runningDistributions } from "../environments/wsl.ts";
+import type { Activity } from "../environments/state.ts";
+import type { ActionKind, Snapshot } from "../shared/api.ts";
+
+const POLL_MS = 2000;
+/** How old a running Biz environment's access answer may get before it is asked again. */
+export const ACCESS_TTL_MS = 60_000;
+
+export type Shell = {
+  readonly url: (url: string) => Promise<void>;
+  readonly folder: (folder: string) => Promise<void>;
+  /** Ask the person before taking an environment off the list; true to go ahead. */
+  readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
+};
+
+const exists = (path: string) => stat(path).then(() => true, () => false);
+
+export type Observers = {
+  /** The WSL distributions running now (lower case); only asked when an environment lives in one. */
+  readonly running: () => Promise<ReadonlySet<string>>;
+  /** GET /processes on each socket inside a distribution, in one call. */
+  readonly askInWsl: (distribution: string, sockets: readonly string[]) => Promise<Parameters<typeof toProbe>[0][]>;
+  /** The project's own files, and whether its folder is there. */
+  readonly look: (environment: Environment) => Promise<{ info: ProjectInfo; folderExists: boolean }>;
+};
+
+const OBSERVERS: Observers = {
+  running: runningDistributions,
+  askInWsl: (distribution, sockets) => askSocketsInWsl(distribution, sockets, "/processes", 2000),
+  look: async (environment) => {
+    const [info, folderExists] = await Promise.all([readProjectInfo(environment), exists(localFolder(environment))]);
+    return { info, folderExists };
+  },
+};
+
+/**
+ * Each environment with what its files and its stack say. One in a WSL distribution that is not
+ * running is stopped, read from the registry alone: nothing here starts WSL (Windows).
+ */
+export async function observe(environments: readonly Environment[], observers: Observers = OBSERVERS): Promise<Observed[]> {
+  const running = environments.some((e) => e.distribution) ? await observers.running() : new Set<string>();
+  const observed = await Promise.all(
+    environments.map(async (environment) => {
+      if (environment.distribution && !running.has(environment.distribution.toLowerCase())) {
+        const info = projectInfo(environment, { answers: null, panelProject: null });
+        return { environment, info, folderExists: true, probe: { kind: "absent" as const } };
+      }
+      const { info, folderExists } = await observers.look(environment);
+      return { environment, info, folderExists, probe: environment.distribution ? null : await probe(info.socket) };
+    }),
+  );
+  // A distribution's stacks are asked together.
+  for (const distribution of new Set(observed.filter((o) => o.probe === null).map((o) => o.environment.distribution!))) {
+    const mine = observed.filter((o) => o.probe === null && o.environment.distribution === distribution);
+    const answers = await observers.askInWsl(distribution, mine.map((o) => o.info.socket));
+    mine.forEach((o, i) => (o.probe = toProbe(answers[i] ?? { kind: "absent" })));
+  }
+  return observed as Observed[];
+}
+
+export class Environments {
+  #snapshot: Snapshot;
+  #serialized = "";
+  readonly #activities = new Map<string, Activity>();
+  /** Each running Biz environment's last access answer, and when it was asked. */
+  readonly #access = new Map<string, { access: Access; at: number }>();
+  readonly #asking = new Set<string>();
+  #timer: NodeJS.Timeout | null = null;
+  readonly dir: string;
+  readonly traySupported: boolean;
+  readonly shell: Shell;
+  readonly onChange: (snapshot: Snapshot) => void;
+  readonly check: (socket: string, distribution?: string) => Promise<Access>;
+  readonly observers: Observers;
+  /** The WSL distribution of each environment that has one, from the last refresh. */
+  #distributions = new Map<string, string>();
+  readonly now: () => number;
+
+  constructor(
+    dir: string,
+    traySupported: boolean,
+    shell: Shell,
+    onChange: (snapshot: Snapshot) => void,
+    {
+      check = checkAccess,
+      now = Date.now,
+      observers = OBSERVERS,
+    }: { check?: (socket: string, distribution?: string) => Promise<Access>; now?: () => number; observers?: Observers } = {},
+  ) {
+    this.dir = dir;
+    this.traySupported = traySupported;
+    this.shell = shell;
+    this.onChange = onChange;
+    this.check = check;
+    this.now = now;
+    this.observers = observers;
+    this.#snapshot = { environments: [], traySupported, error: null };
+  }
+
+  get snapshot(): Snapshot {
+    return this.#snapshot;
+  }
+
+  async refresh(): Promise<Snapshot> {
+    let next: Snapshot;
+    try {
+      const registry = await readRegistry(this.dir);
+      const observed = await observe(registry.environments, this.observers);
+      this.#distributions = new Map(registry.environments.flatMap((e) => (e.distribution ? [[e.id, e.distribution] as const] : [])));
+      const answers = new Map([...this.#access].map(([id, a]) => [id, a.access]));
+      next = buildSnapshot(observed, this.#activities, this.traySupported, answers);
+    } catch (error) {
+      next = { environments: [], traySupported: this.traySupported, error: (error as Error).message };
+    }
+    const serialized = JSON.stringify(next);
+    if (serialized !== this.#serialized) {
+      this.#serialized = serialized;
+      this.#snapshot = next;
+      this.onChange(next);
+    }
+    this.#askAccess();
+    return this.#snapshot;
+  }
+
+  /**
+   * Ask the extension of every running Biz environment whose answer is missing or old, in the
+   * background: the list never waits for Biz. A stopped one forgets its answer (unknown again).
+   */
+  #askAccess(): void {
+    const running = new Set(this.#snapshot.environments.filter((e) => e.access !== null).map((e) => e.id));
+    for (const id of this.#access.keys()) if (!running.has(id)) this.#access.delete(id);
+    for (const e of this.#snapshot.environments) {
+      if (!running.has(e.id) || this.#asking.has(e.id)) continue;
+      const last = this.#access.get(e.id);
+      if (last && this.now() - last.at < ACCESS_TTL_MS) continue;
+      this.#asking.add(e.id);
+      const distribution = this.#distributions.get(e.id);
+      void (distribution ? this.check(bizSocket(e.port), distribution) : this.check(bizSocket(e.port)))
+        .catch((): Access => "unknown")
+        .then(async (access) => {
+          this.#asking.delete(e.id);
+          this.#access.set(e.id, { access, at: this.now() });
+          await this.refresh();
+        });
+    }
+  }
+
+  /** Poll the stacks until stop(); each round starts after the previous one ends. */
+  start(): void {
+    const tick = async () => {
+      await this.refresh();
+      this.#timer = setTimeout(tick, POLL_MS);
+    };
+    this.#timer = setTimeout(tick, POLL_MS);
+  }
+
+  stop(): void {
+    if (this.#timer) clearTimeout(this.#timer);
+  }
+
+  async #project(id: string): Promise<{ environment: Environment; folder: string; name: string; info: ProjectInfo } | null> {
+    const environment = findById(await readRegistry(this.dir), id);
+    return environment ? { environment, folder: environment.folder, name: environment.name, info: await readProjectInfo(environment) } : null;
+  }
+
+  async act(kind: ActionKind, id: string): Promise<void> {
+    const project = await this.#project(id);
+    if (!project) return;
+    if (kind === "open-panel") return this.shell.url(project.info.panelUrl);
+    if (kind === "open-folder") return this.shell.folder(localFolder(project.environment));
+    if (kind === "remove") return this.#remove(id, project);
+    const activity = this.#activities.get(id);
+    if (activity?.kind === "starting" || activity?.kind === "stopping") return;
+    const task = kind === "start" ? "up" : "down";
+    this.#activities.set(id, { kind: kind === "start" ? "starting" : "stopping" });
+    await this.refresh();
+    const code = await runMiseTask(project.environment, task, project.info.log).catch(() => -1);
+    if (code === 0) this.#activities.delete(id);
+    else this.#activities.set(id, { kind: "failed", task, code });
+    await this.refresh();
+  }
+
+  /** Off the list only: the folder stays, and nothing running is left behind. */
+  async #remove(id: string, project: { folder: string; name: string }): Promise<void> {
+    const removable = async () => (await this.refresh()).environments.find((e) => e.id === id)?.can.remove === true;
+    if (!(await removable())) return;
+    // Asked again after the dialog: the person may have started it from the tray meanwhile.
+    if (!(await this.shell.confirmRemove(project.name, project.folder)) || !(await removable())) return;
+    await updateRegistry(this.dir, (r) => (findById(r, id) ? removeEnvironment(r, id as EnvironmentId) : r));
+    this.#activities.delete(id);
+    await this.refresh();
+  }
+}

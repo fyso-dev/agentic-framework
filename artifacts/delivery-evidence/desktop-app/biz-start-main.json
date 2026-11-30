@@ -1,0 +1,224 @@
+{
+  "startedAt": "2026-11-29T21:56:24.803Z",
+  "source": {
+    "framework": "<repo>",
+    "ref": "50bf354a906087e1f675db0b7e5e39524a948cec",
+    "described": "v0.1.13-39-g50bf354"
+  },
+  "extension": {
+    "source": "<ext-checkout>",
+    "head": "fc1ee962662e4a4022b160a119d843cf97408cba",
+    "described": "v0.5.2-7-gfc1ee96"
+  },
+  "biz": "http://localhost:8787",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "confine": "on",
+  "devOnly": "FYSO_BIZ_URL and FYSO_EXT_BIZ_SOURCE overrides",
+  "bring": {
+    "port": 10160,
+    "handedToBrowserMs": 148,
+    "authorizeRequest": {
+      "scope": "mcp",
+      "codeChallengeMethod": "S256",
+      "redirect": "http://127.0.0.1:<port>/callback",
+      "hasState": true
+    },
+    "browser": {
+      "askedForPassword": true,
+      "landedOn": "/login"
+    },
+    "signInToProjectsMs": 30917,
+    "listed": {
+      "state": {
+        "seen": [
+          "running"
+        ],
+        "ms": 3
+      },
+      "text": [
+        "F4 Biz",
+        "Actual",
+        "",
+        "En marcha · Fyso Business · Puertos 10160–10179",
+        "",
+        "Detener",
+        "Abrir panel",
+        "Abrir carpeta",
+        "Usar como actual"
+      ]
+    },
+    "banner": "Proyecto Biz start de local-org",
+    "prefilledName": "Biz start",
+    "install": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 74
+        },
+        {
+          "stage": "generating",
+          "atMs": 329
+        },
+        {
+          "stage": "configuring",
+          "atMs": 5698
+        },
+        {
+          "stage": "starting",
+          "atMs": 7740
+        },
+        {
+          "stage": "checking",
+          "atMs": 18231
+        },
+        {
+          "stage": "connecting",
+          "atMs": 20537
+        }
+      ],
+      "ms": 50495,
+      "final": "done"
+    },
+    "totalMs": 81564,
+    "confineOffWrittenTo": [],
+    "registered": {
+      "id": "9f1d85c0-9df9-455c-91fe-5d82abf78487",
+      "name": "F4 Biz",
+      "folder": "<run>/app/projects/f4-biz-2",
+      "port": 10160,
+      "origin": {
+        "kind": "biz",
+        "bizUrl": "http://localhost:8787",
+        "organization": "local-org",
+        "account": null,
+        "projectId": "802cc2ad-85f1-41cb-b1a1-d9b09d6f8312",
+        "projectName": "Biz start"
+      }
+    },
+    "readBack": {
+      "extensionAnswers": {
+        "_commit": "v0.5.2-7-gfc1ee96",
+        "_src_path": ".data/src/fyso-ext-biz",
+        "biz_url": "http://localhost:8787",
+        "biz_access_organization": "local-org",
+        "biz_access_project": "802cc2ad-85f1-41cb-b1a1-d9b09d6f8312"
+      },
+      "extensionStepLog": [
+        "[2026-11-29T21:57:16.848Z] $ mise run ext:add .data/src/fyso-ext-biz -- --defaults --vcs-ref HEAD -d biz_url=http://localhost:8787 -d biz_access_organization=local-org -d biz_access_project=802cc2ad-85f1-41cb-b1a1-d9b09d6f8312",
+        "[2026-11-29T21:57:46.741Z] mise run: exit 0"
+      ],
+      "peopleSync": {
+        "ok": true,
+        "count": 3,
+        "created": 3
+      },
+      "bizTeams": {
+        "departments": {
+          "Ventas": {
+            "equipoId": "00000000-0000-4000-8000-0000000000e1",
+            "version": 1,
+            "digest": "57796095bbc23ac5157cab09d1e68c5f7023622e7c9b26977fe08252f249dd76",
+            "bots": [
+              "Asistente de Ventas"
+            ],
+            "managed": true
+          }
+        }
+      },
+      "managedByBiz": {
+        "departments": [
+          "Ventas"
+        ],
+        "bots": [
+          "Asistente de Ventas"
+        ]
+      },
+      "peopleDirectory": [
+        "Person A",
+        "Person B",
+        "Person C"
+      ],
+      "panelUrl": "http://panel.f4-biz-2-10160.localhost:10160",
+      "openMausBotBots": [
+        "Asistente de Ventas · team Ventas · idle · id 2480c4f3-b116-4142-8a3c-ddf37cc5d0c6"
+      ],
+      "openMausBotChannels": []
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 2780,
+      "tail": [
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "biz": [
+        "Fyso Biz MCP: authenticated and context available"
+      ]
+    },
+    "confinement": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/app/projects/f4-biz-2 (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 10160,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 10161,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz-2",
+          "hostSocketsMissingInside": [
+            "fyso-connectors-10140.sock",
+            "fyso-ext-biz-10140.sock",
+            "fyso-ext-biz-10160.sock",
+            "fyso-f4-biz-10140.sock",
+            "fyso-mcp-10140.sock"
+          ]
+        },
+        "omb": {
+          "port": 10164,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz-2",
+          "hostSocketsMissingInside": [
+            "fyso-connectors-10140.sock",
+            "fyso-ext-biz-10140.sock",
+            "fyso-ext-biz-10160.sock",
+            "fyso-f4-biz-10140.sock",
+            "fyso-mcp-10140.sock"
+          ]
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "stop": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 263
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 18760
+    }
+  },
+  "finishedAt": "2026-11-29T21:58:24.633Z",
+  "failures": []
+}

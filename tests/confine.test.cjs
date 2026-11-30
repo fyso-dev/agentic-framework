@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir } = require('../template/framework/scripts/confine.cjs');
+const { policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir, selftestProbes, sandboxedCommands } = require('../template/framework/scripts/confine.cjs');
 
 function fixture(fn) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'confine-')));
@@ -22,6 +22,39 @@ test('a project reads and writes its folder; home, siblings and shared keys are 
   assert.equal(p.vars.SOPS_AGE_KEY_FILE, path.join(root, '.data/confine/age.txt'));
   assert.equal(p.vars.FYSO_COMPOSIO_AGE_KEY_FILE, p.vars.SOPS_AGE_KEY_FILE);
 }));
+
+test('the selftest probes siblings and shared keys, never a folder that holds the project', () => fixture(home => {
+  // On Linux bubblewrap rebuilds a denied folder that holds an allowed one as an empty
+  // folder around it, so listing the project's parent succeeds and shows only the project.
+  // Probing it failed every doctor on Linux; the siblings are probed one by one instead.
+  const root = path.join(home, 'projects/demo'), sibling = path.join(home, 'projects/other');
+  const shared = path.join(home, '.config/mise/age.txt');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(sibling);
+  fs.mkdirSync(path.dirname(shared), { recursive: true });
+  fs.writeFileSync(shared, 'key');
+  const p = policy({ root, sharedKeys: [shared], allowRead: [], allowWrite: [] }, { PATH: '' }, home);
+  assert.deepEqual(selftestProbes(p).sort(), [shared, sibling].sort());
+}));
+
+test('a stop signal goes to the command inside the bubblewrap sandbox, not to its shell', () => {
+  // confine.cjs -> sh -c bwrap -> bwrap (--die-with-parent) -> bwrap (pid 1) -> openmausbot.
+  // Signalling the shell let bubblewrap SIGKILL everything inside, so OpenMausBot never
+  // removed its data-folder lease and the next confined start refused it.
+  const table = new Map([
+    [100, { ppid: 1, comm: 'node' }],        // confine.cjs
+    [101, { ppid: 100, comm: 'sh' }],
+    [102, { ppid: 101, comm: 'bwrap' }],
+    [103, { ppid: 102, comm: 'bwrap' }],
+    [104, { ppid: 103, comm: 'MainThread' }], // the openmausbot CLI
+    [105, { ppid: 104, comm: 'MainThread' }], // its server
+    [106, { ppid: 101, comm: 'socat' }],      // a bridge outside the sandbox
+    [200, { ppid: 1, comm: 'bwrap' }],        // another project's sandbox
+    [201, { ppid: 200, comm: 'dagu' }],
+  ]);
+  assert.deepEqual(sandboxedCommands(101, table), [104]);
+  assert.deepEqual(sandboxedCommands(300, table), []);
+});
 
 test('temporary files go to a private folder outside the project, one per project', () => fixture(home => {
   // sandbox-runtime denies `.git/hooks` and `.git/config` beneath the project: a temporary

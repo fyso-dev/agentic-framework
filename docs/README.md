@@ -22,7 +22,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Topic | Where |
 |---|---|
 | Decisions log (D1–D89; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
-| Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay |
+| Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) |
 
 ## Layer 2 — Architecture
 *How the pieces fit together.*
@@ -49,6 +49,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Recover a failed extension installation or update from the host | [Operations assistant](owner-extensions.md#ops-assistant) |
 | Engine and model selection: Pi beta integration in progress (D77), switching, mixed providers and recommendations (open issue) | [engine-selection.md](engine-selection.md) |
 | Local web users, shared sessions, application ACLs and future identity providers (D40) | [web-auth.md](web-auth.md) |
+| Desktop app: one Electron app for every OS, first-run choice between a local and a Fyso Business environment, switching (plan and status: F1 registry, F2 window and tray, F3 create a local environment, F4 first-run choice and Fyso Business import by organization and department, F5 switching and persistence across both origins, F6 packages for Linux, macOS and Windows built and smoke-run in CI, environments inside WSL2 on Windows, a rolling `desktop-preview` prerelease on merge; proposed, not merged) | [desktop-app-plan.md](desktop-app-plan.md) · [installer/desktop/README.md](../installer/desktop/README.md) |
 | Biz-managed access: delivery scope, identity proof and [access by department](biz-access-delivery.md#access-by-department-replaces-project-binding) | [Delivery brief](biz-access-delivery.md) · [proposed policy capability slot](extensions-contract.md#proposed-policy-capability-slot) |
 | Private HTTPS with Cloudflare DNS-01 (D78; implementation in progress) | [cloudflare-extension.md](cloudflare-extension.md) |
 | Shared-access people directory, a page of the human-requests extension, without login accounts (D76) | [people-directory.md](people-directory.md) |
@@ -114,6 +115,128 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-11-30: **The desktop app builds, installs and runs on macOS and Windows, proven on CI runners.** Every pull request that touches it builds the packages on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, installs each and opens it with fresh data folders; on demand it also creates a local environment from the installed app and starts and stops it from the list. On Windows the environment lives in WSL2, which the hosted runner runs. Merging to `main` replaces the `desktop-preview` prerelease with the seven files. Findings:
+
+- electron-builder skips all signing in pull requests, ad hoc included, which left the macOS bundle's seal broken ("damaged" when downloaded). Pull requests now sign ad hoc like the release, and the job checks the seal.
+- `windows.ps1 -Mode Check` refused a ready distribution: Windows PowerShell 5.1 passed its quoted shell command to `wsl.exe` unescaped. Fixed for the app and the Qt wizard.
+- mise colours its output on CI, which hid doctor's failed checks from the app; they are read without the colour codes now.
+- The registry lock returned EPERM instead of EEXIST on Windows while another process released it; it is retried.
+- Not proven: a person opening a downloaded copy (Gatekeeper, SmartScreen), the panel in a Windows browser, the release publication (it first runs on merge; its dry run passes).
+
+[Run](https://github.com/fyso-dev/agentic-framework/actions/runs/46469812479) · [plan](desktop-app-plan.md#f6a-design-macos-and-windows) · [installer/desktop/README.md](../installer/desktop/README.md)
+
+2026-11-30: **The desktop app no longer has a current environment.** "Usar como actual", the "Actual" pill, the row's accent edge and the tray's `✓` are gone; each environment keeps its own actions in its row and its tray submenu. The registry file still carries `current` for the macOS app and the framework's tools; the app keeps the value it finds. Rows now fit their four actions on one line at the minimum window width. Tray scenario and screenshots run live and isolated on port 11800.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/no-current.md) · [plan](desktop-app-plan.md#f5-switching-and-persistence-across-both-origins)
+
+2026-11-30: **The desktop app's tray menu gives each environment its own submenu.** Clicking an environment used to only make it current. Now it opens "Abrir panel", start or stop, "Abrir carpeta" and "Usar como actual", with the window's rules. Driven live through the same D-Bus calls the GNOME AppIndicator extension makes, isolated on ports 11600–11639. Findings:
+- Electron cannot export a check and a submenu on one menu item (a checkbox item loses its submenu), so the current environment is marked with a check in its label.
+- The drivers read the menu with `busctl --json`, which keeps the submenu nesting that the flat `gdbus` text parse lost.
+- The open menu itself could not be captured without synthesizing pointer input on a live desktop session.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/tray-submenus.md) · [plan](desktop-app-plan.md#f2-app-shell-list-start-stop-open)
+
+2026-11-30: **In Firefox, a Biz-bound panel answered 403 right after the local login; fixed by serving extension sign-in pages outside `/api/`.** The policy redirects a person without a profile session from `/` to `/api/ext/biz/profile/sign-in`. Firefox (Playwright 159 and stock 157) sends that redirected navigation with `Sec-Fetch-Site: cross-site`, and the browser guard refuses cross-site `/api/*`; Chromium sends `same-site`. Reproduced with the real Tinyauth login in both engines, before and after.
+- The gateway now routes `GET /extensions/<ext>/sign-in` to the extension's `/profile/sign-in`, like the OAuth return. Access API 2 announces it; a policy extension redirects there only when the project has it. The guard is unchanged.
+- A stale `fyso_biz_profile` cookie from an earlier environment at the same address plays no part.
+- An existing environment needs both updates and a restart: the extension update does not restart the extension's process.
+- Browser checks that only drive Chromium miss `Sec-Fetch-*` differences between engines.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/panel-signin-403.md) · [contract](extensions-contract.md#2-slots)
+
+2026-11-30: **The desktop app's window follows the Fyso design system.** Same tokens, fonts and mark as the framework panel, light and dark following the system theme, Spanish copy in voseo, no behaviour change; checked in both themes at the minimum size and at 1920 px, live and from the package. Findings:
+- The app reads the panel's fonts and mark from `template/framework/panel/src/assets` instead of keeping copies; a token parity test ties its stylesheet to the panel's.
+- A `default-src 'none'` policy without `font-src` silently drops self-hosted fonts; the window's policy now allows `font-src 'self'`.
+- The remove confirmations are native message boxes in the main process, so they cannot take the design system's dialog without a new IPC round trip.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/design.md) · [plan](desktop-app-plan.md#d1-the-window-in-the-fyso-design-system)
+
+2026-11-30: **The desktop app and fyso-ext-biz work together by organization.** Driven live against a local Fyso Business with an extension build that answers `GET /access`, confinement on, unpackaged and from the rebuilt AppImage: an admin brings the organization (doctor green, teams managed and not left pending), the panel's Biz session survives a stop and start from the app, and the access line tells "no responde" from "Sin acceso" for an environment brought by a department member. Findings:
+- A member left without departments makes the extension answer `no_access` at the next check. The app's line still spoke of a "level"; fixed to name departments in both locales.
+- A revoked connection's remedy is the one the app names: Fyso Biz → Desconectar, then Conectar con Fyso Business, which a member who is not admin may do; done live, access came back. Setup's "Volver a autorizar" renews the person's panel sign-in, not the environment's connection.
+- With that extension build the panel socket is removed on stop, so F4's leftover-socket issue is gone there.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/integration-ported.md) · [plan](desktop-app-plan.md#f5-switching-and-persistence-across-both-origins)
+
+2026-11-30: **The desktop app brings a Fyso Business environment by organization and department, not by project.** Fyso Business grants access by department and no longer creates framework projects, so an app that listed projects found none. It now reads `departamentos_framework`, shows the organization with the departments and the role in each (or "Administras …"), and installs fyso-ext-biz bound to the organization only, as the macOS app does. Proven live against a local Fyso Business and fyso-ext-biz `main`, confinement on, and from the rebuilt AppImage. Findings:
+- The app tells an admin apart by `contexto`'s answer, which also gives the organization's display name. If that text changes, the screen still lists the departments and drops the admin line.
+- When Fyso Business refuses the grant on every call, the app shows Biz's own words and no create action, instead of "try again later".
+- On fyso-ext-biz `main` with the organization only: the departments' teams arrive and are managed, people do not sync (`biz_people_project` follows the empty project), the panel's "Continuar con Fyso Biz" works in Chromium, and `GET /access` does not exist, so the app shows no access line.
+- Registry version 2 (a Biz environment may have no project); version 1 still reads.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f4-department.md) · [plan](desktop-app-plan.md#f4-first-run-choose-local-or-fyso-business)
+
+2026-11-29: **The desktop app keeps a local and a Fyso Business environment across relaunches and tells lost Biz access from an outage (F5).** Quitting leaves environments running; the relaunch lists both with their origin, in 542 ms. Switching then was a selection, as in the Swift app: 50 ms median. Each panel reopened after the relaunch without a sign-in prompt, because the session is the browser's. Findings:
+- The only Biz credential that can be checked without the person's browser is the environment's own `mcp` connection; a panel session is sealed under the person's cookie. fyso-ext-biz answers `GET /access` on its panel socket with a closed verdict, asked live; the app reads it for running Biz environments in the background and never calls Biz.
+- Measured against a local Fyso Business: removed access shows as "Sin acceso" (an admin must restore it); a revoked connection fails its refresh (`invalid_grant`, shown as revoked); Biz down is a connection failure, never shown as lost access.
+- The Biz panel asks "Continuar con Fyso Biz" again when the server's panel session ends, 8 hours today (inferred, not run).
+- An environment can now be removed from the list (never while running; the folder stays), and a deleted or moved folder shows as missing instead of "stopped".
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f5-live.md) · [plan](desktop-app-plan.md#f5-switching-and-persistence-across-both-origins)
+
+2026-11-29: **A Fyso Business environment no longer fails to start when Biz refuses or is unreachable.** Every start of a Biz environment exited 1 while Fyso Business refused the environment's grant. `up.sh` ran the extension connection hooks under `set -e`, and the Biz hook's team delivery was fatal by accident. Findings:
+- `mise run up` now reports a failed connection hook and exits 0. Access stays fail-closed because the extension asks Biz on every request, so offline the stack and bots run but the panel answers 503 until Biz is back. Measured offline start: exit 0 in 19.0 s, doctor red, and the next start with Biz back syncs.
+- A fresh environment from the desktop app creates, passes doctor, syncs people and the team, answers `biz:check`, and restarts.
+- The extension reported Biz's refusals as `connection_failed`. It now keeps Biz's code and message.
+- Copier copies a dirty local extension checkout, so a dev install takes the committed HEAD only when the checkout is clean.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/biz-start.md) · [plan](desktop-app-plan.md#f4-first-run-choose-local-or-fyso-business)
+
+2026-11-29: **The desktop app ships as a Linux AppImage and .deb (F6b).** `mise -C installer/desktop run package` builds both with electron-builder 26.18.1 and publishes nothing. The packaged AppImage, with Chromium's sandbox on, created a confined environment, started it, opened the panel, stopped it, drove the tray and focused itself on a second launch. Findings:
+- electron-builder's AppImage launcher adds `--no-sandbox` by itself wherever `unshare -Ur` fails, and its default desktop entry adds it too. A packaged app now refuses `--no-sandbox` and names the fix. On stock Ubuntu 24.04, the .deb, whose postinst installs an AppArmor `userns` profile, is the package that opens.
+- The AppImage launcher puts its mount on `PATH` and `LD_LIBRARY_PATH`, which stacks that outlive the app would inherit. Everything the app starts now drops those entries.
+- A truly clean account needs git (absent from the Ubuntu 24.04 desktop manifest, as are socat and curl; git is now in the preflight) and a coding engine that is installed and signed in. Without an engine, every local create ends as a partial install at doctor. The window now lists doctor's reasons; how to help a person sign in is a product decision.
+- A package creating from the default source gets published `main`, which lacks the confinement selftest and restart fixes above (measured on a shallow clone).
+- Cold start: the AppImage takes 1.19 s against 0.58 s for the unpacked tree. The difference is the squashfs mount, not the app.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f6-linux.md) · [plan](desktop-app-plan.md#f6-packaging-and-updates)
+
+2026-11-29: **Desktop app environments run confined on Linux.** With `bubblewrap`, `socat` and unprivileged user namespaces on the host, the app's preflight passes and a local and a Fyso Business environment were created, started and stopped with the default confinement and no dev bypass. Findings:
+- Every generated project failed `mise run doctor` on Linux with confinement on: the selftest probed the project's parent, which bubblewrap rebuilds as an empty folder around the project, so listing it succeeds. Nothing outside the project was readable. Fixed in `confine.cjs`; siblings are still probed one by one.
+- Every confined stop SIGKILLed OpenMausBot and Dagu: process-compose signalled the group, bubblewrap died first and, with `--die-with-parent`, killed the sandbox. OpenMausBot's lease stayed, and its lease check treats another PID namespace as another machine, so restarts failed in 3 of 8 tries after 4 minutes, and a Biz environment's start took 38 s instead of 19. Fixed with `shutdown.parent_only` for `dagu` and `omb` and signal forwarding in `confine.cjs`.
+- Linux confinement (D93) now holds in practice: Dagu and OpenMausBot run in a bubblewrap sandbox in their own user namespace, the home folder is an empty tmpfs with only the toolchain and credential links, other projects' sockets are hidden, and the workflows (setup check, observability, snapshot, Bot Architect, the Biz dispatcher, `hello`) succeed.
+- A socket created after the sandbox starts (an extension installed while running) is not visible inside; PATH links into personal folders make those folders readable.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f3-confined.md) · [F4 evidence](../artifacts/delivery-evidence/desktop-app/f4-confined.md) · [plan](desktop-app-plan.md#f3-create-a-local-environment)
+
+2026-11-29: **Desktop app brings an environment from Fyso Business (F4).** A first run opens on the choice between a local environment and one from Fyso Business. The Biz path signs in through the browser, reads the person's access and installs `fyso-ext-biz` through F3's install path. This first build bound the environment to a project; access by department replaced that on 2026-11-30 (above). Findings:
+- The grant the app gets is the environment's own connection: one new client per environment, handed to the project, nothing kept by the app. Two environments from one Biz web session cost one consent click each and do not disconnect each other (measured: two refresh rotations of the first after the second).
+- A sign-in that never comes back to the app (a closed tab, or an authorization the person declined) ends at the app's timeout, whose copy says what to do.
+- With the fyso-ext-biz fixes and the Bot Architect keep-alive fix, a fresh Biz environment completed its first setup in one `ext:add` (people created, team applied, not `pending`), measured in three runs.
+- `mise run down` of a Biz environment leaves `/tmp/fyso-ext-biz-<port>.sock`; install.py's `free_block` then refuses that port block as "reserved or in use". Three live runs failed on it before the cause was found.
+- Copier writes an extension's answers before `ext.sh` activates it, so an answers file is not proof that an extension is usable. A cancelled Biz install is remove-only.
+- Playwright's Electron `close()` hung after the app had exited, keeping the driver alive; the F4 driver bounds it and exits explicitly.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f4-live.md) · [plan](desktop-app-plan.md#f4-first-run-choose-local-or-fyso-business)
+
+2026-11-29: **Desktop app creates a local environment (F3).** "Nuevo entorno…" drives `install.py` over stdin, follows the install workflow's stages, cancels, and registers only a finished install. Findings:
+- Dagu 2.24 logs `Step started` as JSON on stderr with `DAGU_LOG_FORMAT=json` (there is no `--log-format` flag); a failed step shows only in the closing summary (`├─<step> (…) [failed]`). install.py now passes that through when the request asks for `"events": true`.
+- `confine.cjs check` (sandbox-runtime's dependency check) looks for `bwrap` and `socat` only. A host with both but with AppArmor's user-namespace restriction passes it and then loops for 4 minutes at `up` (F0). The app's preflight runs `bwrap --unshare-user` itself.
+- install.py's `free_block` binds each port without `SO_REUSEADDR`, so a block whose server side has connections in `TIME_WAIT` (a project stopped seconds ago that served the panel) is "reserved or in use" for about a minute.
+- The window's `form` and `main` display rules beat the `hidden` attribute, so hidden views stayed visible (F2's list showed under the placeholder too). `[hidden] { display: none !important; }` fixes it.
+- A cancel during the workflow's `start` step leaves process-compose running (F0); one `mise run down` after the cancel stopped it every time here, and the app checks the socket again 1.5 s later.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f3-live.md) · [plan](desktop-app-plan.md#f3-create-a-local-environment)
+
+2026-11-27: **Desktop app shell (F2).** The Electron app lists the environments with their real state, starts, stops and opens them, and switches the current one from a window and a GNOME tray icon. Findings:
+- Electron 45's Node strips TypeScript in the main process, but a sandboxed preload exposed nothing when written in TypeScript. It stays plain JS checked by `tsc`.
+- npm 11.12 did not run Electron's install script.
+- Electron's tray menu on Linux is a `com.canonical.dbusmenu` object. A driver can read it and click it over D-Bus the way the GNOME extension does.
+- `new Tray()` never fails on a desktop without a StatusNotifierItem host, so the app asks the session bus instead.
+- Stock Ubuntu 24.04 needs `--no-sandbox` for an unpackaged Electron.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f2-live.md) · [plan](desktop-app-plan.md#f2-app-shell-list-start-stop-open)
+2026-11-27: Bot Architect's first apply on a fresh Biz environment. The Biz extension's first
+setup failed with `fetch failed` (undici `other side closed`) after the bots commit; a second run
+passed. `bot-architect.cjs` reuses Node's pooled keep-alive connections to OpenMausBot across
+`execFileSync` steps (snapshot, CLI, git). While a step blocks the event loop, undici cannot expire
+an idle socket and OpenMausBot closes it (keep-alive 5 s plus Node's 1 s buffer). The next request
+reuses the closed socket. Measured on Node 24.15.0 against OpenMausBot 0.1.141: a socket idle across
+a 7 s block fails, 4.5 s passes; Node 22 happened not to reuse it. Every request in the script now
+sends `connection: close`. A project generated from a local template clone also failed the same apply
+at `check-paths.sh`, which scanned the whole tree and found the clone's `_src_path`. Bot Architect now
+checks only `project/bots/team.yaml`, the file it commits, as the snapshot does since D88. Both are
+covered by a regression test in `tests/bot-architect.test.cjs`.
 2026-11-28: Distribution previews include a fingerprint of the distributable inputs, so successive edits to the same listed file invalidate confirmation. [Dry-run contract](distribution.md#9-publish-dry-run)
 
 2026-11-25: Stack recovery under host load. process-compose probes had no `timeout_seconds`
