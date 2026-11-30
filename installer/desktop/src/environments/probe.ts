@@ -6,7 +6,7 @@ import { parseProcesses, type Probe } from "./state.ts";
 
 const TIMEOUT_MS = 2000;
 
-type Asked = { readonly kind: "absent" | "refused" | "no-answer" } | { readonly kind: "json"; readonly body: unknown };
+export type Asked = { readonly kind: "absent" | "refused" | "no-answer" } | { readonly kind: "json"; readonly body: unknown };
 
 /** GET `path` on a Unix socket and parse the JSON reply. Never throws. */
 export async function askSocket(socket: string, path: string, timeoutMs = TIMEOUT_MS): Promise<Asked> {

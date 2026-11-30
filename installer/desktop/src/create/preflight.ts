@@ -1,28 +1,46 @@
 // What this machine lacks before an install can work, checked before anything is created.
-// A generated project runs OpenMausBot and Dagu confined (docs/confinement.md): on Linux that
-// needs bubblewrap, socat (sandbox-runtime's own dependency check) and user namespaces, which
-// stock Ubuntu 24.04 restricts. Without them the install fails late, at `up`, after creating
-// the project; the confine check there does not notice the user-namespace restriction at all.
+// A generated project runs OpenMausBot and Dagu confined (docs/confinement.md):
+// - Linux: bubblewrap, socat (sandbox-runtime's own dependency check) and user namespaces,
+//   which stock Ubuntu 24.04 restricts. Without them the install fails late, at `up`, after
+//   creating the project; the confine check there does not notice the user-namespace restriction.
+// - macOS: Seatbelt is built in. Apple's Command Line Tools bring git and the python3 install.py
+//   runs on; without them /usr/bin/git and /usr/bin/python3 are stubs that only offer to install
+//   them, so being on PATH proves nothing (the macOS installer checks `xcode-select -p` too).
+// - Windows: everything runs in WSL2. installer/qt/runtime/windows.ps1 -Mode Check is the Qt
+//   wizard's check: the distribution exists, runs WSL2, has a non-root user and python3.
 import { execFile } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { withoutAppImage } from "../environments/mise.ts";
 
-export type Missing = "python3" | "git" | "bwrap" | "socat" | "userns";
+export type Missing = "python3" | "git" | "bwrap" | "socat" | "userns" | "clt" | "wsl";
+
+/** Which system's instructions the window shows next to what is missing. */
+export type PrerequisitesFix = "linux" | "darwin" | "win32";
 
 export type HostFacts = {
   /** Which of the tools the install needs before its own checks run are on PATH. */
   readonly tools: ReadonlySet<string>;
-  /** Whether bubblewrap can create a user namespace; null when bwrap is missing. */
+  /** Whether bubblewrap can create a user namespace; null when bwrap is missing or not Linux. */
   readonly userNamespaces: boolean | null;
+  /** macOS: whether Apple's Command Line Tools are installed; null elsewhere. */
+  readonly commandLineTools?: boolean | null;
+  /** Windows: whether the WSL2 distribution is ready for an install; null elsewhere. */
+  readonly wsl?: boolean | null;
 };
 
+export function prerequisitesFix(platform: NodeJS.Platform): PrerequisitesFix {
+  return platform === "darwin" || platform === "win32" ? platform : "linux";
+}
+
 export function missingPrerequisites(platform: NodeJS.Platform, facts: HostFacts): Missing[] {
+  if (platform === "win32") return facts.wsl === true ? [] : ["wsl"];
   const missing: Missing[] = [];
+  if (platform === "darwin" && facts.commandLineTools !== true) missing.push("clt");
   if (!facts.tools.has("python3")) missing.push("python3");
   // The install workflow commits the new project; Ubuntu's desktop image does not ship git.
   if (!facts.tools.has("git")) missing.push("git");
-  if (platform !== "linux") return missing; // macOS confines with its built-in Seatbelt
+  if (platform !== "linux") return missing;
   if (!facts.tools.has("bwrap")) missing.push("bwrap");
   if (!facts.tools.has("socat")) missing.push("socat");
   if (facts.userNamespaces === false) missing.push("userns");
@@ -41,18 +59,43 @@ async function onPath(tool: string, path: string): Promise<boolean> {
   return false;
 }
 
-/** The same operation that fails under the restriction: bwrap mapping the user into a namespace. */
-function bwrapUserNamespace(path: string): Promise<boolean> {
+/** Whether `command` exits 0 (within 30 s: WSL may have to start the distribution). */
+function succeeds(command: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("bwrap", ["--unshare-user", "--ro-bind", "/", "/", "true"], { timeout: 5000, env: { ...withoutAppImage(process.env), PATH: path } }, (error) =>
-      resolve(error === null),
-    );
+    execFile(command, [...args], { timeout: 30_000, env, windowsHide: true }, (error) => resolve(error === null));
   });
 }
 
-export async function hostFacts(path: string): Promise<HostFacts> {
-  const names = ["python3", "git", "bwrap", "socat"];
+async function tools(path: string, names: readonly string[]): Promise<Set<string>> {
   const found = await Promise.all(names.map((tool) => onPath(tool, path)));
-  const tools = new Set(names.filter((_, i) => found[i]));
-  return { tools, userNamespaces: tools.has("bwrap") ? await bwrapUserNamespace(path) : null };
+  return new Set(names.filter((_, i) => found[i]));
+}
+
+/** Linux: the tools on PATH, and bwrap mapping the user into a namespace (what fails under the restriction). */
+export async function hostFacts(path: string): Promise<HostFacts> {
+  const found = await tools(path, ["python3", "git", "bwrap", "socat"]);
+  const env = { ...withoutAppImage(process.env), PATH: path };
+  return { tools: found, userNamespaces: found.has("bwrap") ? await succeeds("bwrap", ["--unshare-user", "--ro-bind", "/", "/", "true"], env) : null };
+}
+
+/** macOS: the tools on PATH, and whether `xcode-select -p` names an installed developer folder. */
+export async function macHostFacts(path: string): Promise<HostFacts> {
+  const env = { ...process.env, PATH: path };
+  const [found, commandLineTools] = await Promise.all([tools(path, ["python3", "git"]), succeeds("/usr/bin/xcode-select", ["-p"], env)]);
+  return { tools: found, userNamespaces: null, commandLineTools };
+}
+
+/** Windows: windows.ps1 -Mode Check for the distribution (it never changes anything). */
+export function windowsHostFacts(script: string, distribution: string, lang: "es" | "en"): () => Promise<HostFacts> {
+  return async () => {
+    const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Mode", "Check", "-Distribution", distribution, "-Language", lang];
+    return { tools: new Set(), userNamespaces: null, wsl: await succeeds("powershell.exe", args, process.env) };
+  };
+}
+
+/** This system's check; `resources` is the staged installer folder (windows.ps1 lives there). */
+export function hostFactsFor(platform: NodeJS.Platform, options: { resources: string; distribution: string; lang: "es" | "en" }): (path: string) => Promise<HostFacts> {
+  if (platform === "darwin") return macHostFacts;
+  if (platform === "win32") return windowsHostFacts(join(options.resources, "windows.ps1"), options.distribution, options.lang);
+  return hostFacts;
 }

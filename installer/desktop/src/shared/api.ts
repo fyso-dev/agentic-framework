@@ -3,7 +3,7 @@
 // environment ids and create commands, never a folder or a URL.
 import type { Resource } from "i18next";
 import type { Phase, Stage } from "../create/events.ts";
-import type { Missing } from "../create/preflight.ts";
+import type { Missing, PrerequisitesFix } from "../create/preflight.ts";
 import type { CreateForm, FormField } from "../create/request.ts";
 import type { Access } from "../environments/access.ts";
 import type { RunState } from "../environments/state.ts";
@@ -52,7 +52,7 @@ export type View = "list" | "new";
 /** Why the create form could not start, or why an install that created nothing failed. */
 export type CreateError =
   | { readonly kind: "invalid"; readonly fields: readonly FormField[] }
-  | { readonly kind: "prerequisites"; readonly missing: readonly Missing[] }
+  | { readonly kind: "prerequisites"; readonly missing: readonly Missing[]; readonly fix: PrerequisitesFix }
   | { readonly kind: "resources" }
   /** The Fyso Business sign-in or choice was no longer there when the form was sent. */
   | { readonly kind: "biz-expired" }

@@ -14,12 +14,12 @@ description = "Stage install.py, its locales and the install workflow for the ap
 run = "python3 ../qt/build.py --target linux --prepare-only --output .data/installer"
 
 [tasks.package]
-description = "Linux AppImage and .deb from this checkout into .data/dist (electron-builder.yml); publishes nothing"
+description = "This system's packages from this checkout into .data/dist (electron-builder.yml); publishes nothing"
 depends = ["stage-installer"]
 run = [
   "npm ci --no-audit --no-fund",
-  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
-  "npx --no-install electron-builder --linux --publish never",
+  "node node_modules/electron/install.js",
+  "node scripts/package.ts",
 ]
 
 [tasks.app]

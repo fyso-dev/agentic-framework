@@ -267,7 +267,7 @@ function errorText(error) {
     case "invalid":
       return [t("create.invalid"), ...error.fields.map((f) => t(`create.invalid_${f}`))];
     case "prerequisites":
-      return [t("create.prerequisites"), ...error.missing.map((m) => t(`create.missing_${m}`)), t("create.prerequisites_fix")];
+      return [t("create.prerequisites"), ...error.missing.map((m) => t(`create.missing_${m}`)), t(`create.prerequisites_fix_${error.fix}`)];
     case "resources":
       return [t("create.resources")];
     case "biz-expired":

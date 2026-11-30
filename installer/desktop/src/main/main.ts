@@ -10,9 +10,10 @@ import { BIZ_COMMANDS, BizFlow, type BizCommand } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
 import { bizTarget } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
-import { hostFacts } from "../create/preflight.ts";
+import { hostFactsFor } from "../create/preflight.ts";
 import { installSource } from "../create/request.ts";
 import { personPath, spawnMise } from "../environments/mise.ts";
+import { WSL_DISTRIBUTION } from "../environments/wsl.ts";
 import { legacySources, reconcile } from "../registry/legacy.ts";
 import { appDataDir } from "../registry/store.ts";
 import { ACTION_KINDS, CREATE_COMMANDS, type ActionKind, type CreateCommand, type Snapshot, type View } from "../shared/api.ts";
@@ -20,12 +21,14 @@ import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import { desktopEntryPaths, ensureDesktopEntry } from "./desktop-entry.ts";
 import { Environments } from "./environments.ts";
 import { createI18n, loadResources, pickLanguage } from "./i18n.ts";
+import { desktopTraits } from "./platform.ts";
 import { traySupported } from "./tray-support.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const rendererDir = join(root, "src", "renderer");
 const ORIGIN = "app://fyso";
 const dataDir = appDataDir();
+const traits = desktopTraits(process.platform);
 /**
  * install.py with its locales and workflow, staged by `mise run stage-installer`
  * (installer/qt/build.py); a package carries the same folder as plain files (electron-builder.yml).
@@ -105,7 +108,7 @@ async function main(): Promise<void> {
   const t = i18n.t.bind(i18n) as (key: string, values?: Record<string, string | number>) => string;
   // An AppImage run by hand has no launcher entry, so the dock shows a generic icon: write one.
   // Not under FYSO_HOME (tests and live checks never write in the person's profile).
-  if (process.platform === "linux" && app.isPackaged && !process.env.FYSO_HOME) {
+  if (traits.desktopEntry && app.isPackaged && !process.env.FYSO_HOME) {
     void ensureDesktopEntry({
       appImage: process.env.APPIMAGE,
       iconSource: join(process.resourcesPath, "icon.png"),
@@ -116,7 +119,7 @@ async function main(): Promise<void> {
 
   // A package never runs without Chromium's sandbox. The AppImage launcher adds --no-sandbox
   // by itself where user namespaces are restricted, so say what to do instead of running bare.
-  if (app.isPackaged && app.commandLine.hasSwitch("no-sandbox")) {
+  if (traits.sandboxGuard && app.isPackaged && app.commandLine.hasSwitch("no-sandbox")) {
     console.error("fyso: refusing to run without Chromium's sandbox (--no-sandbox)");
     dialog.showErrorBox(t("app.sandbox_title"), t("app.sandbox_detail"));
     app.exit(1);
@@ -205,7 +208,7 @@ async function main(): Promise<void> {
     source: installSource(process.env),
     platform: process.platform,
     path: () => personPath(),
-    hostFacts: skipPreflight ? null : hostFacts,
+    hostFacts: skipPreflight ? null : hostFactsFor(process.platform, { resources: installerResources, distribution: WSL_DISTRIBUTION, lang: lng }),
     chooseFolder: async (current) => {
       const options: Electron.OpenDialogOptions = { defaultPath: current, properties: ["openDirectory", "createDirectory"] };
       const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
@@ -335,6 +338,12 @@ async function main(): Promise<void> {
   });
 
   app.on("second-instance", () => showWindow());
+  // macOS: clicking the Dock icon brings the window back.
+  app.on("activate", () => showWindow());
+  // macOS apps keep a standard menu (copy and paste in the form, Hide, Quit); elsewhere none.
+  Menu.setApplicationMenu(
+    traits.appMenu ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]) : null,
+  );
   let released = false;
   app.on("before-quit", (event) => {
     quitting = true;
@@ -358,7 +367,9 @@ async function main(): Promise<void> {
 
   await environments.refresh();
   if (hasTray) {
-    tray = new Tray(nativeImage.createFromPath(join(brandAssets, "brand", "fyso-mark-white.png")).resize({ height: 22 }));
+    const icon = nativeImage.createFromPath(join(brandAssets, "brand", traits.trayIcon.file)).resize({ height: traits.trayIcon.height });
+    icon.setTemplateImage(traits.trayIcon.template);
+    tray = new Tray(icon);
     tray.setToolTip(t("app.title"));
     tray.on("click", () => showWindow());
     renderTray(environments.snapshot);

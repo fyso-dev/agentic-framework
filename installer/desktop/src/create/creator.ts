@@ -25,7 +25,7 @@ import type { Bring } from "../biz/flow.ts";
 import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type Stage, type Target } from "./events.ts";
 import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
 import { atLaunch, canResume, clearPending, readPending, writePending, type PendingCreate } from "./pending.ts";
-import { missingPrerequisites, type HostFacts } from "./preflight.ts";
+import { missingPrerequisites, prerequisitesFix, type HostFacts } from "./preflight.ts";
 import { parseForm, requestLine, type CreateForm, type InstallSource } from "./request.ts";
 
 const TAIL_LINES = 20;
@@ -226,7 +226,7 @@ export class Creator {
     const path = await this.#deps.path();
     if (this.#deps.hostFacts) {
       const missing = missingPrerequisites(this.#deps.platform, await this.#deps.hostFacts(path));
-      if (missing.length) return this.#set({ kind: "form", error: { kind: "prerequisites", missing } });
+      if (missing.length) return this.#set({ kind: "form", error: { kind: "prerequisites", missing, fix: prerequisitesFix(this.#deps.platform) } });
     }
     const script = join(this.#deps.resources, "install.py");
     if (!(await access(script).then(() => true, () => false))) return this.#set({ kind: "form", error: { kind: "resources" } });
