@@ -1,0 +1,467 @@
+// Creating an environment (plan steps F3 and F4), one at a time, as a small state machine:
+//
+//   form ──start──▶ running ──exit 0──▶ done ──reset──▶ form
+//                      │
+//                      └─cancel / failure─▶ partial (target known) ──resume──▶ done
+//                                         └▶ form + error (nothing created)  └remove─▶ form
+//
+// install.py does the work; this file decides what is registered. A Fyso Business environment
+// stays in `running` after install.py for one more step (`connecting`): the grant is handed to
+// the project and fyso-ext-biz is installed bound to the chosen project. Only a finished install
+// becomes an environment. A cancelled or failed one with a folder stays a pending record
+// (pending.ts) whose services are stopped, offered to resume or remove. No Electron here:
+// dialogs, trash and spawning come in as functions so the flow runs in tests too.
+import { access, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
+import { canonicalFolder } from "../registry/legacy.ts";
+import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
+import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mise.ts";
+import { probe } from "../environments/probe.ts";
+import { socketPath } from "../environments/project.ts";
+import type { CreateCommand, CreateError, CreateView } from "../shared/api.ts";
+import type { Bring } from "../biz/flow.ts";
+import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type Stage, type Target } from "./events.ts";
+import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
+import { atLaunch, canResume, clearPending, readPending, writePending, type PendingCreate } from "./pending.ts";
+import { missingPrerequisites, type HostFacts } from "./preflight.ts";
+import { parseForm, requestLine, type CreateForm, type InstallSource } from "./request.ts";
+
+const TAIL_LINES = 20;
+
+export type CreatorDeps = {
+  readonly dataDir: string;
+  /** Folder with the staged install.py, its locales and the workflow (installer/qt/build.py). */
+  readonly resources: string;
+  readonly lang: "es" | "en";
+  readonly source: InstallSource;
+  readonly platform: NodeJS.Platform;
+  /** The PATH the install runs with (the person's login PATH). */
+  readonly path: () => Promise<string>;
+  /** Null skips the preflight (development only, see main.ts). */
+  readonly hostFacts: ((path: string) => Promise<HostFacts>) | null;
+  readonly chooseFolder: (current: string) => Promise<string | null>;
+  readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
+  readonly trash: (folder: string) => Promise<void>;
+  readonly mise?: (folder: string, task: MiseTask, log: string) => Promise<number>;
+  readonly spawn?: Spawn;
+  readonly onRegistered: (id: EnvironmentId) => Promise<void>;
+  /** The Fyso Business environment the person chose, taken once the form is valid. */
+  readonly takeBring?: () => Bring | null;
+  /** Whether a Biz partial install got its extension (then it can resume). */
+  readonly extensionInstalled?: (folder: string) => Promise<boolean>;
+  /** Revoke the grant a Biz partial install holds before its folder goes to the trash. */
+  readonly forget?: (folder: string, origin: Origin) => Promise<void>;
+  readonly onChange: (view: CreateView) => void;
+};
+
+type Running = {
+  readonly kind: "running";
+  readonly name: string;
+  readonly startedAt: number;
+  readonly log: string;
+  readonly bring: Bring | null;
+  stage: Stage;
+  phase: Phase;
+  cancelling: boolean;
+  target: Target | null;
+  pending: PendingCreate | null;
+  failedStep: string | null;
+  message: string | null;
+  run: InstallRun | null;
+};
+
+type State =
+  | { readonly kind: "form"; readonly error: CreateError | null }
+  | Running
+  | { readonly kind: "done"; readonly id: EnvironmentId; readonly name: string }
+  | {
+      readonly kind: "partial";
+      readonly pending: PendingCreate;
+      readonly folderExists: boolean;
+      readonly extensionInstalled: boolean;
+      readonly busy: "resuming" | "removing" | null;
+    };
+
+async function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+export class Creator {
+  readonly #deps: CreatorDeps;
+  #state: State = { kind: "form", error: null };
+  #folder = join(homedir(), "Fyso");
+  #tail: string[] = [];
+  #saving: Promise<void> = Promise.resolve();
+  #finished: Promise<void> = Promise.resolve();
+  #emitTimer: NodeJS.Timeout | null = null;
+
+  constructor(deps: CreatorDeps) {
+    this.#deps = deps;
+  }
+
+  /** Pick up an install a previous run of the app left unfinished. */
+  async init(): Promise<void> {
+    const found = await readPending(this.#deps.dataDir);
+    if (!found) return;
+    const pending = atLaunch(found);
+    if (pending !== found) await writePending(this.#deps.dataDir, pending);
+    this.#state = await this.#partial(pending);
+  }
+
+  /** The folder of the unfinished install, so the launch reconcile leaves it out. */
+  static async unfinishedFolders(dataDir: string): Promise<string[]> {
+    const pending = await readPending(dataDir);
+    return pending ? [pending.folder] : [];
+  }
+
+  get busy(): boolean {
+    return this.#state.kind === "running" || (this.#state.kind === "partial" && this.#state.busy !== null);
+  }
+
+  view(): CreateView {
+    const s = this.#state;
+    switch (s.kind) {
+      case "form":
+        return { kind: "form", folder: this.#folder, devSource: this.#deps.source.dev ? `${this.#deps.source.source} @ ${this.#deps.source.ref}` : null, error: s.error };
+      case "running":
+        return {
+          kind: "running",
+          name: s.name,
+          folder: s.target?.folder ?? null,
+          stage: s.stage,
+          stages: stagesFor(s.bring !== null),
+          startedAt: s.startedAt,
+          cancelling: s.cancelling,
+          tail: this.#tail,
+        };
+      case "done":
+        return { kind: "done", id: s.id, name: s.name };
+      case "partial": {
+        const p = s.pending;
+        return {
+          kind: "partial",
+          name: p.name,
+          folder: p.folder,
+          reason: p.outcome === "running" ? "interrupted" : p.outcome,
+          phase: p.phase,
+          failedStep: p.failedStep,
+          message: p.message,
+          checks: p.checks ?? [],
+          log: p.log,
+          canResume: canResume(p, s.folderExists, s.extensionInstalled),
+          busy: s.busy,
+          tail: this.#tail,
+        };
+      }
+    }
+  }
+
+  async #partial(pending: PendingCreate, busy: "resuming" | "removing" | null = null): Promise<State> {
+    const folderExists = await exists(pending.folder);
+    const extensionInstalled = pending.origin?.kind === "biz" && folderExists && (await this.#deps.extensionInstalled?.(pending.folder)) === true;
+    return { kind: "partial", pending, folderExists, extensionInstalled, busy };
+  }
+
+  #set(state: State): void {
+    this.#state = state;
+    this.#emit();
+  }
+
+  #emit(): void {
+    if (this.#emitTimer) clearTimeout(this.#emitTimer);
+    this.#emitTimer = null;
+    this.#deps.onChange(this.view());
+  }
+
+  /** Coalesce bursts of output lines into one update every 200 ms. */
+  #emitSoon(): void {
+    this.#emitTimer ??= setTimeout(() => this.#emit(), 200);
+  }
+
+  async command(command: CreateCommand): Promise<void> {
+    const s = this.#state;
+    switch (command.kind) {
+      case "choose-folder": {
+        if (s.kind !== "form") return;
+        const chosen = await this.#deps.chooseFolder(this.#folder);
+        if (chosen) this.#folder = chosen;
+        return this.#emit();
+      }
+      case "start":
+        if (s.kind === "form") await this.#start(command.form, command.origin);
+        return;
+      case "cancel":
+        if (s.kind === "running" && !s.cancelling) {
+          s.cancelling = true;
+          this.#emit();
+          s.run?.cancel();
+        }
+        return;
+      case "resume":
+        if (s.kind === "partial" && !s.busy && canResume(s.pending, s.folderExists, s.extensionInstalled)) await this.#resume(s.pending);
+        return;
+      case "remove":
+        if (s.kind === "partial" && !s.busy) await this.#remove(s.pending);
+        return;
+      case "reset":
+        if (s.kind === "done" || s.kind === "form") this.#set({ kind: "form", error: null });
+        return;
+    }
+  }
+
+  /** Cancel a running install and wait for its cleanup (the app is quitting). */
+  async shutdown(): Promise<void> {
+    if (this.#state.kind === "running") await this.command({ kind: "cancel" });
+    await this.#finished;
+  }
+
+  async #start(raw: CreateForm, origin: "local" | "biz"): Promise<void> {
+    const parsed = parseForm(raw, this.#folder);
+    if (!parsed.ok) return this.#set({ kind: "form", error: { kind: "invalid", fields: parsed.fields } });
+    const path = await this.#deps.path();
+    if (this.#deps.hostFacts) {
+      const missing = missingPrerequisites(this.#deps.platform, await this.#deps.hostFacts(path));
+      if (missing.length) return this.#set({ kind: "form", error: { kind: "prerequisites", missing } });
+    }
+    const script = join(this.#deps.resources, "install.py");
+    if (!(await access(script).then(() => true, () => false))) return this.#set({ kind: "form", error: { kind: "resources" } });
+    // Taken last: from here on the creator owns the Biz grant and must hand it over or revoke it.
+    const bring = origin === "biz" ? (this.#deps.takeBring?.() ?? null) : null;
+    if (origin === "biz" && !bring) return this.#set({ kind: "form", error: { kind: "biz-expired" } });
+    const registry = await readRegistry(this.#deps.dataDir);
+    const excludedPorts = reservedPortBlocks(registry).flatMap((b) => [b.first, b.last]);
+    const startedAt = Date.now();
+    const log = join(this.#deps.dataDir, "logs", `create-${new Date(startedAt).toISOString().replace(/[:.]/g, "-")}.log`);
+    const running: Running = {
+      kind: "running",
+      name: parsed.form.name,
+      startedAt,
+      log,
+      bring,
+      stage: "preparing",
+      phase: "prepare",
+      cancelling: false,
+      target: null,
+      pending: null,
+      failedStep: null,
+      message: null,
+      run: null,
+    };
+    this.#tail = [];
+    this.#set(running);
+    let finish!: () => void;
+    this.#finished = new Promise((resolve) => (finish = resolve));
+    try {
+      running.run = await runInstall({
+        python: "python3",
+        script,
+        request: requestLine(parsed.form, { folder: this.#folder, lang: this.#deps.lang, source: this.#deps.source, excludedPorts }),
+        env: { ...withoutAppImage(process.env), PATH: path },
+        log,
+        onEvent: (event) => this.#onEvent(running, event),
+        onLine: (line) => {
+          this.#tail = [...this.#tail, line].slice(-TAIL_LINES);
+          this.#emitSoon();
+        },
+        ...(this.#deps.spawn ? { spawn: this.#deps.spawn } : {}),
+      });
+      if (running.cancelling) running.run.cancel(); // cancelled while it was being spawned
+      const code = await running.run.exited;
+      await this.#finish(running, code === 0 && running.target && bring && !running.cancelling ? await this.#connect(running, running.target, bring) : code);
+    } catch (error) {
+      await this.#fail(running, error);
+    } finally {
+      await bring?.release().catch(() => {}); // no-op once the grant was handed to the project
+      finish();
+    }
+  }
+
+  /** The Biz step: hand the grant to the project and install fyso-ext-biz bound to it. */
+  async #connect(s: Running, target: Target, bring: Bring): Promise<number | null> {
+    s.phase = "extension";
+    s.stage = "connecting";
+    if (s.pending) {
+      s.pending = { ...s.pending, phase: "extension" };
+      this.#save(s.pending);
+    }
+    this.#emit();
+    s.run = await bring.connect(target.folder, s.log);
+    if (s.cancelling) s.run.cancel();
+    const code = await s.run.exited;
+    return s.cancelling && code !== 0 ? 130 : code;
+  }
+
+  /** Something of ours broke (spawn, a file, the registry): never stay stuck in running. */
+  async #fail(s: Running, error: unknown): Promise<void> {
+    console.error("create:", error);
+    s.run?.cancel();
+    if (s.pending && (await exists(s.pending.folder))) {
+      const pending: PendingCreate = { ...s.pending, phase: s.phase, outcome: "failed", failedStep: s.failedStep, message: s.message };
+      await writePending(this.#deps.dataDir, pending).catch(() => {});
+      return this.#set(await this.#partial(pending));
+    }
+    await clearPending(this.#deps.dataDir).catch(() => {});
+    this.#set({ kind: "form", error: { kind: "failed", message: null, log: s.log } });
+  }
+
+  #save(pending: PendingCreate): void {
+    this.#saving = this.#saving.then(() => writePending(this.#deps.dataDir, pending));
+  }
+
+  #onEvent(s: Running, event: InstallEvent): void {
+    s.stage = advance(s.stage, event);
+    switch (event.kind) {
+      case "target": {
+        const { folder, slug, port, url } = event;
+        s.target = { folder, slug, port, url };
+        s.pending = {
+          version: 1,
+          name: s.name,
+          folder,
+          slug,
+          port,
+          url,
+          phase: s.phase,
+          outcome: "running",
+          failedStep: null,
+          message: null,
+          log: s.log,
+          startedAt: new Date(s.startedAt).toISOString(),
+          ...(s.bring ? { origin: s.bring.origin } : {}),
+        };
+        this.#save(s.pending);
+        break;
+      }
+      case "phase":
+        s.phase = event.phase;
+        if (s.pending) this.#save((s.pending = { ...s.pending, phase: event.phase }));
+        break;
+      case "step-failed":
+        s.failedStep ??= event.step;
+        break;
+      case "result":
+        s.message = event.message;
+        break;
+      case "step":
+        break;
+    }
+    this.#emitSoon();
+  }
+
+  async #finish(s: Running, code: number | null): Promise<void> {
+    await this.#saving;
+    if (code === 0 && s.target) return this.#register(s.target, s.name, s.log, s.bring?.origin ?? { kind: "local" });
+    if (!s.target || !s.pending || !(await exists(s.target.folder))) {
+      // Nothing was created: refused, or stopped before the workflow generated the project.
+      await clearPending(this.#deps.dataDir);
+      return this.#set({ kind: "form", error: s.cancelling ? null : { kind: "failed", message: s.message, log: s.log } });
+    }
+    await this.#stopServices(s.target, s.log);
+    const checks = s.phase === "doctor" && !s.cancelling ? await doctorChecks(s.log) : [];
+    const pending: PendingCreate = {
+      ...s.pending,
+      phase: s.phase,
+      outcome: s.cancelling ? "cancelled" : "failed",
+      failedStep: s.failedStep,
+      message: s.message,
+      ...(checks.length ? { checks } : {}),
+    };
+    await writePending(this.#deps.dataDir, pending);
+    this.#set(await this.#partial(pending));
+  }
+
+  /**
+   * The install's own `up` may already have started the stack (process-compose runs detached,
+   * outside install.py's process group), so stop it. A cancel during `up` can leave
+   * process-compose starting just after the first `down`, hence the second look at its socket.
+   */
+  async #stopServices(target: Target, log: string): Promise<void> {
+    if (!(await exists(join(target.folder, "mise.toml")))) return;
+    const mise = this.#deps.mise ?? runMiseTask;
+    await mise(target.folder, "down", log).catch(() => -1);
+    await new Promise((r) => setTimeout(r, 1500));
+    if ((await probe(socketPath(target.slug, target.port))).kind !== "absent") await mise(target.folder, "down", log).catch(() => -1);
+  }
+
+  async #register(target: Target, name: string, log: string, origin: Origin): Promise<void> {
+    const folder = await canonicalFolder(target.folder);
+    const port = parsePortBase(target.port);
+    if (!folder || !port) {
+      return this.#set({ kind: "form", error: { kind: "failed", message: null, log } });
+    }
+    let id: EnvironmentId | null = null;
+    await updateRegistry(this.#deps.dataDir, (registry) => {
+      const same = findByFolder(registry, folder);
+      if (same) {
+        id = same.id;
+        return registry;
+      }
+      const environment: Environment = { id: newEnvironmentId(), name, folder, port, origin };
+      id = environment.id;
+      return addEnvironment(registry, environment);
+    });
+    await clearPending(this.#deps.dataDir);
+    await this.#deps.onRegistered(id!);
+    this.#set({ kind: "done", id: id!, name });
+  }
+
+  /**
+   * The rest of an install whose workflow finished: start the stack, then doctor. A Biz one
+   * whose extension is installed reruns the extensions' connection hooks in between.
+   */
+  async #resume(pending: PendingCreate): Promise<void> {
+    this.#tail = [];
+    const origin: Origin = pending.origin ?? { kind: "local" };
+    this.#set(await this.#partial(pending, "resuming"));
+    const mise = this.#deps.mise ?? runMiseTask;
+    const up = await mise(pending.folder, "up", pending.log).catch(() => -1);
+    const connected = up === 0 && origin.kind === "biz" ? await mise(pending.folder, "connect", pending.log).catch(() => -1) : up;
+    const doctor = connected === 0 ? await mise(pending.folder, "doctor", pending.log).catch(() => -1) : -1;
+    if (doctor === 0) {
+      try {
+        return await this.#register(pending, pending.name, pending.log, origin);
+      } catch (error) {
+        console.error("create resume:", error);
+      }
+    }
+    if (up === 0) await this.#stopServices(pending, pending.log);
+    const phase = origin.kind === "biz" ? pending.phase : up === 0 ? "doctor" : pending.phase;
+    const { checks: _earlier, ...rest } = pending;
+    const checks = up === 0 && connected === 0 ? await doctorChecks(pending.log) : [];
+    const failed: PendingCreate = { ...rest, outcome: "failed", phase, failedStep: null, message: null, ...(checks.length ? { checks } : {}) };
+    await writePending(this.#deps.dataDir, failed);
+    this.#set(await this.#partial(failed));
+  }
+
+  async #remove(pending: PendingCreate): Promise<void> {
+    if (!(await this.#deps.confirmRemove(pending.name, pending.folder))) return;
+    this.#set(await this.#partial(pending, "removing"));
+    const folder = await canonicalFolder(pending.folder);
+    // Never move away a folder that is a registered environment, whatever the record says.
+    const registered = folder !== null && findByFolder(await readRegistry(this.#deps.dataDir), folder) !== undefined;
+    if (folder && !registered) {
+      try {
+        await this.#stopServices(pending, pending.log);
+        if (pending.origin?.kind === "biz") await this.#deps.forget?.(folder, pending.origin).catch(() => {});
+        await this.#deps.trash(folder);
+      } catch (error) {
+        // No trash on this desktop, or the move failed: keep the record and the choice.
+        console.error("create remove:", error);
+        return this.#set(await this.#partial(pending));
+      }
+    }
+    await clearPending(this.#deps.dataDir);
+    this.#tail = [];
+    this.#set({ kind: "form", error: null });
+  }
+}
+
+/** Doctor's failed checks from the install's log; none when the log cannot be read. */
+async function doctorChecks(log: string): Promise<string[]> {
+  return doctorFailures(await readFile(log, "utf8").catch(() => ""));
+}

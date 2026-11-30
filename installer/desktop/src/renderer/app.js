@@ -1,0 +1,441 @@
+// @ts-check
+// The window: the environment list and its actions. Plain JS (the renderer is a browser
+// page, so nothing strips TypeScript types here); tsc checks it through these JSDoc types.
+// @ts-expect-error served by main.ts's app:// handler from node_modules/i18next
+import i18nextModule from "./vendor/i18next.js";
+
+/** @typedef {import("../shared/api.ts").Snapshot} Snapshot */
+/** @typedef {import("../shared/api.ts").EnvironmentView} EnvironmentView */
+/** @typedef {import("../shared/api.ts").ActionKind} ActionKind */
+/** @typedef {import("../shared/api.ts").CreateView} CreateView */
+/** @typedef {import("../shared/api.ts").CreateError} CreateError */
+/** @typedef {import("../shared/api.ts").Stage} Stage */
+/** @typedef {import("../shared/api.ts").BizView} BizView */
+
+/** @type {import("i18next").i18n} */
+const i18next = i18nextModule;
+const fyso = window.fyso;
+const PORT_BLOCK = 20;
+
+const texts = await fyso.texts();
+await i18next.init({ lng: texts.lng, fallbackLng: "es", resources: texts.resources, interpolation: { escapeValue: false } });
+const t = i18next.t.bind(i18next);
+document.documentElement.lang = texts.lng;
+document.title = t("app.title");
+for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(/** @type {string} */ (el.getAttribute("data-i18n")));
+
+const list = /** @type {HTMLElement} */ (document.getElementById("list"));
+const notice = /** @type {HTMLElement} */ (document.getElementById("notice"));
+const newView = /** @type {HTMLElement} */ (document.getElementById("new-view"));
+
+/** @param {string} id */
+function byId(id) {
+  return /** @type {HTMLElement} */ (document.getElementById(id));
+}
+
+/** @type {"list" | "new"} */
+let currentView = "list";
+/** @type {CreateView | null} */
+let createView = null;
+/** @type {BizView} */
+let bizView = { kind: "idle" };
+/**
+ * Where "New environment" is: the choice, the local form, or bringing one from Fyso Business.
+ * @type {"choice" | "local" | "biz"}
+ */
+let step = "choice";
+
+/** @param {"list" | "new"} view */
+function show(view) {
+  // Opening "New environment" starts at the choice unless something is under way.
+  if (view === "new" && currentView !== "new" && createView?.kind === "form" && bizView.kind === "idle") step = "choice";
+  currentView = view;
+  // "New environment" opens this view; while it is open the button would lead nowhere.
+  byId("new").hidden = view === "new";
+  list.hidden = view !== "list";
+  newView.hidden = view !== "new";
+  renderNew();
+  renderPending();
+}
+
+/** Which part of "New environment" shows. An install in progress always wins. */
+function renderNew() {
+  const installing = createView !== null && createView.kind !== "form";
+  const bizForm = step === "biz" && bizView.kind === "chosen";
+  byId("new-choice").hidden = installing || step !== "choice";
+  byId("biz-flow").hidden = installing || step !== "biz" || bizForm;
+  local.hidden = !installing && step !== "local" && !bizForm;
+  byId("back-choice").hidden = installing || step === "choice";
+  byId("create-lead").hidden = bizForm;
+  const banner = byId("create-biz-project");
+  banner.hidden = !bizForm || installing;
+  if (bizView.kind === "chosen") {
+    const organization = bizView.organizationName ?? bizView.organization;
+    byId("create-biz-project-text").textContent = bizView.project
+      ? t("biz.chosen", { project: bizView.project.name, organization })
+      : t("biz.chosen_org", { organization });
+    byId("create-biz-back").textContent = t(bizView.project ? "biz.other_project" : "biz.back");
+  }
+}
+
+/**
+ * @param {string} reason
+ * @param {string | null} message Biz's own words: then retrying will not help, and the window says so.
+ */
+function bizReason(reason, message) {
+  if (message) return t("biz.reason_said");
+  const known = ["unreachable", "oauth_not_supported", "registration_failed", "timeout", "denied", "invalid_callback", "token_failed", "refused", "tool_error", "unexpected_response", "invalid_origin"];
+  return t(`biz.reason_${known.includes(reason) ? reason : "unexpected_response"}`);
+}
+
+/**
+ * @param {string} id
+ * @param {string | null} message
+ */
+function bizSaid(id, message) {
+  const said = byId(id);
+  said.hidden = !message;
+  said.textContent = message ? t("biz.said", { message }) : "";
+}
+
+/** @type {readonly EnvironmentView[]} */
+let environments = [];
+
+/** @param {Extract<BizView, { kind: "organization" }>} view */
+function renderOrganization(view) {
+  const organization = view.organizationName ?? view.organization;
+  byId("biz-org-title").textContent = t("biz.org_title", { organization });
+  byId("biz-org-access").textContent = view.admin ? t("biz.org_admin", { organization }) : t("biz.org_departments");
+  byId("biz-departments").replaceChildren(
+    ...view.departments.map((d) => el("li", { "data-department-id": d.id }, el("strong", {}, d.name), ...(d.role ? [el("small", {}, t("biz.role", { role: d.role }))] : []))),
+  );
+  byId("biz-org-session").textContent = t("biz.org_session", { slug: view.organization });
+  const twice = environments.find((e) => e.organization?.slug === view.organization);
+  byId("biz-org-twice").hidden = !twice;
+  byId("biz-org-twice").textContent = twice ? t("biz.org_twice", { name: twice.name }) : "";
+  byId("biz-bring").textContent = t("biz.bring", { organization });
+}
+
+/** @param {BizView} view */
+function renderBiz(view) {
+  const was = bizView.kind;
+  bizView = view;
+  byId("biz-flow").setAttribute("data-biz", view.kind);
+  for (const part of document.querySelectorAll("[data-biz-view]")) /** @type {HTMLElement} */ (part).hidden = part.getAttribute("data-biz-view") !== view.kind;
+  if (view.kind === "signing-in") {
+    const dev = byId("biz-dev");
+    dev.hidden = !view.dev;
+    dev.textContent = view.dev ? t("biz.dev", { url: view.bizUrl }) : "";
+  }
+  if (view.kind === "organization") renderOrganization(view);
+  if (view.kind === "no-access") {
+    byId("biz-no-access-title").textContent = view.organization ? t("biz.no_access", { organization: view.organization }) : t("biz.no_access_any");
+    bizSaid("biz-no-access-said", view.message);
+  }
+  if (view.kind === "projects") {
+    byId("biz-projects-title").textContent = t("biz.projects", { organization: view.organization });
+    byId("biz-projects").replaceChildren(
+      ...view.projects.map((p) => {
+        const b = el("button", { type: "button", "data-project-id": p.id }, el("strong", {}, p.name));
+        const details = [p.level ? t("biz.level", { level: p.level }) : "", p.teams.length ? t("biz.teams", { teams: p.teams.join(", ") }) : ""].filter(Boolean);
+        if (details.length) b.append(el("small", {}, details.join(" · ")));
+        b.addEventListener("click", () => void fyso.biz({ kind: "pick", projectId: p.id }));
+        return el("li", {}, b);
+      }),
+    );
+  }
+  if (view.kind === "empty") {
+    byId("biz-empty-title").textContent = t("biz.empty", { organization: view.organization });
+    byId("biz-empty-help").textContent = t("biz.empty_help", { organization: view.organization });
+  }
+  if (view.kind === "failed") {
+    byId("biz-failed-reason").textContent = bizReason(view.reason, view.message);
+    bizSaid("biz-failed-said", view.message);
+  }
+  if (view.kind === "chosen" && was !== "chosen") field("name").value = view.project?.name ?? view.organizationName ?? view.organization;
+  if (view.kind === "idle") renderBizError();
+  renderNew();
+}
+
+/** A Biz install that failed before creating anything is told where the person is. */
+function renderBizError() {
+  const box = byId("biz-create-error");
+  const error = createView?.kind === "form" && createView.error && createView.error.kind !== "invalid" ? createView.error : null;
+  box.hidden = error === null;
+  box.replaceChildren(...(error ? errorText(error).map((line) => el("p", {}, line)) : []));
+}
+
+/**
+ * @param {string} tag
+ * @param {Record<string, string>} attrs
+ * @param {(Node | string)[]} children
+ */
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+/**
+ * @param {ActionKind} kind
+ * @param {string} id
+ * @param {string} label
+ * @param {boolean} enabled
+ * @param {string} look small soft by default; "ghost" or "danger-text" (design system buttons)
+ */
+function button(kind, id, label, enabled, look = "") {
+  const b = el("button", { type: "button", class: `small ${look}`.trim(), "data-action": kind });
+  b.textContent = label;
+  /** @type {HTMLButtonElement} */ (b).disabled = !enabled;
+  b.addEventListener("click", () => void fyso.act(kind, id));
+  return b;
+}
+
+/** @param {EnvironmentView} e */
+function row(e) {
+  const heading = el("div", { class: "heading" }, el("h2", { title: e.name }, e.name));
+  const meta = el(
+    "p",
+    { class: "meta" },
+    el("span", { class: `state state-${e.state}`, "data-state": e.state }, t(`state.${e.state}`)),
+    el("span", { class: "sep" }, " · "),
+    el("span", { class: "origin" }, e.organization ? t("origin.biz_org", { organization: e.organization.name ?? e.organization.slug }) : t(`origin.${e.origin}`)),
+    el("span", { class: "sep" }, " · "),
+    el("span", { class: "ports" }, t("list.port", { first: e.port, last: e.port + PORT_BLOCK - 1 })),
+  );
+  const actions = el(
+    "div",
+    { class: "actions" },
+    e.can.stop ? button("stop", e.id, t("action.stop"), true) : button("start", e.id, t("action.start"), e.can.start),
+    button("open-panel", e.id, t("action.open_panel"), e.can.openPanel),
+    button("open-folder", e.id, t("action.open_folder"), true, "ghost"),
+    button("remove", e.id, t("action.remove"), e.can.remove, "danger-text"),
+  );
+  const item = el("article", { class: "environment", "data-env-id": e.id }, el("div", { class: "env-main" }, heading, meta), actions);
+  if (e.access && e.access !== "unknown") {
+    const lost = e.access === "no-access" || e.access === "revoked";
+    item.append(el("p", { class: lost ? "access lost" : "access", "data-access": e.access, role: lost ? "alert" : "status" }, t(`access.${e.access}`)));
+  }
+  if (e.state === "failed") item.append(el("p", { class: "hint" }, e.miseMissing ? t("state.mise_missing_hint") : t("state.failed_hint", { log: e.log })));
+  if (e.state === "missing") item.append(el("p", { class: "hint is-warn" }, t("state.missing_hint", { folder: e.folder })));
+  return item;
+}
+
+/** @param {Snapshot} snapshot */
+function render(snapshot) {
+  environments = snapshot.environments;
+  notice.hidden = snapshot.traySupported && !snapshot.error;
+  notice.textContent = snapshot.error ? `${t("error.registry")} ${snapshot.error}` : t("tray.unavailable");
+  notice.className = `notice alert ${snapshot.error ? "is-down" : "is-warn"}`;
+  renderSummary(snapshot.environments);
+  const rows = snapshot.environments.map(row);
+  const empty = el("div", { class: "empty card" }, el("span", { class: "empty-icon", "aria-hidden": "true" }, "+"), el("h2", {}, t("list.empty_title")), el("p", {}, t("list.empty_help")));
+  list.replaceChildren(...(rows.length ? rows : [empty]));
+  list.setAttribute("data-ready", "true");
+}
+
+/**
+ * The top bar's state summary: quiet while all is well, a warning pill for what needs attention.
+ * @param {readonly EnvironmentView[]} all
+ */
+function renderSummary(all) {
+  const running = all.filter((e) => e.state === "running").length;
+  const attention = all.filter((e) => e.state === "failed" || e.state === "missing" || e.access === "no-access" || e.access === "revoked").length;
+  const summary = byId("summary");
+  summary.hidden = all.length === 0;
+  summary.textContent = t("list.summary", { running, total: all.length });
+  summary.setAttribute("data-running", String(running > 0));
+  const pill = byId("attention");
+  pill.hidden = attention === 0;
+  pill.textContent = t("list.attention", { count: attention });
+}
+
+// --- Creating a local environment ---
+
+const local = byId("create-local");
+const form = /** @type {HTMLFormElement} */ (byId("create-form"));
+const field = (/** @type {string} */ name) => /** @type {HTMLInputElement} */ (form.elements.namedItem(name));
+field("name").value = t("create.default_name");
+field("port").placeholder = t("create.port_auto");
+/** @type {number | null} */
+let elapsedTimer = null;
+
+/** @param {CreateError} error */
+function errorText(error) {
+  switch (error.kind) {
+    case "invalid":
+      return [t("create.invalid"), ...error.fields.map((f) => t(`create.invalid_${f}`))];
+    case "prerequisites":
+      return [t("create.prerequisites"), ...error.missing.map((m) => t(`create.missing_${m}`)), t("create.prerequisites_fix")];
+    case "resources":
+      return [t("create.resources")];
+    case "biz-expired":
+      return [t("create.biz_expired")];
+    case "failed":
+      return [t("create.failed"), ...(error.message ? [error.message] : []), t("create.log", { log: error.log })];
+  }
+}
+
+/** @param {readonly string[]} tail */
+function renderTail(tail) {
+  byId("create-details").hidden = tail.length === 0;
+  byId("create-tail").textContent = tail.join("\n");
+}
+
+/** @param {CreateView} view */
+function renderCreate(view) {
+  createView = view;
+  local.setAttribute("data-create", view.kind);
+  for (const [id, kind] of [["create-form", "form"], ["create-running", "running"], ["create-done", "done"], ["create-partial", "partial"]]) {
+    byId(/** @type {string} */ (id)).hidden = view.kind !== kind;
+  }
+  if (elapsedTimer !== null) clearInterval(elapsedTimer);
+  elapsedTimer = null;
+  if (view.kind === "form") {
+    byId("create-folder").textContent = view.folder;
+    const dev = byId("create-dev-source");
+    dev.hidden = view.devSource === null;
+    dev.textContent = view.devSource ? t("create.dev_source", { source: view.devSource }) : "";
+    const error = byId("create-error");
+    error.hidden = view.error === null;
+    error.replaceChildren(...(view.error ? errorText(view.error).map((line) => el("p", {}, line)) : []));
+    if (view.error) error.setAttribute("data-error", view.error.kind);
+    else error.removeAttribute("data-error");
+    renderTail([]);
+  } else {
+    field("password").value = ""; // the password only ever lives in the field until submitted
+  }
+  if (view.kind === "running") {
+    byId("create-running-title").textContent = t("create.running", { name: view.name });
+    const at = view.stages.indexOf(view.stage);
+    byId("create-stages").replaceChildren(
+      ...view.stages.map((stage, i) => el("li", { class: i < at ? "past" : i === at ? "now" : "next", "data-stage": stage }, t(`stage.${stage}`))),
+    );
+    const tick = () => (byId("create-elapsed").textContent = t("create.elapsed", { seconds: Math.round((Date.now() - view.startedAt) / 1000) }));
+    tick();
+    elapsedTimer = window.setInterval(tick, 1000);
+    byId("create-target").textContent = view.folder ? t("create.target", { folder: view.folder }) : "";
+    const cancel = /** @type {HTMLButtonElement} */ (byId("create-cancel"));
+    cancel.textContent = t(view.cancelling ? "create.cancelling" : "create.cancel");
+    cancel.disabled = view.cancelling;
+    cancel.toggleAttribute("data-busy", view.cancelling);
+    renderTail(view.tail);
+  }
+  if (view.kind === "done") {
+    byId("create-done-title").textContent = t("create.done", { name: view.name });
+    renderTail([]);
+  }
+  if (view.kind === "partial") {
+    byId("create-partial-title").textContent = t(`create.partial_${view.reason}`, { name: view.name });
+    byId("create-partial-what").textContent = t(view.canResume ? "create.partial_resumable" : "create.partial_removable", { folder: view.folder });
+    const message = byId("create-partial-message");
+    const detail = [view.failedStep ? t("create.failed_step", { step: view.failedStep }) : "", view.message ?? ""].filter(Boolean).join(" ");
+    message.hidden = detail === "";
+    message.textContent = detail;
+    const checks = byId("create-partial-checks");
+    checks.hidden = view.checks.length === 0;
+    checks.querySelector("ul")?.replaceChildren(...view.checks.map((check) => el("li", {}, check)));
+    byId("create-partial-log").textContent = t("create.log", { log: view.log });
+    const resume = /** @type {HTMLButtonElement} */ (byId("create-resume"));
+    resume.hidden = !view.canResume;
+    resume.textContent = t(view.busy === "resuming" ? "create.resuming" : "create.resume");
+    const remove = /** @type {HTMLButtonElement} */ (byId("create-remove"));
+    remove.textContent = t(view.busy === "removing" ? "create.removing" : "create.remove");
+    resume.disabled = remove.disabled = view.busy !== null;
+    resume.toggleAttribute("data-busy", view.busy === "resuming");
+    remove.toggleAttribute("data-busy", view.busy === "removing");
+    renderTail(view.tail);
+  }
+  renderBizError();
+  renderNew();
+  renderPending();
+}
+
+/** In the list: an install in progress or left unfinished stays one click away. */
+function renderPending() {
+  const notice = byId("create-pending");
+  const busy = createView && (createView.kind === "running" || createView.kind === "partial") ? createView : null;
+  notice.hidden = currentView !== "list" || busy === null;
+  if (!busy) return;
+  notice.className = `notice alert ${busy.kind === "running" ? "is-accent is-running" : "is-warn"}`;
+  byId("create-pending-text").textContent = t(busy.kind === "running" ? "create.pending_running" : "create.pending_partial", { name: busy.name });
+  byId("create-pending-open").textContent = t("create.pending_open");
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault(); // the page's CSP has form-action 'none'; the main process does the work
+  const engine = /** @type {RadioNodeList} */ (form.elements.namedItem("engine")).value;
+  void fyso.create({
+    kind: "start",
+    origin: step === "biz" ? "biz" : "local",
+    form: {
+      name: field("name").value,
+      engine: /** @type {import("../shared/api.ts").CreateForm["engine"]} */ (engine),
+      admin: field("admin").value,
+      password: field("password").value,
+      port: field("port").value,
+    },
+  });
+});
+byId("create-choose").addEventListener("click", () => void fyso.create({ kind: "choose-folder" }));
+byId("create-cancel").addEventListener("click", () => void fyso.create({ kind: "cancel" }));
+byId("create-resume").addEventListener("click", () => void fyso.create({ kind: "resume" }));
+byId("create-remove").addEventListener("click", () => void fyso.create({ kind: "remove" }));
+byId("create-open-panel").addEventListener("click", () => {
+  if (createView?.kind === "done") void fyso.act("open-panel", createView.id);
+});
+byId("create-to-list").addEventListener("click", () => {
+  void fyso.create({ kind: "reset" });
+  show("list");
+});
+
+// --- The choice, and bringing an environment from Fyso Business ---
+
+byId("choose-local").addEventListener("click", () => {
+  step = "local";
+  renderNew();
+});
+byId("choose-biz").addEventListener("click", () => {
+  step = "biz";
+  renderNew();
+  void fyso.biz({ kind: "sign-in" });
+});
+byId("biz-sign-in").addEventListener("click", () => void fyso.biz({ kind: "sign-in" }));
+for (const b of document.querySelectorAll(".biz-again")) b.addEventListener("click", () => void fyso.biz({ kind: "sign-in" }));
+for (const b of document.querySelectorAll(".biz-cancel")) {
+  b.addEventListener("click", () => {
+    void fyso.biz({ kind: "cancel" });
+    step = "choice";
+    renderNew();
+  });
+}
+byId("biz-reopen").addEventListener("click", () => void fyso.biz({ kind: "reopen" }));
+byId("biz-retry").addEventListener("click", () => void fyso.biz({ kind: "retry" }));
+byId("biz-bring").addEventListener("click", () => void fyso.biz({ kind: "bring" }));
+byId("create-biz-back").addEventListener("click", () => void fyso.biz({ kind: "back" }));
+byId("back-choice").addEventListener("click", () => {
+  if (bizView.kind !== "idle") void fyso.biz({ kind: "cancel" });
+  step = "choice";
+  renderNew();
+});
+byId("create-pending-open").addEventListener("click", () => show("new"));
+
+document.getElementById("new")?.addEventListener("click", () => show("new"));
+document.getElementById("back")?.addEventListener("click", () => {
+  if (createView?.kind === "done") void fyso.create({ kind: "reset" });
+  // Leaving "New environment" abandons a sign-in or a choice (the unused grant is revoked).
+  if (bizView.kind !== "idle") void fyso.biz({ kind: "cancel" });
+  show("list");
+});
+fyso.onView(show);
+fyso.onSnapshot(render);
+fyso.onCreate(renderCreate);
+fyso.onBiz(renderBiz);
+renderBiz(await fyso.bizView());
+renderCreate(await fyso.createView());
+const first = await fyso.snapshot();
+render(first);
+// First run: with no environment and nothing under way, the window opens on the choice.
+const created = /** @type {CreateView | null} */ (createView);
+if (first.environments.length === 0 && !first.error && created?.kind === "form") show("new");
