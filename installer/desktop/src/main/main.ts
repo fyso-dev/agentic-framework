@@ -13,7 +13,8 @@ import { Creator } from "../create/creator.ts";
 import { hostFactsFor } from "../create/preflight.ts";
 import { installSource } from "../create/request.ts";
 import { personPath, spawnMise } from "../environments/mise.ts";
-import { linuxPathOf, localFolder, windowsListeningPorts, WSL_DISTRIBUTION, wslWindowsPath } from "../environments/wsl.ts";
+import { linuxPathOf, localFolder, windowsListeningPorts, wslWindowsPath } from "../environments/wsl.ts";
+import { FYSO_DISTRIBUTION } from "../setup/windows.ts";
 import { legacySources, reconcile } from "../registry/legacy.ts";
 import { appDataDir } from "../registry/store.ts";
 import { ACTION_KINDS, CREATE_COMMANDS, type ActionKind, type CreateCommand, type Snapshot, type View } from "../shared/api.ts";
@@ -29,8 +30,11 @@ const rendererDir = join(root, "src", "renderer");
 const ORIGIN = "app://fyso";
 const dataDir = appDataDir();
 const traits = desktopTraits(process.platform);
-/** Windows: environments live in this WSL2 distribution (as with the Qt wizard); elsewhere on this machine. */
-const distribution = process.platform === "win32" ? WSL_DISTRIBUTION : null;
+/**
+ * Windows: new environments live in the app's own WSL2 distribution (src/setup/windows.ts);
+ * older ones keep the distribution the registry names. Elsewhere on this machine.
+ */
+const distribution = process.platform === "win32" ? FYSO_DISTRIBUTION : null;
 /**
  * install.py with its locales and workflow, staged by `mise run stage-installer`
  * (installer/qt/build.py); a package carries the same folder as plain files (electron-builder.yml).
@@ -211,7 +215,7 @@ async function main(): Promise<void> {
     source: installSource(process.env),
     platform: process.platform,
     path: () => personPath(),
-    hostFacts: skipPreflight ? null : hostFactsFor(process.platform, { resources: installerResources, distribution: WSL_DISTRIBUTION, lang: lng }),
+    hostFacts: skipPreflight ? null : hostFactsFor(process.platform, { resources: installerResources, distribution: FYSO_DISTRIBUTION, lang: lng }),
     distribution,
     ...(distribution ? { defaultFolder: "~/Fyso", hostListeners: windowsListeningPorts } : {}),
     chooseFolder: async (current) => {

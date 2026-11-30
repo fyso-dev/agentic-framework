@@ -20,7 +20,8 @@ import { request } from "node:http";
 import { _electron as electron, type ElectronApplication } from "playwright-core";
 import { clearPending, readPending } from "../src/create/pending.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
-import { WSL_DISTRIBUTION } from "../src/environments/wsl.ts";
+import { runWsl } from "../src/environments/wsl.ts";
+import { FYSO_DISTRIBUTION } from "../src/setup/windows.ts";
 import { canonicalFolder } from "../src/registry/legacy.ts";
 import { addEnvironment, type CanonicalFolder, type Environment, type PortBase } from "../src/registry/model.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../src/registry/store.ts";
@@ -59,6 +60,12 @@ function gateway(panelUrl: string): Promise<number> {
     req.on("error", reject);
     req.end();
   });
+}
+// Test fixture, not part of preparing the computer: the source is this runner's checkout, on a
+// Windows drive owned by another user, which git inside the distribution refuses by default.
+if (process.platform === "win32" && process.env.FYSO_SOURCE) {
+  const ran = await runWsl(["--distribution", FYSO_DISTRIBUTION, "--exec", "git", "config", "--global", "--add", "safe.directory", "*"], { timeoutMs: 60_000 });
+  assert.equal(ran.code, 0, "git config in the distribution failed");
 }
 let pendingFolder: string | null = null;
 const app = await launch();
@@ -119,7 +126,7 @@ try {
 }
 
 // As after a sign-in and a resume: the project on the list, then Start, the panel, Stop.
-const distribution = process.platform === "win32" ? WSL_DISTRIBUTION : undefined;
+const distribution = process.platform === "win32" ? FYSO_DISTRIBUTION : undefined;
 const folder = (distribution ? pendingFolder : await canonicalFolder(pendingFolder!)) as CanonicalFolder;
 const environment: Environment = { id: newEnvironmentId(), name: "CI Create", folder, ...(distribution ? { distribution } : {}), port: Number(port) as PortBase, origin: { kind: "local" } };
 await updateRegistry(home, (r) => addEnvironment(r, environment));

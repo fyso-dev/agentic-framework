@@ -12,9 +12,6 @@ import { execFile, spawn } from "node:child_process";
 import { posix } from "node:path";
 import type { Asked } from "./probe.ts";
 
-/** The distribution the Qt wizard and windows.ps1 use by default; `wsl --install -d Ubuntu` creates it. */
-export const WSL_DISTRIBUTION = "Ubuntu";
-
 /** How wsl.exe is started; tests pass a stand-in (node and a script). */
 export type WslExe = readonly [string, ...string[]];
 export const WSL_EXE: WslExe = ["wsl.exe"];
@@ -67,26 +64,31 @@ export function parseDistributionList(out: Buffer): string[] {
     .filter((line) => DISTRIBUTION.test(line));
 }
 
-type Ran = { readonly code: number | null; readonly stdout: Buffer };
+export type Ran = { readonly code: number | null; readonly stdout: Buffer; readonly stderr: Buffer };
 
 /** Run wsl.exe with `args`, `input` on stdin; never throws (code null: it did not start or timed out). */
 export function runWsl(args: readonly string[], options: { input?: string; timeoutMs: number; exe?: WslExe }): Promise<Ran> {
   const [command, ...prefix] = options.exe ?? WSL_EXE;
+  return run(command, [...prefix, ...args], { ...options, env: { ...process.env, WSL_UTF8: "1" } });
+}
+
+/** Run a program with `input` on stdin and collect both outputs; never throws (code null: it did not start or timed out). */
+export function run(command: string, args: readonly string[], options: { input?: string; timeoutMs: number; env?: NodeJS.ProcessEnv }): Promise<Ran> {
   return new Promise((resolve) => {
-    const child = spawn(command, [...prefix, ...args], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: { ...process.env, WSL_UTF8: "1" } });
-    const chunks: Buffer[] = [];
+    const child = spawn(command, [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: options.env ?? process.env });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
     const timer = setTimeout(() => child.kill(), options.timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
     child.stdin.on("error", () => {});
     child.stdin.end(options.input ?? "");
-    child.on("error", () => {
+    const done = (code: number | null) => {
       clearTimeout(timer);
-      resolve({ code: null, stdout: Buffer.concat(chunks) });
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      resolve({ code: signal ? null : code, stdout: Buffer.concat(chunks) });
-    });
+      resolve({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
+    };
+    child.on("error", () => done(null));
+    child.on("close", (code, signal) => done(signal ? null : code));
   });
 }
 

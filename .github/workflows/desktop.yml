@@ -78,7 +78,7 @@ jobs:
           case "$RUNNER_OS" in
             Linux) sysctl kernel.apparmor_restrict_unprivileged_userns || true; command -v bwrap socat fusermount fusermount3 || true ;;
             macOS) sw_vers; xcode-select -p || true ;;
-            Windows) wsl.exe --status || true; wsl.exe --version || true; wsl.exe -l -v || true ;;
+            Windows) set +e; wsl.exe --status; echo "status exit $?"; wsl.exe --version; echo "version exit $?"; wsl.exe -l -v; echo "list exit $?"; powershell.exe -NoProfile -Command 'Get-CimInstance Win32_ComputerSystem | Select-Object HypervisorPresent; Get-CimInstance Win32_Processor | Select-Object VirtualizationFirmwareEnabled'; df -h "$LOCALAPPDATA" || true ;;
           esac
       - name: Install dependencies
         run: |
@@ -164,29 +164,25 @@ jobs:
           else
             node driver/smoke.ts
           fi
-      # Windows: a WSL2 distribution as a person sets it up (a non-root default user, the tools
-      # the environment needs), then the app's WSL layer and its preflight against it
-      # (driver/wsl-check.ts). Hosted Windows runners run WSL2 (measured on windows-2025).
-      - name: Set up WSL2 and check the app's WSL layer
+      # Windows: the app prepares the computer itself (src/setup/): it downloads Ubuntu's pinned
+      # WSL image, imports it as its own distribution `Fyso`, creates the default user and
+      # installs the packages, with no manual step here. Hosted runners already have WSL and no
+      # distribution; they cannot restart, so installing WSL itself is covered by unit tests.
+      # Then the app's WSL layer and its preflight against that distribution (driver/wsl-check.ts).
+      - name: Prepare the computer and check the app's WSL layer
         id: wsl
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        timeout-minutes: 15
+        timeout-minutes: 30
         env:
           MSYS_NO_PATHCONV: "1" # Git Bash must pass Linux paths to wsl.exe untouched
         run: |
-          wsl.exe --install --distribution Ubuntu --no-launch --web-download
-          # --exec runs a program without a shell (or a login PATH): give it one.
-          root() { wsl.exe --distribution Ubuntu --user root --exec /bin/sh -c "$1"; }
-          root 'useradd --create-home --shell /bin/bash fyso'
-          root 'printf "[user]\ndefault=fyso\n" > /etc/wsl.conf'
-          root 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 git curl rsync lsof bubblewrap socat >/dev/null'
-          # The live create clones this checkout from /mnt/d, which belongs to another user.
-          wsl.exe --distribution Ubuntu --user fyso --exec /usr/bin/git config --global --add safe.directory '*'
+          export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
+          export FYSO_WSL_CHECK_SCRIPT="$(cygpath -w "$PWD/.data/installer/package/packages/dev.fyso.setup/data/windows.ps1")"
+          node driver/wsl-prepare.ts
           # Stopped, so wsl-check can show the app's poll does not start it.
-          wsl.exe --terminate Ubuntu
-          wsl.exe --list --verbose
-          FYSO_WSL_CHECK_SCRIPT="$(cygpath -w "$PWD/.data/installer/package/packages/dev.fyso.setup/data/windows.ps1")" node driver/wsl-check.ts
-          echo "source=$(wsl.exe --distribution Ubuntu --exec /usr/bin/wslpath -u "$(cygpath -w "$GITHUB_WORKSPACE")" | tr -d '\r')" >> "$GITHUB_OUTPUT"
+          wsl.exe --terminate Fyso
+          node driver/wsl-check.ts
+          echo "source=$(wsl.exe --distribution Fyso --exec /usr/bin/wslpath -u "$(cygpath -w "$GITHUB_WORKSPACE")" | tr -d '\r')" >> "$GITHUB_OUTPUT"
       # A local environment end to end from the installed app (driver/live-create.ts): on a runner
       # no coding engine is signed in, so doctor must fail on that alone; then Start, the panel and
       # Stop from the list. About 4 minutes, so only on demand: manual runs, or a pull request

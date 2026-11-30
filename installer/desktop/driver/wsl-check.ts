@@ -1,13 +1,14 @@
 // The app's WSL layer (src/environments/wsl.ts) and its Windows preflight against a real wsl.exe
 // and distribution (.github/workflows/desktop.yml, Windows). Prints what it found as JSON.
-//   FYSO_WSL_CHECK_DISTRIBUTION   the distribution to use (default: Ubuntu)
+//   FYSO_WSL_CHECK_DISTRIBUTION   the distribution to use (default: Fyso, the app's own)
 //   FYSO_WSL_CHECK_SCRIPT         the staged windows.ps1, to run the preflight too
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { missingPrerequisites, windowsHostFacts } from "../src/create/preflight.ts";
+import { FYSO_DISTRIBUTION } from "../src/setup/windows.ts";
 import { askSocketsInWsl, decodeWslOutput, runningDistributions, runWsl, wslArgs } from "../src/environments/wsl.ts";
 
-const distribution = process.env.FYSO_WSL_CHECK_DISTRIBUTION || "Ubuntu";
+const distribution = process.env.FYSO_WSL_CHECK_DISTRIBUTION || FYSO_DISTRIBUTION;
 // Run first, with the distribution stopped (the workflow terminates it): the app's poll must
 // see it stopped, cheaply, and must not start it.
 let t = performance.now();
