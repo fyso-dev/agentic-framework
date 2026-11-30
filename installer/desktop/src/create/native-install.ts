@@ -15,7 +15,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
-import { killTree, nativeEnv, nativeScript, parseToolPaths, powershellArgs, type NativeTools } from "../environments/windows-native.ts";
+import { killTree, nativeEnv, nativeScript, parseToolPaths, powershellArgs, systemFirst, type NativeTools } from "../environments/windows-native.ts";
 import type { InstallEvent, Target } from "./events.ts";
 import type { InstallRun, Spawn } from "./installer.ts";
 import type { CreateForm } from "./request.ts";
@@ -261,7 +261,7 @@ export async function runNativeInstall(o: NativeInstallOptions): Promise<Install
       for (const s of scriptSteps(o.form, o.target, o.template, passwordFile, o.script)) {
         if (cancelled) return 130;
         o.onEvent({ kind: "step", step: s.step });
-        const { code, out } = await run(s, base);
+        const { code, out } = await run(s, systemFirst(base));
         if (code !== 0) return fail(s.step, code);
         if (s.step === "tool_bootstrap") tools = parseToolPaths(out);
         if (s.step === "tool_bootstrap" && !tools) return fail(s.step, 1);

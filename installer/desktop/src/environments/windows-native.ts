@@ -52,7 +52,7 @@ let tools: Promise<NativeTools> | null = null;
 /** Run the tools bootstrap once per app run (downloads only the first time on a computer). */
 export function nativeTools(): Promise<NativeTools> {
   tools ??= new Promise<NativeTools>((resolve, reject) => {
-    execFile("powershell.exe", powershellArgs(nativeScript("Install-FysoNativeTools.ps1")), { windowsHide: true, timeout: 20 * 60_000, maxBuffer: 4 << 20 }, (error, stdout, stderr) => {
+    execFile("powershell.exe", powershellArgs(nativeScript("Install-FysoNativeTools.ps1")), { env: systemFirst(process.env), windowsHide: true, timeout: 20 * 60_000, maxBuffer: 4 << 20 }, (error, stdout, stderr) => {
       const found = error ? null : parseToolPaths(String(stdout));
       if (found) resolve(found);
       else reject(new Error(`Install-FysoNativeTools.ps1: ${error?.message ?? "no tool paths"} ${String(stderr).trim()}`));
@@ -69,14 +69,24 @@ export function ageKeyFile(env: NodeJS.ProcessEnv, home = homedir()): string {
   return env.MISE_SOPS_AGE_KEY_FILE || env.SOPS_AGE_KEY_FILE || win32.join(home, ".config", "mise", "age.txt");
 }
 
-/** The environment `mise run` gets on Windows: both tools first on PATH, the pinned SOPS executable. */
-export function nativeEnv(base: NodeJS.ProcessEnv, t: NativeTools, home = homedir()): NodeJS.ProcessEnv {
+/**
+ * The environment with Windows' own tools first on one `Path`, then `first`. The scripts call
+ * `tar.exe` by name: GNU tar from Git's Unix tools, when on PATH before it, reads `C:\…` as a
+ * remote host and fails (measured on the x64 runner).
+ */
+export function systemFirst(base: NodeJS.ProcessEnv, first: readonly string[] = []): NodeJS.ProcessEnv {
   const pathKey = Object.keys(base).find((k) => k.toUpperCase() === "PATH") ?? "Path";
   const env: NodeJS.ProcessEnv = { ...base };
   delete env[pathKey];
+  const root = base.SystemRoot ?? base.SYSTEMROOT ?? "C:\\Windows";
+  const system = [win32.join(root, "System32"), win32.join(root, "System32", "WindowsPowerShell", "v1.0")];
+  return { ...env, Path: [...first, ...system, base[pathKey] ?? ""].filter(Boolean).join(";") };
+}
+
+/** The environment `mise run` gets on Windows: both tools and Windows' own first on PATH, the pinned SOPS executable. */
+export function nativeEnv(base: NodeJS.ProcessEnv, t: NativeTools, home = homedir()): NodeJS.ProcessEnv {
   return {
-    ...env,
-    Path: [win32.dirname(t.git), win32.dirname(t.mise), base[pathKey] ?? ""].filter(Boolean).join(";"),
+    ...systemFirst(base, [win32.dirname(t.git), win32.dirname(t.mise)]),
     MISE_SOPS_ROPS: "false",
     MISE_YES: "1",
     SOPS_AGE_KEY_FILE: ageKeyFile(base, home),
@@ -122,10 +132,13 @@ export async function askSupervisor(folder: string, path: string, timeoutMs = 20
  * A supervisor that is gone (crash, reboot, killed) leaves its port file, and then the project's
  * own `up` only asks it for its status and fails, and `down` fails before removing it: the
  * environment could never start again. When nobody listens on the recorded port, remove what
- * pc-windows.ps1 would have removed on `down`. True when something was cleared.
+ * pc-windows.ps1 would have removed on `down`. True when no supervisor is left: cleared, or there
+ * was none (then `down` would only fail, and install the project's tools first).
  */
 export async function clearStaleSupervisor(folder: string): Promise<boolean> {
-  if ((await askSupervisor(folder, "/processes")).kind !== "refused") return false;
+  const asked = (await askSupervisor(folder, "/processes")).kind;
+  if (asked === "absent") return true; // nothing to clear, and nothing for `down` to stop
+  if (asked !== "refused") return false;
   await Promise.all(SUPERVISOR_FILES.map((f) => rm(join(folder, SUPERVISOR, f), { force: true })));
   return true;
 }

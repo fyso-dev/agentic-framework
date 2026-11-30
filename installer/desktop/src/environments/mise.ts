@@ -120,7 +120,7 @@ export async function runMiseTask(place: Place, task: MiseTask, log: string): Pr
   if (isNativeWindows(place) && (task === "up" || task === "down") && (await clearStaleSupervisor(place.folder))) {
     await mkdir(dirname(log), { recursive: true });
     const handle = await open(log, "a", 0o600);
-    await handle.write(`[${new Date().toISOString()}] cleared the files of a supervisor that no longer runs\n`);
+    await handle.write(`[${new Date().toISOString()}] no supervisor runs here (${task})\n`);
     await handle.close();
     if (task === "down") return 0;
   }

@@ -24,8 +24,9 @@ test("the bootstrap's output names git and mise; anything less is no answer", ()
 });
 
 test("mise runs with both tools first on PATH (whatever its spelling), the pinned SOPS and the age key", () => {
-  const env = nativeEnv({ PATH: "C:\\Windows", Other: "1" }, { git: "C:\\g\\git.exe", mise: "C:\\m\\mise.exe" }, "C:\\Users\\a");
-  assert.equal(env.Path, "C:\\g;C:\\m;C:\\Windows");
+  const env = nativeEnv({ PATH: "C:\\Git\\usr\\bin", SystemRoot: "C:\\Windows", Other: "1" }, { git: "C:\\g\\git.exe", mise: "C:\\m\\mise.exe" }, "C:\\Users\\a");
+  // Windows' own tar.exe before GNU tar from Git's Unix tools.
+  assert.equal(env.Path, "C:\\g;C:\\m;C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0;C:\\Git\\usr\\bin");
   assert.equal(env.PATH, undefined);
   assert.deepEqual([env.MISE_SOPS_ROPS, env.MISE_YES, env.SOPS_AGE_KEY_FILE, env.Other], ["false", "1", "C:\\Users\\a\\.config\\mise\\age.txt", "1"]);
   assert.equal(ageKeyFile({ MISE_SOPS_AGE_KEY_FILE: "C:\\k.txt" }), "C:\\k.txt");
@@ -43,6 +44,7 @@ async function supervisorFiles(folder: string, port: number, token = "secret"): 
 test("the supervisor is asked over loopback with its token; a dead one's files are cleared", async () => {
   const folder = await scratch();
   assert.deepEqual(await askSupervisor(folder, "/processes"), { kind: "absent" });
+  assert.equal(await clearStaleSupervisor(folder), true, "never started: nothing left to stop");
   const server: Server = createServer((req, res) => {
     if (req.headers["x-pc-token-key"] !== "secret") return void res.writeHead(401).end();
     res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [{ name: "caddy", status: "Running" }] }));

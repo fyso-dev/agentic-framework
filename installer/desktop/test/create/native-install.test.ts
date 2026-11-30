@@ -115,7 +115,7 @@ test("an install runs the steps in order, tells the creator where it is, and lea
   const { spawn, calls } = fakeSpawn(record);
   const events: InstallEvent[] = [];
   const local = { ...target, folder: join(root, "mi-proyecto") };
-  const run = await runNativeInstall({ form, target: local, template: NATIVE_TEMPLATE, dataDir: root, log: join(root, "logs", "create.log"), onEvent: (e) => events.push(e), spawn, script: (n) => n, env: { Path: "C:\\Windows" } });
+  const run = await runNativeInstall({ form, target: local, template: NATIVE_TEMPLATE, dataDir: root, log: join(root, "logs", "create.log"), onEvent: (e) => events.push(e), spawn, script: (n) => n, env: { Path: "C:\\Users\\ana\\bin", SystemRoot: "C:\\Windows" } });
   assert.equal(await run.exited, 0);
   assert.deepEqual(
     events.map((e) => (e.kind === "step" ? `step ${e.step}` : e.kind === "phase" ? `phase ${e.phase}` : e.kind)),
@@ -125,7 +125,8 @@ test("an install runs the steps in order, tells the creator where it is, and lea
   // The project's tasks get the tools the bootstrap printed, first on PATH, and the pinned SOPS settings.
   const up = calls[3]!;
   assert.equal(up.command, tools.mise);
-  assert.equal(up.env.Path, "C:\\tools\\git\\cmd;C:\\tools\\mise\\bin;C:\\Windows");
+  assert.equal(up.env.Path, "C:\\tools\\git\\cmd;C:\\tools\\mise\\bin;C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0;C:\\Users\\ana\\bin");
+  assert.match(calls[2]!.env.Path ?? "", /^C:\\Windows\\System32;/, "the scripts get Windows' own tools first too");
   assert.equal(up.env.MISE_SOPS_ROPS, "false");
   assert.equal(up.env.FYSO_INITIAL_PASSWORD_FILE, undefined);
   const given = JSON.parse(await readFile(record, "utf8"));
