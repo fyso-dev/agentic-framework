@@ -13,7 +13,7 @@
 // <FYSO_SMOKE_DIR>/evidence/create-windows.json and .png files.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
@@ -142,6 +142,10 @@ try {
   const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
   const log = pending?.log ?? (newest ? join(logs, newest) : null);
   if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-80);
+  // The whole create log and the project's own logs (a test password only), for diagnosis.
+  if (log) await cp(log, join(evidence, "create.log")).catch(() => {});
+  const project = join(process.env.USERPROFILE ?? "", "Fyso", "ci-windows", ".data", "logs");
+  await cp(project, join(evidence, "project-logs"), { recursive: true }).catch(() => {});
   if (result.final !== "done" && !result.processes) await diagnose();
   assert.equal(result.final, "done", `the create ended as ${String(result.final)}`);
   assert.equal(result.choiceHidden, true, "Windows showed the Fyso Business choice");
