@@ -56,6 +56,26 @@ async function quit(app: ElectronApplication): Promise<void> {
   await app.close().catch(() => {});
 }
 
+/** Every process with its parent and command line, and the project's own logs: where a step hangs. */
+async function diagnose(): Promise<void> {
+  const script = "Get-CimInstance Win32_Process | Sort-Object ProcessId | ForEach-Object { \"$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name): $($_.CommandLine)\" }";
+  result.processes = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, maxBuffer: 16 << 20 })
+    .then(({ stdout }) => stdout.split(/\r?\n/).filter((l) => /node|mise|powershell|process-compose|caddy|dagu|tinyauth|git|curl|fyso/i.test(l)))
+    .catch((e: Error) => [`error: ${e.message}`]);
+  const projects = join(process.env.USERPROFILE ?? "", "Fyso");
+  const logs: Record<string, string[]> = {};
+  for (const project of await readdir(projects).catch(() => [] as string[])) {
+    for (const sub of ["logs", "windows-supervisor"]) {
+      const folder = join(projects, project, ".data", sub);
+      for (const file of await readdir(folder).catch(() => [] as string[])) {
+        if (/token/i.test(file)) continue;
+        logs[`${project}/${sub}/${file}`] = (await readFile(join(folder, file), "utf8").catch(() => "")).split("\n").slice(-60);
+      }
+    }
+  }
+  result.projectLogs = logs;
+}
+
 /** Follow the create view to its end, noting when each stage starts and what the window says. */
 async function follow(page: Page, t0: number): Promise<void> {
   const stages: { stage: string; atS: number }[] = [];
@@ -78,6 +98,15 @@ async function follow(page: Page, t0: number): Promise<void> {
     seenRunning ||= state === "running";
     if (state !== "running" && (seenRunning || atS > 10)) {
       result.final = state;
+      result.seconds = atS;
+      return;
+    }
+    const starting = stages.find((s) => s.stage === "starting");
+    // Before the app's own limit on `up` (15 minutes) stops what hangs, so it can still be seen.
+    if (state === "running" && starting && atS - starting.atS > 12 * 60) {
+      await diagnose();
+      await page.screenshot({ path: join(evidence, "create-windows-stuck.png") });
+      result.final = "stuck";
       result.seconds = atS;
       return;
     }
@@ -113,6 +142,7 @@ try {
   const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
   const log = pending?.log ?? (newest ? join(logs, newest) : null);
   if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-80);
+  if (result.final !== "done" && !result.processes) await diagnose();
   assert.equal(result.final, "done", `the create ended as ${String(result.final)}`);
   assert.equal(result.choiceHidden, true, "Windows showed the Fyso Business choice");
 } finally {

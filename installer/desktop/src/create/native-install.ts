@@ -142,7 +142,13 @@ export type NativeStep = {
   readonly cwd?: string;
   /** Variables added to the step's environment. */
   readonly env?: Readonly<Record<string, string>>;
+  /** Stopped (its whole tree) and failed after this long; none for the downloads and builds. */
+  readonly timeoutMs?: number;
 };
+
+/** `up` waits at most about two minutes for its own readiness checks; doctor is quicker. */
+export const START_TIMEOUT_MS = 15 * 60_000;
+export const DOCTOR_TIMEOUT_MS = 5 * 60_000;
 
 /** The scripts before the project exists (their order is the install's). */
 export function scriptSteps(form: CreateForm, target: Target, template: TemplatePin, passwordFile: string, script: (name: string) => string = nativeScript): NativeStep[] {
@@ -171,8 +177,8 @@ export function scriptSteps(form: CreateForm, target: Target, template: Template
 /** The project's own tasks once its runtime is installed. */
 export function taskSteps(target: Target, tools: NativeTools): NativeStep[] {
   return [
-    { step: "start", command: tools.mise, args: ["run", "up"], cwd: target.folder },
-    { step: "doctor", command: tools.mise, args: ["run", "doctor"], cwd: target.folder },
+    { step: "start", command: tools.mise, args: ["run", "up"], cwd: target.folder, timeoutMs: START_TIMEOUT_MS },
+    { step: "doctor", command: tools.mise, args: ["run", "doctor"], cwd: target.folder, timeoutMs: DOCTOR_TIMEOUT_MS },
   ];
 }
 
@@ -188,6 +194,8 @@ export type NativeInstallOptions = {
   readonly spawn?: Spawn;
   readonly env?: NodeJS.ProcessEnv;
   readonly script?: (name: string) => string;
+  /** Tests: the project's tasks (shorter time limits). */
+  readonly steps?: typeof taskSteps;
 };
 
 /** Run the steps in order; cancel stops the current one with its whole process tree (exit 130). */
@@ -219,6 +227,14 @@ export async function runNativeInstall(o: NativeInstallOptions): Promise<Install
           for (const l of lines) if (l.trim()) (write(l), o.onLine?.(l));
         });
       }
+      const timer = s.timeoutMs
+        ? setTimeout(() => {
+            write(`[${s.step}] no answer after ${Math.round(s.timeoutMs! / 60_000)} minutes: stopped`);
+            if (child.pid) void killTree(child.pid);
+            resolve({ code: 124, out });
+          }, s.timeoutMs)
+        : null;
+      child.on(s.command === "powershell.exe" ? "close" : "exit", () => timer && clearTimeout(timer));
       child.on("error", (error) => resolve({ code: (write(error.message), 127), out }));
       // A script's output is read to its end (the tools bootstrap prints its paths last); a
       // project task ends at `exit`, so a stack started by `up` never keeps the step open.
@@ -256,7 +272,7 @@ export async function runNativeInstall(o: NativeInstallOptions): Promise<Install
     phase = "registered";
     o.onEvent({ kind: "phase", phase });
     const env = nativeEnv(base, tools!);
-    for (const s of taskSteps(o.target, tools!)) {
+    for (const s of (o.steps ?? taskSteps)(o.target, tools!)) {
       if (cancelled) return 130;
       if (s.step === "doctor") {
         phase = "doctor";

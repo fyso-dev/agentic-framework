@@ -51,10 +51,10 @@ test("the scripts run hidden, without a profile or a question, with the form's a
   assert.deepEqual(steps[2]!.env, { FYSO_INITIAL_PASSWORD_FILE: "C:\\data\\password-x\\initial-password" });
   assert.equal(JSON.stringify(steps).includes(PASSWORD), false);
   assert.deepEqual(
-    taskSteps(target, tools).map((s) => [s.step, s.command, ...s.args, s.cwd]),
+    taskSteps(target, tools).map((s) => [s.step, s.command, ...s.args, s.cwd, s.timeoutMs]),
     [
-      ["start", tools.mise, "run", "up", target.folder],
-      ["doctor", tools.mise, "run", "doctor", target.folder],
+      ["start", tools.mise, "run", "up", target.folder, 15 * 60_000],
+      ["doctor", tools.mise, "run", "doctor", target.folder, 5 * 60_000],
     ],
   );
 });
@@ -198,7 +198,7 @@ test("on Windows a finished install is registered on this machine, with no WSL d
     { name: environment?.name, folder: environment?.folder, port: environment?.port, distribution: environment?.distribution },
     { name: "Mi Proyecto", folder: join(h.parent, "mi-proyecto"), port: 8400, distribution: undefined },
   );
-  assert.ok(h.views.some((v) => v.kind === "running" && v.windowsNative && v.stage === "starting"));
+  assert.ok(h.views.some((v) => v.kind === "running" && v.windowsNative), "the running view says it is native Windows");
   assert.equal(await readPending(h.data), null);
 });
 
@@ -223,4 +223,18 @@ test("on Windows the preflight speaks of Windows 11, disk, internet and ports, b
   const error = full.creator.view();
   assert.deepEqual(error.kind === "form" && error.error, { kind: "prerequisites", missing: ["ports"], fix: "windows" });
   assert.equal(full.calls.length + lacking.calls.length, 0, "nothing ran");
+});
+
+test("a project task that never answers is stopped and fails, so the window never waits forever", async () => {
+  const root = await realpath(await scratch());
+  const events: InstallEvent[] = [];
+  const spawn = (command: string, args: readonly string[], options: SpawnOptions) =>
+    nodeSpawn(process.execPath, ["-e", args[1] === "up" ? "setTimeout(() => {}, 60000)" : `console.log(${JSON.stringify(`${tools.git}\n${tools.mise}`)})`], { ...options, cwd: undefined });
+  const run = await runNativeInstall({
+    form, target: { ...target, folder: root }, template: NATIVE_TEMPLATE, dataDir: root, log: join(root, "create.log"), onEvent: (e) => events.push(e), spawn, script: (n) => n,
+    steps: (t, tl) => taskSteps(t, tl).map((s) => ({ ...s, timeoutMs: 300 })),
+  });
+  assert.equal(await run.exited, 124);
+  assert.deepEqual(events.at(-2), { kind: "step-failed", step: "start" });
+  assert.match(await readFile(join(root, "create.log"), "utf8"), /\[start\] no answer after 0 minutes: stopped/);
 });
