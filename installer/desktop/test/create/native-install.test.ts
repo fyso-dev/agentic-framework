@@ -53,8 +53,8 @@ test("the scripts run hidden, without a profile or a question, with the form's a
   assert.deepEqual(
     taskSteps(target, tools).map((s) => [s.step, s.command, ...s.args, s.cwd, s.timeoutMs]),
     [
-      ["start", tools.mise, "run", "up", target.folder, 15 * 60_000],
-      ["doctor", tools.mise, "run", "doctor", target.folder, 5 * 60_000],
+      ["start", tools.mise, "run", "--raw", "up", target.folder, 15 * 60_000],
+      ["doctor", tools.mise, "run", "--raw", "doctor", target.folder, 5 * 60_000],
     ],
   );
 });
@@ -102,8 +102,8 @@ function fakeSpawn(record: string, codes: { up?: number; doctor?: number; genera
       const destination = args[args.indexOf("-Destination") + 1];
       code = `const fs=require("fs");fs.mkdirSync(${JSON.stringify(destination)},{recursive:true});fs.writeFileSync(require("path").join(${JSON.stringify(destination)},"mise.toml"),"");process.exit(${codes.generate ?? 0})`;
     } else if (script.endsWith("Install-FysoNativeRuntime.ps1")) code = `const f=process.env.FYSO_INITIAL_PASSWORD_FILE;require("fs").writeFileSync(${JSON.stringify(record)},JSON.stringify({file:f,content:require("fs").readFileSync(f,"utf8")}))`;
-    else if (args[1] === "up") code = `console.log("panel ready");process.exit(${codes.up ?? 0})`;
-    else if (args[1] === "doctor") code = `console.log("dagu ready");process.exit(${codes.doctor ?? 0})`;
+    else if (args[2] === "up") code = `console.log("panel ready");process.exit(${codes.up ?? 0})`;
+    else if (args[2] === "doctor") code = `console.log("dagu ready");process.exit(${codes.doctor ?? 0})`;
     return nodeSpawn(process.execPath, ["-e", code], { ...options, cwd: undefined });
   };
   return { spawn, calls };
@@ -230,7 +230,7 @@ test("a project task that never answers is stopped and fails, so the window neve
   const root = await realpath(await scratch());
   const events: InstallEvent[] = [];
   const spawn = (command: string, args: readonly string[], options: SpawnOptions) =>
-    nodeSpawn(process.execPath, ["-e", args[1] === "up" ? "setTimeout(() => {}, 60000)" : `console.log(${JSON.stringify(`${tools.git}\n${tools.mise}`)})`], { ...options, cwd: undefined });
+    nodeSpawn(process.execPath, ["-e", args[2] === "up" ? "setTimeout(() => {}, 60000)" : `console.log(${JSON.stringify(`${tools.git}\n${tools.mise}`)})`], { ...options, cwd: undefined });
   const run = await runNativeInstall({
     form, target: { ...target, folder: root }, template: NATIVE_TEMPLATE, dataDir: root, log: join(root, "create.log"), onEvent: (e) => events.push(e), spawn, script: (n) => n,
     steps: (t, tl) => taskSteps(t, tl).map((s) => ({ ...s, timeoutMs: 300 })),

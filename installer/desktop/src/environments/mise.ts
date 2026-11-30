@@ -5,7 +5,7 @@ import { mkdir, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { clearStaleSupervisor, isNativeWindows, killTree, nativeEnv, nativeTools } from "./windows-native.ts";
+import { clearStaleSupervisor, isNativeWindows, killTree, nativeEnv, nativeMiseArgs, nativeTools } from "./windows-native.ts";
 import { miseArgv, wslArgs, WSL_EXE, type Place } from "./wsl.ts";
 
 const run = promisify(execFile);
@@ -89,7 +89,7 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   const child = place.distribution
     ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
     : tools
-      ? spawn(tools.mise, [...args], { cwd: place.folder, env: nativeEnv(process.env, tools), stdio: [...stdio], windowsHide: true })
+      ? spawn(tools.mise, nativeMiseArgs(args), { cwd: place.folder, env: nativeEnv(process.env, tools), stdio: [...stdio], windowsHide: true })
       : spawn("mise", [...args], { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: true });
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));

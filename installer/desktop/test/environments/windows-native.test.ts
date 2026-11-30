@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { missingNative, NATIVE_MIN_FREE_BYTES, windowsBuild } from "../../src/create/preflight.ts";
-import { ageKeyFile, askSupervisor, clearStaleSupervisor, isNativeWindows, nativeEnv, parseToolPaths, powershellArgs } from "../../src/environments/windows-native.ts";
+import { ageKeyFile, askSupervisor, nativeMiseArgs, clearStaleSupervisor, isNativeWindows, nativeEnv, parseToolPaths, powershellArgs } from "../../src/environments/windows-native.ts";
 import { scratch } from "../registry/helpers.ts";
 
 test("native means Windows and no WSL distribution", () => {
@@ -15,6 +15,11 @@ test("native means Windows and no WSL distribution", () => {
   assert.equal(isNativeWindows({ folder: "/srv/fyso/p", distribution: "Ubuntu" }, "win32"), false);
   assert.equal(isNativeWindows({ folder: "/srv/fyso/p" }, "linux"), false);
   assert.deepEqual(powershellArgs("C:\\s.ps1", ["-X"]), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\s.ps1", "-X"]);
+});
+
+test("native mise tasks run raw, so a supervisor holding their output never keeps them open", () => {
+  assert.deepEqual(nativeMiseArgs(["run", "up"]), ["run", "--raw", "up"]);
+  assert.deepEqual(nativeMiseArgs(["exec", "--", "x"]), ["exec", "--", "x"]);
 });
 
 test("the bootstrap's output names git and mise; anything less is no answer", () => {

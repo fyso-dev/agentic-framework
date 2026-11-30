@@ -15,7 +15,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
-import { killTree, nativeEnv, nativeScript, parseToolPaths, powershellArgs, systemFirst, type NativeTools } from "../environments/windows-native.ts";
+import { killTree, nativeEnv, nativeMiseArgs, nativeScript, parseToolPaths, powershellArgs, systemFirst, type NativeTools } from "../environments/windows-native.ts";
 import type { InstallEvent, Target } from "./events.ts";
 import type { InstallRun, Spawn } from "./installer.ts";
 import type { CreateForm } from "./request.ts";
@@ -177,8 +177,8 @@ export function scriptSteps(form: CreateForm, target: Target, template: Template
 /** The project's own tasks once its runtime is installed. */
 export function taskSteps(target: Target, tools: NativeTools): NativeStep[] {
   return [
-    { step: "start", command: tools.mise, args: ["run", "up"], cwd: target.folder, timeoutMs: START_TIMEOUT_MS },
-    { step: "doctor", command: tools.mise, args: ["run", "doctor"], cwd: target.folder, timeoutMs: DOCTOR_TIMEOUT_MS },
+    { step: "start", command: tools.mise, args: nativeMiseArgs(["run", "up"]), cwd: target.folder, timeoutMs: START_TIMEOUT_MS },
+    { step: "doctor", command: tools.mise, args: nativeMiseArgs(["run", "doctor"]), cwd: target.folder, timeoutMs: DOCTOR_TIMEOUT_MS },
   ];
 }
 

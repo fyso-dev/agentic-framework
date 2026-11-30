@@ -39,6 +39,16 @@ export function powershellArgs(script: string, args: readonly string[] = []): st
 
 export type NativeTools = { readonly git: string; readonly mise: string };
 
+/**
+ * `mise run` with the task connected straight to mise's own output (`--raw`). By default mise
+ * reads a task's output through a pipe until it closes, and on Windows the supervisor `up`
+ * starts inherits that pipe (Node passes every inheritable handle, even with `stdio: 'ignore'`):
+ * `up` finished, the stack ran, and `mise run up` never returned (measured on the x64 runner).
+ */
+export function nativeMiseArgs(args: readonly string[]): string[] {
+  return args[0] === "run" && !args.includes("--raw") ? ["run", "--raw", ...args.slice(1)] : [...args];
+}
+
 /** The two executables Install-FysoNativeTools.ps1 prints, one per line; null when they are not both there. */
 export function parseToolPaths(stdout: string): NativeTools | null {
   const exes = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => /\.exe$/i.test(l));
