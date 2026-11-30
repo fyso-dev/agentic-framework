@@ -131,7 +131,10 @@ export type NativeFacts = {
   readonly internet: boolean;
 };
 
-/** Tools, project dependencies and the web login's build, with room to spare (an estimate; the x64 CI run prints the real use). */
+/**
+ * Tools, project dependencies and the web login's build, with room to spare: the x64 runner used
+ * about 1.8 GB (portable tools 334 MB, mise's installs 1.4 GB, the project 44 MB) plus build caches.
+ */
 export const NATIVE_MIN_FREE_BYTES = 10 * 1024 ** 3;
 
 export function missingNative(facts: NativeFacts): Missing[] {
