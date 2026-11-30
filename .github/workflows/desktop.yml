@@ -105,6 +105,9 @@ jobs:
           APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          # electron-builder skips all signing in pull requests, ad hoc included, which leaves the
+          # macOS bundle with a broken seal: build pull requests exactly as the release does.
+          CSC_FOR_PULL_REQUEST: "true"
         run: |
           # Each system gets its own certificate; an empty secret must look absent to electron-builder.
           if [ "$RUNNER_OS" = macOS ] && [ -n "$MAC_CSC_LINK" ]; then
@@ -128,7 +131,8 @@ jobs:
               echo "app=/opt/Fyso/fyso" >> "$GITHUB_OUTPUT" ;;
             macOS)
               app=$(ls -d .data/dist/mac*/Fyso.app | head -1)
-              codesign --verify --deep --strict --verbose=2 "$app" || true
+              # A broken seal makes a downloaded copy "damaged" with no way to open it.
+              codesign --verify --deep --strict --verbose=2 "$app"
               codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|TeamIdentifier|Runtime)' || true
               echo "app=$PWD/$app/Contents/MacOS/Fyso" >> "$GITHUB_OUTPUT" ;;
             Windows)
