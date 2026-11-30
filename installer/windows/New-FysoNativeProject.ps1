@@ -13,6 +13,11 @@ param(
     [ValidateSet('claude', 'codex', 'pi')]
     [string]$Engine = 'claude',
 
+    # The display name (default: the slug) and the panel's first user (default: Copier's, admin).
+    [string]$ProjectName,
+    [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$')]
+    [string]$AdminUser,
+
     [string]$TemplateSource = 'https://github.com/fyso-dev/agentic-framework.git',
     [string]$TemplateRef,
     [string]$ToolsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Fyso\tools'),
@@ -41,8 +46,11 @@ try {
         '--from', 'copier==9.19.1', 'copier', 'copy', '--trust', '--defaults'
     )
     if ($TemplateRef) { $arguments += "--vcs-ref=$TemplateRef" }
-    $arguments += @('--data', "project_name=$ProjectSlug", '--data', "project_slug=$ProjectSlug",
-        '--data', "port_base=$PortBase", '--data', "engine=$Engine", '--', $TemplateSource, $destinationPath)
+    if (!$ProjectName) { $ProjectName = $ProjectSlug }
+    $arguments += @('--data', "project_name=$ProjectName", '--data', "project_slug=$ProjectSlug",
+        '--data', "port_base=$PortBase", '--data', "engine=$Engine")
+    if ($AdminUser) { $arguments += @('--data', "admin_user=$AdminUser") }
+    $arguments += @('--', $TemplateSource, $destinationPath)
     & $mise @arguments
     if ($LASTEXITCODE -ne 0) { throw "Project generation failed (exit code $LASTEXITCODE)." }
     & $git -C $destinationPath init --initial-branch=main
