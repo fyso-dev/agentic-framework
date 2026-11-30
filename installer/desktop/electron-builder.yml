@@ -1,0 +1,60 @@
+# Linux packages of the desktop app (plan F6b): `mise run package` writes them to .data/dist.
+# The app runs from its TypeScript sources exactly as in development (Electron's Node strips
+# the types), so there is no compile step; install.py and its workflow ride along as plain
+# files because python3 cannot read inside app.asar.
+appId: dev.fyso.desktop
+productName: Fyso
+executableName: fyso
+# The version is package.json's. Nothing is published from a build.
+publish: null
+directories:
+  output: .data/dist
+  buildResources: build
+# The Electron binary npm already fetched (pinned in package.json, checksummed by its installer).
+electronDist: node_modules/electron/dist
+files:
+  - package.json
+  - src/**
+  - locales/**
+extraResources:
+  # The panel's fonts and mark, the one copy in the repository (served as app://fyso/assets/).
+  - from: ../../template/framework/panel/src/assets
+    to: brand
+    filter:
+      - "fonts/*.woff2"
+      - "brand/*.png"
+  - from: node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2
+    to: brand/fonts/jetbrains-mono-latin-400-normal.woff2
+  # The launcher icon the AppImage writes for itself (src/main/desktop-entry.ts).
+  - from: build/icon.png
+    to: icon.png
+  - from: .data/installer/package/packages/dev.fyso.setup/data
+    to: installer
+    filter:
+      - "**/*"
+      - "!windows.ps1"
+toolsets:
+  # The static AppImage runtime: no libfuse2, which stock Ubuntu 24.04 does not install.
+  appimage: "1.0.3"
+linux:
+  target:
+    - AppImage
+    - deb
+  icon: build/icon.png
+  category: Development
+  synopsis: Local agent environments
+  description: Create, start and stop Fyso environments on this computer.
+  # The Qt wizard's publisher; there is no published contact address yet.
+  maintainer: Fyso
+  # Never --no-sandbox in the launcher; electron-builder adds it by default to AppImages.
+  executableArgs: []
+  desktop:
+    entry:
+      Name: Fyso
+      StartupWMClass: Fyso
+appImage:
+  executableArgs: []
+  artifactName: Fyso-${version}-${arch}.AppImage
+deb:
+  artifactName: fyso_${version}_${arch}.deb
+npmRebuild: false
