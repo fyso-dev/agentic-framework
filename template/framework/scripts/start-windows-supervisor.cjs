@@ -7,8 +7,11 @@ for (const name of ['SystemRoot', 'SystemDrive', 'ComSpec', 'PATH', 'PATHEXT', '
 }
 
 // Close the mise task's output pipes when the task exits, even as the supervisor runs.
+// Not detached: a detached process has no console, so every console program it starts (Caddy,
+// Dagu, Tinyauth, Node) opens its own visible console window. With windowsHide alone the
+// supervisor gets a hidden console that those programs share.
 const supervisor = spawn(executable, args, {
-  cwd: root, env, detached: true, stdio: 'ignore', windowsHide: true,
+  cwd: root, env, stdio: 'ignore', windowsHide: true,
 });
 supervisor.once('spawn', () => {
   console.log(supervisor.pid);

@@ -9,7 +9,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (!$env:FYSO_ROOT -or !$env:FYSO_DATA) { throw 'Run this command with the Fyso project environment.' }
-$executable = (Get-Command process-compose.exe -CommandType Application).Source
+# The first match only: with mise's shims also on PATH there are two.
+$executable = (Get-Command process-compose.exe -CommandType Application | Select-Object -First 1).Source
 $state = Join-Path $env:FYSO_DATA 'windows-supervisor'
 $portFile = Join-Path $state 'port'
 $tokenFile = Join-Path $state 'token'
