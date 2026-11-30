@@ -77,7 +77,7 @@ async function diagnose(): Promise<void> {
     for (const sub of ["logs", "windows-supervisor"]) {
       const folder = join(projects, project, ".data", sub);
       for (const file of await readdir(folder).catch(() => [] as string[])) {
-        if (/token/i.test(file)) continue;
+        if (/token|stack\.yaml/i.test(file)) continue; // credentials
         logs[`${project}/${sub}/${file}`] = (await readFile(join(folder, file), "utf8").catch(() => "")).split("\n").slice(-60);
       }
     }
