@@ -25,11 +25,12 @@ export const PUBLISHED_TEMPLATE = "https://github.com/fyso-dev/agentic-framework
 
 /**
  * The template revision native Windows environments are generated from (D99, ADR 0005). The native
- * Windows files exist only on the framework owner's branch until it merges (PR #135), so this is
- * that branch's commit; once it is on main, set `ref` to "main" and nothing else changes. A
- * rebase of that branch drops the commit: then pin its new head.
+ * Windows files are not on main until PR #135 merges, and three of its scripts needed fixes found
+ * on x64 (PR #137), so this is the commit of #137 that carries them; once both are on main, set
+ * `ref` to "main" and nothing else changes. A rebase of that branch drops the commit: then pin
+ * its new one.
  */
-export const NATIVE_TEMPLATE: TemplatePin = { source: PUBLISHED_TEMPLATE, ref: "33ad06bebd8018ad2c5676171d23b7163399cad0" };
+export const NATIVE_TEMPLATE: TemplatePin = { source: PUBLISHED_TEMPLATE, ref: "35cc6c1e4377bc2e7705bae7908f58adcf2b5c98" };
 
 /** The pin, or FYSO_SOURCE and FYSO_REF (the Qt wizard's development overrides) when set. */
 export function nativeTemplate(env: NodeJS.ProcessEnv): TemplatePin & { readonly dev: boolean } {

@@ -51,9 +51,18 @@ async function visibleWindows(): Promise<string[]> {
   return stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 }
 
+/**
+ * Quit the app and wait for its process, not its output: a stack it started inherits the app's
+ * stdout (Windows passes inheritable handles to children), so Playwright's close() would wait
+ * for that pipe as long as the stack runs. The app alone is killed if it does not exit.
+ */
 async function quit(app: ElectronApplication): Promise<void> {
+  const child = app.process();
+  const exited = child.exitCode !== null ? Promise.resolve() : new Promise<void>((r) => child.once("exit", () => r()));
   await app.evaluate(({ app }) => app.quit()).catch(() => {});
-  await app.close().catch(() => {});
+  const ok = await Promise.race([exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 20_000))]);
+  if (!ok && child.pid) await promisify(execFile)("taskkill.exe", ["/PID", String(child.pid), "/F"], { windowsHide: true }).catch(() => {});
+  result.quitCleanly = { ...(result.quitCleanly as object), [String(child.pid)]: ok };
 }
 
 /** Every process with its parent and command line, and the project's own logs: where a step hangs. */
@@ -196,7 +205,7 @@ const list: Record<string, unknown> = { folder: environment.folder, port: enviro
 result.list = list;
 const listed = await launchApp();
 try {
-  const page = await listed.firstWindow();
+  const page = await listed.firstWindow({ timeout: 60_000 });
   await page.waitForSelector(`#list[data-ready="true"] article[data-env-id="${environment.id}"]`, { timeout: 30_000 });
   // The create's own `up` left it running.
   list.afterCreate = await waitState(page, environment.id, "running", 60_000);
