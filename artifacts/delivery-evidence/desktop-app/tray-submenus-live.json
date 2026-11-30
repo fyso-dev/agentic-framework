@@ -1,0 +1,281 @@
+{
+  "startedAt": "2026-11-30T14:15:18.686Z",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "perf": {
+    "launchToRenderedListMs": [
+      554
+    ],
+    "rows": 2,
+    "registryEnvironments": 2,
+    "budgetMs": 3000
+  },
+  "chromiumSandbox": {
+    "anyNoSandboxFlag": true,
+    "renderers": 1,
+    "renderersSandboxed": false,
+    "processes": [
+      {
+        "type": "browser",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "zygote",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "zygote",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "gpu-process",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "utility",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "renderer",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      }
+    ]
+  },
+  "rendererIsolation": {
+    "require": "undefined",
+    "process": "undefined",
+    "api": [
+      "act",
+      "biz",
+      "bizView",
+      "create",
+      "createView",
+      "onBiz",
+      "onCreate",
+      "onSnapshot",
+      "onView",
+      "snapshot",
+      "texts"
+    ],
+    "url": "app://fyso/"
+  },
+  "listMatchesRegistry": {
+    "environments": 2,
+    "states": [
+      "stopped",
+      "stopped"
+    ]
+  },
+  "start": {
+    "seen": [
+      "starting",
+      "running"
+    ],
+    "ms": 9404,
+    "listeners": [
+      11600,
+      11601,
+      11604,
+      11605,
+      11606,
+      11608,
+      11609
+    ],
+    "services": [
+      {
+        "port": 11600,
+        "listener": "caddy",
+        "bwrapAncestor": false,
+        "otherUserNamespace": false,
+        "FYSO_CONFINED": null,
+        "appImageEnv": [],
+        "hostSocketsMissingInside": []
+      },
+      {
+        "port": 11601,
+        "listener": "dagu",
+        "bwrapAncestor": true,
+        "otherUserNamespace": true,
+        "FYSO_CONFINED": "tray-uno",
+        "appImageEnv": [],
+        "hostSocketsMissingInside": [
+          "fyso-connectors-8420.sock",
+          "fyso-connectors-8440.sock",
+          "fyso-etendo-8440.sock",
+          "fyso-ext-biz-8400.sock",
+          "fyso-ext-biz-8440.sock",
+          "fyso-local-8420.sock",
+          "fyso-mcp-8420.sock",
+          "fyso-mcp-8440.sock"
+        ]
+      },
+      {
+        "port": 11604,
+        "listener": "MainThread",
+        "bwrapAncestor": true,
+        "otherUserNamespace": true,
+        "FYSO_CONFINED": "tray-uno",
+        "appImageEnv": [],
+        "hostSocketsMissingInside": [
+          "fyso-connectors-8420.sock",
+          "fyso-connectors-8440.sock",
+          "fyso-etendo-8440.sock",
+          "fyso-ext-biz-8400.sock",
+          "fyso-ext-biz-8440.sock",
+          "fyso-local-8420.sock",
+          "fyso-mcp-8420.sock",
+          "fyso-mcp-8440.sock"
+        ]
+      }
+    ]
+  },
+  "panelBehindLogin": {
+    "panelUrl": "http://panel.tray-uno-11600.localhost:11600",
+    "anonymousStatus": 302,
+    "loginStatus": 200,
+    "signedInStatus": 200,
+    "signedInTitle": "Fyso"
+  },
+  "openPanelAndFolder": [
+    [
+      "url",
+      "http://panel.tray-uno-11600.localhost:11600"
+    ],
+    [
+      "path",
+      "<spike-workspace>/projects/tray-uno"
+    ]
+  ],
+  "stop": {
+    "seen": [
+      "stopping",
+      "stopped"
+    ],
+    "ms": 267,
+    "listeners": []
+  },
+  "makeCurrentFromWindow": {
+    "current": "Tray Dos",
+    "registry": "19e28bd0-7556-417b-8dd3-a3e0898019a1",
+    "window": [
+      "19e28bd0-7556-417b-8dd3-a3e0898019a1"
+    ]
+  },
+  "tray": {
+    "trayItem": {
+      "ownerPid": "the app's main process"
+    },
+    "menuBefore": [
+      "Tray Uno · Detenido >",
+      "    Abrir panel (disabled)",
+      "    Iniciar",
+      "    Abrir carpeta",
+      "    [ ] Usar como actual",
+      "✓ Tray Dos · Detenido >",
+      "    Abrir panel (disabled)",
+      "    Iniciar",
+      "    Abrir carpeta",
+      "    [x] Usar como actual (disabled)",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "menuWhileRunning": [
+      "Tray Uno · En marcha >",
+      "    Abrir panel",
+      "    Detener",
+      "    Abrir carpeta",
+      "    [ ] Usar como actual",
+      "✓ Tray Dos · Detenido >",
+      "    Abrir panel (disabled)",
+      "    Iniciar",
+      "    Abrir carpeta",
+      "    [x] Usar como actual (disabled)",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "menuAfter": [
+      "✓ Tray Uno · Detenido >",
+      "    Abrir panel (disabled)",
+      "    Iniciar",
+      "    Abrir carpeta",
+      "    [x] Usar como actual (disabled)",
+      "Tray Dos · Detenido >",
+      "    Abrir panel (disabled)",
+      "    Iniciar",
+      "    Abrir carpeta",
+      "    [ ] Usar como actual",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "currentBefore": "Tray Dos",
+    "startFromSubmenu": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 9401
+    },
+    "openFromSubmenu": {
+      "calls": [
+        [
+          "url",
+          "http://panel.tray-uno-11600.localhost:11600"
+        ],
+        [
+          "path",
+          "<spike-workspace>/projects/tray-uno"
+        ]
+      ],
+      "currentAfter": "Tray Dos"
+    },
+    "stopFromSubmenu": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 267,
+      "listeners": []
+    },
+    "makeCurrentFromSubmenu": {
+      "registry": "Tray Uno",
+      "window": "Tray Uno"
+    },
+    "newEnvironmentOpensChoice": true
+  },
+  "closeKeepsAppInTray": {
+    "afterClose": "hidden, app alive",
+    "afterOpenFromTray": "visible"
+  },
+  "secondLaunchFocusesFirst": {
+    "secondExit": 0,
+    "secondExitMs": 367,
+    "firstWindow": {
+      "visible": true,
+      "focused": true
+    },
+    "trayStillOwnedByFirst": true
+  },
+  "quit": {
+    "exited": true
+  },
+  "topBarWithoutApp": "ok",
+  "blockAfter": {
+    "listeners": []
+  },
+  "finishedAt": "2026-11-30T14:15:46.068Z",
+  "failures": []
+}

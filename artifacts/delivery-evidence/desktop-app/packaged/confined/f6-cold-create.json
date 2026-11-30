@@ -1,0 +1,106 @@
+{
+  "startedAt": "2026-11-29T22:19:18.979Z",
+  "source": {
+    "source": "<repo>",
+    "ref": "f17816c92916a0179f1d2bda4a829b132b98c65a",
+    "described": "v0.1.13-42-gf17816c",
+    "uncommittedTrackedChanges": true
+  },
+  "chromiumOsSandbox": "on (packaged app)",
+  "confine": "on",
+  "devOnly": "none in create, cancel and perf; failure skips the preflight",
+  "create": {
+    "failed": "ended in partial: No se pudo terminar de crear F3 Live\n\nEl proyecto quedó en <run>/create/projects/f3-live, detenido y fuera de tu lista. Puedes reanudar la creación (inicia el entorno y lo verifica) o eliminar lo creado.\n\nLa verificación (doctor) encontró estos problemas. Corrígelos y luego reanuda:\n\nclaude is not signed in but project/bots/team.yaml uses it: sign in, or move those bots to a signed-in engine\nno coding engine is signed in: run 'claude' and /login, 'codex login --device-auth', or 'pi auth login openai-codex'\n\nRegistro: <run>/create/<fyso-home>/logs/create-2026-11-29T22-19-20-641Z.log\n\nReanudar\nEliminar lo creado\nDetalles\n\n'partial' !== 'done'\n",
+    "partial": {
+      "port": 10300,
+      "firstRunChoice": {
+        "listHidden": true
+      },
+      "chromiumSandbox": {
+        "anyNoSandboxFlag": false,
+        "renderers": 1,
+        "renderersSandboxed": true,
+        "processes": [
+          {
+            "type": "browser",
+            "noSandboxFlag": false,
+            "ownUserNamespace": false,
+            "seccomp": 0
+          },
+          {
+            "type": "zygote",
+            "noSandboxFlag": false,
+            "ownUserNamespace": false,
+            "seccomp": 0
+          },
+          {
+            "type": "zygote",
+            "noSandboxFlag": false,
+            "ownUserNamespace": true,
+            "seccomp": 0
+          },
+          {
+            "type": "zygote",
+            "noSandboxFlag": false,
+            "ownUserNamespace": true,
+            "seccomp": 0
+          },
+          {
+            "type": "gpu-process",
+            "noSandboxFlag": false,
+            "ownUserNamespace": false,
+            "seccomp": 0
+          },
+          {
+            "type": "utility",
+            "noSandboxFlag": false,
+            "ownUserNamespace": false,
+            "seccomp": 0
+          },
+          {
+            "type": "renderer",
+            "noSandboxFlag": false,
+            "ownUserNamespace": true,
+            "seccomp": 2
+          }
+        ]
+      },
+      "create": {
+        "stages": [
+          {
+            "stage": "preparing",
+            "atMs": 73
+          },
+          {
+            "stage": "generating",
+            "atMs": 841
+          },
+          {
+            "stage": "configuring",
+            "atMs": 4990
+          },
+          {
+            "stage": "starting",
+            "atMs": 6783
+          },
+          {
+            "stage": "checking",
+            "atMs": 16494
+          }
+        ],
+        "ms": 20072,
+        "final": "partial"
+      },
+      "argvSamples": {
+        "samples": 82,
+        "leaks": []
+      },
+      "confineOffWrittenTo": []
+    }
+  },
+  "leftRunning": [],
+  "finishedAt": "2026-11-29T22:19:40.972Z",
+  "failures": [
+    "create"
+  ]
+}

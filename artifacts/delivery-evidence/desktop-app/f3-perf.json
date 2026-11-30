@@ -1,0 +1,30 @@
+{
+  "startedAt": "2026-11-29T16:18:44.737Z",
+  "source": {
+    "source": "<repo>",
+    "ref": "f96c1edc4e3388d2974b7a37e705d842bd1ec9d3",
+    "described": "v0.1.13-16-gf96c1ed",
+    "uncommittedTrackedChanges": false
+  },
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "devOnly": "FYSO_DESKTOP_SKIP_PREFLIGHT=1 and FYSO_CONFINE=off written by the driver, except in the confinement scenario",
+  "perf": {
+    "appMs": [
+      21256,
+      21232,
+      21233
+    ],
+    "directMs": [
+      21012,
+      20813,
+      20822
+    ],
+    "appMedianMs": 21233,
+    "directMedianMs": 20822,
+    "ratio": 1.02,
+    "budget": 1.1
+  },
+  "leftRunning": [],
+  "finishedAt": "2026-11-29T16:20:54.732Z",
+  "failures": []
+}

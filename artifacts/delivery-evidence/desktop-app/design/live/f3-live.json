@@ -1,0 +1,356 @@
+{
+  "startedAt": "2026-11-30T12:49:50.391Z",
+  "source": {
+    "source": "<repo>",
+    "ref": "bda72c95a4f479e85181a079efb95f0192344d9f",
+    "described": "v0.1.18-64-gbda72c9",
+    "uncommittedTrackedChanges": false
+  },
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "confine": "on",
+  "devOnly": "none in create, cancel and perf; failure skips the preflight",
+  "create": {
+    "port": 11200,
+    "firstRunChoice": {
+      "listHidden": true
+    },
+    "chromiumSandbox": {
+      "anyNoSandboxFlag": true,
+      "renderers": 1,
+      "renderersSandboxed": false,
+      "processes": [
+        {
+          "type": "browser",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "gpu-process",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "utility",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "renderer",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        }
+      ]
+    },
+    "create": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 83
+        },
+        {
+          "stage": "generating",
+          "atMs": 1370
+        },
+        {
+          "stage": "configuring",
+          "atMs": 6343
+        },
+        {
+          "stage": "starting",
+          "atMs": 14803
+        },
+        {
+          "stage": "checking",
+          "atMs": 29174
+        }
+      ],
+      "ms": 31754,
+      "final": "done"
+    },
+    "argvSamples": {
+      "samples": 120,
+      "leaks": []
+    },
+    "confineOffWrittenTo": [],
+    "registered": {
+      "name": "F3 Live",
+      "folder": "<run>/create/projects/f3-live",
+      "port": 11200,
+      "origin": {
+        "kind": "local"
+      },
+      "current": true
+    },
+    "listedAfterCreate": {
+      "seen": [
+        "running"
+      ],
+      "ms": 3
+    },
+    "copierAnswers": {
+      "_commit": "v0.1.18-64-gbda72c9",
+      "_src_path": "<repo>",
+      "port_base": "11200",
+      "project_slug": "f3-live"
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 2286,
+      "tail": [
+        "  ✓ web login service answers",
+        "  ✓ gateway denies unauthenticated access",
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "warnings": []
+    },
+    "confinement": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 11200,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 11201,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-8420.sock",
+            "fyso-connectors-8440.sock",
+            "fyso-entorno-local-8420.sock",
+            "fyso-etendo-8440.sock",
+            "fyso-ext-biz-8400.sock",
+            "fyso-ext-biz-8440.sock",
+            "fyso-mcp-8420.sock",
+            "fyso-mcp-8440.sock"
+          ]
+        },
+        "omb": {
+          "port": 11204,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-8420.sock",
+            "fyso-connectors-8440.sock",
+            "fyso-entorno-local-8420.sock",
+            "fyso-etendo-8440.sock",
+            "fyso-ext-biz-8400.sock",
+            "fyso-ext-biz-8440.sock",
+            "fyso-mcp-8420.sock",
+            "fyso-mcp-8440.sock"
+          ]
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "stop1": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 265
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 9385
+    },
+    "confinementAfterStart": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 11200,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 11201,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-8420.sock",
+            "fyso-connectors-8440.sock",
+            "fyso-entorno-local-8420.sock",
+            "fyso-etendo-8440.sock",
+            "fyso-ext-biz-8400.sock",
+            "fyso-ext-biz-8440.sock",
+            "fyso-mcp-8420.sock",
+            "fyso-mcp-8440.sock"
+          ]
+        },
+        "omb": {
+          "port": 11204,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-8420.sock",
+            "fyso-connectors-8440.sock",
+            "fyso-entorno-local-8420.sock",
+            "fyso-etendo-8440.sock",
+            "fyso-ext-biz-8400.sock",
+            "fyso-ext-biz-8440.sock",
+            "fyso-mcp-8420.sock",
+            "fyso-mcp-8440.sock"
+          ]
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "panel": {
+      "panelUrl": "http://panel.f3-live-11200.localhost:11200",
+      "anonymousStatus": 302,
+      "loginStatus": 200,
+      "signedInStatus": 200,
+      "signedInTitle": "Fyso"
+    },
+    "stop2": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 265
+    },
+    "portsAfterStop": [],
+    "passwordFoundIn": []
+  },
+  "cancel": {
+    "port": 11220,
+    "untilCancel": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 78
+        },
+        {
+          "stage": "generating",
+          "atMs": 343
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4943
+        },
+        {
+          "stage": "starting",
+          "atMs": 12085
+        }
+      ],
+      "ms": 12085,
+      "final": "running"
+    },
+    "listenersBeforeCancel": [
+      11229
+    ],
+    "cancelledAtMs": 14100,
+    "partialAtMs": 16423,
+    "partialView": [
+      "Cancelaste la creación de F3 Cancel.",
+      "Quedó una carpeta a medio crear en <run>/cancel/projects/f3-cancel, detenida y fuera de tu lista. No se puede completar: eliminala y volvé a crear el entorno.",
+      "Registro: <run>/cancel/<fyso-home>/logs/create-2026-11-30T12-50-37-440Z.log",
+      "Eliminar lo creado"
+    ],
+    "pending": {
+      "outcome": "cancelled",
+      "phase": "workflow",
+      "folder": "<run>/cancel/projects/f3-cancel",
+      "slug": "f3-cancel",
+      "port": 11220
+    },
+    "inInstallPyRegistry": false,
+    "portsAfterCancel": [],
+    "socketAfterCancel": false,
+    "leftOnDisk": {
+      "folder": true,
+      "entries": [
+        ".copier-answers.yml",
+        ".data",
+        ".git",
+        ".gitignore",
+        ".mcp.json",
+        ".sops.yaml",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "Caddyfile",
+        "README.md",
+        "framework",
+        "mise.toml",
+        "process-compose.yaml",
+        "project",
+        "secrets.enc.yaml",
+        "state"
+      ],
+      "git": true
+    },
+    "nextLaunch": {
+      "registryEnvironments": 0,
+      "listNotice": "La creación de F3 Cancel quedó sin terminar.\nVer"
+    },
+    "removeCalls": [
+      [
+        "message-box",
+        "¿Eliminar lo que se creó de F3 Cancel?"
+      ],
+      [
+        "trash",
+        "<run>/cancel/projects/f3-cancel"
+      ]
+    ],
+    "afterRemove": {
+      "pendingRecord": false,
+      "registryEnvironments": 0,
+      "folderMovedTo": "<run>/trash/f3-cancel"
+    }
+  },
+  "leftRunning": [],
+  "finishedAt": "2026-11-30T12:50:56.598Z",
+  "failures": []
+}
