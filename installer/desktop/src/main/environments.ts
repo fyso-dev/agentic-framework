@@ -30,11 +30,17 @@ export type Observers = {
   readonly running: () => Promise<ReadonlySet<string>>;
   /** GET /processes on each socket inside a distribution, in one call. */
   readonly askInWsl: (distribution: string, sockets: readonly string[]) => Promise<Parameters<typeof toProbe>[0][]>;
+  /** The project's own files, and whether its folder is there. */
+  readonly look: (environment: Environment) => Promise<{ info: ProjectInfo; folderExists: boolean }>;
 };
 
 const OBSERVERS: Observers = {
   running: runningDistributions,
   askInWsl: (distribution, sockets) => askSocketsInWsl(distribution, sockets, "/processes", 2000),
+  look: async (environment) => {
+    const [info, folderExists] = await Promise.all([readProjectInfo(environment), exists(localFolder(environment))]);
+    return { info, folderExists };
+  },
 };
 
 /**
@@ -49,7 +55,7 @@ export async function observe(environments: readonly Environment[], observers: O
         const info = projectInfo(environment, { answers: null, panelProject: null });
         return { environment, info, folderExists: true, probe: { kind: "absent" as const } };
       }
-      const [info, folderExists] = await Promise.all([readProjectInfo(environment), exists(localFolder(environment))]);
+      const { info, folderExists } = await observers.look(environment);
       return { environment, info, folderExists, probe: environment.distribution ? null : await probe(info.socket) };
     }),
   );

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { projectInfo } from "../../src/environments/project.ts";
 import { observe, type Observers } from "../../src/main/environments.ts";
 import type { Environment } from "../../src/registry/model.ts";
 import { localEnvironment } from "../registry/helpers.ts";
@@ -12,6 +13,8 @@ function observers(running: string[]): Observers & { asked: { distribution: stri
     asked: [] as { distribution: string; sockets: readonly string[] }[],
     listed: 0,
     running: async () => (o.listed++, new Set(running)),
+    // The project's files as they would read through \\wsl.localhost: no file system in this test.
+    look: async (environment: Environment) => ({ info: projectInfo(environment, { answers: null, panelProject: null }), folderExists: environment.distribution !== undefined }),
     askInWsl: async (distribution: string, sockets: readonly string[]) => {
       o.asked.push({ distribution, sockets });
       return sockets.map((_, i) => (i === 0 ? { kind: "json" as const, body: healthy } : { kind: "absent" as const }));

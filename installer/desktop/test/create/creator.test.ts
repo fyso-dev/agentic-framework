@@ -85,7 +85,7 @@ async function logText(data: string): Promise<string> {
   return (await Promise.all(files.map((f) => readFile(join(dir, f), "utf8")))).join("\n");
 }
 
-test("a finished install is registered last, current left as it was; the password only went through stdin", async () => {
+test("a finished install is registered last, current left as it was; the password only went through stdin", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
   const h = await harness("done");
   // An environment the macOS app made current: the new one is added after it and does not take its place.
   await updateRegistry(h.data, (r) => ({ ...r, current: "old" as EnvironmentId, environments: [localEnvironment("old", join(h.root, "old"), 8400)] }));

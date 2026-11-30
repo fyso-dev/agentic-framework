@@ -14,7 +14,7 @@
 import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
-import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
+import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type CanonicalFolder, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
 import { canonicalFolder } from "../registry/legacy.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
 import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mise.ts";
@@ -126,9 +126,9 @@ export class Creator {
   }
 
   /** One spelling per project: symlinks resolved here; inside WSL (no realpath from Windows), normalized. */
-  async #canonical(folder: string) {
+  async #canonical(folder: string): Promise<CanonicalFolder | null> {
     if (!this.#deps.distribution) return canonicalFolder(folder);
-    return (await exists(this.#local(folder))) ? (posix.normalize(folder) as Awaited<ReturnType<typeof canonicalFolder>>) : null;
+    return (await exists(this.#local(folder))) ? (posix.normalize(folder) as CanonicalFolder) : null;
   }
 
   /** Pick up an install a previous run of the app left unfinished. */

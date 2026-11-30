@@ -16,7 +16,7 @@ Needs macOS 13 (Ventura) or later, as Electron 45 does, and Apple's Command Line
 1. Run the installer. If Windows SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. It installs for your account only, without administrator rights.
 2. Your browser may warn about an uncommon download first: choose to keep the file.
 
-Environments run inside WSL2. Needs Windows 10 or 11 (x64) with WSL2 and an Ubuntu distribution named `Ubuntu` that has a user account and Python 3: in PowerShell run `wsl --install -d Ubuntu`, restart, open Ubuntu once to create your user, then in Ubuntu run `sudo apt install python3 git curl rsync lsof`.
+Environments run inside WSL2. Needs Windows 10 or 11 (x64) with WSL2 and an Ubuntu distribution named `Ubuntu` that has a user account and Python 3: in PowerShell run `wsl --install -d Ubuntu`, restart, open Ubuntu once to create your user, then in Ubuntu run `sudo apt install python3 git curl rsync lsof bubblewrap socat`.
 
 ### Linux (`Fyso-*.AppImage` or `fyso_*_amd64.deb`, x64)
 

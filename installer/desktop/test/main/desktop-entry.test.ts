@@ -14,7 +14,7 @@ test("the launcher entry ties the window to the app and survives odd paths", () 
   assert.ok(entry.includes('Exec="/opt/Mis Apps/Fyso \\"beta\\" 100%%.AppImage"\n'));
 });
 
-test("paths follow XDG_DATA_HOME, or the profile's default", () => {
+test("paths follow XDG_DATA_HOME, or the profile's default", { skip: process.platform === "win32" && "the launcher entry is Linux only" }, () => {
   assert.equal(desktopEntryPaths({ XDG_DATA_HOME: "/d" }, "/h").entry, "/d/applications/fyso.desktop");
   assert.equal(desktopEntryPaths({}, "/h").icon, "/h/.local/share/icons/hicolor/512x512/apps/fyso.png");
 });

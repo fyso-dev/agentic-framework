@@ -53,6 +53,9 @@ jobs:
         working-directory: .
         run: git config --global core.autocrlf false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The live create generates its project from this checkout (Copier needs its history).
+          fetch-depth: ${{ (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') && 0 || 1 }}
       # mise only for `mise generate install-script` (installer/qt/build.py); Node from setup-node,
       # the same pin as installer/desktop/mise.toml.
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
@@ -151,16 +154,44 @@ jobs:
           else
             node driver/smoke.ts
           fi
-      # Whether this runner can run a WSL2 distribution at all, and if so, the app's WSL layer
-      # against it (driver/wsl-check.ts). Informational: hosted runners may lack nested virtualization.
-      - name: WSL layer against a real distribution
+      # Windows: a WSL2 distribution as a person sets it up (a non-root default user, the tools
+      # the environment needs), then the app's WSL layer and its preflight against it
+      # (driver/wsl-check.ts). Hosted Windows runners run WSL2 (measured on windows-2025).
+      - name: Set up WSL2 and check the app's WSL layer
+        id: wsl
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        continue-on-error: true
         timeout-minutes: 15
+        env:
+          MSYS_NO_PATHCONV: "1" # Git Bash must pass Linux paths to wsl.exe untouched
         run: |
-          wsl.exe --install --distribution Ubuntu --no-launch --web-download || true
-          wsl.exe --list --verbose || true
-          node driver/wsl-check.ts
+          wsl.exe --install --distribution Ubuntu --no-launch --web-download
+          root() { wsl.exe --distribution Ubuntu --user root --exec "$@"; }
+          root useradd --create-home --shell /bin/bash fyso
+          root sh -c 'printf "[user]\ndefault=fyso\n" > /etc/wsl.conf'
+          root sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 git curl rsync lsof bubblewrap socat >/dev/null'
+          wsl.exe --terminate Ubuntu
+          wsl.exe --list --verbose
+          # The live create clones this checkout from /mnt/d, which belongs to another user.
+          wsl.exe --distribution Ubuntu --exec git config --global --add safe.directory '*'
+          FYSO_WSL_CHECK_SCRIPT="$(cygpath -w "$PWD/.data/installer/package/packages/dev.fyso.setup/data/windows.ps1")" node driver/wsl-check.ts
+          echo "source=$(wsl.exe --distribution Ubuntu --exec wslpath -u "$(cygpath -w "$GITHUB_WORKSPACE")" | tr -d '\r')" >> "$GITHUB_OUTPUT"
+      # A local environment end to end from the installed app (driver/live-create.ts): on a runner
+      # no coding engine is signed in, so doctor must fail on that alone. Long (the first create
+      # installs every tool, and on macOS builds the web login from source), so only on demand:
+      # manual runs, or a pull request labelled desktop-live-create.
+      - name: Create a local environment
+        if: >-
+          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') &&
+          (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')) }}
+        timeout-minutes: 55
+        env:
+          FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
+          FYSO_LIVE_PORT: "12000"
+          FYSO_SOURCE: ${{ runner.os == 'Windows' && steps.wsl.outputs.source || github.workspace }}
+          FYSO_REF: ${{ github.sha }}
+        run: |
+          export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
+          node driver/live-create.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

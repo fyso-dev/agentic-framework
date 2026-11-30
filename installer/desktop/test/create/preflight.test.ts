@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { hostFacts, missingPrerequisites, prerequisitesFix } from "../../src/create/preflight.ts";
+import { hostFacts, missingPrerequisites, parseInsideWsl, prerequisitesFix } from "../../src/create/preflight.ts";
 import { scratch } from "../registry/helpers.ts";
 
 const all = new Set(["python3", "git", "bwrap", "socat"]);
@@ -22,10 +22,12 @@ test("macOS needs Apple's Command Line Tools: without them git and python3 are o
   assert.equal(prerequisitesFix("darwin"), "darwin");
 });
 
-test("Windows needs only a ready WSL2 distribution; the tools are checked inside it", () => {
-  assert.deepEqual(missingPrerequisites("win32", { tools: new Set(), userNamespaces: null, wsl: true }), []);
+test("Windows needs a ready WSL2 distribution, then inside it what Linux needs", () => {
+  const inside = parseInsideWsl("python3\ngit\nbwrap\nsocat\nuserns\n");
+  assert.deepEqual(missingPrerequisites("win32", { ...inside, wsl: true }), []);
+  assert.deepEqual(missingPrerequisites("win32", { ...parseInsideWsl("python3\nbwrap\n"), wsl: true }), ["git", "socat", "userns"]);
   assert.deepEqual(missingPrerequisites("win32", { tools: new Set(), userNamespaces: null, wsl: false }), ["wsl"]);
-  assert.deepEqual(missingPrerequisites("win32", { tools: new Set(["python3", "git"]), userNamespaces: null }), ["wsl"]);
+  assert.deepEqual(missingPrerequisites("win32", { ...inside }), ["wsl"]);
   assert.equal(prerequisitesFix("win32"), "win32");
   assert.equal(prerequisitesFix("freebsd"), "linux");
 });

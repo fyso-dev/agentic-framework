@@ -2,7 +2,7 @@
 // left unused in Biz whichever way the person leaves.
 import assert from "node:assert/strict";
 import { stat, readFile, readlink } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { CHECKOUT_LINK, extensionArgs, extensionSource, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
 import { BizFlow, type BizView } from "../../src/biz/flow.ts";
@@ -179,7 +179,7 @@ test("the install request for a Biz environment: the organization only, the proj
   const binding = { bizUrl: PRODUCTION_BIZ as BizUrl, organization: "acme", projectId: null };
   assert.deepEqual(extensionSource({}), { kind: "catalog" });
   assert.deepEqual(extensionSource({ FYSO_EXT_BIZ_SOURCE: "relative/path" }), { kind: "catalog" });
-  assert.deepEqual(extensionSource({ FYSO_EXT_BIZ_SOURCE: "/src/fyso-ext-biz/" }), { kind: "checkout", path: "/src/fyso-ext-biz" });
+  assert.deepEqual(extensionSource({ FYSO_EXT_BIZ_SOURCE: "/src/fyso-ext-biz/" }), { kind: "checkout", path: resolve("/src/fyso-ext-biz") });
   assert.deepEqual(extensionArgs({ kind: "catalog" }, binding), [
     "exec", "--", "framework/scripts/ext.sh", "apply", "add", "biz", "--",
     "-d", "biz_access_organization=acme",
@@ -204,7 +204,7 @@ test("hand-off: the grant file is owner-only and in the extension's format; the 
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), grant);
   await linkCheckout(folder, { kind: "checkout", path: "/src/fyso-ext-biz" });
   await linkCheckout(folder, { kind: "checkout", path: "/src/fyso-ext-biz" });
-  assert.equal(await readlink(join(folder, CHECKOUT_LINK)), "/src/fyso-ext-biz");
+  assert.equal(await readlink(join(folder, CHECKOUT_LINK)), resolve("/src/fyso-ext-biz"));
   const revoked: Grant[] = [];
   assert.equal(await revokeGrantFile(folder, origin, async (g) => (revoked.push(g), true)), true);
   assert.equal(await revokeGrantFile(folder, parseBizUrl("https://fyso.biz")!, async () => true), false, "another origin's grant is not touched");

@@ -1,7 +1,9 @@
-// The app's WSL layer (src/environments/wsl.ts) against a real wsl.exe and distribution, as far
-// as a CI runner allows (.github/workflows/desktop.yml, Windows). Prints what it found as JSON.
+// The app's WSL layer (src/environments/wsl.ts) and its Windows preflight against a real wsl.exe
+// and distribution (.github/workflows/desktop.yml, Windows). Prints what it found as JSON.
 //   FYSO_WSL_CHECK_DISTRIBUTION   the distribution to use (default: Ubuntu)
+//   FYSO_WSL_CHECK_SCRIPT         the staged windows.ps1, to run the preflight too
 import assert from "node:assert/strict";
+import { missingPrerequisites, windowsHostFacts } from "../src/create/preflight.ts";
 import { askSocketsInWsl, runningDistributions, runWsl, wslArgs } from "../src/environments/wsl.ts";
 
 const distribution = process.env.FYSO_WSL_CHECK_DISTRIBUTION || "Ubuntu";
@@ -9,7 +11,10 @@ const kernel = await runWsl(wslArgs(distribution, null, ["uname", "-r"]), { time
 const running = [...(await runningDistributions())];
 const python = await runWsl(wslArgs(distribution, "/tmp", ["python3", "-c", "import sys, os; print(os.getcwd(), sys.stdin.read())"]), { input: "from stdin", timeoutMs: 60_000 });
 const sockets = await askSocketsInWsl(distribution, ["/tmp/fyso-none-12000.sock"], "/processes", 2000);
+const script = process.env.FYSO_WSL_CHECK_SCRIPT;
+const facts = script ? await windowsHostFacts(script, distribution, "en")() : null;
 const result = {
+  preflight: facts && { wsl: facts.wsl, tools: [...facts.tools], userNamespaces: facts.userNamespaces, missing: missingPrerequisites("win32", facts) },
   kernel: kernel.stdout.toString("utf8").trim(),
   wsl2: /wsl2/i.test(kernel.stdout.toString("utf8")),
   running,

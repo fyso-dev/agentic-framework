@@ -65,10 +65,13 @@ try {
   result.title = await page.title();
   await page.screenshot({ path: join(evidence, "first-run.png") });
 
-  // The main process says it is ready after the window opened; its piped output may lag behind.
+  // The main process says it is ready once the tray (or its absence) is settled and the window opened.
   const readyBy = Date.now() + 15_000;
-  while (!output.some((line) => line.startsWith("fyso: ready in")) && Date.now() < readyBy) await new Promise((r) => setTimeout(r, 200));
-  const ready = output.find((line) => line.startsWith("fyso: ready in"));
+  let ready: string | undefined;
+  while (!ready && Date.now() < readyBy) {
+    ready = await app.evaluate(() => (globalThis as { fysoReady?: string }).fysoReady);
+    if (!ready) await new Promise((r) => setTimeout(r, 200));
+  }
   result.ready = ready ?? null;
   assert.ok(ready, `the app never said it was ready: ${output.join(" | ")}`);
   assert.match(ready, new RegExp(`, tray ${expectTray}, 0 environments$`), `tray expected ${expectTray}`);

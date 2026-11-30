@@ -346,8 +346,6 @@ async function main(): Promise<void> {
   });
 
   app.on("second-instance", () => showWindow());
-  // macOS: clicking the Dock icon brings the window back.
-  app.on("activate", () => showWindow());
   // macOS apps keep a standard menu (copy and paste in the form, Hide, Quit); elsewhere none.
   Menu.setApplicationMenu(
     traits.appMenu ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]) : null,
@@ -383,6 +381,11 @@ async function main(): Promise<void> {
     renderTray(environments.snapshot);
   }
   createWindow();
+  // macOS: clicking the Dock icon brings the window back (after the first window, never a second one).
+  app.on("activate", () => showWindow());
   environments.start();
-  console.log(`fyso: ready in ${Math.round(performance.now() - t0)} ms, tray ${hasTray ? "on" : "off"}, ${environments.snapshot.environments.length} environments`);
+  const ready = `fyso: ready in ${Math.round(performance.now() - t0)} ms, tray ${hasTray ? "on" : "off"}, ${environments.snapshot.environments.length} environments`;
+  console.log(ready);
+  // The same line for a driver that asks the main process (driver/smoke.ts): its piped output is not always read.
+  (globalThis as { fysoReady?: string }).fysoReady = ready;
 }

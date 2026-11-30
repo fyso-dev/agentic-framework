@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { projectInfo } from "../../src/environments/project.ts";
 import { localEnvironment } from "../registry/helpers.ts";
@@ -9,7 +10,7 @@ test("without a recorded panel URL the panel is the project's default local doma
   const info = projectInfo(localEnvironment("a", "/srv/desk", 8400), { answers: answers("web_domain: ''"), panelProject: null });
   assert.equal(info.panelUrl, "http://panel.desk-8400.localhost:8400");
   assert.equal(info.socket, "/tmp/fyso-desk-8400.sock");
-  assert.equal(info.log, "/srv/desk/.data/logs/desktop.log");
+  assert.equal(info.log, join("/srv/desk", ".data", "logs", "desktop.log"));
 });
 
 test("a configured web domain names the panel", () => {

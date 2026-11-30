@@ -7,11 +7,13 @@
 //   runs on; without them /usr/bin/git and /usr/bin/python3 are stubs that only offer to install
 //   them, so being on PATH proves nothing (the macOS installer checks `xcode-select -p` too).
 // - Windows: everything runs in WSL2. installer/qt/runtime/windows.ps1 -Mode Check is the Qt
-//   wizard's check: the distribution exists, runs WSL2, has a non-root user and python3.
+//   wizard's check: the distribution exists, runs WSL2, has a non-root user and python3. Then
+//   the Linux checks above run inside the distribution, where the environment is confined.
 import { execFile } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { withoutAppImage } from "../environments/mise.ts";
+import { runWsl, wslArgs, WSL_EXE, type WslExe } from "../environments/wsl.ts";
 
 export type Missing = "python3" | "git" | "bwrap" | "socat" | "userns" | "clt" | "wsl";
 
@@ -34,13 +36,13 @@ export function prerequisitesFix(platform: NodeJS.Platform): PrerequisitesFix {
 }
 
 export function missingPrerequisites(platform: NodeJS.Platform, facts: HostFacts): Missing[] {
-  if (platform === "win32") return facts.wsl === true ? [] : ["wsl"];
+  if (platform === "win32" && facts.wsl !== true) return ["wsl"];
   const missing: Missing[] = [];
   if (platform === "darwin" && facts.commandLineTools !== true) missing.push("clt");
   if (!facts.tools.has("python3")) missing.push("python3");
   // The install workflow commits the new project; Ubuntu's desktop image does not ship git.
   if (!facts.tools.has("git")) missing.push("git");
-  if (platform !== "linux") return missing;
+  if (platform === "darwin") return missing;
   if (!facts.tools.has("bwrap")) missing.push("bwrap");
   if (!facts.tools.has("socat")) missing.push("socat");
   if (facts.userNamespaces === false) missing.push("userns");
@@ -85,11 +87,26 @@ export async function macHostFacts(path: string): Promise<HostFacts> {
   return { tools: found, userNamespaces: null, commandLineTools };
 }
 
-/** Windows: windows.ps1 -Mode Check for the distribution (it never changes anything). */
-export function windowsHostFacts(script: string, distribution: string, lang: "es" | "en"): () => Promise<HostFacts> {
+/** What INSIDE_WSL prints: one line per tool found, then `userns` when bwrap could create a user namespace. */
+export const INSIDE_WSL = `for t in python3 git bwrap socat; do command -v "$t" >/dev/null && echo "$t"; done
+command -v bwrap >/dev/null && bwrap --unshare-user --ro-bind / / true 2>/dev/null && echo userns`;
+
+export function parseInsideWsl(stdout: string): Pick<HostFacts, "tools" | "userNamespaces"> {
+  const lines = new Set(stdout.split(/\r?\n/).map((l) => l.trim()));
+  const tools = new Set(["python3", "git", "bwrap", "socat"].filter((t) => lines.has(t)));
+  return { tools, userNamespaces: tools.has("bwrap") ? lines.has("userns") : null };
+}
+
+/**
+ * Windows: windows.ps1 -Mode Check for the distribution (it never changes anything), then the
+ * Linux checks inside it, in the distribution's own login shell.
+ */
+export function windowsHostFacts(script: string, distribution: string, lang: "es" | "en", exe: WslExe = WSL_EXE): () => Promise<HostFacts> {
   return async () => {
     const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Mode", "Check", "-Distribution", distribution, "-Language", lang];
-    return { tools: new Set(), userNamespaces: null, wsl: await succeeds("powershell.exe", args, process.env) };
+    if (!(await succeeds("powershell.exe", args, process.env))) return { tools: new Set(), userNamespaces: null, wsl: false };
+    const inside = await runWsl(wslArgs(distribution, null, ["bash", "-lc", INSIDE_WSL]), { timeoutMs: 60_000, exe });
+    return { ...parseInsideWsl(inside.stdout.toString("utf8")), wsl: true };
   };
 }
 
