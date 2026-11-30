@@ -1,0 +1,64 @@
+# Same Node as generated projects (template/mise.toml.jinja). Node runs the TypeScript
+# sources directly (type stripping), and so does Electron's own Node for the main process;
+# the preload and the window are plain JS checked by tsc. There is no compile step, also not
+# in the package (`mise run package`), which ships the same sources inside app.asar.
+[tools]
+node = "24.15.0"
+
+[tasks.test]
+description = "Desktop app unit tests, then the type check"
+run = ["npm ci --no-audit --no-fund", "npm run typecheck", "npm test"]
+
+[tasks.stage-installer]
+description = "Stage install.py, its locales and the install workflow for the app (installer/qt/build.py --prepare-only)"
+run = "python3 ../qt/build.py --target linux --prepare-only --output .data/installer"
+
+[tasks.package]
+description = "Linux AppImage and .deb from this checkout into .data/dist (electron-builder.yml); publishes nothing"
+depends = ["stage-installer"]
+run = [
+  "npm ci --no-audit --no-fund",
+  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
+  "npx --no-install electron-builder --linux --publish never",
+]
+
+[tasks.app]
+description = "Open the desktop app from this checkout (set FYSO_HOME and XDG_STATE_HOME to keep it off the real registries)"
+depends = ["stage-installer"]
+run = "scripts/electron.sh"
+
+[tasks.live]
+description = "Scripted live checks against a disposable workspace (see driver/live.ts)"
+depends = ["stage-installer"]
+run = [
+  "[ -d node_modules ] || npm ci --no-audit --no-fund",
+  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
+  "node driver/live.ts",
+]
+
+[tasks."live:create"]
+description = "Scripted live checks of creating an environment from the app (see driver/create.ts)"
+depends = ["stage-installer"]
+run = [
+  "[ -d node_modules ] || npm ci --no-audit --no-fund",
+  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
+  "node driver/create.ts",
+]
+
+[tasks."live:biz"]
+description = "Scripted live checks of bringing an environment from a local Fyso Business (see driver/biz.ts)"
+depends = ["stage-installer"]
+run = [
+  "[ -d node_modules ] || npm ci --no-audit --no-fund",
+  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
+  "node driver/biz.ts",
+]
+
+[tasks."live:switch"]
+description = "Scripted live checks of persistence and moving between a local and a Fyso Business environment (see driver/switch.ts)"
+depends = ["stage-installer"]
+run = [
+  "[ -d node_modules ] || npm ci --no-audit --no-fund",
+  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
+  "node driver/switch.ts",
+]
