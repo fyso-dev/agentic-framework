@@ -76,6 +76,35 @@ async function diagnose(): Promise<void> {
   result.projectLogs = logs;
 }
 
+/**
+ * After a failed start: the supervisor launch replayed inside the project's environment (does the
+ * executable exist, does FYSO_ROOT, what does spawn say), then `mise run up` outside the app.
+ */
+async function probeStart(log: string): Promise<void> {
+  const text = await readFile(log, "utf8").catch(() => "");
+  const mise = /\[start\] \$ (.+?mise\.exe) run up/.exec(text)?.[1];
+  const folder = join(process.env.USERPROFILE ?? "", "Fyso", "ci-windows");
+  if (!mise) return;
+  const exec = promisify(execFile);
+  const env = { ...process.env, MISE_SOPS_ROPS: "false", MISE_YES: "1", Path: `${join(mise, "..")};${process.env.SystemRoot}\\System32;${process.env.PATH ?? process.env.Path ?? ""}` };
+  const replay = `
+    const fs = require("fs"), cp = require("child_process");
+    const exe = cp.execFileSync("powershell.exe", ["-NoProfile", "-Command", "(Get-Command process-compose.exe -CommandType Application).Source"], { encoding: "utf8" }).trim();
+    const root = process.env.FYSO_ROOT;
+    console.log(JSON.stringify({ exe, exeExists: fs.existsSync(exe), root, rootExists: !!root && fs.existsSync(root), data: process.env.FYSO_DATA }));
+    const child = cp.spawn(exe, ["version"], { cwd: root, env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH }, stdio: "pipe", windowsHide: true, detached: true });
+    child.on("error", (e) => console.log("spawn error", e.code, e.syscall, e.path, e.message));
+    child.stdout.on("data", (d) => console.log("spawn ok", String(d).trim()));`;
+  const runIt = (args: string[]) =>
+    exec(mise, args, { cwd: folder, env, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 16 << 20 }).then(
+      ({ stdout, stderr }) => `${stdout}\n${stderr}`,
+      (e: { stdout?: string; stderr?: string; message: string }) => `${e.message}\n${e.stdout ?? ""}\n${e.stderr ?? ""}`,
+    );
+  result.startReplay = (await runIt(["exec", "--", "node", "-e", replay])).split(/\r?\n/).filter(Boolean).slice(-30);
+  result.upOutsideApp = (await runIt(["run", "up"])).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n/).filter(Boolean).slice(-40);
+  await runIt(["run", "down"]);
+}
+
 /** Follow the create view to its end, noting when each stage starts and what the window says. */
 async function follow(page: Page, t0: number): Promise<void> {
   const stages: { stage: string; atS: number }[] = [];
@@ -147,6 +176,7 @@ try {
   const project = join(process.env.USERPROFILE ?? "", "Fyso", "ci-windows", ".data", "logs");
   await cp(project, join(evidence, "project-logs"), { recursive: true }).catch(() => {});
   if (result.final !== "done" && !result.processes) await diagnose();
+  if (result.final !== "done" && log) await probeStart(log).catch((e: Error) => (result.startReplay = [`error: ${e.message}`]));
   assert.equal(result.final, "done", `the create ended as ${String(result.final)}`);
   assert.equal(result.choiceHidden, true, "Windows showed the Fyso Business choice");
 } finally {
