@@ -2,11 +2,9 @@
 
 The target is a generated Fyso project that runs on Windows, opens the authenticated panel in a Windows browser, and starts and stops its own processes from PowerShell. Each project has its own data, ports, credentials and supervisor. The Windows runtime runs Dagu and OpenMausBot without an OS sandbox. The current WSL installer is a separate delivery path.
 
-Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. Native ARM64 support is desirable. Record smoke results by architecture and verify the primary target on Windows 11 x64 before claiming support.
+Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
 
-Use PowerShell for Windows host operations such as prerequisite checks, installation and opening the browser. Keep shared application and lifecycle logic in Node.js as it is ported. The normal Windows entry points use native process and socket APIs.
-
-The installer must bootstrap from a clean Windows machine. Ship the bootstrap separately from the Git clone so it can find or install Git for Windows before fetching the Copier template. The bootstrap must provision mise and the selected engine CLI when needed. Use the generated mise tool pins for the rest of the runtime. Keep engine sign-in interactive. Verify a clean-machine run starting with Git absent and a repeat run with compatible tools already installed.
+PowerShell handles installation and lifecycle commands. Each project has its own ten-port block, encrypted credentials, data and authenticated supervisor. The runtime provisions Pi through mise. Install the Claude or Codex CLI separately if you select it, and sign in to the selected engine interactively.
 
 `Install-FysoNativeTools.ps1` is the standalone bootstrap for pinned MinGit and mise. It checks the Windows build and CPU architecture, verifies the official ZIP archives with pinned SHA-256 hashes, and installs portable copies under the current user's local application data. It returns the executable paths for the next installer stage. Use `-ArchiveDirectory` to supply the original release ZIPs from a local cache.
 
@@ -42,13 +40,36 @@ Use `mise run logs caddy`, `mise run logs dagu` or `mise run logs omb` to follow
 
 Use `mise run web-auth:password` to read the administrator's password. Stop the project with `mise run down` before adding a local user with `mise run web-auth:users add <username>`, removing one with `mise run web-auth:users remove <username>`, or rotating a password with `mise run web-auth:password -- --new <username>`. Start the project again to use the new credentials. These mutations invalidate existing web sessions. Grant each user the appropriate app access in `project/auth/tinyauth.yaml`.
 
-## Findings
+## How to test
 
-| Boundary | Evidence and remaining work |
+1. Run the installation commands above, retaining the setup credentials. Verify that `mise run up`, `mise run doctor` and `mise run status` succeed.
+2. Open the printed panel URL in a private browser window. Confirm the login redirect and sign in. Open Dagu and OpenMausBot from the panel and check that both load using that session.
+3. Generate a sibling project with a different slug and `-PortBase 8410`. Start both projects. Try the first project's password on the second, then sign in with the second project's own password. Stop the first project and verify that the second still works. Stop the second project at the end.
+
+From the framework checkout, run the focused regressions with Node.js 24.15.0:
+
+```powershell
+node --test tests/windows-workflows.test.cjs tests/mcp-loopback.test.cjs tests/composio-setup.test.cjs
+git diff --check
+```
+
+On Windows, these tests reported 13 passes and one Unix-domain-socket test skipped.
+
+## Verification status
+
+| Area | Verified | Still open |
+|---|---|---|
+| Installation and startup | Online MinGit and mise bootstrap on ARM64. A fresh generated project built Tinyauth, initialized encrypted settings and passed startup, doctor and shutdown with warm dependency caches. | First end-to-end install on a clean Windows 11 x64 host or VM. |
+| Panel, Dagu and OpenMausBot | Firefox desktop sign-in on ARM64. Authenticated HTTP checks against all three services on ARM64 and with x64 runtime binaries under emulation. | Browser sign-in on Windows 11 x64. Signed-in engine execution remains unverified. |
+| Project separation | Two ARM64 projects rejected each other's credentials and session tokens, and stopped independently. | Repeat the two-project test on Windows 11 x64. |
+
+## Implementation notes
+
+| Boundary | Implementation |
 |---|---|
-| Process supervisor and workflows | The pinned [process-compose](https://github.com/F1bonacc1/process-compose/releases/expanded_assets/v1.124.0) and [Dagu](https://github.com/dagucloud/dagu/releases/expanded_assets/v2.24.0) releases publish Windows x64 and ARM64 builds. Verify startup, readiness and shutdown using Windows commands and paths. The Windows supervisor control endpoint needs a per-project address and access controls. |
-| Gateway and web login | [Caddy releases](https://github.com/caddyserver/caddy/releases/expanded_assets/v2.11.9) include Windows binaries. [Tinyauth v5.2.0](https://github.com/tinyauthapp/tinyauth/releases/expanded_assets/v5.2.0) ships Linux executables. The first integration test needs a pinned Windows build of the same Tinyauth source and a real login behind Caddy. |
-| Private service transport | The supervisor, connector setup and remote MCP use Unix socket paths. Prove a Windows transport with equivalent access controls before changing Caddy or exposing additional listeners. |
+| Process supervisor and workflows | Windows uses process-compose 1.124.0 and Dagu 2.24.0. Startup materializes workflow links as YAML when the checkout stores links as plain text. |
+| Gateway and web login | Windows uses Caddy 2.11.9 and builds Tinyauth 5.2.0 from pinned source for the host architecture. |
+| Private service transport | Windows uses authenticated loopback for supervisor control and project-private loopback transports for connectors and remote MCP. |
 | Agent sandbox | Outside the scope of this Windows runtime. Previous AppContainer experiments are recorded below. |
 | Project operations | The generated mise tasks, process configuration and several Dagu workflows run Bash scripts. Port required launch and workflow commands as they enter the acceptance path. Reuse shared JavaScript and generated configuration where they already work across platforms. |
 

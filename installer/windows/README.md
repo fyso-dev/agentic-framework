@@ -1,5 +1,7 @@
 # Install Fyso on Windows with WSL 2
 
+For the PowerShell installer, native runtime verification, and outstanding Windows x64 checks, see the [native Windows guide](../../docs/windows-native.md).
+
 Fyso runs inside Ubuntu on WSL 2. The Windows browser connects to the local gateway. These scripts use the repository's Copier and mise commands. The repository also contains a separate Qt installer recipe with Windows acceptance still pending. [Upstream installation guide](https://github.com/fyso-dev/agentic-framework/blob/main/docs/installation.md) · [Qt installer](https://github.com/fyso-dev/agentic-framework/blob/main/installer/qt/README.md)
 
 ## Clone the template
