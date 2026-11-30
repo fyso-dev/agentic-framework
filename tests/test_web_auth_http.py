@@ -273,6 +273,27 @@ class WebAuthHTTP(WebAuthFixture):
         self.assertIn(self.request('panel', route, **navigation)[0], (302, 401))
         self.assertEqual(self.request('panel', '/api/ext/sockext/profile/callback', cookie=cookie, **navigation)[0], 403)
 
+    def test_extension_sign_in_page_accepts_a_redirected_navigation_firefox_labels_cross_site(self):
+        # Firefox sends the 303 hop from the panel root to the sign-in page as cross-site.
+        route = '/extensions/sockext/sign-in'
+        navigation = {'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'}
+        cookie = self.login()
+        status, _, body = self.request('panel', route, cookie=cookie, **navigation)
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data['path'], '/profile/sign-in')
+        self.assertEqual(data['user'], 'admin')
+        self.assertFalse(data['webCookieLeaked'])
+        self.assertIn(self.request('panel', route, **navigation)[0], (302, 401))
+        # The guard is unchanged everywhere else: API navigations, writes and foreign origins.
+        self.assertEqual(self.request('panel', '/api/ext/sockext/profile/sign-in', cookie=cookie, **navigation)[0], 403)
+        self.assertEqual(self.request('panel', '/api/ext/sockext/teams', cookie=cookie, **{'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'cors'})[0], 403)
+        self.assertEqual(self.request('panel', route, 'POST', {}, cookie=cookie, **{'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertEqual(self.request('panel', '/api/ext/sockext/profile/login', 'POST', {}, cookie=cookie, **{'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertEqual(self.request('panel', route, cookie=cookie, Origin='https://foreign.invalid')[0], 403)
+        self.assertEqual(self.request('panel', route, 'POST', {}, cookie=cookie, Origin=self.origin('panel'))[0], 404)
+        self.assertEqual(self.request('panel', '/extensions/Bad_Id/sign-in', cookie=cookie)[0], 404)
+
     def test_panel_access_without_provider_returns_no_policy(self):
         status, _, body = self.request('panel', '/api/panel-access', cookie=self.login())
         self.assertEqual(status, 204)
