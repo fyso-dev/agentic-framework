@@ -68,7 +68,19 @@ def free_block(port, records, excluded=()):
             s.close()
 
 
-def install(request):
+class Events:
+    """JSON lines on stdout for an app that asks with "events": true; silent otherwise."""
+    def __init__(self, on=False):
+        self.on, self.phase = on, 'prepare'
+
+    def __call__(self, kind, **data):
+        self.phase = data.get('phase', self.phase)
+        if self.on:
+            print(json.dumps({'fyso': kind, **data}), flush=True)
+
+
+def install(request, events=None):
+    events = events or Events()
     lang = 'en' if request.get('lang') == 'en' else 'es'
     copy = json.loads((RES / 'locales' / f'{lang}.json').read_text())
     def msg(key, **args):
@@ -126,6 +138,8 @@ def install(request):
         used.update(p.name[5:].rsplit('-', 1)[0] for p in Path('/tmp').glob('fyso-*-*.sock'))
         slug = slug_for(name, folder, used)
         target = folder / slug
+        url = f'http://panel.{slug}-{port}.localhost:{port}'
+        events('target', folder=str(target), slug=slug, port=port, url=url)
         print(msg('installing', name=name, folder=target), flush=True)
         env = {**os.environ, 'MISE_YES': '1'}
         mise = shutil.which('mise') or str(Path.home() / '.local/bin/mise')
@@ -159,11 +173,15 @@ def install(request):
                           REF=request.get('ref', 'main'), MISE=mise, ADMIN=admin, PASSWORD_FILE=secret,
                           GIT_NAME=git_config('user.name', getpass.getuser()),
                           GIT_EMAIL=git_config('user.email', getpass.getuser() + '@localhost.local'))
-            run([mise, 'exec', DAGU, '--', 'dagu', 'start', '-q', '--dagu-home', state / 'dagu',
-                 RES / 'fyso-install.yaml', '--', *[f'{k}={v}' for k, v in params.items()]], env=env)
+            events('phase', phase='workflow')
+            # The app reads Dagu's own step log (JSON on stderr) as progress.
+            run([mise, 'exec', DAGU, '--', 'dagu', 'start', *([] if events.on else ['-q']), '--dagu-home', state / 'dagu',
+                 RES / 'fyso-install.yaml', '--', *[f'{k}={v}' for k, v in params.items()]],
+                env={**env, 'DAGU_LOG_FORMAT': 'json'} if events.on else env)
         # Record even if doctor fails, so a partially configured project retains its identity.
         with registry.open('a') as out:
             out.write(str(target) + '\n')
+        events('phase', phase='registered')
         if engine == 'pi':
             status = subprocess.run([mise, '-C', target, 'exec', '--', 'pi', 'auth', 'check', '--provider', 'openai-codex', '--no-refresh'],
                                     env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -171,9 +189,10 @@ def install(request):
                 command = shlex.join(['mise', '-C', str(target), 'exec', '--', 'pi', 'auth', 'login', 'openai-codex'])
                 doctor_command = shlex.join(['mise', '-C', str(target), 'run', 'doctor'])
                 print(msg('pi_login_help', command=command, doctor_command=doctor_command), flush=True)
+        events('phase', phase='doctor')
         print(msg('checking'), flush=True)
         run([mise, '-C', target, 'run', 'doctor'], env=env)
-        print(msg('done', folder=target, url=f'http://panel.{slug}-{port}.localhost:{port}', admin=admin), flush=True)
+        print(msg('done', folder=target, url=url, admin=admin), flush=True)
 
 
 def main():
@@ -206,15 +225,24 @@ def main():
             sys.stdin.read()
             os.kill(os.getpid(), signal.SIGTERM)
         threading.Thread(target=disconnected, daemon=True).start()
+    events = Events()
     try:
-        install(json.loads(data))
+        request = json.loads(data)
+        events.on = request.pop('events', False) is True
+        install(request, events)
     except KeyboardInterrupt:
+        events('result', outcome='cancelled', phase=events.phase)
         return 130
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         # Do not print JSON request contents or command argv (could contain user data).
-        print(str(error) if not isinstance(error, subprocess.CalledProcessError) else
-              'Installation command failed (exit %s). See the preceding step output.' % error.returncode, file=sys.stderr)
+        message = (str(error) if not isinstance(error, subprocess.CalledProcessError) else
+                   'Installation command failed (exit %s). See the preceding step output.' % error.returncode)
+        print(message, file=sys.stderr)
+        # A failed command's line only points at the output above; the app shows its own.
+        events('result', outcome='failed', phase=events.phase,
+               **({} if isinstance(error, subprocess.CalledProcessError) else {'message': message}))
         return 1
+    events('result', outcome='done', phase=events.phase)
     return 0
 
 
