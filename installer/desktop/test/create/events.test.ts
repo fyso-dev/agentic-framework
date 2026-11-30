@@ -73,4 +73,7 @@ test("doctor's failed checks come from its last run in the log, warnings and pas
   ].join("\n");
   assert.deepEqual(doctorFailures(log), ["no coding engine is signed in: run 'claude' and /login"]);
   assert.deepEqual(doctorFailures("Installing\nno doctor here\n  ✗ not doctor's"), []);
+  // As mise prints it with colours (measured on a macOS CI runner).
+  const coloured = "\x1b[32m\x1b[2m[doctor]\x1b[0m \x1b[1m$ framework/scripts/doctor.sh\x1b[0m\nLogins\n  ✗ claude is not signed in\n  ! pi is not signed in\n";
+  assert.deepEqual(doctorFailures(coloured), ["claude is not signed in"]);
 });

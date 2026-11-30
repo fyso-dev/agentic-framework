@@ -29,6 +29,15 @@ function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
+/**
+ * Windows answers EPERM (or EBUSY) while another process still holds or is deleting the same
+ * file: the lock being released, the registry being read. It means "busy, try again".
+ */
+function isBusy(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return process.platform === "win32" && (code === "EPERM" || code === "EBUSY");
+}
+
 /** Read the registry. A missing file is an empty registry; anything unreadable throws. */
 export async function readRegistry(dir: string): Promise<Registry> {
   const path = join(dir, REGISTRY_FILE);
@@ -66,7 +75,7 @@ async function stale(lock: string): Promise<boolean> {
     if (Number.isInteger(pid) && pid > 0) return !alive(pid);
     return Date.now() - info.mtimeMs > LOCK_STALE_MS;
   } catch (error) {
-    if (isMissing(error)) return false; // released meanwhile: just retry
+    if (isMissing(error) || isBusy(error)) return false; // released meanwhile: just retry
     throw error;
   }
 }
@@ -81,7 +90,7 @@ async function withLock<T>(dir: string, work: () => Promise<T>): Promise<T> {
       await handle.close();
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !isBusy(error)) throw error;
     }
     // Known narrow race: two processes that both find a crashed owner's lock may both remove it.
     if (await stale(lock)) {
@@ -110,11 +119,18 @@ async function writeAtomically(dir: string, registry: Registry): Promise<void> {
   } finally {
     await handle.close();
   }
-  try {
-    await rename(temp, path);
-  } catch (error) {
-    await unlink(temp).catch(() => {});
-    throw error;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(temp, path);
+      break;
+    } catch (error) {
+      if (isBusy(error) && attempt < 50) {
+        await sleep(20);
+        continue;
+      }
+      await unlink(temp).catch(() => {});
+      throw error;
+    }
   }
   // Make the rename itself durable where directories can be opened (not on Windows).
   const folder = await open(dir, "r").catch(() => null);

@@ -36,6 +36,8 @@ The app owns only what nothing else has: the first-run choice, one environment r
 
 **One OAuth client per environment.** Each environment registers its own client, so its connection is independent of every other environment's: it renews and is revoked on its own. The cost is one consent click per environment.
 
+**Windows runs each environment inside WSL2** (2026-11-30), as the Qt wizard does. The app calls `wsl.exe --exec` itself for `install.py` and `mise`, with the install request on stdin, instead of `windows.ps1 -Mode Install`, which reads the request (password included) from a file on disk; `windows.ps1 -Mode Check` stays the WSL2 check. Its state comes from inside the distribution: one `wsl.exe` call per poll asks the stacks' sockets, after `wsl.exe --list --running`, so the app never starts a stopped WSL. One module holds this boundary (`installer/desktop/src/environments/wsl.ts`); the design is in the [plan](../desktop-app-plan.md#f6a-design-macos-and-windows).
+
 This is custom code beyond the panel and glue scripts, which is why it is recorded here. The 100 to 150 MB runtime that ADR 0003 objected to is accepted as the price of one codebase.
 
 ## Evidence
@@ -55,5 +57,5 @@ A throwaway prototype ran on Ubuntu 24.04 against a local Fyso Business (2026-11
 
 ## Not verified
 
-- macOS and Windows behaviour, signing and notarization.
+- macOS and Windows on a person's machine: CI builds, installs and opens the app on both, but no Mac or PC has run a downloaded copy. Signing and notarization: no certificates exist.
 - Production fyso.biz.

@@ -104,9 +104,11 @@ const DOCTOR_FAILED = /^\s*✗\s+(.+?)\s*$/;
  * and names the fix), so a person sees why an install stopped without opening the log.
  */
 export function doctorFailures(log: string): string[] {
-  const start = log.lastIndexOf(DOCTOR_START);
+  // mise colours its task headers where it thinks a terminal or CI is watching.
+  const plain = log.replace(/\x1b\[[0-9;]*m/g, "");
+  const start = plain.lastIndexOf(DOCTOR_START);
   if (start < 0) return [];
-  return log
+  return plain
     .slice(start)
     .split(/\r?\n/)
     .map((line) => DOCTOR_FAILED.exec(line)?.[1])
