@@ -33,8 +33,8 @@ test("a written registry reads back equal, in a private file", async () => {
   assert.deepEqual(await readRegistry(dir), written);
   assert.equal(written.current, "b");
   assert.equal(written.environments.length, 2);
-  assert.equal((await stat(join(dir, REGISTRY_FILE))).mode & 0o777, 0o600);
-  assert.equal((await stat(dir)).mode & 0o777, 0o700);
+  if (process.platform !== "win32") assert.equal((await stat(join(dir, REGISTRY_FILE))).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await stat(dir)).mode & 0o777, 0o700);
 });
 
 test("a missing registry is empty", async () => {

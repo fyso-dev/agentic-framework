@@ -4,6 +4,7 @@
 import { basename, join } from "node:path";
 import { answers, readOptional } from "../registry/legacy.ts";
 import type { Environment } from "../registry/model.ts";
+import { localFolder } from "./wsl.ts";
 
 export type ProjectFiles = {
   /** .copier-answers.yml, or null when missing. */
@@ -36,14 +37,15 @@ export function projectInfo(environment: Environment, files: ProjectFiles): Proj
     slug,
     panelUrl,
     socket: socketPath(slug, environment.port),
-    log: join(environment.folder, ".data", "logs", "desktop.log"),
+    log: join(localFolder(environment), ".data", "logs", "desktop.log"),
   };
 }
 
 export async function readProjectInfo(environment: Environment): Promise<ProjectInfo> {
+  const folder = localFolder(environment);
   const [answersText, panelProject] = await Promise.all([
-    readOptional(join(environment.folder, ".copier-answers.yml")),
-    readOptional(join(environment.folder, ".data", "panel", "project.json")),
+    readOptional(join(folder, ".copier-answers.yml")),
+    readOptional(join(folder, ".data", "panel", "project.json")),
   ]);
   return projectInfo(environment, { answers: answersText, panelProject });
 }

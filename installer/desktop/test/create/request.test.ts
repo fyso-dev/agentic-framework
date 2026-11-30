@@ -62,3 +62,10 @@ test("the published source by default; FYSO_SOURCE and FYSO_REF override it, as 
   });
   assert.deepEqual(installSource({ FYSO_SOURCE: " ", FYSO_REF: "" }), { source: PUBLISHED_SOURCE, ref: "main", dev: false });
 });
+
+test("on Windows the request says it runs in WSL, so install.py refuses a Windows drive", () => {
+  const form = { name: "Equipo", engine: "claude" as const, admin: "admin", password: "contraseña larga 1", port: "" };
+  const context = { folder: "~/Fyso", lang: "es" as const, source: { source: "gh:x/y", ref: "main", dev: true }, excludedPorts: [135, 445] };
+  assert.equal(JSON.parse(requestLine(form, { ...context, wsl: true })).wsl, true);
+  assert.equal("wsl" in JSON.parse(requestLine(form, context)), false);
+});

@@ -13,12 +13,13 @@
 // dialogs, trash and spawning come in as functions so the flow runs in tests too.
 import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
 import { canonicalFolder } from "../registry/legacy.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
 import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mise.ts";
-import { probe } from "../environments/probe.ts";
+import { probeAt } from "../environments/probe.ts";
+import { localFolder, runWsl, wslArgs, type Place } from "../environments/wsl.ts";
 import { socketPath } from "../environments/project.ts";
 import type { CreateCommand, CreateError, CreateView } from "../shared/api.ts";
 import type { Bring } from "../biz/flow.ts";
@@ -44,7 +45,16 @@ export type CreatorDeps = {
   readonly chooseFolder: (current: string) => Promise<string | null>;
   readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
   readonly trash: (folder: string) => Promise<void>;
-  readonly mise?: (folder: string, task: MiseTask, log: string) => Promise<number>;
+  readonly mise?: (place: Place, task: MiseTask, log: string) => Promise<number>;
+  /**
+   * Windows: the WSL2 distribution new environments are created in (install.py runs there and
+   * folders are its Linux paths). Null: this machine itself.
+   */
+  readonly distribution?: string | null;
+  /** Windows: the ports Windows itself listens on, which a WSL port block must also avoid. */
+  readonly hostListeners?: () => Promise<number[]>;
+  /** Where the form starts; ~/Fyso on this machine (inside the distribution on Windows). */
+  readonly defaultFolder?: string;
   readonly spawn?: Spawn;
   readonly onRegistered: (id: EnvironmentId) => Promise<void>;
   /** The Fyso Business environment the person chose, taken once the form is valid. */
@@ -94,7 +104,7 @@ async function exists(path: string): Promise<boolean> {
 export class Creator {
   readonly #deps: CreatorDeps;
   #state: State = { kind: "form", error: null };
-  #folder = join(homedir(), "Fyso");
+  #folder: string;
   #tail: string[] = [];
   #saving: Promise<void> = Promise.resolve();
   #finished: Promise<void> = Promise.resolve();
@@ -102,6 +112,23 @@ export class Creator {
 
   constructor(deps: CreatorDeps) {
     this.#deps = deps;
+    this.#folder = deps.defaultFolder ?? join(homedir(), "Fyso");
+  }
+
+  /** A folder of this flow (a Linux path inside the distribution on Windows) where it lives. */
+  #place(folder: string): Place {
+    return { folder, distribution: this.#deps.distribution ?? undefined };
+  }
+
+  /** The folder as this app's own file operations reach it. */
+  #local(folder: string): string {
+    return localFolder(this.#place(folder));
+  }
+
+  /** One spelling per project: symlinks resolved here; inside WSL (no realpath from Windows), normalized. */
+  async #canonical(folder: string) {
+    if (!this.#deps.distribution) return canonicalFolder(folder);
+    return (await exists(this.#local(folder))) ? (posix.normalize(folder) as Awaited<ReturnType<typeof canonicalFolder>>) : null;
   }
 
   /** Pick up an install a previous run of the app left unfinished. */
@@ -162,8 +189,8 @@ export class Creator {
   }
 
   async #partial(pending: PendingCreate, busy: "resuming" | "removing" | null = null): Promise<State> {
-    const folderExists = await exists(pending.folder);
-    const extensionInstalled = pending.origin?.kind === "biz" && folderExists && (await this.#deps.extensionInstalled?.(pending.folder)) === true;
+    const folderExists = await exists(this.#local(pending.folder));
+    const extensionInstalled = pending.origin?.kind === "biz" && folderExists && (await this.#deps.extensionInstalled?.(this.#local(pending.folder))) === true;
     return { kind: "partial", pending, folderExists, extensionInstalled, busy };
   }
 
@@ -234,7 +261,10 @@ export class Creator {
     const bring = origin === "biz" ? (this.#deps.takeBring?.() ?? null) : null;
     if (origin === "biz" && !bring) return this.#set({ kind: "form", error: { kind: "biz-expired" } });
     const registry = await readRegistry(this.#deps.dataDir);
-    const excludedPorts = reservedPortBlocks(registry).flatMap((b) => [b.first, b.last]);
+    const hostPorts = (await this.#deps.hostListeners?.().catch(() => [])) ?? [];
+    const excludedPorts = [...reservedPortBlocks(registry).flatMap((b) => [b.first, b.last]), ...hostPorts];
+    const command = await this.#installCommand(script);
+    if (!command) return this.#set({ kind: "form", error: { kind: "resources" } });
     const startedAt = Date.now();
     const log = join(this.#deps.dataDir, "logs", `create-${new Date(startedAt).toISOString().replace(/[:.]/g, "-")}.log`);
     const running: Running = {
@@ -258,9 +288,8 @@ export class Creator {
     this.#finished = new Promise((resolve) => (finish = resolve));
     try {
       running.run = await runInstall({
-        python: "python3",
-        script,
-        request: requestLine(parsed.form, { folder: this.#folder, lang: this.#deps.lang, source: this.#deps.source, excludedPorts }),
+        ...command,
+        request: requestLine(parsed.form, { folder: this.#folder, lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
         env: { ...withoutAppImage(process.env), PATH: path },
         log,
         onEvent: (event) => this.#onEvent(running, event),
@@ -279,6 +308,20 @@ export class Creator {
       await bring?.release().catch(() => {}); // no-op once the grant was handed to the project
       finish();
     }
+  }
+
+  /**
+   * install.py --watch-stdin with python3 here, or inside the distribution through wsl.exe (as
+   * windows.ps1 runs it), reading the installed file through its /mnt path. Null when WSL cannot
+   * name that path.
+   */
+  async #installCommand(script: string): Promise<{ command: string; args: string[] } | null> {
+    const distribution = this.#deps.distribution;
+    if (!distribution) return { command: "python3", args: [script, "--watch-stdin"] };
+    const converted = await runWsl(wslArgs(distribution, null, ["wslpath", "-u", script]), { timeoutMs: 30_000 });
+    const linuxScript = converted.stdout.toString("utf8").trim();
+    if (converted.code !== 0 || !linuxScript.startsWith("/")) return null;
+    return { command: "wsl.exe", args: wslArgs(distribution, null, ["python3", linuxScript, "--watch-stdin"]) };
   }
 
   /** The Biz step: hand the grant to the project and install fyso-ext-biz bound to it. */
@@ -300,7 +343,7 @@ export class Creator {
   async #fail(s: Running, error: unknown): Promise<void> {
     console.error("create:", error);
     s.run?.cancel();
-    if (s.pending && (await exists(s.pending.folder))) {
+    if (s.pending && (await exists(this.#local(s.pending.folder)))) {
       const pending: PendingCreate = { ...s.pending, phase: s.phase, outcome: "failed", failedStep: s.failedStep, message: s.message };
       await writePending(this.#deps.dataDir, pending).catch(() => {});
       return this.#set(await this.#partial(pending));
@@ -356,7 +399,7 @@ export class Creator {
   async #finish(s: Running, code: number | null): Promise<void> {
     await this.#saving;
     if (code === 0 && s.target) return this.#register(s.target, s.name, s.log, s.bring?.origin ?? { kind: "local" });
-    if (!s.target || !s.pending || !(await exists(s.target.folder))) {
+    if (!s.target || !s.pending || !(await exists(this.#local(s.target.folder)))) {
       // Nothing was created: refused, or stopped before the workflow generated the project.
       await clearPending(this.#deps.dataDir);
       return this.#set({ kind: "form", error: s.cancelling ? null : { kind: "failed", message: s.message, log: s.log } });
@@ -381,15 +424,16 @@ export class Creator {
    * process-compose starting just after the first `down`, hence the second look at its socket.
    */
   async #stopServices(target: Target, log: string): Promise<void> {
-    if (!(await exists(join(target.folder, "mise.toml")))) return;
+    if (!(await exists(join(this.#local(target.folder), "mise.toml")))) return;
     const mise = this.#deps.mise ?? runMiseTask;
-    await mise(target.folder, "down", log).catch(() => -1);
+    const place = this.#place(target.folder);
+    await mise(place, "down", log).catch(() => -1);
     await new Promise((r) => setTimeout(r, 1500));
-    if ((await probe(socketPath(target.slug, target.port))).kind !== "absent") await mise(target.folder, "down", log).catch(() => -1);
+    if ((await probeAt(place, socketPath(target.slug, target.port))).kind !== "absent") await mise(place, "down", log).catch(() => -1);
   }
 
   async #register(target: Target, name: string, log: string, origin: Origin): Promise<void> {
-    const folder = await canonicalFolder(target.folder);
+    const folder = await this.#canonical(target.folder);
     const port = parsePortBase(target.port);
     if (!folder || !port) {
       return this.#set({ kind: "form", error: { kind: "failed", message: null, log } });
@@ -401,7 +445,8 @@ export class Creator {
         id = same.id;
         return registry;
       }
-      const environment: Environment = { id: newEnvironmentId(), name, folder, port, origin };
+      const distribution = this.#deps.distribution;
+      const environment: Environment = { id: newEnvironmentId(), name, folder, ...(distribution ? { distribution } : {}), port, origin };
       id = environment.id;
       return addEnvironment(registry, environment);
     });
@@ -419,9 +464,10 @@ export class Creator {
     const origin: Origin = pending.origin ?? { kind: "local" };
     this.#set(await this.#partial(pending, "resuming"));
     const mise = this.#deps.mise ?? runMiseTask;
-    const up = await mise(pending.folder, "up", pending.log).catch(() => -1);
-    const connected = up === 0 && origin.kind === "biz" ? await mise(pending.folder, "connect", pending.log).catch(() => -1) : up;
-    const doctor = connected === 0 ? await mise(pending.folder, "doctor", pending.log).catch(() => -1) : -1;
+    const place = this.#place(pending.folder);
+    const up = await mise(place, "up", pending.log).catch(() => -1);
+    const connected = up === 0 && origin.kind === "biz" ? await mise(place, "connect", pending.log).catch(() => -1) : up;
+    const doctor = connected === 0 ? await mise(place, "doctor", pending.log).catch(() => -1) : -1;
     if (doctor === 0) {
       try {
         return await this.#register(pending, pending.name, pending.log, origin);
@@ -441,14 +487,14 @@ export class Creator {
   async #remove(pending: PendingCreate): Promise<void> {
     if (!(await this.#deps.confirmRemove(pending.name, pending.folder))) return;
     this.#set(await this.#partial(pending, "removing"));
-    const folder = await canonicalFolder(pending.folder);
+    const folder = await this.#canonical(pending.folder);
     // Never move away a folder that is a registered environment, whatever the record says.
     const registered = folder !== null && findByFolder(await readRegistry(this.#deps.dataDir), folder) !== undefined;
     if (folder && !registered) {
       try {
         await this.#stopServices(pending, pending.log);
-        if (pending.origin?.kind === "biz") await this.#deps.forget?.(folder, pending.origin).catch(() => {});
-        await this.#deps.trash(folder);
+        if (pending.origin?.kind === "biz") await this.#deps.forget?.(this.#local(folder), pending.origin).catch(() => {});
+        await this.#deps.trash(this.#local(folder));
       } catch (error) {
         // No trash on this desktop, or the move failed: keep the record and the choice.
         console.error("create remove:", error);

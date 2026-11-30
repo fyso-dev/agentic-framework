@@ -48,7 +48,7 @@ test("the record round-trips in a private file and goes away when cleared", asyn
   assert.equal(await readPending(dir), null);
   await writePending(dir, pending);
   assert.deepEqual(await readPending(dir), pending);
-  assert.equal((await stat(join(dir, PENDING_FILE))).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await stat(join(dir, PENDING_FILE))).mode & 0o777, 0o600);
   assert.doesNotMatch(await readFile(join(dir, PENDING_FILE), "utf8"), /password/i);
   await clearPending(dir);
   assert.equal(await readPending(dir), null);

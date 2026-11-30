@@ -7,7 +7,7 @@ import { scratch } from "../registry/helpers.ts";
 
 const all = new Set(["python3", "git", "bwrap", "socat"]);
 
-test("Linux needs git, bubblewrap, socat and user namespaces; macOS only python3 and git", () => {
+test("Linux needs python3, git, bubblewrap, socat and user namespaces", () => {
   assert.deepEqual(missingPrerequisites("linux", { tools: all, userNamespaces: true }), []);
   // This development host: bwrap present, no socat, AppArmor restricts user namespaces.
   assert.deepEqual(missingPrerequisites("linux", { tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }), ["socat", "userns"]);

@@ -55,7 +55,7 @@ async function harness(mode: string, overrides: Partial<CreatorDeps> = {}): Prom
     chooseFolder: async () => projects,
     confirmRemove: async () => true,
     trash: async (folder) => void trashed.push(folder),
-    mise: async (folder, task) => (mise.push(`${task} ${folder}`), 0),
+    mise: async (place, task) => (mise.push(`${task} ${place.folder}`), 0),
     onRegistered: async () => {},
     onChange: (view) => {
       views.push(view);
@@ -113,7 +113,7 @@ test("a finished install is registered last, current left as it was; the passwor
   assert.deepEqual(h.mise, [], "nothing to clean up");
 });
 
-test("a doctor failure leaves a stopped, unregistered project to resume or remove; reconcile skips it", async () => {
+test("a doctor failure leaves a stopped, unregistered project to resume or remove; reconcile skips it", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
   const h = await harness("fail-doctor");
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = await h.waitFor("partial");
@@ -202,7 +202,7 @@ test("an error of the app itself during an install never leaves the window runni
   assert.ok(view.kind === "form" && view.error?.kind === "failed");
 });
 
-test("a workflow failure names the failed step and cannot be resumed", async () => {
+test("a workflow failure names the failed step and cannot be resumed", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
   const h = await harness("fail-workflow");
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = await h.waitFor("partial");

@@ -65,6 +65,8 @@ export type RequestContext = {
   readonly source: InstallSource;
   /** Ports of the blocks the registry reserves (first and last of each), stopped ones included. */
   readonly excludedPorts: readonly number[];
+  /** Windows: install.py runs in WSL, so it refuses a folder on a Windows drive (/mnt/c/...). */
+  readonly wsl?: boolean;
 };
 
 /** The request line for `install.py --watch-stdin`: one JSON object and a newline. */
@@ -81,6 +83,7 @@ export function requestLine(form: CreateForm, context: RequestContext): string {
     ref: context.source.ref,
     excluded_ports: context.excludedPorts,
     events: true,
+    ...(context.wsl ? { wsl: true } : {}),
   };
   return JSON.stringify(request) + "\n";
 }

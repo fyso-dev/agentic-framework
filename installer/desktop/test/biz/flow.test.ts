@@ -199,8 +199,8 @@ test("hand-off: the grant file is owner-only and in the extension's format; the 
   const grant: Grant = { origin, clientId: "c", accessToken: "a", refreshToken: "r", expiresAt: 1, connectedAt: "2026-01-01T00:00:00.000Z" };
   await handOff(folder, grant);
   const file = join(folder, GRANT_FILE);
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
-  assert.equal((await stat(join(folder, ".data", "ext", "biz"))).mode & 0o777, 0o700);
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await stat(join(folder, ".data", "ext", "biz"))).mode & 0o777, 0o700);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), grant);
   await linkCheckout(folder, { kind: "checkout", path: "/src/fyso-ext-biz" });
   await linkCheckout(folder, { kind: "checkout", path: "/src/fyso-ext-biz" });

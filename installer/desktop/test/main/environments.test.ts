@@ -61,7 +61,7 @@ test("after a relaunch both origins are listed in registry order, stopped ones w
   ]);
 });
 
-test("a running Biz environment is asked in the background; revoked and unreachable stay distinct", async () => {
+test("a running Biz environment is asked in the background; revoked and unreachable stay distinct", { skip: process.platform === "win32" && "a Unix socket of this machine; on Windows the sockets are inside WSL (wsl.test.ts)" }, async () => {
   const w = await world();
   const stack = await runningStack(`${w.tag}b`, 10580);
   try {
@@ -131,7 +131,7 @@ test("removal asks first, keeps the folder, clears current and is not undone by 
   assert.deepEqual((await readRegistry(w.dir)).environments.map((e) => e.id), ["l1"]);
 });
 
-test("a running environment cannot be removed", async () => {
+test("a running environment cannot be removed", { skip: process.platform === "win32" && "a Unix socket of this machine; on Windows the sockets are inside WSL (wsl.test.ts)" }, async () => {
   const w = await world();
   const stack = await runningStack(`${w.tag}l`, 10560);
   try {

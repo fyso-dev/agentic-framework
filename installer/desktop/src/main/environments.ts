@@ -1,13 +1,14 @@
 // The main process's view of the environments: read the registry and each stack, keep the
 // app's own start and stop in flight, and tell the window and the tray when anything changed.
 import { stat } from "node:fs/promises";
-import { findById, removeEnvironment, type EnvironmentId } from "../registry/model.ts";
+import { findById, removeEnvironment, type Environment, type EnvironmentId } from "../registry/model.ts";
 import { readRegistry, updateRegistry } from "../registry/store.ts";
 import { bizSocket, checkAccess, type Access } from "../environments/access.ts";
 import { runMiseTask } from "../environments/mise.ts";
-import { probe } from "../environments/probe.ts";
-import { readProjectInfo, type ProjectInfo } from "../environments/project.ts";
-import { buildSnapshot } from "../environments/snapshot.ts";
+import { probe, toProbe } from "../environments/probe.ts";
+import { projectInfo, readProjectInfo, type ProjectInfo } from "../environments/project.ts";
+import { buildSnapshot, type Observed } from "../environments/snapshot.ts";
+import { askSocketsInWsl, localFolder, runningDistributions } from "../environments/wsl.ts";
 import type { Activity } from "../environments/state.ts";
 import type { ActionKind, Snapshot } from "../shared/api.ts";
 
@@ -24,6 +25,43 @@ export type Shell = {
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
 
+export type Observers = {
+  /** The WSL distributions running now (lower case); only asked when an environment lives in one. */
+  readonly running: () => Promise<ReadonlySet<string>>;
+  /** GET /processes on each socket inside a distribution, in one call. */
+  readonly askInWsl: (distribution: string, sockets: readonly string[]) => Promise<Parameters<typeof toProbe>[0][]>;
+};
+
+const OBSERVERS: Observers = {
+  running: runningDistributions,
+  askInWsl: (distribution, sockets) => askSocketsInWsl(distribution, sockets, "/processes", 2000),
+};
+
+/**
+ * Each environment with what its files and its stack say. One in a WSL distribution that is not
+ * running is stopped, read from the registry alone: nothing here starts WSL (Windows).
+ */
+export async function observe(environments: readonly Environment[], observers: Observers = OBSERVERS): Promise<Observed[]> {
+  const running = environments.some((e) => e.distribution) ? await observers.running() : new Set<string>();
+  const observed = await Promise.all(
+    environments.map(async (environment) => {
+      if (environment.distribution && !running.has(environment.distribution.toLowerCase())) {
+        const info = projectInfo(environment, { answers: null, panelProject: null });
+        return { environment, info, folderExists: true, probe: { kind: "absent" as const } };
+      }
+      const [info, folderExists] = await Promise.all([readProjectInfo(environment), exists(localFolder(environment))]);
+      return { environment, info, folderExists, probe: environment.distribution ? null : await probe(info.socket) };
+    }),
+  );
+  // A distribution's stacks are asked together.
+  for (const distribution of new Set(observed.filter((o) => o.probe === null).map((o) => o.environment.distribution!))) {
+    const mine = observed.filter((o) => o.probe === null && o.environment.distribution === distribution);
+    const answers = await observers.askInWsl(distribution, mine.map((o) => o.info.socket));
+    mine.forEach((o, i) => (o.probe = toProbe(answers[i] ?? { kind: "absent" })));
+  }
+  return observed as Observed[];
+}
+
 export class Environments {
   #snapshot: Snapshot;
   #serialized = "";
@@ -36,7 +74,10 @@ export class Environments {
   readonly traySupported: boolean;
   readonly shell: Shell;
   readonly onChange: (snapshot: Snapshot) => void;
-  readonly check: (socket: string) => Promise<Access>;
+  readonly check: (socket: string, distribution?: string) => Promise<Access>;
+  readonly observers: Observers;
+  /** The WSL distribution of each environment that has one, from the last refresh. */
+  #distributions = new Map<string, string>();
   readonly now: () => number;
 
   constructor(
@@ -44,7 +85,11 @@ export class Environments {
     traySupported: boolean,
     shell: Shell,
     onChange: (snapshot: Snapshot) => void,
-    { check = checkAccess, now = Date.now }: { check?: (socket: string) => Promise<Access>; now?: () => number } = {},
+    {
+      check = checkAccess,
+      now = Date.now,
+      observers = OBSERVERS,
+    }: { check?: (socket: string, distribution?: string) => Promise<Access>; now?: () => number; observers?: Observers } = {},
   ) {
     this.dir = dir;
     this.traySupported = traySupported;
@@ -52,6 +97,7 @@ export class Environments {
     this.onChange = onChange;
     this.check = check;
     this.now = now;
+    this.observers = observers;
     this.#snapshot = { environments: [], traySupported, error: null };
   }
 
@@ -63,12 +109,8 @@ export class Environments {
     let next: Snapshot;
     try {
       const registry = await readRegistry(this.dir);
-      const observed = await Promise.all(
-        registry.environments.map(async (environment) => {
-          const [info, folderExists] = await Promise.all([readProjectInfo(environment), exists(environment.folder)]);
-          return { environment, info, folderExists, probe: await probe(info.socket) };
-        }),
-      );
+      const observed = await observe(registry.environments, this.observers);
+      this.#distributions = new Map(registry.environments.flatMap((e) => (e.distribution ? [[e.id, e.distribution] as const] : [])));
       const answers = new Map([...this.#access].map(([id, a]) => [id, a.access]));
       next = buildSnapshot(observed, this.#activities, this.traySupported, answers);
     } catch (error) {
@@ -96,7 +138,8 @@ export class Environments {
       const last = this.#access.get(e.id);
       if (last && this.now() - last.at < ACCESS_TTL_MS) continue;
       this.#asking.add(e.id);
-      void this.check(bizSocket(e.port))
+      const distribution = this.#distributions.get(e.id);
+      void (distribution ? this.check(bizSocket(e.port), distribution) : this.check(bizSocket(e.port)))
         .catch((): Access => "unknown")
         .then(async (access) => {
           this.#asking.delete(e.id);
@@ -119,23 +162,23 @@ export class Environments {
     if (this.#timer) clearTimeout(this.#timer);
   }
 
-  async #project(id: string): Promise<{ folder: string; name: string; info: ProjectInfo } | null> {
+  async #project(id: string): Promise<{ environment: Environment; folder: string; name: string; info: ProjectInfo } | null> {
     const environment = findById(await readRegistry(this.dir), id);
-    return environment ? { folder: environment.folder, name: environment.name, info: await readProjectInfo(environment) } : null;
+    return environment ? { environment, folder: environment.folder, name: environment.name, info: await readProjectInfo(environment) } : null;
   }
 
   async act(kind: ActionKind, id: string): Promise<void> {
     const project = await this.#project(id);
     if (!project) return;
     if (kind === "open-panel") return this.shell.url(project.info.panelUrl);
-    if (kind === "open-folder") return this.shell.folder(project.folder);
+    if (kind === "open-folder") return this.shell.folder(localFolder(project.environment));
     if (kind === "remove") return this.#remove(id, project);
     const activity = this.#activities.get(id);
     if (activity?.kind === "starting" || activity?.kind === "stopping") return;
     const task = kind === "start" ? "up" : "down";
     this.#activities.set(id, { kind: kind === "start" ? "starting" : "stopping" });
     await this.refresh();
-    const code = await runMiseTask(project.folder, task, project.info.log).catch(() => -1);
+    const code = await runMiseTask(project.environment, task, project.info.log).catch(() => -1);
     if (code === 0) this.#activities.delete(id);
     else this.#activities.set(id, { kind: "failed", task, code });
     await this.refresh();

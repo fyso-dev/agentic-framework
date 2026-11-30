@@ -36,14 +36,16 @@ jobs:
             tray: "on"
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
         working-directory: installer/desktop
     env:
-      # Electron and electron-builder downloads, cached between runs (keyed on the lockfile).
-      ELECTRON_CACHE: ${{ github.workspace }}/installer/desktop/.data/cache/electron
-      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/installer/desktop/.data/cache/electron-builder
+      # Electron and electron-builder downloads, cached between runs. Outside installer/desktop:
+      # its package.json says "type": "module", which electron-builder's own CommonJS tools are not.
+      ELECTRON_CACHE: ${{ github.workspace }}/.desktop-cache/electron
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.desktop-cache/electron-builder
     steps:
       # install.py and its workflow run inside Linux (WSL2 on Windows): keep LF line endings.
       - name: Keep line endings as committed
@@ -64,7 +66,7 @@ jobs:
           cache-dependency-path: installer/desktop/package-lock.json
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
-          path: installer/desktop/.data/cache
+          path: .desktop-cache
           key: electron-${{ matrix.name }}-${{ hashFiles('installer/desktop/package-lock.json', 'installer/desktop/electron-builder.yml') }}
       - name: Host facts
         continue-on-error: true
@@ -80,6 +82,7 @@ jobs:
           npm ci --no-audit --no-fund
           node node_modules/electron/install.js
       - name: Unit tests and type check
+        timeout-minutes: 15
         run: |
           npm run typecheck
           npm test
@@ -136,6 +139,7 @@ jobs:
           esac
       - name: Smoke-run the package
         if: ${{ !cancelled() && steps.installed.outputs.app }}
+        timeout-minutes: 10
         env:
           FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
           FYSO_SMOKE_TRAY: ${{ matrix.tray }}
@@ -147,6 +151,16 @@ jobs:
           else
             node driver/smoke.ts
           fi
+      # Whether this runner can run a WSL2 distribution at all, and if so, the app's WSL layer
+      # against it (driver/wsl-check.ts). Informational: hosted runners may lack nested virtualization.
+      - name: WSL layer against a real distribution
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          wsl.exe --install --distribution Ubuntu --no-launch --web-download || true
+          wsl.exe --list --verbose || true
+          node driver/wsl-check.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

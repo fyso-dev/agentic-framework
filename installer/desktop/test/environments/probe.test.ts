@@ -24,7 +24,7 @@ test("a plain file where the socket should be is absent", async () => {
   assert.deepEqual(await probe(file), { kind: "absent" });
 });
 
-test("a socket left by a stack that was killed is refused", async () => {
+test("a socket left by a stack that was killed is refused", { skip: process.platform === "win32" && "a Unix socket of this machine; on Windows the sockets are inside WSL (wsl.test.ts)" }, async () => {
   const socket = join(await scratch(), "pc.sock");
   // A killed process cannot unlink its socket, as with a crashed process-compose.
   const child = spawn(process.execPath, ["-e", `require("node:http").createServer().listen(${JSON.stringify(socket)}, () => console.log("up"))`]);
@@ -34,7 +34,7 @@ test("a socket left by a stack that was killed is refused", async () => {
   assert.deepEqual(await probe(socket), { kind: "refused" });
 });
 
-test("a live socket returns its processes", async () => {
+test("a live socket returns its processes", { skip: process.platform === "win32" && "a Unix socket of this machine; on Windows the sockets are inside WSL (wsl.test.ts)" }, async () => {
   const socket = join(await scratch(), "pc.sock");
   const server = await serve(socket, JSON.stringify({ data: [{ name: "caddy", status: "Running", is_ready: "Ready", has_ready_probe: true, exit_code: 0 }] }));
   try {
@@ -44,7 +44,7 @@ test("a live socket returns its processes", async () => {
   }
 });
 
-test("a socket that answers something else is no answer", async () => {
+test("a socket that answers something else is no answer", { skip: process.platform === "win32" && "a Unix socket of this machine; on Windows the sockets are inside WSL (wsl.test.ts)" }, async () => {
   const socket = join(await scratch(), "pc.sock");
   const server = await serve(socket, "<html>");
   try {

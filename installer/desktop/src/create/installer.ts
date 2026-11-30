@@ -1,5 +1,5 @@
 // Run installer/qt/runtime/install.py the way the Windows adapter does: `--watch-stdin`, one
-// JSON request line, stdin kept open. Closing stdin cancels: install.py stops its own work.
+// JSON request line, stdin kept open (through wsl.exe on Windows, like windows.ps1). Closing stdin cancels: install.py stops its own work.
 // Every output line goes to the create log; the lines that mean something become events.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { mkdir, open } from "node:fs/promises";
@@ -16,8 +16,9 @@ export type InstallRun = {
 };
 
 export type InstallOptions = {
-  readonly python: string;
-  readonly script: string;
+  /** python3 and [install.py, --watch-stdin], or wsl.exe and the same inside a distribution. */
+  readonly command: string;
+  readonly args: readonly string[];
   /** From requestLine(): the only place the password goes. */
   readonly request: string;
   readonly env: NodeJS.ProcessEnv;
@@ -32,7 +33,7 @@ export async function runInstall(options: InstallOptions): Promise<InstallRun> {
   await mkdir(dirname(options.log), { recursive: true, mode: 0o700 });
   const log = await open(options.log, "a", 0o600);
   const spawn = options.spawn ?? nodeSpawn;
-  const child = spawn(options.python, [options.script, "--watch-stdin"], { env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(options.command, [...options.args], { env: options.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   let written: Promise<unknown> = Promise.resolve();
   const line = (text: string) => {
     written = written.then(() => log.write(text + "\n"));

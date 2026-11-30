@@ -8,7 +8,7 @@
 //   so they are asked from inside with curl, all of a distribution's sockets in one call;
 // - liveness: `wsl.exe --list --running` answers without starting anything, so a stopped WSL
 //   (or one restarted since) reads as every environment stopped, and polling never boots it.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { posix } from "node:path";
 import type { Asked } from "./probe.ts";
 
@@ -133,4 +133,14 @@ export async function askSocketsInWsl(distribution: string, sockets: readonly st
   const ran = await runWsl(wslArgs(distribution, null, argv), { timeoutMs: timeoutMs * sockets.length + 10_000, exe });
   if (ran.code !== 0) return sockets.map((): Asked => ({ kind: "absent" }));
   return parseSocketAnswers(ran.stdout.toString("utf8"), sockets.length);
+}
+
+/** The TCP ports Windows listens on (as windows.ps1 passes them to install.py); empty when unknown. */
+export async function windowsListeningPorts(): Promise<number[]> {
+  const script = "[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port }";
+  return new Promise((resolve) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 30_000, windowsHide: true }, (error, stdout) => {
+      resolve(error ? [] : [...new Set(String(stdout).split(/\s+/).map(Number).filter((p) => Number.isInteger(p) && p > 0 && p < 65536))]);
+    });
+  });
 }

@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CanonicalFolder, Environment, EnvironmentId, PortBase } from "../../src/registry/model.ts";
 
+/** A fresh folder, by its canonical path (macOS's temporary folder is behind a symlink). */
 export async function scratch(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "fyso-registry-test-"));
+  return realpath(await mkdtemp(join(tmpdir(), "fyso-registry-test-")));
 }
 
 export function localEnvironment(id: string, folder: string, port = 8400, name = id): Environment {

@@ -16,7 +16,7 @@ const fromAppImage = {
   GSETTINGS_SCHEMA_DIR: `${mount}/usr/share/glib-2.0/schemas`,
 };
 
-test("children started from the AppImage see none of its mount", () => {
+test("children started from the AppImage see none of its mount", { skip: process.platform === "win32" && "the AppImage is Linux only" }, () => {
   const env = withoutAppImage(fromAppImage);
   assert.deepEqual(env, {
     HOME: "/srv/person",
@@ -26,7 +26,7 @@ test("children started from the AppImage see none of its mount", () => {
   assert.ok(!JSON.stringify(env).includes(mount));
 });
 
-test("a person's own LD_LIBRARY_PATH survives; outside an AppImage nothing changes", () => {
+test("a person's own LD_LIBRARY_PATH survives; outside an AppImage nothing changes", { skip: process.platform === "win32" && "the AppImage is Linux only" }, () => {
   const own = withoutAppImage({ ...fromAppImage, LD_LIBRARY_PATH: `${mount}/usr/lib:/opt/cuda/lib64` });
   assert.equal(own.LD_LIBRARY_PATH, "/opt/cuda/lib64");
   // A folder that only starts with the mount's name is not inside it.

@@ -5,6 +5,7 @@ import { mkdir, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { miseArgv, wslArgs, WSL_EXE, type Place } from "./wsl.ts";
 
 const run = promisify(execFile);
 
@@ -39,7 +40,8 @@ export function personPath(appEnv: NodeJS.ProcessEnv = process.env): Promise<str
     let shellPath = "";
     if (process.platform !== "win32") {
       try {
-        const shell = env.SHELL || "/bin/sh";
+        // macOS's own default shell, as the macOS installer assumes.
+        const shell = env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
         shellPath = (await run(shell, ["-lc", 'printf %s "$PATH"'], { timeout: 10_000, env })).stdout.trim();
       } catch {
         // keep the app's own PATH
@@ -67,13 +69,19 @@ export type MiseRun = {
   readonly exited: Promise<number>;
 };
 
-/** Run `mise <args>` in the project folder with its output appended to `log`. */
-export async function spawnMise(folder: string, args: readonly string[], log: string): Promise<MiseRun> {
+/**
+ * Run `mise <args>` in the project folder with its output appended to `log` (a path this app
+ * writes). In a WSL distribution it runs there through wsl.exe; closing wsl.exe ends it.
+ */
+export async function spawnMise(place: Place, args: readonly string[], log: string): Promise<MiseRun> {
   await mkdir(dirname(log), { recursive: true, mode: 0o700 });
   const handle = await open(log, "a", 0o600);
   await handle.write(`\n[${new Date().toISOString()}] $ mise ${args.join(" ")}\n`);
-  const env = { ...withoutAppImage(process.env), PATH: await personPath() };
-  const child = spawn("mise", [...args], { cwd: folder, env, stdio: ["ignore", handle.fd, handle.fd], detached: true });
+  const stdio = ["ignore", handle.fd, handle.fd] as const;
+  const [wsl, ...prefix] = WSL_EXE;
+  const child = place.distribution
+    ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
+    : spawn("mise", [...args], { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: true });
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));
     child.on("exit", (status, signal) => resolve(status ?? (signal ? 1 : 0)));
@@ -84,7 +92,8 @@ export async function spawnMise(folder: string, args: readonly string[], log: st
   });
   const cancel = () => {
     try {
-      if (child.pid) process.kill(-child.pid, "SIGTERM");
+      if (place.distribution) child.kill();
+      else if (child.pid) process.kill(-child.pid, "SIGTERM");
     } catch {
       // already gone
     }
@@ -93,6 +102,6 @@ export async function spawnMise(folder: string, args: readonly string[], log: st
 }
 
 /** Run a project task in the folder; resolves to its exit code (127: mise missing). */
-export async function runMiseTask(folder: string, task: MiseTask, log: string): Promise<number> {
-  return (await spawnMise(folder, TASKS[task], log)).exited;
+export async function runMiseTask(place: Place, task: MiseTask, log: string): Promise<number> {
+  return (await spawnMise(place, TASKS[task], log)).exited;
 }

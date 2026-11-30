@@ -2,6 +2,7 @@
 // GET /access on the extension's panel socket (D79), which asks Biz with the environment's own
 // connection. The app holds no Biz token and never calls Biz itself.
 import { askSocket } from "./probe.ts";
+import { askSocketsInWsl } from "./wsl.ts";
 
 /**
  * What the extension answered. `unknown`: no answer the app understands (the extension is not
@@ -31,7 +32,8 @@ export function bizSocket(port: number): string {
 // The extension asks Biz (token renewal plus two MCP round trips, each bounded at 30 s there).
 const TIMEOUT_MS = 20_000;
 
-export async function checkAccess(socket: string): Promise<Access> {
-  const asked = await askSocket(socket, "/access", TIMEOUT_MS);
+/** `distribution`: the WSL distribution the environment runs in (Windows), where its socket is. */
+export async function checkAccess(socket: string, distribution?: string): Promise<Access> {
+  const asked = distribution ? ((await askSocketsInWsl(distribution, [socket], "/access", TIMEOUT_MS))[0] ?? { kind: "absent" }) : await askSocket(socket, "/access", TIMEOUT_MS);
   return asked.kind === "json" ? parseAccess(asked.body) : "unknown";
 }
