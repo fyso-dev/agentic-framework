@@ -75,7 +75,7 @@ mac:
   artifactName: Fyso-${version}-mac-${arch}.${ext}
 dmg:
   artifactName: Fyso-${version}-${arch}.dmg
-# Windows: new environments run on Windows itself (ADR 0005 D6), created by the framework owner's
+# Windows: new environments run on Windows itself (D99, ADR 0005), created by the framework owner's
 # scripts in installer/windows, shipped as plain files. Environments an earlier version created
 # in WSL2 keep running there (wsl.exe and their own mise). The staged install.py folder still
 # rides along; nothing new uses it on Windows.

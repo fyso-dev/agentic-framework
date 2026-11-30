@@ -1,0 +1,156 @@
+// A local environment created end to end on Windows from the installed app, natively (no WSL):
+// the app's form runs the framework owner's scripts and the project's own `up` and `doctor`
+// (doctor checks no engine sign-in on Windows, so the create must finish). Then the
+// authenticated panel through the gateway, and from the list: Stop, Start, Stop. Used by
+// .github/workflows/desktop.yml on windows-2025 (x64).
+//
+//   FYSO_LIVE_APP      the installed fyso.exe
+//   FYSO_SMOKE_DIR     an empty folder for this run's app data and evidence
+//   FYSO_LIVE_PORT     the port block to ask for (a multiple of 10)
+//
+// The project goes to %USERPROFILE%\Fyso (the form's default; a native folder dialog is not
+// driven) from the template revision the app pins (create/native-install.ts). Evidence:
+// <FYSO_SMOKE_DIR>/evidence/create-windows.json and .png files.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
+import { readPending } from "../src/create/pending.ts";
+import { readRegistry } from "../src/registry/store.ts";
+import { panelBehindLogin, row, waitState } from "./helpers.ts";
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required (see the header of driver/live-create-windows.ts)`);
+  return value;
+}
+
+const executablePath = required("FYSO_LIVE_APP");
+const dir = required("FYSO_SMOKE_DIR");
+const port = required("FYSO_LIVE_PORT");
+const evidence = join(dir, "evidence");
+const home = join(dir, "create-home");
+const PASSWORD = "una clave de prueba larga";
+const ADMIN = "ana";
+await mkdir(evidence, { recursive: true });
+const env: Record<string, string> = { ...(process.env as Record<string, string>), FYSO_HOME: home, FYSO_LANG: "es" };
+delete env.ELECTRON_RUN_AS_NODE;
+// The app must generate from the revision it pins, as for a person.
+delete env.FYSO_SOURCE;
+delete env.FYSO_REF;
+
+const result: Record<string, unknown> = { platform: process.platform, arch: process.arch };
+const save = () => writeFile(join(evidence, "create-windows.json"), JSON.stringify(result, null, 2) + "\n");
+
+/** The windows of this session's processes that have one: a console window there is a regression. */
+async function visibleWindows(): Promise<string[]> {
+  const script = "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { \"$($_.ProcessName): $($_.MainWindowTitle)\" }";
+  const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true });
+  return stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
+
+async function quit(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ app }) => app.quit()).catch(() => {});
+  await app.close().catch(() => {});
+}
+
+/** Follow the create view to its end, noting when each stage starts and what the window says. */
+async function follow(page: Page, t0: number): Promise<void> {
+  const stages: { stage: string; atS: number }[] = [];
+  result.stages = stages;
+  let seenRunning = false;
+  let windowsSeen = false;
+  for (;;) {
+    const state = await page.getAttribute("#create-local", "data-create");
+    const stage = await page.locator("#create-stages li.now").getAttribute("data-stage", { timeout: 1000 }).catch(() => null);
+    const atS = Math.round((performance.now() - t0) / 1000);
+    if (stage && stages.at(-1)?.stage !== stage) {
+      stages.push({ stage, atS });
+      console.log(`stage ${stage} at ${atS} s`);
+      if (stage === "checking" && !windowsSeen) {
+        windowsSeen = true;
+        result.windowsWhileRunning = await visibleWindows().catch((e: Error) => [`error: ${e.message}`]);
+        await page.screenshot({ path: join(evidence, "create-windows-running.png") });
+      }
+    }
+    seenRunning ||= state === "running";
+    if (state !== "running" && (seenRunning || atS > 10)) {
+      result.final = state;
+      result.seconds = atS;
+      return;
+    }
+    assert.ok(atS < 100 * 60, "the create still runs after 100 minutes");
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+const app = await launchApp();
+function launchApp(): Promise<ElectronApplication> {
+  return electron.launch({ executablePath, args: [], env, chromiumSandbox: true, timeout: 60_000 });
+}
+try {
+  const page = await app.firstWindow();
+  // No choice on Windows: "New environment" is the local form, with the two notices.
+  await page.waitForSelector('#new-view:not([hidden]) #create-local[data-create="form"]:not([hidden])', { timeout: 30_000 });
+  result.choiceHidden = await page.locator("#new-choice").isHidden();
+  result.notice = (await page.locator("#create-windows").innerText()).split("\n").filter(Boolean);
+  await page.screenshot({ path: join(evidence, "create-windows-form.png") });
+  await page.fill('input[name="name"]', "CI Windows");
+  await page.check('input[name="engine"][value="claude"]');
+  await page.fill('input[name="admin"]', ADMIN);
+  await page.fill('input[name="password"]', PASSWORD);
+  await page.fill('input[name="port"]', port);
+  const t0 = performance.now();
+  await page.click("#create-submit");
+  await follow(page, t0);
+  await page.screenshot({ path: join(evidence, "create-windows-end.png") });
+  result.view = (await page.locator("#create-local").innerText()).split("\n").filter(Boolean).slice(0, 40);
+  const pending = await readPending(home);
+  result.pending = pending && { outcome: pending.outcome, phase: pending.phase, failedStep: pending.failedStep, checks: pending.checks ?? [] };
+  const logs = join(home, "logs");
+  const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
+  const log = pending?.log ?? (newest ? join(logs, newest) : null);
+  if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-80);
+  assert.equal(result.final, "done", `the create ended as ${String(result.final)}`);
+  assert.equal(result.choiceHidden, true, "Windows showed the Fyso Business choice");
+} finally {
+  await save();
+  await quit(app);
+}
+
+// The environment the create registered, natively: the panel behind its login, then the list.
+const [environment] = (await readRegistry(home)).environments;
+assert.ok(environment, "nothing was registered");
+assert.equal(environment.distribution, undefined, "registered inside WSL");
+const list: Record<string, unknown> = { folder: environment.folder, port: environment.port };
+result.list = list;
+const listed = await launchApp();
+try {
+  const page = await listed.firstWindow();
+  await page.waitForSelector(`#list[data-ready="true"] article[data-env-id="${environment.id}"]`, { timeout: 30_000 });
+  // The create's own `up` left it running.
+  list.afterCreate = await waitState(page, environment.id, "running", 60_000);
+  list.panel = await panelBehindLogin(environment, PASSWORD);
+  await page.screenshot({ path: join(evidence, "list-windows-running.png") });
+  await row(page, environment.id).locator('button[data-action="stop"]').click();
+  list.stop = await waitState(page, environment.id, "stopped", 3 * 60_000);
+  await row(page, environment.id).locator('button[data-action="start"]').click();
+  list.start = await waitState(page, environment.id, "running", 5 * 60_000);
+  list.panelAgain = await panelBehindLogin(environment, PASSWORD);
+  list.windowsWhileRunning = await visibleWindows().catch((e: Error) => [`error: ${e.message}`]);
+  await row(page, environment.id).locator('button[data-action="stop"]').click();
+  list.stopAgain = await waitState(page, environment.id, "stopped", 3 * 60_000);
+  for (const key of ["panel", "panelAgain"] as const) {
+    const panel = list[key] as { anonymousStatus: number; loginStatus: number; signedInStatus: number };
+    assert.ok([301, 302, 303, 307, 401, 403].includes(panel.anonymousStatus), `${key}: an anonymous browser got ${panel.anonymousStatus}`);
+    assert.equal(panel.loginStatus, 200, `${key}: the sign-in answered ${panel.loginStatus}`);
+    assert.equal(panel.signedInStatus, 200, `${key}: the signed-in panel answered ${panel.signedInStatus}`);
+  }
+} finally {
+  await save();
+  await quit(listed);
+}
+console.log(`create: ${String(result.final)} after ${String(result.seconds)} s`);
+console.log(`list: ${JSON.stringify(list)}`);

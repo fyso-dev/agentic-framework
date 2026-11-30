@@ -12,8 +12,8 @@ import { scratch } from "../registry/helpers.ts";
 
 test("native means Windows and no WSL distribution", () => {
   assert.equal(isNativeWindows({ folder: "C:\\p" }, "win32"), true);
-  assert.equal(isNativeWindows({ folder: "/home/a/p", distribution: "Ubuntu" }, "win32"), false);
-  assert.equal(isNativeWindows({ folder: "/home/a/p" }, "linux"), false);
+  assert.equal(isNativeWindows({ folder: "/srv/fyso/p", distribution: "Ubuntu" }, "win32"), false);
+  assert.equal(isNativeWindows({ folder: "/srv/fyso/p" }, "linux"), false);
   assert.deepEqual(powershellArgs("C:\\s.ps1", ["-X"]), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\s.ps1", "-X"]);
 });
 

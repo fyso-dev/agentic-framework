@@ -8,30 +8,17 @@ on:
   pull_request:
     paths:
       - installer/desktop/**
+      - installer/windows/**
       - installer/qt/runtime/**
       - installer/make-dag.py
       - .github/workflows/desktop.yml
       - .github/workflows/desktop-release.yml
-  push:
-    branches: [feat/desktop-windows-native] # TEMPORARY native spike
   workflow_dispatch:
   workflow_call:
 permissions:
   contents: read
 jobs:
-  native-spike:
-    if: ${{ github.event_name == 'push' }}
-    runs-on: windows-2025
-    timeout-minutes: 120
-    steps:
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-      - shell: powershell
-        run: .\installer\desktop\driver\native-spike.ps1
   build:
-    if: ${{ github.event_name != 'push' }}
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +37,8 @@ jobs:
             tray: "on"
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Windows: the native live create downloads its tools and builds the web login.
+    timeout-minutes: ${{ matrix.name == 'windows-x64' && 150 || 60 }}
     defaults:
       run:
         shell: bash
@@ -201,26 +189,29 @@ jobs:
           wsl.exe --list --verbose
           FYSO_WSL_CHECK_SCRIPT="$(cygpath -w "$PWD/.data/installer/package/packages/dev.fyso.setup/data/windows.ps1")" node driver/wsl-check.ts
           echo "source=$(wsl.exe --distribution Ubuntu --exec /usr/bin/wslpath -u "$(cygpath -w "$GITHUB_WORKSPACE")" | tr -d '\r')" >> "$GITHUB_OUTPUT"
-      # A local environment end to end from the installed app (driver/live-create.ts): on a runner
-      # no coding engine is signed in, so doctor must fail on that alone; then Start, the panel and
-      # Stop from the list. About 4 minutes, so only on demand: manual runs, or a pull request
-      # labelled desktop-live-create.
+      # A local environment end to end from the installed app, only on demand (manual runs, or a
+      # pull request labelled desktop-live-create). macOS (driver/live-create.ts, about 4 minutes):
+      # no coding engine is signed in on a runner, so doctor must fail on that alone; then Start,
+      # the panel and Stop from the list. Windows (driver/live-create-windows.ts): natively, from
+      # the template revision the app pins, then the signed-in panel, Stop, Start and Stop.
       - name: Create a local environment
+        id: live
         if: >-
-          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'mac-arm64' || (matrix.name == 'windows-x64' && steps.wsl.outcome == 'success')) &&
+          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') &&
           (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')) }}
-        timeout-minutes: 55
+        timeout-minutes: 110
         env:
           FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
           FYSO_LIVE_PORT: "12000"
-          FYSO_SOURCE: ${{ runner.os == 'Windows' && steps.wsl.outputs.source || github.workspace }}
-          FYSO_REF: ${{ github.sha }}
-          # Git Bash would rewrite the Linux path in FYSO_SOURCE into a Windows one for node.
-          MSYS_NO_PATHCONV: "1"
-          MSYS2_ENV_CONV_EXCL: FYSO_SOURCE
+          FYSO_SOURCE: ${{ runner.os != 'Windows' && github.workspace || '' }}
+          FYSO_REF: ${{ runner.os != 'Windows' && github.sha || '' }}
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
-          node driver/live-create.ts
+          if [ "$RUNNER_OS" = Windows ]; then node driver/live-create-windows.ts; else node driver/live-create.ts; fi
+      - name: Disk used by the native install
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.live.outcome != 'skipped' }}
+        continue-on-error: true
+        run: du -sh "$(cygpath -u "$LOCALAPPDATA")/Fyso" "$(cygpath -u "$USERPROFILE")/Fyso" "$(cygpath -u "$USERPROFILE")/.local/share/mise" "$(cygpath -u "$LOCALAPPDATA")/mise" 2>/dev/null || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

@@ -51,7 +51,9 @@ try {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   page.on("pageerror", (error) => consoleErrors.push(error.message));
-  await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
+  // Windows offers no Fyso Business choice yet: the first run opens on the local form.
+  const first = process.platform === "win32" ? '#new-view:not([hidden]) #create-local[data-create="form"]:not([hidden])' : "#new-view:not([hidden]) #new-choice:not([hidden])";
+  await page.waitForSelector(first, { timeout: 30_000 });
   result.launchToChoiceMs = Math.round(performance.now() - t0);
   // Every font face the page declares loads from the package, and every image decodes.
   result.fonts = await page.evaluate(async () => {

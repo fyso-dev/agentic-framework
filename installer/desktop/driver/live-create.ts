@@ -4,8 +4,8 @@
 // leaves a stopped partial install to resume after signing in. Then, as if the person had
 // signed in and resumed, the project goes on the list, and the list's Start, the panel behind
 // the gateway (from this system, through WSL's localhost forwarding on Windows) and Stop are
-// checked. Used on macOS and on Windows (inside WSL2) by .github/workflows/desktop.yml; it runs
-// on any system whose preflight passes.
+// checked. Used on macOS by .github/workflows/desktop.yml (Windows creates natively:
+// live-create-windows.ts); it runs on any system whose preflight passes.
 //
 //   FYSO_LIVE_APP      the packaged executable
 //   FYSO_SMOKE_DIR     an empty folder for this run's app data and evidence

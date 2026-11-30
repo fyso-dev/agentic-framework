@@ -33,7 +33,7 @@ import { parseForm, requestLine, type CreateForm, type InstallSource } from "./r
 const TAIL_LINES = 20;
 
 /**
- * Windows without WSL (ADR 0005 D6): the framework owner's scripts create the environment on
+ * Windows without WSL (D99, ADR 0005): the framework owner's scripts create the environment on
  * this machine instead of install.py. Fyso Business is not offered there yet (its extension's
  * scripts need a Linux shell).
  */

@@ -1,4 +1,4 @@
-// Creating an environment on Windows without WSL (ADR 0005 D6): the framework owner's scripts
+// Creating an environment on Windows without WSL (D99, ADR 0005): the framework owner's scripts
 // in installer/windows, then the project's own tasks, one after the other, each in a hidden
 // process. It speaks the same events as install.py (events.ts), so the creator, its pending
 // record and the window treat both the same:
@@ -24,7 +24,7 @@ import type { CreateForm } from "./request.ts";
 export const PUBLISHED_TEMPLATE = "https://github.com/fyso-dev/agentic-framework.git";
 
 /**
- * The template revision native Windows environments are generated from (ADR 0005 D6). The native
+ * The template revision native Windows environments are generated from (D99, ADR 0005). The native
  * Windows files exist only on the framework owner's branch until it merges (PR #135), so this is
  * that branch's commit; once it is on main, set `ref` to "main" and nothing else changes. A
  * rebase of that branch drops the commit: then pin its new head.

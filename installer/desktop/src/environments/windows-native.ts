@@ -1,4 +1,4 @@
-// Windows without WSL (docs/windows-native.md, ADR 0005 D6): an environment is a folder on this
+// Windows without WSL (docs/windows-native.md, D99, ADR 0005): an environment is a folder on this
 // machine run by the project's own `mise run up|down|doctor` (`run_windows` tasks). This file is
 // the one place that knows how:
 // - tools: portable MinGit and mise from installer/windows/Install-FysoNativeTools.ps1, which

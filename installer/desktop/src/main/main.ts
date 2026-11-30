@@ -32,7 +32,7 @@ const ORIGIN = "app://fyso";
 const dataDir = appDataDir();
 const traits = desktopTraits(process.platform);
 /**
- * Where new environments live: on this machine. Windows creates them natively (ADR 0005 D6);
+ * Where new environments live: on this machine. Windows creates them natively (D99, ADR 0005);
  * the ones an earlier version created in WSL2 keep their distribution in the registry and are
  * started, stopped and watched there as before.
  */
