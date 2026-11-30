@@ -252,10 +252,44 @@ async function confined(p, command, {stdio = 'inherit'} = {}) {
   return {sandbox, child: spawn(wrapped, {shell:true, stdio})};
 }
 
+// The commands bubblewrap runs under `root`: the first non-bwrap process below a bwrap.
+// `table` maps pid to {ppid, comm}.
+function sandboxedCommands(root, table) {
+  const found = [];
+  const walk = pid => {
+    for (const [child, p] of table) {
+      if (p.ppid !== pid) continue;
+      if (p.comm === 'bwrap') walk(child);
+      else if (table.get(pid)?.comm === 'bwrap') found.push(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+function processTable() {
+  const table = new Map();
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    let stat = '';
+    try { stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8'); } catch { continue; }
+    const m = /^\d+ \((.*)\) \S+ (\d+)/.exec(stat);
+    if (m) table.set(Number(name), {comm: m[1], ppid: Number(m[2])});
+  }
+  return table;
+}
+
 // Stay as the parent so the sandbox is cleaned up; pass on signals and the exit code.
+// On Linux the shell's bwrap runs with --die-with-parent and does not forward signals, so
+// signalling the shell SIGKILLs everything inside (OpenMausBot then leaves its data-folder
+// lease, which a later sandbox cannot reclaim). Signal the sandboxed command instead.
 function relay(child, cleanup) {
+  const stop = signal => {
+    const inside = process.platform === 'linux' ? sandboxedCommands(child.pid, processTable()) : [];
+    if (!inside.length) return child.kill(signal);
+    for (const pid of inside) try { process.kill(pid, signal); } catch {}
+  };
   for (const signal of ['SIGINT', 'SIGQUIT']) process.on(signal, () => {});
-  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => stop(signal));
   child.on('error', error => fail(error.message));
   child.on('exit', (code, signal) => {
     cleanup();
@@ -278,6 +312,19 @@ async function run(argv) {
   relay(child, () => sandbox.cleanupAfterCommand());
 }
 
+// What the selftest must fail to read: the denied paths, except a folder that holds an
+// allowed one (the home folder, the project's parent: on Linux bubblewrap rebuilds it as an
+// empty folder around the allowed paths, so it lists), and the project's siblings one by one.
+function selftestProbes(p) {
+  const probes = p.denyRead.filter(d => !p.allowRead.some(a => inside(a, d)) && fs.existsSync(d));
+  const parent = path.dirname(p.root);
+  for (const name of fs.existsSync(parent) ? fs.readdirSync(parent) : []) {
+    const sibling = path.join(parent, name);
+    if (sibling !== p.root && probes.length < 12) probes.push(sibling);
+  }
+  return probes;
+}
+
 // Inside: the project is readable and writable; the home folder's other content, the
 // project's siblings and the shared age keys are not; a Unix socket served from outside
 // does not answer; the project's own secrets open with the project key.
@@ -285,12 +332,7 @@ async function selftest(argv) {
   const {options} = parseArgs([...argv, '--']);
   if (!enabled()) { console.log('confinement is off (FYSO_CONFINE=off)'); return; }
   const p = policy(options);
-  const probes = p.denyRead.filter(d => d !== os.homedir() && fs.existsSync(d));
-  const parent = path.dirname(p.root);
-  for (const name of fs.existsSync(parent) ? fs.readdirSync(parent) : []) {
-    const sibling = path.join(parent, name);
-    if (sibling !== p.root && probes.length < 12) probes.push(sibling);
-  }
+  const probes = selftestProbes(p);
   const socketDir = fs.mkdtempSync(path.join(process.platform === 'linux' ? '/tmp' : os.tmpdir(), 'confine-'));
   const socket = path.join(socketDir, 's');
   const server = require('node:net').createServer(c => c.end());
@@ -318,7 +360,7 @@ async function selftest(argv) {
   });
 }
 
-module.exports = {policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir, ENGINES};
+module.exports = {policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir, selftestProbes, sandboxedCommands, ENGINES};
 
 if (require.main === module) {
   const [mode, ...rest] = process.argv.slice(2);

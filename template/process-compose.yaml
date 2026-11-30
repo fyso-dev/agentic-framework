@@ -32,6 +32,10 @@ processes:
     availability:
       restart: always
       backoff_seconds: 3
+    # Stop through confine.cjs, which signals the command inside the sandbox; a group
+    # signal reaches bubblewrap first and SIGKILLs it (OpenMausBot then keeps its lease).
+    shutdown:
+      parent_only: true
 
   omb:
     command: framework/scripts/run-omb.sh
@@ -46,6 +50,10 @@ processes:
     availability:
       restart: always
       backoff_seconds: 5
+    # Stop through confine.cjs, which signals the command inside the sandbox; a group
+    # signal reaches bubblewrap first and SIGKILLs it (OpenMausBot then keeps its lease).
+    shutdown:
+      parent_only: true
 
   connector-setup:
     command: framework/scripts/run-composio-setup.sh
