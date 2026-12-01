@@ -11,9 +11,11 @@ const project = path.join(root, 'project', 'workflows');
 const framework = path.join(root, 'framework', 'workflows');
 
 for (const file of fs.readdirSync(project, {withFileTypes: true})) {
-  if (!file.isFile() || !/\.ya?ml$/i.test(file.name)) continue;
+  if (!(file.isFile() || file.isSymbolicLink()) || !/\.ya?ml$/i.test(file.name)) continue;
   const destination = path.join(project, file.name);
-  const current = fs.readFileSync(destination, 'utf8');
+  // A checkout made with symbolic links (Git with core.symlinks) has real links, which Dagu
+  // refuses ("external DAG file symlinks are disabled"): they become generated copies too.
+  const current = file.isSymbolicLink() ? `${fs.readlinkSync(destination).split(path.sep).join('/')}\n` : fs.readFileSync(destination, 'utf8');
   const link = reference.exec(current);
   const marker = generated.exec(current);
   if (!link && (!marker || digest(current.slice(marker[0].length)) !== marker[2])) continue;
@@ -26,6 +28,7 @@ for (const file of fs.readdirSync(project, {withFileTypes: true})) {
   const temporary = path.join(project, `.${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temporary, `# Fyso Windows workflow: ${name} ${digest(contents)}\n${contents}`, {flag: 'wx'});
+    if (file.isSymbolicLink()) fs.rmSync(destination);
     fs.renameSync(temporary, destination);
   } finally {
     fs.rmSync(temporary, {force: true});

@@ -40,3 +40,17 @@ test('Windows refreshes framework workflow copies and preserves project edits', 
   assert.equal(fs.readFileSync(workflow, 'utf8'), userEdit);
   assert.equal(fs.readFileSync(custom, 'utf8'), 'name: custom\n');
 });
+
+test('a real symbolic link to a framework workflow becomes a generated copy, which Dagu accepts', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-windows-symlinks-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const project = path.join(root, 'project', 'workflows');
+  const framework = path.join(root, 'framework', 'workflows');
+  for (const folder of [project, framework]) fs.mkdirSync(folder, {recursive: true});
+  fs.writeFileSync(path.join(framework, 'bot-architect.yaml'), 'name: fyso-bot-architect\n');
+  const workflow = path.join(project, 'fyso-bot-architect.yaml');
+  try { fs.symlinkSync('../../framework/workflows/bot-architect.yaml', workflow); } catch { t.skip('symbolic links need Developer Mode here'); return; }
+  execFileSync(process.execPath, [path.join(__dirname, '../template/framework/scripts/windows-workflows.cjs')], {env: {...process.env, FYSO_ROOT: root}});
+  assert.equal(fs.lstatSync(workflow).isSymbolicLink(), false);
+  assert.match(fs.readFileSync(workflow, 'utf8'), /^# Fyso Windows workflow: bot-architect\.yaml [0-9a-f]{64}\nname: fyso-bot-architect\n$/);
+});
