@@ -12,12 +12,14 @@
 //   FYSO_EXT_BIZ_SOURCE   the fyso-ext-biz checkout to install (its committed HEAD)
 //   FYSO_SOURCE/FYSO_REF  the template to generate from (passed to the app)
 //   FYSO_LIVE_CONFINE     off: unconfined project and no preflight (development Electron only)
+//   FYSO_LIVE_PLACEHOLDER_ENGINE  1 on a runner only: a placeholder Pi sign-in (see placeholderEngine)
 //
 // Evidence: <FYSO_SMOKE_DIR>/evidence/biz-<platform>.json, .png files, the create log and the
 // project's logs. Tokens never reach it: the grant is recorded by its fields' presence only.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
@@ -230,7 +232,41 @@ async function keepLogs(environment: Environment | null, log: string | null): Pr
   await cp(join(folder, ".copier-answers.ext-biz.yml"), join(evidence, "biz-project-logs", "copier-answers.ext-biz.yml")).catch(() => {});
 }
 
+/**
+ * A runner has no coding engine signed in. Doctor (Linux and macOS) wants one, and the extension's
+ * connection step creates its Biz Partner bot on an engine OpenMausBot lists as available, as after
+ * a person's sign-in. A placeholder Pi credential (never used for a model call here) stands for
+ * that sign-in: in the runner's home on Linux and macOS, in the project's OpenMausBot profile on
+ * native Windows (its OpenMausBot runs with that folder as home), written as soon as the project
+ * folder exists, before its start. Never on a person's machine: only with
+ * FYSO_LIVE_PLACEHOLDER_ENGINE=1, and never over an existing file.
+ */
+const PI_PLACEHOLDER = JSON.stringify({ "openai-codex": { type: "oauth", access: "placeholder", refresh: "placeholder", expires: 4102444800000, accountId: "placeholder" } });
+async function writePlaceholder(file: string): Promise<boolean> {
+  if (await access(file).then(() => true, () => false)) return false;
+  await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
+  await writeFile(file, PI_PLACEHOLDER, { mode: 0o600, flag: "wx" });
+  return true;
+}
+function placeholderEngine(): { stop: () => Promise<string[]> } {
+  if (process.env.FYSO_LIVE_PLACEHOLDER_ENGINE !== "1") return { stop: async () => [] };
+  const wrote: string[] = [];
+  let stopped = false;
+  const loop = (async () => {
+    if (!windows && (await writePlaceholder(join(homedir(), ".pi", "agent", "auth.json")))) wrote.push("<home>/.pi/agent/auth.json");
+    while (windows && !stopped) {
+      for (const name of await readdir(projects).catch(() => [] as string[])) {
+        const file = join(projects, name, ".data", "omb-profile", ".pi", "agent", "auth.json");
+        if (!wrote.includes(name) && (await access(join(projects, name, ".copier-answers.yml")).then(() => true, () => false)) && (await writePlaceholder(file))) wrote.push(name);
+      }
+      await sleep(500);
+    }
+  })();
+  return { stop: async () => ((stopped = true), await loop, wrote) };
+}
+
 const unconfined = confineOff(projects);
+const placeholder = placeholderEngine();
 let environment: Environment | null = null;
 let createLog: string | null = null;
 const app = await launch();
@@ -259,6 +295,7 @@ try {
   result.banner = await page.locator("#create-biz-project-text").innerText();
   await page.click("#create-choose");
   await page.fill('input[name="name"]', "CI Biz");
+  if (process.env.FYSO_LIVE_PLACEHOLDER_ENGINE === "1") await page.check('input[name="engine"][value="pi"]');
   await page.fill('input[name="admin"]', ADMIN);
   await page.fill('input[name="password"]', PASSWORD);
   await page.fill('input[name="port"]', port);
@@ -310,6 +347,7 @@ try {
 } finally {
   await keepLogs(environment, createLog).catch(() => {});
   result.unconfinedProjects = (await unconfined.stop()).length;
+  result.placeholderEngine = await placeholder.stop();
   await save();
   await quit(app);
   await biz.close();
