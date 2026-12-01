@@ -45,8 +45,8 @@ jobs:
         working-directory: installer/desktop
     env:
       # The fyso-ext-biz commit the Fyso Business create installs (test only; a person gets the
-      # catalog's latest release, which must be v0.8.8 or later for native Windows).
-      FYSO_EXT_BIZ_TEST_REF: 37775406fb0f6cc6138713e5d560247fdd4686fc
+      # catalog's latest release). This is v0.8.8, the first release that runs on native Windows.
+      FYSO_EXT_BIZ_TEST_REF: 2a2e9648b35d2f30493585506b0d098cd1d6170e
       # Electron and electron-builder downloads, cached between runs. Outside installer/desktop:
       # its package.json says "type": "module", which electron-builder's own CommonJS tools are not.
       ELECTRON_CACHE: ${{ github.workspace }}/.desktop-cache/electron
