@@ -47,10 +47,10 @@ test('a real symbolic link to a framework workflow becomes a generated copy, whi
   const project = path.join(root, 'project', 'workflows');
   const framework = path.join(root, 'framework', 'workflows');
   for (const folder of [project, framework]) fs.mkdirSync(folder, {recursive: true});
-  fs.writeFileSync(path.join(framework, 'bot-architect.yaml'), 'name: fyso-bot-architect\n');
+  fs.writeFileSync(path.join(framework, 'bot-architect.yaml'), 'name: fyso-bot-architect\nworking_dir: ${FYSO_ROOT}\n');
   const workflow = path.join(project, 'fyso-bot-architect.yaml');
   try { fs.symlinkSync('../../framework/workflows/bot-architect.yaml', workflow); } catch { t.skip('symbolic links need Developer Mode here'); return; }
   execFileSync(process.execPath, [path.join(__dirname, '../template/framework/scripts/windows-workflows.cjs')], {env: {...process.env, FYSO_ROOT: root}});
   assert.equal(fs.lstatSync(workflow).isSymbolicLink(), false);
-  assert.match(fs.readFileSync(workflow, 'utf8'), /^# Fyso Windows workflow: bot-architect\.yaml [0-9a-f]{64}\nname: fyso-bot-architect\n$/);
+  assert.match(fs.readFileSync(workflow, 'utf8'), /^# Fyso Windows workflow: bot-architect\.yaml [0-9a-f]{64}\nname: fyso-bot-architect\nworking_dir: \.\n$/);
 });
