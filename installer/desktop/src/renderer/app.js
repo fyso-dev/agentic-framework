@@ -12,6 +12,9 @@ import i18nextModule from "./vendor/i18next.js";
 /** @typedef {import("../shared/api.ts").Stage} Stage */
 /** @typedef {import("../shared/api.ts").BizView} BizView */
 /** @typedef {import("../shared/api.ts").PasswordCopy} PasswordCopy */
+/** @typedef {import("../shared/api.ts").EnginesView} EnginesView */
+/** @typedef {import("../shared/api.ts").EngineState} EngineState */
+/** @typedef {import("../shared/api.ts").CreateForm["engine"]} Engine */
 
 /** @type {import("i18next").i18n} */
 const i18next = i18nextModule;
@@ -45,13 +48,23 @@ let bizView = { kind: "idle" };
  * @type {"choice" | "local" | "biz"}
  */
 let step = "choice";
-
+/**
+ * The engine step comes before the form (D100): false until the person continued from it.
+ * Leaving "New environment" or going back to the choice asks again.
+ */
+let engineChosen = false;
+/** @type {EnginesView | null} */
+let enginesView = null;
+/** @type {Engine | null} */
+let enginePick = null;
+const ENGINE_ORDER = /** @type {const} */ (["claude", "codex", "pi"]);
 /** @param {"list" | "new"} view */
 function show(view) {
   // Opening "New environment" starts at the choice unless something is under way.
   if (view === "new" && currentView !== "new" && createView?.kind === "form" && bizView.kind === "idle") step = "choice";
   // A sign-in or a choice under way (the app was brought back to it): show that, not the choice.
   if (view === "new" && bizView.kind !== "idle") step = "biz";
+  if (view === "new" && currentView !== "new") askEngines();
   currentView = view;
   // "New environment" opens this view; while it is open the button would lead nowhere.
   byId("new").hidden = view === "new";
@@ -65,9 +78,16 @@ function show(view) {
 function renderNew() {
   const installing = createView !== null && createView.kind !== "form";
   const bizForm = step === "biz" && bizView.kind === "chosen";
+  if (step === "choice") engineChosen = false;
   byId("new-choice").hidden = installing || step !== "choice";
   byId("biz-flow").hidden = installing || step !== "biz" || bizForm;
   local.hidden = !installing && step !== "local" && !bizForm;
+  // Before the form, local or Fyso Business: which AI engine, and is it connected here.
+  const engineStep = !installing && createView?.kind === "form" && (step === "local" || bizForm) && !engineChosen;
+  byId("engine-step").hidden = !engineStep;
+  form.toggleAttribute("data-engine-step", engineStep);
+  if (createView?.kind === "form") form.hidden = engineStep;
+  renderEngines();
   byId("back-choice").hidden = installing || step === "choice";
   byId("create-lead").hidden = bizForm;
   // A Fyso Business environment always gets a generated password: no choice there.
@@ -235,9 +255,27 @@ function row(e) {
   }
   if (e.state === "failed") item.append(el("p", { class: "hint" }, e.miseMissing ? t("state.mise_missing_hint") : t("state.failed_hint", { log: e.log })));
   if (e.state === "missing") item.append(el("p", { class: "hint is-warn" }, t("state.missing_hint", { folder: e.folder })));
+  if (e.claude) item.append(claudeNote(e));
   const copy = copies.get(e.id);
   if (copy) item.append(el("p", { class: copy.kind === "copied" ? "hint" : "hint is-warn", "data-copy": copy.kind, role: "status" }, copyText(copy)));
   return item;
+}
+
+/**
+ * D100: the environment's bots use Claude and cannot reach a login, or it holds the token but its
+ * framework is too old to hand it over.
+ * @param {EnvironmentView} e
+ */
+function claudeNote(e) {
+  const note = el("p", { class: "hint is-warn claude-note", "data-claude": String(e.claude), role: "status" }, el("span", {}, t(e.claude === "needs-update" ? "claude.card_needs_update" : "claude.card_not_connected")));
+  if (e.claude === "not-connected") {
+    const busy = enginesView?.claude.kind === "signing-in" || enginesView?.claude.kind === "saving";
+    const b = el("button", { type: "button", class: "small", "data-action": "connect-claude" }, t("engines.connect_claude"));
+    /** @type {HTMLButtonElement} */ (b).disabled = busy;
+    b.addEventListener("click", () => void fyso.engines({ kind: "connect", from: "card" }));
+    note.append(b);
+  }
+  return note;
 }
 
 /** @param {PasswordCopy} copy */
@@ -362,6 +400,8 @@ function renderCreate(view) {
   for (const [id, kind] of [["create-form", "form"], ["create-running", "running"], ["create-done", "done"], ["create-partial", "partial"]]) {
     byId(/** @type {string} */ (id)).hidden = view.kind !== kind;
   }
+  // An install that ended or was removed asks for the engine again next time.
+  if (view.kind === "done") engineChosen = false;
   if (elapsedTimer !== null) clearInterval(elapsedTimer);
   elapsedTimer = null;
   if (view.kind === "form") {
@@ -498,10 +538,137 @@ byId("create-to-list").addEventListener("click", () => {
   show("list");
 });
 
+// --- The AI engine step and "Conectar Claude" (D100) ---
+
+const claudeBox = byId("claude-connect");
+
+/** Ask the main process to look at the engines again (on entering "New environment"). */
+function askEngines() {
+  void fyso.engines({ kind: "check" });
+}
+
+/**
+ * What a state means for one engine, in plain words.
+ * @param {Engine} engine
+ * @param {EngineState} state
+ */
+function engineText(engine, state) {
+  if (state === "ready") return t("engines.state_ready");
+  if (state === "missing") return t(`engines.missing_${engine === "codex" ? "codex" : "claude"}`);
+  if (state === "keychain") return t("engines.state_keychain");
+  if (engine === "claude") return t(enginesView?.canConnectClaude ? "engines.signed_out_claude" : "engines.signed_out_claude_terminal");
+  return t(engine === "codex" ? "engines.signed_out_codex" : "engines.signed_out_pi");
+}
+
+/** @param {EnginesView} view */
+function onEngines(view) {
+  // Claude was just connected from the engine step: that is the engine the person wants.
+  if (view.claude.kind === "saved" && enginesView?.claude.kind !== "saved" && view.from === "engines") enginePick = "claude";
+  enginesView = view;
+  const states = view.states;
+  // The first engine ready here, unless the person picked one.
+  if (states && enginePick === null) enginePick = ENGINE_ORDER.find((e) => states[e] === "ready") ?? "claude";
+  renderEngines();
+  if (lastSnapshot) render(lastSnapshot);
+}
+
+function renderEngines() {
+  const view = enginesView;
+  const states = view?.states ?? null;
+  const rows = ENGINE_ORDER.map((engine) => {
+    const state = states?.[engine] ?? null;
+    const input = el("input", { type: "radio", name: "engine-pick", value: engine });
+    /** @type {HTMLInputElement} */ (input).checked = enginePick === engine;
+    input.addEventListener("change", () => {
+      enginePick = engine;
+      renderEngines();
+    });
+    const text = el("span", { class: "engine-text" }, el("strong", {}, t(`engine.${engine}`)), el("small", {}, state ? engineText(engine, state) : t("engines.checking")));
+    const row = el("div", { class: "engine-row", "data-engine": engine, "data-state": state ?? "checking" }, el("label", {}, input, text));
+    if (engine === "claude" && view?.canConnectClaude && view.claude.kind === "idle") {
+      const connect = el("button", { type: "button", class: "small primary", id: "claude-connect-start" }, t("engines.connect_claude"));
+      connect.addEventListener("click", () => void fyso.engines({ kind: "connect", from: "engines" }));
+      row.append(connect);
+    }
+    return row;
+  });
+  byId("engine-list").replaceChildren(...rows);
+  const ready = states !== null && enginePick !== null && states[enginePick] === "ready";
+  const cont = /** @type {HTMLButtonElement} */ (byId("engine-continue"));
+  cont.disabled = !ready;
+  byId("engine-anyway").hidden = states === null || ready;
+  byId("engine-anyway-help").hidden = states === null || ready;
+  const recheck = /** @type {HTMLButtonElement} */ (byId("engine-recheck"));
+  recheck.disabled = view?.checking === true;
+  recheck.toggleAttribute("data-busy", view?.checking === true);
+  renderClaudeBox();
+}
+
+/** The connect box: under the engines, or above the list when a card started it. */
+function renderClaudeBox() {
+  const view = enginesView;
+  const claude = view?.claude ?? { kind: "idle" };
+  const fromCard = view?.from === "card" && claude.kind !== "idle";
+  const slot = byId(fromCard ? "claude-card-slot" : "claude-engine-slot");
+  if (claudeBox.parentElement !== slot) slot.append(claudeBox);
+  // In the engine step it is there while Claude can be connected (the token field), or while busy.
+  claudeBox.hidden = fromCard ? currentView !== "list" : claude.kind === "idle" && !view?.canConnectClaude;
+  claudeBox.setAttribute("data-claude", claude.kind);
+  for (const part of claudeBox.querySelectorAll("[data-claude-view]")) /** @type {HTMLElement} */ (part).hidden = part.getAttribute("data-claude-view") !== claude.kind;
+  byId("claude-paste").hidden = claude.kind === "saving" || claude.kind === "saved";
+  if (claude.kind === "signing-in") /** @type {HTMLButtonElement} */ (byId("claude-reopen")).disabled = !claude.url;
+  if (claude.kind === "saved") {
+    byId("claude-saved-text").textContent = claude.environments === 0 ? t("claude.saved_none") : t("claude.saved", { count: claude.environments });
+    const update = byId("claude-saved-update");
+    update.hidden = claude.needsUpdate.length === 0;
+    update.textContent = t("claude.needs_update", { names: claude.needsUpdate.join(", ") });
+    const failed = byId("claude-saved-failed");
+    failed.hidden = claude.failed.length === 0;
+    failed.textContent = t("claude.write_failed_some", { names: claude.failed.join(", ") });
+  }
+  if (claude.kind === "failed") byId("claude-failed-text").textContent = t(`claude.failed_${claude.reason}`);
+}
+
+const claudeField = (/** @type {string} */ name) => /** @type {HTMLInputElement} */ (claudeBox.querySelector(`input[name="${name}"]`));
+byId("claude-code-send").addEventListener("click", () => {
+  const code = claudeField("claude-code");
+  if (code.value.trim()) void fyso.engines({ kind: "code", code: code.value });
+  code.value = "";
+});
+byId("claude-token-send").addEventListener("click", () => {
+  const token = claudeField("claude-token");
+  if (token.value.trim()) void fyso.engines({ kind: "token", token: token.value });
+  token.value = ""; // the window keeps no copy
+  /** @type {HTMLDetailsElement} */ (byId("claude-paste")).open = false;
+});
+byId("claude-reopen").addEventListener("click", () => void fyso.engines({ kind: "reopen" }));
+byId("claude-cancel").addEventListener("click", () => void fyso.engines({ kind: "cancel" }));
+byId("claude-retry").addEventListener("click", () => void fyso.engines({ kind: "connect", from: enginesView?.from ?? "engines" }));
+for (const b of claudeBox.querySelectorAll(".claude-dismiss")) b.addEventListener("click", () => void fyso.engines({ kind: "dismiss" }));
+byId("engine-recheck").addEventListener("click", askEngines);
+
+/** Continue to the form with the picked engine (connected, or on purpose without). */
+function continueWithEngine() {
+  if (!enginePick) return;
+  const radio = /** @type {HTMLInputElement | null} */ (form.querySelector(`input[name="engine"][value="${enginePick}"]`));
+  if (radio) radio.checked = true;
+  byId("create-engine-name").textContent = t(`engine.${enginePick}`);
+  engineChosen = true;
+  renderNew();
+}
+byId("engine-continue").addEventListener("click", continueWithEngine);
+byId("engine-anyway").addEventListener("click", continueWithEngine);
+byId("create-engine-change").addEventListener("click", () => {
+  engineChosen = false;
+  askEngines();
+  renderNew();
+});
+
 // --- The choice, and bringing an environment from Fyso Business ---
 
 byId("choose-local").addEventListener("click", () => {
   step = "local";
+  engineChosen = false;
   renderNew();
 });
 byId("choose-biz").addEventListener("click", () => {
@@ -540,6 +707,8 @@ fyso.onView(show);
 fyso.onSnapshot(render);
 fyso.onCreate(renderCreate);
 fyso.onBiz(renderBiz);
+fyso.onEngines(onEngines);
+onEngines(await fyso.enginesView());
 renderBiz(await fyso.bizView());
 renderCreate(await fyso.createView());
 const first = await fyso.snapshot();

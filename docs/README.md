@@ -117,6 +117,12 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-12-01: **"Conectar Claude": one Claude Code connection for every environment (D100).** A macOS tester signed in to Claude Code still saw "Claude: no hay una sesión iniciada" in each environment: the login is in the Keychain, which the sandbox cannot reach. The documented workaround (`CLAUDE_CODE_OAUTH_TOKEN` in `secrets.enc.yaml`) could not work either: `clean_exec` starts OpenMausBot and Dagu with `env -i` and passed only named variables. Findings:
+
+- `claude setup-token` (2.1.333) needs a terminal: with a pipe for stdin it cannot take a pasted code. Under util-linux `script -qec` with stdin a pipe it opens the browser, prints the sign-in URL and a "Paste code here" prompt; a 400-column terminal keeps the token on one line. `claude auth status` exits 0 with `authMethod: oauth_token` for any non-empty token, offline.
+- The skills import failure the tester reported is not explained by the login: the import's scan is OpenMausBot's static `scanSkillText`, with no engine.
+- Driven live on Linux, confinement on, with `CLAUDE_CONFIG_DIR` empty and a stub for `setup-token` only (`driver/claude-connect.ts`, evidence `d100-claude-connect.json`).
+
 2026-12-01: **"Copiar contraseña" only where the panel takes it, cleared after 30 seconds; a local create may take a chosen password.** A Fyso Business environment whose panel signs in with Fyso Business (fyso-ext-biz's provider fragment plus `oauth.autoRedirect: fyso-biz` in `project/auth/tinyauth.yaml`) has no copy on its card, tray submenu or done screen; one brought with fyso-ext-biz v0.8.6 and every local one keep it. The main process clears the clipboard 30 seconds after a copy if it still holds the password. The local form offers "Prefiero elegir mi contraseña" (D99). Findings:
 
 - Driven live on Linux, confinement on (`driver/create.ts`, scenario chosen): a too-short password is refused on the form; the chosen one signs in to the panel (200), is in no argv, plain file or app output, and "Copiar contraseña" gives it back. Read from outside the app (xclip) with the window hidden, the copy is still there at 25 s and gone at 31 s; something another program copied after it stays.

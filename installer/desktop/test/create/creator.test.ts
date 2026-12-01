@@ -177,6 +177,63 @@ test("a doctor failure leaves a stopped, unregistered project to resume or remov
   assert.equal(await readPending(h.data), null);
 });
 
+const CLAUDE_TOKEN = `sk-ant-oat01-${"T".repeat(90)}`;
+const claudeDeps = (written: string[], shared: number[]) => ({
+  claudeToken: async () => CLAUDE_TOKEN,
+  writeClaudeToken: async (folder: string, token: string) => (written.push(`${folder} ${token === CLAUDE_TOKEN}`), true),
+  claudeShared: () => void shared.push(1),
+});
+
+test("D100: the install's doctor sees the Claude token, then it is written to the project and the services restart", { skip: process.platform === "win32" && "install.py on this machine" }, async () => {
+  const written: string[] = [];
+  const shared: number[] = [];
+  const h = await harness("done", claudeDeps(written, shared));
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await h.waitFor("done");
+  const folder = join(h.projects, "fake-project");
+  const given = JSON.parse(await readFile(h.record, "utf8"));
+  assert.equal(given.env.CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_TOKEN, "install.py and its doctor got it in their environment");
+  assert.equal(JSON.stringify(given.request).includes(CLAUDE_TOKEN), false, "never in the request line");
+  assert.deepEqual(written, [`${folder} true`]);
+  assert.deepEqual(h.mise, [`down ${folder}`, `up ${folder}`], "restarted so the services read it");
+  assert.equal(shared.length, 1);
+  for (const text of [JSON.stringify(given.argv), await logText(h.data), JSON.stringify(h.views), await readFile(join(h.data, "environments.json"), "utf8")]) {
+    assert.equal(text.includes(CLAUDE_TOKEN), false, "the token leaked");
+  }
+  assert.match(await logText(h.data), /claude: token saved in secrets.enc.yaml/);
+});
+
+test("D100: without a token, or when it cannot be written, the environment is created as before", { skip: process.platform === "win32" && "install.py on this machine" }, async () => {
+  const none = await harness("done", { claudeToken: async () => null, writeClaudeToken: async () => assert.fail("nothing to write") });
+  await none.creator.command({ kind: "start", origin: "local", form });
+  await none.waitFor("done");
+  assert.equal(JSON.parse(await readFile(none.record, "utf8")).env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+  assert.deepEqual(none.mise, []);
+  const refused = await harness("done", { claudeToken: async () => CLAUDE_TOKEN, writeClaudeToken: async () => false });
+  await refused.creator.command({ kind: "start", origin: "local", form });
+  await refused.waitFor("done");
+  assert.deepEqual(refused.mise, [], "no restart for nothing");
+  assert.match(await logText(refused.data), /claude: the token could not be saved/);
+});
+
+test("D100: resuming writes the token before `up`, so the services start with it", { skip: process.platform === "win32" && "install.py on this machine" }, async () => {
+  const written: string[] = [];
+  const h: Harness = await harness("fail-doctor", {
+    ...claudeDeps(written, []),
+    writeClaudeToken: async (folder) => (h.mise.push(`write ${folder}`), written.push(folder), true),
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await h.waitFor("partial");
+  const folder = join(h.projects, "fake-project");
+  assert.deepEqual(written, [], "a failed install is not given it then");
+  await writeFile(join(folder, "secrets.enc.yaml"), "x: ENC[y]\n");
+  const before = h.mise.length;
+  await h.creator.command({ kind: "resume" });
+  await h.waitFor("done");
+  assert.deepEqual(written, [folder]);
+  assert.deepEqual(h.mise.slice(before), [`write ${folder}`, `up ${folder}`, `doctor ${folder}`]);
+});
+
 test("cancelling mid-workflow stops install.py and leaves only a folder to remove", async () => {
   const h = await harness("hold");
   void h.creator.command({ kind: "start", origin: "local", form });

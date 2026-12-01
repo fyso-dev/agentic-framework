@@ -2,6 +2,7 @@
 // the window and the tray render.
 import type { Environment } from "../registry/model.ts";
 import type { EnvironmentView, Snapshot } from "../shared/api.ts";
+import { claudeNotice } from "../engines/claude-secret.ts";
 import type { Access } from "./access.ts";
 import type { ProjectInfo } from "./project.ts";
 import { availableActions, runState, type Activity, type Probe } from "./state.ts";
@@ -13,6 +14,11 @@ export function buildSnapshot(
   activities: ReadonlyMap<string, Activity>,
   traySupported: boolean,
   access: ReadonlyMap<string, Access> = new Map(),
+  /**
+   * D100. `applies`: environments here run confined (not native Windows). `login`: this
+   * computer's Claude login is a file they reach.
+   */
+  claudeHost: { readonly applies: boolean; readonly login: boolean } = { applies: false, login: true },
 ): Snapshot {
   const environments = observed.map(({ environment: e, info, probe, folderExists }): EnvironmentView => {
     const activity = activities.get(e.id) ?? null;
@@ -31,6 +37,7 @@ export function buildSnapshot(
       signIn: info.signIn,
       // 127: the shell's "command not found"; spawnMise reports a missing mise with it.
       miseMissing: state === "failed" && activity?.kind === "failed" && activity.code === 127,
+      claude: claudeHost.applies && info.claude && state !== "missing" ? claudeNotice(info.claude, claudeHost.login) : null,
       can: availableActions(state, busy),
     };
   });

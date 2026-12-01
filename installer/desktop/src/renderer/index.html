@@ -25,6 +25,7 @@
     <div class="page-head"><h1 data-i18n="list.title"></h1></div>
     <p id="notice" class="notice alert is-warn" hidden></p>
     <p id="create-pending" class="notice alert is-accent" hidden><span id="create-pending-text"></span> <button type="button" class="small" id="create-pending-open"></button></p>
+    <div id="claude-card-slot"></div>
     <main id="list" aria-live="polite"></main>
     <section id="new-view" class="card" hidden>
       <div class="view-head">
@@ -110,6 +111,52 @@
       </section>
 
       <section id="create-local" data-create="">
+        <div id="engine-step" hidden>
+          <h3 data-i18n="engines.title"></h3>
+          <p class="lead" data-i18n="engines.lead"></p>
+          <div id="engine-list" class="engine-list" role="radiogroup"></div>
+          <div id="claude-engine-slot"></div>
+          <div class="actions form-foot">
+            <button type="button" class="primary" id="engine-continue" data-i18n="engines.continue"></button>
+            <button type="button" class="ghost" id="engine-anyway" data-i18n="engines.continue_anyway" hidden></button>
+            <button type="button" class="ghost" id="engine-recheck" data-i18n="engines.recheck"></button>
+          </div>
+          <small class="help" id="engine-anyway-help" data-i18n="engines.anyway_help" hidden></small>
+        </div>
+
+        <section id="claude-connect" class="claude-connect" data-claude="idle" hidden>
+          <div data-claude-view="signing-in">
+            <p class="spin" data-i18n="claude.signing_in"></p>
+            <label class="field">
+              <span class="label" data-i18n="claude.code_label"></span>
+              <span class="folder-row"><input name="claude-code" autocomplete="off" spellcheck="false" /><button type="button" id="claude-code-send" data-i18n="claude.code_send"></button></span>
+            </label>
+            <div class="actions">
+              <button type="button" id="claude-reopen" data-i18n="claude.reopen"></button>
+              <button type="button" class="ghost" id="claude-cancel" data-i18n="claude.cancel"></button>
+            </div>
+          </div>
+          <div data-claude-view="saving"><p class="spin" data-i18n="claude.saving"></p></div>
+          <div data-claude-view="saved">
+            <p id="claude-saved-text"></p>
+            <p id="claude-saved-update" class="hint is-warn" hidden></p>
+            <p id="claude-saved-failed" class="hint" hidden></p>
+            <div class="actions"><button type="button" class="claude-dismiss" data-i18n="claude.dismiss"></button></div>
+          </div>
+          <div data-claude-view="failed">
+            <p id="claude-failed-text" class="error"></p>
+            <div class="actions">
+              <button type="button" class="primary" id="claude-retry" data-i18n="claude.retry"></button>
+              <button type="button" class="ghost claude-dismiss" data-i18n="claude.dismiss"></button>
+            </div>
+          </div>
+          <details id="claude-paste">
+            <summary data-i18n="claude.paste_summary"></summary>
+            <p class="help" data-i18n="claude.paste_help"></p>
+            <span class="folder-row"><input name="claude-token" type="password" autocomplete="off" spellcheck="false" /><button type="button" id="claude-token-send" data-i18n="claude.paste_save"></button></span>
+          </details>
+        </section>
+
         <form id="create-form" novalidate hidden>
           <p class="lead" id="create-lead" data-i18n="create.lead"></p>
           <div id="create-biz-project" class="notice alert is-accent" hidden>
@@ -129,7 +176,11 @@
                 <button type="button" id="create-choose" data-i18n="create.choose"></button>
               </div>
             </div>
-            <fieldset class="field wide">
+            <div class="field wide" id="create-engine-chosen">
+              <span class="label" data-i18n="create.engine"></span>
+              <span class="folder-row"><output id="create-engine-name"></output><button type="button" id="create-engine-change" data-i18n="create.engine_change"></button></span>
+            </div>
+            <fieldset class="field wide" id="create-engine-field" hidden>
               <legend class="label" data-i18n="create.engine"></legend>
               <div class="engines" role="radiogroup">
                 <label class="engine"><input type="radio" name="engine" value="claude" checked /><span data-i18n="engine.claude"></span></label>

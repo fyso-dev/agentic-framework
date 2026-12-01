@@ -2,7 +2,7 @@
 // environment registry. Starting and stopping stay `mise run up|down` in the project; creating
 // one stays installer/qt/runtime/install.py; bringing one from Fyso Business adds fyso-ext-biz.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { access } from "node:fs/promises";
+import { access, readFile, stat } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { extensionArgs, extensionSource, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
@@ -12,13 +12,16 @@ import { bizTarget } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
 import { hostFactsFor, openCommandLineToolsInstaller } from "../create/preflight.ts";
 import { installSource } from "../create/request.ts";
+import { holdsToken, passesToken, readToken, writeToken } from "../engines/claude-secret.ts";
+import { ClaudeConnect, type ConnectTarget } from "../engines/connect.ts";
+import { credentialFiles, findOnPath, hostEngineFacts } from "../engines/engines.ts";
 import { configureNativeMise, personPath, spawnMise } from "../environments/mise.ts";
 import { readPanelPassword } from "../environments/password.ts";
 import { localFolder } from "../environments/wsl.ts";
 import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
 import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
-import { ACTION_KINDS, CREATE_COMMANDS, type ActionKind, type CreateCommand, type PasswordCopy, type Snapshot, type View } from "../shared/api.ts";
+import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type View } from "../shared/api.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import { desktopEntryPaths, ensureDesktopEntry } from "./desktop-entry.ts";
 import { Environments } from "./environments.ts";
@@ -95,6 +98,17 @@ function bizCommand(value: unknown): BizCommand | null {
   if (!BIZ_COMMANDS.includes(c.kind as BizCommand["kind"])) return null;
   if (c.kind === "pick") return typeof c.projectId === "string" ? { kind: "pick", projectId: c.projectId } : null;
   return { kind: c.kind } as BizCommand;
+}
+
+/** The shape of an engines command; a code or a token must be a string. */
+function enginesCommand(value: unknown): EnginesCommand | null {
+  if (typeof value !== "object" || value === null) return null;
+  const c = value as { kind?: unknown; from?: unknown; code?: unknown; token?: unknown };
+  if (!ENGINES_COMMANDS.includes(c.kind as EnginesCommand["kind"])) return null;
+  if (c.kind === "connect") return c.from === "engines" || c.from === "card" ? { kind: "connect", from: c.from } : null;
+  if (c.kind === "code") return typeof c.code === "string" ? { kind: "code", code: c.code } : null;
+  if (c.kind === "token") return typeof c.token === "string" ? { kind: "token", token: c.token } : null;
+  return { kind: c.kind } as EnginesCommand;
 }
 
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -180,7 +194,38 @@ async function main(): Promise<void> {
       window?.webContents.send("fyso:snapshot", snapshot);
       renderTray(snapshot);
     },
+    {
+      // D100: native Windows runs environments without a sandbox; elsewhere a Keychain login does not reach them.
+      claudeApplies: !nativeWindows,
+      claudeLogin: () => stat(credentialFiles(process.env).claude).then((s) => s.isFile(), () => false),
+    },
   );
+
+  // "Conectar Claude" (D100): the environments of this machine, never a WSL distribution's.
+  const claudeTargets = async (): Promise<ConnectTarget[]> => {
+    if (nativeWindows) return [];
+    const running = new Set(environments.snapshot.environments.filter((e) => e.state === "running").map((e) => e.id));
+    return (await readRegistry(dataDir)).environments
+      .filter((e) => !e.distribution)
+      .map((e) => ({ id: e.id, name: e.name, folder: localFolder(e), running: running.has(e.id) }));
+  };
+  const claude = new ClaudeConnect({
+    platform: process.platform,
+    path: () => personPath(),
+    // Development only: a live check stands a stub in for `claude setup-token` (driver/claude-connect.ts).
+    findClaude: (path) => (!app.isPackaged && process.env.FYSO_DESKTOP_CLAUDE ? Promise.resolve(process.env.FYSO_DESKTOP_CLAUDE) : findOnPath("claude", path)),
+    hostFacts: (path, shared) => hostEngineFacts(path, shared),
+    targets: claudeTargets,
+    hasToken: async (t) => holdsToken(await readFile(join(t.folder, "secrets.enc.yaml"), "utf8").catch(() => "")),
+    passes: async (t) => passesToken(await readFile(join(t.folder, "framework", "scripts", "run-omb.sh"), "utf8").catch(() => "")),
+    readToken: (t) => readToken(t.folder),
+    writeToken: (t, token) => writeToken(t.folder, token),
+    restart: (t) => environments.restart(t.id),
+    openUrl: async (url) => {
+      if (/^https:\/\//.test(url)) await shell.openExternal(url);
+    },
+    onChange: (view) => window?.webContents.send("fyso:engines-view", view),
+  });
 
   // Development only: live checks on a host without the confinement prerequisites skip the
   // preflight (and make the project unconfined themselves, see driver/create.ts). Never in a package.
@@ -254,6 +299,9 @@ async function main(): Promise<void> {
       await revokeGrantFile(folder, target.url, (grant) => revoke(meta, grant));
     },
     onChange: (view) => window?.webContents.send("fyso:create-view", view),
+    claudeToken: () => claude.tokenForNew(),
+    writeClaudeToken: (folder, token) => writeToken(folder, token),
+    claudeShared: () => claude.forgetPending(),
   });
   await creator.init().catch((error) => console.error("pending create:", error));
 
@@ -371,6 +419,12 @@ async function main(): Promise<void> {
     if (!fromApp(event) || !ACTION_KINDS.includes(kind as ActionKind) || typeof id !== "string") return;
     act(kind as ActionKind, id);
   });
+  ipcMain.handle("fyso:engines-view", (event) => (fromApp(event) ? claude.view() : null));
+  ipcMain.handle("fyso:engines", async (event, value: unknown) => {
+    const command = fromApp(event) ? enginesCommand(value) : null;
+    // Not awaited: a sign-in waits for the browser; the window follows fyso:engines-view.
+    if (command) claude.command(command).catch((error) => console.error(`engines ${command.kind}:`, (error as Error).message));
+  });
   ipcMain.handle("fyso:create-view", (event) => (fromApp(event) ? creator.view() : null));
   ipcMain.handle("fyso:biz-view", (event) => (fromApp(event) ? bizFlow.view() : null));
   ipcMain.handle("fyso:biz", async (event, value: unknown) => {
@@ -393,6 +447,7 @@ async function main(): Promise<void> {
   app.on("before-quit", (event) => {
     quitting = true;
     environments.stop();
+    claude.stop();
     // A copied password does not outlive the app that promised to clear it.
     if (clipboardClear.pending) {
       event.preventDefault();
@@ -429,6 +484,7 @@ async function main(): Promise<void> {
   // macOS: clicking the Dock icon brings the window back (after the first window, never a second one).
   app.on("activate", () => showWindow());
   environments.start();
+  void claude.check();
   const ready = `fyso: ready in ${Math.round(performance.now() - t0)} ms, tray ${hasTray ? "on" : "off"}, ${environments.snapshot.environments.length} environments`;
   console.log(ready);
   // The same line for a driver that asks the main process (driver/smoke.ts): its piped output is not always read.

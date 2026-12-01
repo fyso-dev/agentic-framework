@@ -2,6 +2,7 @@
 // them (installer/macos/app/Fyso.swift, instance()): the slug that names its process-compose
 // socket and the panel URL.
 import { basename, join } from "node:path";
+import { readClaudeFiles, type ClaudeFiles } from "../engines/claude-secret.ts";
 import { answers, readOptional } from "../registry/legacy.ts";
 import type { Environment } from "../registry/model.ts";
 import { localFolder } from "./wsl.ts";
@@ -15,6 +16,8 @@ export type ProjectFiles = {
   readonly tinyauth?: string | null;
   /** extensions/biz/tinyauth.providers.yaml, fyso-ext-biz's sign-in provider (D99). */
   readonly bizProvider?: string | null;
+  /** What it holds for Claude (D100); null for an environment in WSL. */
+  readonly claude?: ClaudeFiles | null;
 };
 
 /**
@@ -23,7 +26,14 @@ export type ProjectFiles = {
  */
 export type SignIn = "password" | "biz";
 
-export type ProjectInfo = { readonly slug: string; readonly panelUrl: string; readonly socket: string; readonly log: string; readonly signIn: SignIn };
+export type ProjectInfo = {
+  readonly slug: string;
+  readonly panelUrl: string;
+  readonly socket: string;
+  readonly log: string;
+  readonly signIn: SignIn;
+  readonly claude: ClaudeFiles | null;
+};
 
 /** fyso-ext-biz's provider id, the value its connection hook gives `oauth.autoRedirect`. */
 export const BIZ_PROVIDER = "fyso-biz";
@@ -87,17 +97,19 @@ export function projectInfo(environment: Environment, files: ProjectFiles): Proj
     socket: socketPath(slug, environment.port),
     log: join(localFolder(environment), ".data", "logs", "desktop.log"),
     signIn: signIn(environment, files),
+    claude: files.claude ?? null,
   };
 }
 
 export async function readProjectInfo(environment: Environment): Promise<ProjectInfo> {
   const folder = localFolder(environment);
   const biz = environment.origin.kind === "biz";
-  const [answersText, panelProject, tinyauth, bizProvider] = await Promise.all([
-    readOptional(join(folder, ".copier-answers.yml")),
+  const answersText = await readOptional(join(folder, ".copier-answers.yml"));
+  const [panelProject, tinyauth, bizProvider, claude] = await Promise.all([
     readOptional(join(folder, ".data", "panel", "project.json")),
     biz ? readOptional(join(folder, "project", "auth", "tinyauth.yaml")) : null,
     biz ? readOptional(join(folder, "extensions", "biz", "tinyauth.providers.yaml")) : null,
+    environment.distribution ? null : readClaudeFiles(folder, answers(answersText ?? "").get("engine")),
   ]);
-  return projectInfo(environment, { answers: answersText, panelProject, tinyauth, bizProvider });
+  return projectInfo(environment, { answers: answersText, panelProject, tinyauth, bizProvider, claude });
 }

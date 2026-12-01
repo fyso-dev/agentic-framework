@@ -207,6 +207,32 @@ test('framework scripts create temporary files under TMPDIR, which Dagu passes t
   assert.ok(dagu.includes('CLAUDE_CODE_TMPDIR'),'Dagu steps that run Claude Code must receive its temporary folder');
 });
 
+// D100: a Keychain login is out of reach inside the sandbox, so OpenMausBot and Dagu start
+// with the project's CLAUDE_CODE_OAUTH_TOKEN, decrypted fresh, and Dagu hands it to its steps.
+test('the project\'s Claude token reaches the confined services, decrypted at each start',()=>fixture(home=>{
+  const {execFileSync}=require('node:child_process');
+  const dir=path.resolve(__dirname,'../template/framework/scripts');
+  for (const name of ['run-omb.sh','run-dagu.sh']) {
+    const text=fs.readFileSync(path.join(dir,name),'utf8');
+    assert.match(text,/claude_token=\$\(claude_token_env\)/,`${name} reads the token from secrets.enc.yaml`);
+    assert.ok(text.indexOf('claude_token_env')<text.indexOf('confined_exec'),`${name} passes it into the sandbox`);
+  }
+  const dagu=fs.readFileSync(path.join(dir,'run-dagu.sh'),'utf8').match(/DAGU_ENV_PASSTHROUGH_PREFIXES=(\S+)/)[1].split(',');
+  assert.ok(dagu.includes('CLAUDE_CODE_OAUTH_TOKEN'),'Dagu steps that run Claude Code must receive its token');
+  // lib.sh with a stub sops that answers only for the key it was asked.
+  fs.mkdirSync(path.join(home,'framework/scripts'),{recursive:true});
+  fs.copyFileSync(path.join(dir,'lib.sh'),path.join(home,'framework/scripts/lib.sh'));
+  fs.mkdirSync(path.join(home,'bin'));
+  fs.writeFileSync(path.join(home,'bin/sops'),'#!/bin/sh\n[ "$3" = \'["CLAUDE_CODE_OAUTH_TOKEN"]\' ] && printf %s "token-$SOPS_AGE_KEY_FILE"\n',{mode:0o755});
+  const run=()=>execFileSync('bash',['-c','source framework/scripts/lib.sh && claude_token_env'],
+    {cwd:home,encoding:'utf8',env:{PATH:`${path.join(home,'bin')}:/usr/bin:/bin`,HOME:home,MISE_SOPS_AGE_KEY_FILE:'/k'}});
+  assert.equal(run(),'','no secrets file: nothing');
+  fs.writeFileSync(path.join(home,'secrets.enc.yaml'),'OTHER: ENC[x]\n');
+  assert.equal(run(),'','no token in the secrets: nothing');
+  fs.writeFileSync(path.join(home,'secrets.enc.yaml'),'OTHER: ENC[x]\nCLAUDE_CODE_OAUTH_TOKEN: ENC[y]\n');
+  assert.equal(run(),'CLAUDE_CODE_OAUTH_TOKEN=token-/k','decrypted with the admin key');
+}));
+
 // Confined Dagu steps cannot see the uv-managed Pythons of the user's home; without a
 // pinned Python uvx falls back to the system one (3.9 on macOS) and Copier refuses it.
 test('every framework Copier call runs on a pinned Python',()=>{
