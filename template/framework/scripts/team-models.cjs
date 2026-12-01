@@ -51,8 +51,7 @@ function repair(file, engines, {write = true} = {}) {
 }
 
 async function runtime(rendered, out, engines, env = process.env) {
-  const {createRequire} = require('node:module');
-  const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding: 'utf8'}).trim()))('yaml');
+  const yaml = require('./which.cjs').yaml();
   const res = await fetch(`http://127.0.0.1:${env.FYSO_OMB_PORT}/api/bots`, {signal: AbortSignal.timeout(10000)});
   if (!res.ok) throw Error(`OpenMausBot bot list unavailable (${res.status})`);
   const live = (await res.json()).bots || [];

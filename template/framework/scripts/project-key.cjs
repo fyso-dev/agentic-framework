@@ -9,7 +9,6 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const {execFileSync, spawnSync} = require('node:child_process');
-const loadYaml = require('./yaml-lib.cjs');
 
 const root = process.env.FYSO_ROOT || process.cwd();
 const data = process.env.FYSO_DATA || path.join(root, '.data');
@@ -29,7 +28,7 @@ const opens = key => spawnSync('sops', ['decrypt', secrets], {env:ageEnvironment
 // The recipient also goes into .sops.yaml, so files sops creates later include it.
 function addToSopsConfig(recipient) {
   if (!fs.existsSync(sopsConfig)) fail('.sops.yaml is missing; run mise run setup');
-  const yaml = loadYaml();
+  const yaml = require('./which.cjs').yaml();
   const doc = yaml.parseDocument(fs.readFileSync(sopsConfig, 'utf8'));
   const rules = doc.get('creation_rules');
   const rule = rules && rules.items.find(item => new RegExp(String(item.get('path_regex') || '.*')).test('secrets.enc.yaml'));

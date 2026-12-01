@@ -3,7 +3,7 @@
 // normalizes, validates, digests and proposes the project's team.yaml change. Applying it
 // stays the person's reviewed bots plan/apply.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-const {execFileSync} = require('node:child_process'), {createRequire} = require('node:module');
+const {execFileSync} = require('node:child_process');
 
 const FORMAT = 'omb-team/1', MAX_BYTES = 512 * 1024, MAX_SKILLS = 64;
 const ROOT_VAR = '${FYSO_ROOT}', MARKER = '__FYSO_PATH_ROOT__';
@@ -23,7 +23,7 @@ let yamlLib;
 function yamlModule() {
   // The project's pinned `yaml` CLI (npm:yaml in mise.toml) carries the library.
   if (!yamlLib) {
-    try { yamlLib = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding: 'utf8'}).trim()))('yaml'); }
+    try { yamlLib = require('./which.cjs').yaml(); }
     catch { yamlLib = require('yaml'); }
   }
   return yamlLib;

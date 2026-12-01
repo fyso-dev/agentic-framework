@@ -110,7 +110,7 @@ async function writeStack(env) {
 
   const state = path.join(data, 'windows-supervisor');
   fs.mkdirSync(path.join(data, 'logs'), {recursive: true});
-  const yaml = require('./yaml-lib.cjs')();
+  const yaml = require('./which.cjs').yaml();
   fs.writeFileSync(path.join(state, 'stack.yaml'), yaml.stringify({version: '0.5', processes: services}, {defaultStringType: 'QUOTE_SINGLE'}), {flag: 'wx'});
   fs.writeFileSync(path.join(state, 'endpoints.json'), JSON.stringify({control, connector, mcp}), {flag: 'wx'});
   return control;

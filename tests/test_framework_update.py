@@ -53,7 +53,7 @@ class FrameworkUpdate(unittest.TestCase):
                 env['SRC'] = '../source' if alternative else ''
                 scripts = project / 'framework/scripts'
                 scripts.mkdir(parents=True)
-                for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs']:
+                for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs']:
                     shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
                 for name, step in [('mcp-config.cjs', 'mcp'), ('panel-data.cjs', 'panel')]:
                     (scripts / name).write_text(
@@ -129,7 +129,7 @@ class FrameworkUpdate(unittest.TestCase):
             run(COPIER + ['copy', '--trust', '--defaults', str(source), '.'])
             scripts = project / 'framework/scripts'
             scripts.mkdir(parents=True)
-            for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs']:
+            for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs']:
                 shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
             for name in ['mcp-config.cjs', 'panel-data.cjs']:
                 (scripts / name).write_text('')

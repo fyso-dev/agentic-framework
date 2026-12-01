@@ -117,6 +117,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-12-01: **Confined workflows failed on macOS when a home-folder PATH entry went through a link.** Seatbelt checks the link itself, and `toolchain()` allowed only where it leads. Node's spawn by name stops with EPERM at the first PATH entry it cannot look into, so every Dagu step that started `which` (or `git`, `sops`, `openmausbot`) failed with `spawnSync which EPERM`. The Bot Architect, the setup check and snapshots were affected. On macOS the links themselves are now readable; nothing beside them is, as a macOS 15 runner showed. Not on Linux, where a denied entry looks empty (ENOENT, skipped) and bubblewrap would bind the link's whole target. Framework scripts find `yaml` and `srt` in-process (`which.cjs`, which also took over the native Windows `yaml` lookup through `mise where npm:yaml`). Existing environments need `copier update`, then `mise run down && mise run up`.
+
 Desktop Windows integration uses the native runtime for new local projects and retains the WSL transport for registered WSL projects. The desktop release workflow runs the native lifecycle on Windows x64 before publication. [Desktop installer](../installer/desktop/README.md)
 
 Windows startup now recovers supervisor state left by an interrupted run when the stored loopback port refuses the connection. Startup also uses the same unauthenticated API route as doctor to detect gateway readiness. [Native Windows runtime](windows-native.md)
