@@ -74,3 +74,18 @@ test('the gateway reaches an extension over its socket, or over loopback with it
   assert.ok(tcp.includes('"outputs":["127.0.0.1:51234","secret-token"]'));
   assert.ok(tcp.includes('"X-Fyso-Ext-Token":["{fyso_ext_token}"]'));
 });
+
+test('a Windows restart waits until the stopped project no longer listens', async () => {
+  const {waitForPorts} = require('../template/framework/scripts/ext.cjs');
+  const net = require('node:net');
+  const server = net.createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  setTimeout(() => server.close(), 1200);
+  const started = Date.now();
+  // Synchronous by design (ext.cjs runs its steps in order): in a child, so this process can close the port.
+  const {promisify} = require('node:util');
+  const waited = await promisify(require('node:child_process').execFile)(process.execPath, ['-e', `const t=Date.now();require(${JSON.stringify(require.resolve('../template/framework/scripts/ext.cjs'))}).waitForPorts([${port}],{timeoutMs:10000});console.log(Date.now()-t)`], {encoding: 'utf8'});
+  assert.ok(Number(waited.stdout) >= 1200 + 2000 - 300, `returned after ${waited.stdout} ms`);
+  assert.ok(Date.now() - started < 10000);
+});

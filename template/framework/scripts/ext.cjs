@@ -68,6 +68,16 @@ function stackRunning() {
   return pc(['process', 'list'], {quiet: true, check: false}) === 0;
 }
 
+/** Wait (at most a minute) until nothing listens on these loopback ports any more. */
+function waitForPorts(ports, {timeoutMs = 60_000} = {}) {
+  const listening = port => spawnSync(process.execPath, ['-e', `require('net').connect(${Number(port)},'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))`], {windowsHide: true}).status === 0;
+  const end = Date.now() + timeoutMs;
+  const wanted = ports.filter(port => /^\d+$/.test(String(port || '')));
+  while (Date.now() < end && wanted.some(listening)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  // The last process may still release its files a moment after its listener.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+}
+
 /**
  * Load tools, processes and routes before a hook can contact its own service. Linux and macOS
  * reload the running supervisor and restart the login and the gateway, then run the hooks. Native
@@ -80,6 +90,9 @@ function activate() {
   if (!stackRunning()) return;
   if (windows) {
     run('mise', ['run', '--raw', 'down'], {out: 2});
+    // `down` returns before every service has exited: an OpenMausBot still closing holds its data
+    // folder's lease, and a new one started at once exits (seen on the Windows runner).
+    waitForPorts([process.env.FYSO_HTTP_PORT, process.env.FYSO_OMB_PORT, process.env.FYSO_OMB_WEBHOOK_PORT, process.env.FYSO_DAGU_PORT]);
     run('mise', ['run', '--raw', 'up'], {out: 2, env: {...process.env, FYSO_UP_SKIP_HOOKS: '1'}});
     run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2});
     return;
@@ -158,7 +171,7 @@ function applyAdd(argv) {
   console.log(JSON.stringify({id, mode: 'add', version: version || null, from: null, changed: true, commit}));
 }
 
-module.exports = {add, applyAdd, refresh, activate, slots};
+module.exports = {add, applyAdd, refresh, activate, slots, waitForPorts};
 if (require.main === module) {
   try {
     const [operation, ...argv] = process.argv.slice(2);
