@@ -66,9 +66,9 @@ test('the first apply succeeds when slow sync steps outlast the OpenMausBot keep
   fs.writeFileSync(path.join(root,'.gitignore'),'bin/\n.data/\nlive.json\n');
   fs.writeFileSync(path.join(root,'.copier-answers.yml'),`_src_path: ${'/'}home/someone/agentic-framework\n`);
   fs.writeFileSync(path.join(root,'project/bots/team.yaml'),'version: 1\nbots: []\n');
-  fs.copyFileSync(require.resolve('../template/framework/scripts/check-paths.sh'),path.join(root,'framework/scripts/check-paths.sh'));
+  fs.copyFileSync(require.resolve('../template/framework/scripts/check-paths.cjs'),path.join(root,'framework/scripts/check-paths.cjs'));
   // The snapshot after the bots commit is the slow one: it outlasts the idle connection.
-  fs.writeFileSync(path.join(root,'framework/scripts/snapshot.sh'),'#!/bin/sh\n[ "$1" = commit ] || exit 0\n[ ! -f .data/committed ] || sleep 1.5\ntouch .data/committed\n',{mode:0o755});
+  fs.writeFileSync(path.join(root,'framework/scripts/snapshot.cjs'),"const fs=require('node:fs');if(process.argv[2]==='commit'){if(fs.existsSync('.data/committed'))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1500);fs.mkdirSync('.data',{recursive:true});fs.writeFileSync('.data/committed','');}\n");
   fs.writeFileSync(path.join(bin,'gitleaks'),'#!/bin/sh\nexit 0\n',{mode:0o755});
   fs.writeFileSync(path.join(bin,'openmausbot'),`#!/usr/bin/env node
 const fs=require('node:fs'),[cmd,sub,file,...rest]=process.argv.slice(2);
