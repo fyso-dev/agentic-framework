@@ -44,7 +44,7 @@ function parseArgs(argv) {
 
 // The whole policy as data: what may be read and written, and the environment the
 // confined process gets. Pure, so it can be tested without a sandbox.
-function policy(options, env = process.env, home = os.homedir()) {
+function policy(options, env = process.env, home = os.homedir(), platform = process.platform) {
   if (!options.root || !path.isAbsolute(options.root)) fail('--root must be the absolute project folder');
   const root = path.resolve(options.root);
   const data = path.resolve(options.data || path.join(root, '.data'));
@@ -86,7 +86,7 @@ function policy(options, env = process.env, home = os.homedir()) {
   return {
     root, data, privateHome, scratch, projectKey, credentials, sockets, vars,
     denyRead,
-    allowRead: [...new Set([root, scratch, ...toolchain(env, home, denyRead), ...credentials.map(c => c.target), ...options.allowRead.map(p => path.resolve(p))])],
+    allowRead: [...new Set([root, scratch, ...toolchain(env, home, denyRead, platform), ...credentials.map(c => c.target), ...options.allowRead.map(p => path.resolve(p))])],
     allowWrite: [...new Set([root, scratch, ...credentials.map(c => c.target), ...options.allowWrite.map(p => path.resolve(p))])],
   };
 }
@@ -103,14 +103,16 @@ function projectSockets({project, port}) {
 
 // Folders the toolchain is read from: mise's data, every PATH entry in the home folder
 // and where its links lead (the claude CLI links into ~/.local/share/claude), unless it
-// lies in a denied folder other than the home folder itself. A PATH entry reached through
-// a link in the home folder needs that link readable too: Seatbelt checks the link itself,
-// and a spawn by name stops with EPERM at the first PATH entry it cannot look into.
-function toolchain(env, home, denyRead) {
+// lies in a denied folder other than the home folder itself. macOS: a PATH entry reached
+// through a link in the home folder needs that link readable too. Seatbelt checks the link
+// itself, and a spawn by name stops with EPERM at the first PATH entry it cannot look into.
+// Not on Linux: there a denied entry only looks empty, and bubblewrap would bind the link's
+// whole target.
+function toolchain(env, home, denyRead, platform) {
   const denied = denyRead.filter(p => p !== home);
   const dirs = new Set([env.MISE_DATA_DIR || path.join(home, '.local/share/mise')]);
   for (const dir of String(env.PATH || '').split(path.delimiter).filter(Boolean)) {
-    for (let at = path.resolve(dir); inside(at, home) && at !== home; at = path.dirname(at))
+    for (let at = path.resolve(dir); platform === 'darwin' && inside(at, home) && at !== home; at = path.dirname(at))
       try { if (fs.lstatSync(at).isSymbolicLink()) dirs.add(at); } catch {}
     if (!inside(real(dir), home)) continue;
     dirs.add(real(dir));
