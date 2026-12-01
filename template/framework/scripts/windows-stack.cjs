@@ -22,7 +22,8 @@ function extensionProcess(id, name, spec, node, health) {
     entrypoint: [node, 'framework/scripts/extensions.cjs', 'run', id, '--', node, ...rest],
     ...Object.fromEntries(keep.filter(key => spec[key] !== undefined).map(key => [key, spec[key]])),
     ...(spec.readiness_probe && {readiness_probe: {
-      http_get: health, initial_delay_seconds: 2, period_seconds: 3, timeout_seconds: 10, failure_threshold: 40,
+      // Both forms of the private API answer GET /health with 204; process-compose wants 200 unless told.
+      http_get: {...health, status_code: 204}, initial_delay_seconds: 2, period_seconds: 3, timeout_seconds: 10, failure_threshold: 40,
     }}),
   };
 }

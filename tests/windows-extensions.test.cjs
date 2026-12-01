@@ -21,7 +21,7 @@ test('an extension process runs through the launcher\'s Node entry, its probe on
   assert.deepEqual(extensionProcess('biz', 'ext-biz-login', spec, 'C:/node/node.exe', health), {
     entrypoint: ['C:/node/node.exe', 'framework/scripts/extensions.cjs', 'run', 'biz', '--', 'C:/node/node.exe', 'extensions/biz/gateway.cjs'],
     availability: {restart: 'always', backoff_seconds: 3},
-    readiness_probe: {http_get: health, initial_delay_seconds: 2, period_seconds: 3, timeout_seconds: 10, failure_threshold: 40},
+    readiness_probe: {http_get: {...health, status_code: 204}, initial_delay_seconds: 2, period_seconds: 3, timeout_seconds: 10, failure_threshold: 40},
   });
   const plain = extensionProcess('biz', 'ext-biz-publication', {command: 'framework/scripts/run-ext.sh biz -- node extensions/biz/publication.cjs connect'}, 'node.exe', health);
   assert.deepEqual(plain.entrypoint.slice(5), ['node.exe', 'extensions/biz/publication.cjs', 'connect']);
