@@ -98,6 +98,8 @@ The Windows supervisor helper starts process-compose on loopback with a token in
 
 Windows startup checks the ten project ports before launching the supervisor. An ARM64 test held the OpenMausBot port in a separate listener and confirmed the startup configuration rejected the collision, left that listener open and released the ports it had already checked.
 
+On the x64 runner, the extension install's stop and start left OpenMausBot's data-directory lease behind and OpenMausBot refused to start, naming a PID that Windows had already given to another process: on Windows it judges the lease by PID alone. The startup configuration now removes that lease after it has proven OpenMausBot's ports free under the start lock with no supervisor running, and records what it removed in `logs/omb-lease.log`.
+
 Two generated Windows ARM64 projects ran simultaneously with separate ten-port blocks and fresh credentials. Each project authenticated to its own panel, Dagu and OpenMausBot, and the OpenMausBot environment IDs differed. Each rejected the other project's password and session token, including when the token was presented under the expected cookie name. Stopping one project closed its gateway and the sibling still accepted its own login.
 
 The stock Caddy configuration now quotes project paths. ARM64 Caddy failed to adapt the old configuration when the project path contained spaces. It adapted the revised configuration and retained the panel path and a discovered extension route.
