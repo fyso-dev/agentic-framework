@@ -19,7 +19,15 @@ export type FakeBizOptions = {
   readonly organizationName?: string;
   readonly subject?: string;
   readonly port?: number;
+  /**
+   * The model of the bot in the department's one Biz team (an `omb-team/1` package the extension's
+   * managed teams deliver, as OpenMausBot names it: `<engine>/<model>`); null: no team.
+   */
+  readonly teamModel?: string | null;
 };
+
+/** The department team the fake offers: its id, name and only bot. */
+export const FAKE_TEAM = { id: "e1", name: "Prospeccion", bot: "Prospector" } as const;
 
 export type FakeBiz = {
   readonly url: string;
@@ -63,7 +71,23 @@ export async function startFakeBiz(options: FakeBizOptions = {}): Promise<FakeBi
   const codes = new Map<string, Code>();
   const tokens = new Map<string, Token>();
   const refreshes = new Map<string, Token>();
-  const departments = [{ departamento_id: "d0", nombre: "Operaciones", rol: { name: "Líder" }, equipos: [] as unknown[] }];
+  const teamModel = options.teamModel === undefined ? null : options.teamModel;
+  const departments = [{ departamento_id: "d0", nombre: "Operaciones", rol: { name: "Líder" }, equipos: teamModel ? [{ equipo_id: FAKE_TEAM.id, nombre: FAKE_TEAM.name }] : [] }];
+  const teamYaml = [
+    "version: 1",
+    "teams:",
+    `  - name: ${FAKE_TEAM.name}`,
+    "    brief: Prospección de clientes",
+    "bots:",
+    `  - name: ${FAKE_TEAM.bot}`,
+    `    team: ${FAKE_TEAM.name}`,
+    `    model: ${teamModel ?? ""}`,
+    "    soul: Buscás clientes nuevos para la organización.",
+    "    approval: ask",
+    '    computer: "off"',
+    "rooms: []",
+    "",
+  ].join("\n");
   let origin = "";
 
   const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -96,13 +120,15 @@ export async function startFakeBiz(options: FakeBizOptions = {}): Promise<FakeBi
       case "contexto":
         return { organizacion: organizationName, info: `Sos admin de la organización ${organizationName}.`, departamentos: departments.map((d) => ({ id: d.departamento_id, nombre: d.nombre })) };
       case "listar_equipos":
-        return { equipos: [] };
+        return { equipos: teamModel ? [{ id: FAKE_TEAM.id, nombre: FAKE_TEAM.name, version: 1 }] : [] };
+      case "exportar_equipo":
+        if (!teamModel || String(args.equipo_id) !== FAKE_TEAM.id) return { equipo: null, paquete: null };
+        return { equipo: { id: FAKE_TEAM.id, nombre: FAKE_TEAM.name, version: 1 }, paquete: { formato: "omb-team/1", departamento: FAKE_TEAM.name, team: teamYaml, skills: [] } };
       default:
-        void args;
         return undefined;
     }
   };
-  const TOOLS = ["departamentos_framework", "contexto", "listar_equipos"];
+  const TOOLS = ["departamentos_framework", "contexto", "listar_equipos", "exportar_equipo"];
 
   async function mcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const grant = bearer(req);

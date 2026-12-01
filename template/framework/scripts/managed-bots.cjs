@@ -6,7 +6,6 @@
 // so no request parameter can bypass the check. Without the file nothing is managed.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
-const {createRequire} = require('node:module');
 
 const FILE = 'project/bots/managed.json';
 const ROOT_VAR = '${FYSO_ROOT}';
@@ -20,7 +19,7 @@ let yamlLib;
 function yamlModule() {
   // The project's pinned `yaml` CLI (npm:yaml in mise.toml) carries the library.
   if (!yamlLib) {
-    try { yamlLib = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding: 'utf8'}).trim()))('yaml'); }
+    try { yamlLib = require('./yaml-lib.cjs')(); } // `which yaml`, or mise's npm:yaml on Windows
     catch { yamlLib = require('yaml'); }
   }
   return yamlLib;

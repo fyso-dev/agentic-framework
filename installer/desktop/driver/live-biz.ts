@@ -28,7 +28,7 @@ import { readProjectInfo } from "../src/environments/project.ts";
 import { answers } from "../src/registry/legacy.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { readRegistry } from "../src/registry/store.ts";
-import { startFakeBiz } from "./fake-biz.ts";
+import { FAKE_TEAM, startFakeBiz } from "./fake-biz.ts";
 import { appLaunch, confineMode, confineOff, http, packagedApp, row, sandboxFlags, sleep, waitState, type Reply } from "./helpers.ts";
 
 function required(name: string): string {
@@ -50,7 +50,10 @@ const ORGANIZATION = "acme";
 await mkdir(evidence, { recursive: true });
 await mkdir(projects, { recursive: true });
 
-const biz = await startFakeBiz({ organization: ORGANIZATION, organizationName: "Acme" });
+// The department's Biz team, delivered by the extension's managed teams: on the engine the form
+// chose (Pi on a runner, see placeholderEngine; Claude, the form's default, elsewhere).
+const TEAM_MODEL = process.env.FYSO_LIVE_PLACEHOLDER_ENGINE === "1" ? "pi/openai-codex/gpt-6-luna" : "claude/claude-sonnet-5";
+const biz = await startFakeBiz({ organization: ORGANIZATION, organizationName: "Acme", teamModel: TEAM_MODEL });
 const result: Record<string, unknown> = { platform: process.platform, arch: process.arch, packaged: Boolean(packagedApp), confine: confineMode, fakeBiz: true };
 const file = join(evidence, `biz-${process.platform}.json`);
 const save = () => writeFile(file, JSON.stringify({ ...result, bizRequests: biz.requests, bizUnknown: biz.unknown, bizGranted: biz.granted, bizRevoked: biz.revoked }, null, 2) + "\n");
@@ -317,6 +320,11 @@ try {
   result.environment = { origin: { ...environment.origin, bizUrl: "<fake-biz>" }, port: environment.port, distribution: environment.distribution ?? null };
   result.grant = await grantFacts(environment.folder);
   assert.deepEqual(result.grant, { origin: "<fake-biz>", clientId: true, accessToken: true, refreshToken: true }, "the project holds the grant");
+  // Managed teams: the Biz team's bot is in the project's team file, recorded as managed by Biz.
+  const teamFile = await readFile(join(environment.folder, "project", "bots", "team.yaml"), "utf8");
+  const managed = await readFile(join(environment.folder, "project", "bots", "managed.json"), "utf8").catch(() => "");
+  result.managedTeam = { botInTeamFile: teamFile.includes(`name: ${FAKE_TEAM.bot}`), departmentInTeamFile: teamFile.includes(`name: ${FAKE_TEAM.name}`), recordedAsManaged: managed.includes(FAKE_TEAM.bot) };
+  assert.deepEqual(result.managedTeam, { botInTeamFile: true, departmentInTeamFile: true, recordedAsManaged: true }, "the Biz team was delivered");
   result.extensionAnswers = (await readFile(join(environment.folder, ".copier-answers.ext-biz.yml"), "utf8")).split("\n").filter((l) => /^(_commit|biz_access_organization|biz_url):/.test(l)).map((l) => l.replace(biz.url, "<fake-biz>"));
   // The list: the extension's /access verdict as the app reads it, the panel's Biz sign-in, Stop and Start.
   await page.click("#create-to-list").catch(() => {});
