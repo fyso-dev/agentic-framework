@@ -68,8 +68,8 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Page declarations | `extensions/<ext>/pages/*.yaml` | Generic panel navigation (§9) |
 | Public page assets | `extensions/<ext>/panel/**` | Authenticated Caddy static file server (§9) |
 | Panel tile | `extensions/<ext>/app.yaml` | `panel-data.cjs` → `apps.json`, with `group: "extension"` |
-| Connection hook (optional) | `extensions/<ext>/connect.sh` | Runs through `run-ext.sh` after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. On `up` a failing hook is reported and the start still succeeds; install and update report the failure. Must be idempotent and preserve unrelated project state |
-| Health check | `extensions/<ext>/doctor.sh` | `mise run doctor` runs each one |
+| Connection hook (optional) | `extensions/<ext>/connect.cjs` (Node) or `connect.sh` (Bash) | `connect.cjs` wins when both exist and is the only form native Windows runs (it has no Bash; a `.sh`-only hook is skipped there with a notice). Runs through `run-ext.sh` (its Node entry under `mise exec` on Windows) after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. On `up` a failing hook is reported and the start still succeeds; install and update report the failure. Must be idempotent and preserve unrelated project state |
+| Health check | `extensions/<ext>/doctor.sh` | `mise run doctor` runs each one (Linux and macOS) |
 | Secret names | `extensions/<ext>/secrets.yaml` | `run-ext.sh`, doctor, panel |
 | Setup step (optional) | `extensions/<ext>/setup.yaml` | Panel Setup checklist, `fyso-setup-check` (D51) |
 | Instance switcher (optional) | `extensions/<ext>/switcher.yaml` | Panel top bar, one per project (§9, D94) |
@@ -381,7 +381,7 @@ Who appears in the list is the list server's decision; the panel does not grant 
 
 Direct `ext:add` and `ext:update` activate installed tools and reload the running project before connection hooks, just like panel operations. Hooks wait for core services and their own extension processes, with a two-minute timeout.
 
-Static HTML and any frontend stack work without an SDK. Pages that want the existing look and Dagu interactions may import native ES modules from `/assets/extension-sdk.js`, and `/assets/panel.css` for the shared styles. `PANEL_API_VERSION` is `5`; version 2 added page counters and `refreshBadges`, version 3 the instance switcher, version 4 the project identity (D92), version 5 conditional pages (D95), and none removed anything.
+Static HTML and any frontend stack work without an SDK. Pages that want the existing look and Dagu interactions may import native ES modules from `/assets/extension-sdk.js`, and `/assets/panel.css` for the shared styles. `PANEL_API_VERSION` is `6`; version 2 added page counters and `refreshBadges`, version 3 the instance switcher, version 4 the project identity (D92), version 5 conditional pages (D95), version 6 the gateway snippets `fyso_ext_upstream` and `fyso_ext_forward_auth` for the extension's private API (native Windows, D99), and none removed anything.
 
 The SDK exports `mountExtensionPage(Component, messagesByLanguage)`, React hooks/JSX runtime, `useTranslation`, `useStore`, `botRoster` (live bots plus team-file drafts, as on the Bots screen), `useDaguAction`, `ActionButton`, `ActionStatus`, `External`, `RelTime` and `refreshBadges`. `mountExtensionPage` applies the host's language/theme and initializes the same authenticated project client inside the page. Backend requests use gateway-root URLs, so nested extension pages do not need a base tag and may keep relative asset URLs. The extension owns its resource bundles. A bundler may map `@fyso/panel`, `react` and `react/jsx-runtime` to this single hosted ES module so React is reused rather than bundled again. [fyso-ext-biz](https://github.com/fyso-dev/fyso-ext-biz) is an independently versioned consumer; the extension starter provides a plain HTML example.
 
@@ -400,11 +400,13 @@ A page that needs fast reads, or an action that does not need a Dagu run, can ca
 | Piece | Value |
 |---|---|
 | Route | `/api/ext/<id>/<path>` on the panel origin, behind `fyso_login` |
-| Upstream | Unix socket `$FYSO_EXT_SOCKET` = `/tmp/fyso-ext-<id>-<FYSO_HTTP_PORT>.sock`, set by `run-ext.sh` when the port is known |
+| Upstream | Unix socket `$FYSO_EXT_SOCKET` = `/tmp/fyso-ext-<id>-<FYSO_HTTP_PORT>.sock`, set by `run-ext.sh` when the port is known. Native Windows (no Unix sockets for Node): authenticated loopback, `$FYSO_EXT_LISTEN` = `127.0.0.1:<private port>` and `$FYSO_EXT_TOKEN`, given to the extension's processes by the Windows supervisor; every request except `GET /health` carries `X-Fyso-Ext-Token` (D99) |
 | What arrives | `/<path>` with its query string, the session's `Remote-User`/`Remote-Groups`/`Remote-Email`; never cookies or `Authorization` |
 | Rules | Same as the panel's own APIs: viewers may not use it, writes need the panel `Origin`; ids follow `^[a-z][a-z0-9-]{1,30}$`; anything else under `/api/ext/` is 404 |
 
 The extension's process creates the socket with mode 0600 and removes a stale one before listening. The short `/tmp` path follows the framework's other sockets because macOS limits socket paths to 104 bytes. When nothing listens, the gateway answers 502, so a page can fall back to its Dagu workflow on an older framework or a stopped process.
+
+An extension's own Caddy files (`authorize.caddy`, its routes) reach the API through the framework's snippets, `import fyso_ext_upstream <id>` and `import fyso_ext_forward_auth <id> <uri> { … }` (panel API 6): the socket on Linux and macOS, the private port with the token on native Windows (`framework/caddy/ext-unix.caddy`, `ext-tcp.caddy`). On native Windows an extension process must be `framework/scripts/run-ext.sh <ext> -- node <script…>` (the supervisor runs the launcher's Node entry); its readiness probe becomes the API's `/health`.
 
 Use it for reads and small, idempotent actions. Keep changes that people review, that need run history or that write to the repository on Dagu workflows. The socket is private to the project user. Trust the identity headers only on this socket, never on a TCP port.
 

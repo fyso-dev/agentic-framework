@@ -163,9 +163,12 @@ function launchApp(): Promise<ElectronApplication> {
 }
 try {
   const page = await app.firstWindow();
-  // No choice on Windows: "New environment" is the local form, with the two notices.
-  await page.waitForSelector('#new-view:not([hidden]) #create-local[data-create="form"]:not([hidden])', { timeout: 30_000 });
-  result.choiceHidden = await page.locator("#new-choice").isHidden();
+  // The same choice as elsewhere (Fyso Business too, natively since D99's Biz support), then the
+  // local form with the two Windows notices.
+  await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
+  result.choiceOffered = await page.locator("#choose-biz").isVisible();
+  await page.click("#choose-local");
+  await page.waitForSelector('#create-local[data-create="form"]:not([hidden])', { timeout: 5000 });
   result.notice = (await page.locator("#create-windows").innerText()).split("\n").filter(Boolean);
   await page.screenshot({ path: join(evidence, "create-windows-form.png") });
   await page.fill('input[name="name"]', "CI Windows");
@@ -191,7 +194,7 @@ try {
   if (result.final !== "done" && !result.processes) await diagnose();
   if (result.final !== "done" && log) await probeStart(log).catch((e: Error) => (result.startReplay = [`error: ${e.message}`]));
   assert.equal(result.final, "done", `the create ended as ${String(result.final)}`);
-  assert.equal(result.choiceHidden, true, "Windows showed the Fyso Business choice");
+  assert.equal(result.choiceOffered, true, "Windows did not offer the Fyso Business choice");
 } finally {
   await save();
   await quit(app);

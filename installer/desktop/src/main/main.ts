@@ -208,7 +208,7 @@ async function main(): Promise<void> {
       const place = { folder };
       await handOff(folder, grant);
       await linkCheckout(folder, extension);
-      return spawnMise(place, extensionArgs(extension, { bizUrl: grant.origin, organization: origin.organization, projectId: origin.projectId }), log);
+      return spawnMise(place, extensionArgs(extension, { bizUrl: grant.origin, organization: origin.organization, projectId: origin.projectId }, nativeWindows), log);
     },
     onChange: (view) => window?.webContents.send("fyso:biz-view", view),
   });

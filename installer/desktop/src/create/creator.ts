@@ -34,8 +34,8 @@ const TAIL_LINES = 20;
 
 /**
  * Windows without WSL (D99, ADR 0005): the framework owner's scripts create the environment on
- * this machine instead of install.py. Fyso Business is not offered there yet (its extension's
- * scripts need a Linux shell).
+ * this machine instead of install.py. A Fyso Business environment then gets its connection step
+ * as on Linux and macOS (the extension runs natively there too).
  */
 export type NativeCreate = {
   readonly template: TemplatePin & { readonly dev?: boolean };
@@ -286,7 +286,7 @@ export class Creator {
   async #start(raw: CreateForm, origin: "local" | "biz"): Promise<void> {
     const parsed = parseForm(raw, this.#folder);
     if (!parsed.ok) return this.#set({ kind: "form", error: { kind: "invalid", fields: parsed.fields } });
-    if (this.#deps.native) return origin === "local" ? this.#startNative(parsed.form, this.#deps.native) : this.#set({ kind: "form", error: { kind: "biz-expired" } });
+    if (this.#deps.native) return this.#startNative(parsed.form, this.#deps.native, origin);
     const path = await this.#deps.path();
     if (this.#deps.hostFacts) {
       const missing = missingPrerequisites(this.#deps.platform, await this.#deps.hostFacts(path));
@@ -353,7 +353,7 @@ export class Creator {
    * its own), then the owner's scripts and the project's tasks (native-install.ts). The same
    * running, partial and done states follow as with install.py.
    */
-  async #startNative(form: CreateForm, native: NativeCreate): Promise<void> {
+  async #startNative(form: CreateForm, native: NativeCreate, origin: "local" | "biz"): Promise<void> {
     const parent = this.#folder;
     if (native.facts) {
       const missing = missingNative(await native.facts(parent));
@@ -364,6 +364,9 @@ export class Creator {
     const excludedPorts = reservedPortBlocks(registry).flatMap((b) => [b.first, b.last]);
     const target = await chooseTarget(form, parent, excludedPorts, native.blockFree);
     if (!target) return this.#set({ kind: "form", error: { kind: "prerequisites", missing: ["ports"], fix: "windows" } });
+    // Taken last, as on the install.py path: from here on the creator owns the Biz grant.
+    const bring = origin === "biz" ? (this.#deps.takeBring?.() ?? null) : null;
+    if (origin === "biz" && !bring) return this.#set({ kind: "form", error: { kind: "biz-expired" } });
     const startedAt = Date.now();
     const log = join(this.#deps.dataDir, "logs", `create-${new Date(startedAt).toISOString().replace(/[:.]/g, "-")}.log`);
     const running: Running = {
@@ -371,7 +374,7 @@ export class Creator {
       name: form.name,
       startedAt,
       log,
-      bring: null,
+      bring,
       native: true,
       stage: "preparing",
       phase: "prepare",
@@ -402,10 +405,12 @@ export class Creator {
         script: (name) => join(native.scripts, name),
       });
       if (running.cancelling) running.run.cancel();
-      await this.#finish(running, await running.run.exited);
+      const code = await running.run.exited;
+      await this.#finish(running, code === 0 && bring && !running.cancelling ? await this.#connect(running, running.target ?? target, bring) : code);
     } catch (error) {
       await this.#fail(running, error);
     } finally {
+      await bring?.release().catch(() => {}); // no-op once the grant was handed to the project
       finish();
     }
   }

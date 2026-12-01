@@ -44,7 +44,7 @@ let bizView = { kind: "idle" };
  * @type {"choice" | "local" | "biz"}
  */
 let step = "choice";
-/** Windows without WSL: no Fyso Business choice yet, so "New environment" is the local form. */
+/** Windows without WSL: the form shows the Windows notices; both choices are offered, as elsewhere. */
 let windowsNative = false;
 
 /** @param {"list" | "new"} view */
@@ -63,12 +63,11 @@ function show(view) {
 /** Which part of "New environment" shows. An install in progress always wins. */
 function renderNew() {
   const installing = createView !== null && createView.kind !== "form";
-  if (windowsNative) step = "local";
   const bizForm = step === "biz" && bizView.kind === "chosen";
   byId("new-choice").hidden = installing || step !== "choice";
   byId("biz-flow").hidden = installing || step !== "biz" || bizForm;
   local.hidden = !installing && step !== "local" && !bizForm;
-  byId("back-choice").hidden = installing || step === "choice" || windowsNative;
+  byId("back-choice").hidden = installing || step === "choice";
   byId("create-lead").hidden = bizForm;
   const banner = byId("create-biz-project");
   banner.hidden = !bizForm || installing;

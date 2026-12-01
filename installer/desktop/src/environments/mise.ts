@@ -124,5 +124,7 @@ export async function runMiseTask(place: Place, task: MiseTask, log: string): Pr
     await handle.close();
     if (task === "down") return 0;
   }
-  return (await spawnMise(place, TASKS[task], log)).exited;
+  // Native Windows has no Bash: the hooks' Node runner (connect-extensions.sh's own body).
+  const args = task === "connect" && isNativeWindows(place) ? ["exec", "--", "node", "framework/scripts/connect-extensions.cjs"] : TASKS[task];
+  return (await spawnMise(place, args, log)).exited;
 }

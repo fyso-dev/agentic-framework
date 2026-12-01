@@ -122,8 +122,13 @@ export async function askSupervisor(folder: string, path: string, timeoutMs = 20
     return { kind: "absent" };
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) return { kind: "no-answer" };
+  return getJson(port, path, { "X-PC-Token-Key": token }, timeoutMs);
+}
+
+/** GET `path` on 127.0.0.1:`port` with `headers`; JSON on 200, else what went wrong. */
+function getJson(port: number, path: string, headers: Record<string, string>, timeoutMs: number): Promise<Asked> {
   return new Promise((resolve) => {
-    const req = request({ host: "127.0.0.1", port, path, timeout: timeoutMs, headers: { "X-PC-Token-Key": token } }, (res) => {
+    const req = request({ host: "127.0.0.1", port, path, timeout: timeoutMs, headers }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => (body += chunk));
@@ -139,6 +144,23 @@ export async function askSupervisor(folder: string, path: string, timeoutMs = 20
     req.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ECONNREFUSED" ? { kind: "refused" } : { kind: "no-answer" }));
     req.end();
   });
+}
+
+/**
+ * GET `path` on an extension's private API, which native Windows serves on authenticated loopback
+ * instead of a Unix socket (framework/caddy/ext-tcp.caddy): its port and token are in the running
+ * supervisor's endpoints.json (windows-stack.cjs), gone after `down`. Absent: not running.
+ */
+export async function askExtension(folder: string, id: string, path: string, timeoutMs = 2000): Promise<Asked> {
+  let api: unknown;
+  try {
+    api = (JSON.parse(await readFile(join(folder, SUPERVISOR, "endpoints.json"), "utf8")) as { extensions?: Record<string, unknown> }).extensions?.[id];
+  } catch {
+    return { kind: "absent" };
+  }
+  const { port, token } = (api ?? {}) as { port?: unknown; token?: unknown };
+  if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65535 || typeof token !== "string" || !token) return { kind: "absent" };
+  return getJson(port as number, path, { "X-Fyso-Ext-Token": token }, timeoutMs);
 }
 
 /**

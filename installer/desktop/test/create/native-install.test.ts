@@ -7,6 +7,7 @@ import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import { test } from "node:test";
 import { Creator, type NativeCreate } from "../../src/create/creator.ts";
+import type { Bring } from "../../src/biz/flow.ts";
 import type { InstallEvent } from "../../src/create/events.ts";
 import {
   blockAllowed,
@@ -147,7 +148,7 @@ test("a failed step stops the install there and says which one", async () => {
   assert.deepEqual(events.slice(-2), [{ kind: "step-failed", step: "generate" }, { kind: "result", outcome: "failed", phase: "workflow", message: null }]);
 });
 
-async function nativeHarness(overrides: Partial<NativeCreate> & { codes?: { up?: number; doctor?: number } } = {}) {
+async function nativeHarness({ takeBring, ...overrides }: Partial<NativeCreate> & { codes?: { up?: number; doctor?: number }; takeBring?: () => Bring | null } = {}) {
   const root = await realpath(await scratch());
   const data = join(root, "home");
   const parent = join(root, "Fyso");
@@ -174,6 +175,7 @@ async function nativeHarness(overrides: Partial<NativeCreate> & { codes?: { up?:
     spawn,
     onRegistered: async () => {},
     onChange: (view) => views.push(view),
+    ...(takeBring ? { takeBring } : {}),
     native: { template: NATIVE_TEMPLATE, scripts, facts: null, openDocs: async () => {}, blockFree: async () => true, ...overrides },
   });
   const waitFor = async (kind: CreateView["kind"]) => {
@@ -201,6 +203,48 @@ test("on Windows a finished install is registered on this machine, with no WSL d
   );
   assert.ok(h.views.some((v) => v.kind === "running" && v.windowsNative), "the running view says it is native Windows");
   assert.equal(await readPending(h.data), null);
+});
+
+/** A stand-in for the Biz step: records calls; `exit` is how the extension install ends. */
+function nativeBring(exit: number) {
+  const calls: string[] = [];
+  const value: Bring = {
+    origin: { kind: "biz", bizUrl: "http://127.0.0.1:3000", organization: "acme", organizationName: "Acme", account: null, projectId: null, projectName: null } as Bring["origin"],
+    connect: async (folder) => (calls.push(`connect ${folder}`), { cancel: () => {}, exited: Promise.resolve(exit) }),
+    release: async () => void calls.push("release"),
+  };
+  return { value, calls };
+}
+
+test("on Windows a Fyso Business environment gets its connection step after the install, then is registered with its origin", async () => {
+  const b = nativeBring(0);
+  const h = await nativeHarness({ takeBring: () => b.value });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  await h.waitFor("done");
+  const folder = join(h.parent, "mi-proyecto");
+  assert.deepEqual(b.calls, [`connect ${folder}`, "release"]);
+  assert.ok(h.views.some((v) => v.kind === "running" && v.stage === "connecting" && v.windowsNative), "the progress shows the Biz stage");
+  const [environment] = (await readRegistry(h.data)).environments;
+  assert.equal(environment?.origin.kind, "biz");
+  assert.equal(environment?.distribution, undefined);
+});
+
+test("on Windows a failed connection step leaves a stopped partial install, and a failed install never connects", async () => {
+  const failing = nativeBring(1);
+  const h = await nativeHarness({ takeBring: () => failing.value });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const view = await h.waitFor("partial");
+  assert.ok(view.kind === "partial" && view.phase === "extension");
+  assert.equal((await readRegistry(h.data)).environments.length, 0);
+  const unused = nativeBring(0);
+  const doctor = await nativeHarness({ codes: { doctor: 1 }, takeBring: () => unused.value });
+  await doctor.creator.command({ kind: "start", origin: "biz", form });
+  await doctor.waitFor("partial");
+  assert.deepEqual(unused.calls, ["release"], "never connected, so the grant is given back");
+  const none = await nativeHarness({ takeBring: () => null });
+  await none.creator.command({ kind: "start", origin: "biz", form });
+  const refused = await none.waitFor("form");
+  assert.ok(refused.kind === "form" && refused.error?.kind === "biz-expired");
 });
 
 test("on Windows a doctor failure leaves a stopped project to resume, stopped natively", async () => {

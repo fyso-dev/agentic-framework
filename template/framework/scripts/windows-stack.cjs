@@ -4,7 +4,30 @@ const net = require('node:net');
 const {randomBytes} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 
-async function privatePorts(projectPorts, inUse) {
+/**
+ * An extension process as native Windows runs it. Its process.yaml names the framework's launcher,
+ * `framework/scripts/run-ext.sh <id> -- node <script…>`, a Bash script: the same launcher's Node
+ * entry (extensions.cjs run) takes its place, with this Node. A readiness probe becomes the
+ * extension's private API health check, the one thing every extension with a process serves on
+ * Windows (its exec probes are shell commands).
+ */
+function extensionProcess(id, name, spec, node, health) {
+  const words = String(spec.command || '').trim().split(/\s+/);
+  const [launcher, owner, separator, program, ...rest] = words;
+  if (launcher !== 'framework/scripts/run-ext.sh' || owner !== id || separator !== '--' || program !== 'node' || !rest.length) {
+    throw Error(`Extension ${id}: native Windows runs a process only as "framework/scripts/run-ext.sh ${id} -- node <script>" (${name}).`);
+  }
+  const keep = ['availability', 'depends_on', 'shutdown'];
+  return {
+    entrypoint: [node, 'framework/scripts/extensions.cjs', 'run', id, '--', node, ...rest],
+    ...Object.fromEntries(keep.filter(key => spec[key] !== undefined).map(key => [key, spec[key]])),
+    ...(spec.readiness_probe && {readiness_probe: {
+      http_get: health, initial_delay_seconds: 2, period_seconds: 3, timeout_seconds: 10, failure_threshold: 40,
+    }}),
+  };
+}
+
+async function privatePorts(projectPorts, inUse, count = 3) {
   const reservations = [];
   async function reserve(port) {
     const server = net.createServer();
@@ -21,7 +44,7 @@ async function privatePorts(projectPorts, inUse) {
       }
     }
     const ports = [];
-    while (ports.length < 3) {
+    while (ports.length < count) {
       const port = await reserve(0);
       if (!inUse.has(port)) ports.push(port);
     }
@@ -47,7 +70,12 @@ async function writeStack(env) {
     new Set(projectPorts).size !== projectPorts.length) {
     throw Error('Configure ten distinct project ports between 1024 and 65535.');
   }
-  const [control, connector, mcp] = await privatePorts(projectPorts, reserved);
+  // Installed extensions with processes: each gets a private API port and token (ext-tcp.caddy).
+  const {glob, read, secrets} = require('./extensions.cjs');
+  const extensions = glob('extensions/*/process.yaml').map(file => file.split('/')[1])
+    .filter(id => fs.existsSync(`.copier-answers.ext-${id}.yml`));
+  const [control, connector, mcp, ...extensionPorts] = await privatePorts(projectPorts, reserved, 3 + extensions.length);
+  const extensionApis = Object.fromEntries(extensions.map((id, i) => [id, {port: extensionPorts[i], token: randomBytes(32).toString('base64url')}]));
   const privateServices = {FYSO_CONNECTOR_SETUP_PORT: connector, FYSO_MCP_PORT: mcp,
     FYSO_MCP_PROXY_TOKEN: randomBytes(32).toString('base64url')};
   const auth = 'Basic ' + Buffer.from(`${admin.FYSO_ADMIN_USER}:${admin.FYSO_ADMIN_PASSWORD}`).toString('base64');
@@ -100,7 +128,22 @@ async function writeStack(env) {
   service('mcp-remote', [node, 'framework/scripts/fyso-mcp.cjs', '--http-port', String(mcp)],
     {...base, ...secretTools, ...admin, ...use(['FYSO_MCP_TOKEN', 'FYSO_MCP_CLIENT_SECRET']),
       FYSO_MCP_PROXY_TOKEN: privateServices.FYSO_MCP_PROXY_TOKEN}, false);
+  // Caddy waits for the core services only: an extension that is not ready leaves its routes at 502.
   const depends_on = Object.fromEntries(Object.keys(services).filter(name => name !== 'mcp-remote').map(name => [name, {condition: 'process_healthy'}]));
+  // Each extension's processes get the project's FYSO_* settings (what extensions.cjs run passes
+  // on), their declared secrets and their private API address and token.
+  const projectSettings = Object.fromEntries(Object.entries(env).filter(([name]) => /^FYSO_/.test(name) && !/^FYSO_AUTH_/.test(name) && !/^FYSO_ADMIN_PASSWORD$/.test(name)));
+  const windowsHome = use(['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'HOME']);
+  for (const [id, api] of Object.entries(extensionApis)) {
+    const declared = use(secrets(id).map(entry => entry.name));
+    const values = {...projectSettings, ...base, ...secretTools, ...windowsHome, ...declared,
+      FYSO_EXT_LISTEN: `127.0.0.1:${api.port}`, FYSO_EXT_TOKEN: api.token};
+    for (const [name, spec] of Object.entries(read(`extensions/${id}/process.yaml`)?.processes || {})) {
+      if (services[name]) throw Error(`Extension ${id}: process name ${name} is taken.`);
+      const {entrypoint, ...extra} = extensionProcess(id, name, spec, node, probe(api.port, '/health'));
+      service(name, entrypoint, values, false, extra);
+    }
+  }
   service('prepare-caddy', ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', 'framework/scripts/prepare-caddy.ps1'],
     {...base, ...admin, ...privateServices, ...Object.fromEntries(Object.entries(env).filter(([name]) => /^FYSO_EXT_[A-Z0-9_]+_PORT$/.test(name)))},
     false, {depends_on});
@@ -112,11 +155,18 @@ async function writeStack(env) {
   fs.mkdirSync(path.join(data, 'logs'), {recursive: true});
   const yaml = require('./yaml-lib.cjs')();
   fs.writeFileSync(path.join(state, 'stack.yaml'), yaml.stringify({version: '0.5', processes: services}, {defaultStringType: 'QUOTE_SINGLE'}), {flag: 'wx'});
-  fs.writeFileSync(path.join(state, 'endpoints.json'), JSON.stringify({control, connector, mcp}), {flag: 'wx'});
+  fs.writeFileSync(path.join(state, 'endpoints.json'), JSON.stringify({control, connector, mcp, extensions: extensionApis}), {flag: 'wx'});
+  // Read by ext-tcp.caddy when prepare-caddy adapts the gateway; empty without extensions.
+  fs.mkdirSync(path.join(data, 'caddy'), {recursive: true});
+  fs.writeFileSync(path.join(data, 'caddy', 'extensions.map'),
+    Object.entries(extensionApis).map(([id, api]) => `${id} 127.0.0.1:${api.port} ${api.token}\n`).join(''));
   return control;
 }
 
-writeStack(process.env).then(port => console.log(port)).catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+module.exports = {extensionProcess};
+if (require.main === module) {
+  writeStack(process.env).then(port => console.log(port)).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

@@ -7,61 +7,15 @@ source "$(dirname "$0")/lib.sh"
 auth="$(cd "$(dirname "$0")" && pwd)/github-auth.cjs"
 action=${1:-}; shift || true
 copier() { node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier "$@"; }
-refresh() {
-  local file
-  for file in .config/mise/conf.d/ext-*.toml; do
-    [ ! -f "$file" ] || mise trust "$file"
-  done
-  # Re-enter mise so newly installed extension variables reach panel generation.
-  mise exec -- node framework/scripts/mcp-config.cjs
-  mise exec -- node framework/scripts/panel-data.cjs config
-}
+# The shared steps live in ext.cjs, so native Windows runs the same code (no Bash there).
+refresh() { node framework/scripts/ext.cjs refresh; }
 # Load tools, processes and routes before a hook can contact its own service.
-activate() {
-  install_tools
-  if stack_running; then
-    pc project update >&2
-    # The login authority reads app access at startup (D58); sessions survive the restart.
-    pc process restart web-auth >&2
-    pc process restart caddy >&2
-    mise exec -- framework/scripts/connect-extensions.sh >&2
-  fi
-}
+activate() { node framework/scripts/ext.cjs activate; }
 case "$action" in
   add)
-    # `ext:add <id|src> [-- copier args]`. A bare id comes from the catalogs in
+    # `ext:add <id|src> [-- copier args]` (ext.cjs). A bare id comes from the catalogs in
     # project/marketplaces.yaml, pinned to its latest tag (D31).
-    [ "$#" -gt 0 ] || fail 'Usage: mise run ext:add <id|src> [-- copier args]'
-    src=$1; shift
-    [ "${1:-}" != -- ] || shift
-    args=("$@")
-    if [[ $src =~ ^[a-z][a-z0-9-]{1,30}$ ]] && [ ! -e "$src" ]; then
-      line=$(node framework/scripts/marketplace.cjs resolve "$src") || exit 1
-      src=${line%%$'\t'*}; ref=${line#*$'\t'}
-      [[ " ${args[*]-} " == *" --vcs-ref "* ]] || [ -z "$ref" ] || args+=(--vcs-ref "$ref")
-    fi
-    # Copier saves the source in the answers file, which check-paths scans before every
-    # snapshot: keep machine-specific paths out of it.
-    case $src in "~"/*) src="$HOME/${src#"~/"}" ;; esac
-    if [[ $src == /* ]]; then
-      if [[ $src == "$PWD"/* ]]; then
-        src=${src#"$PWD"/}
-      else
-        msg="$src is a path of this machine; it would be saved in .copier-answers.ext-*.yml and fail check-paths (snapshots). Publish the extension to git (gh:org/repo)."
-        [ -z "${EXT_APPLY:-}" ] || fail "$msg"
-        printf 'warning: %s\n' "$msg" >&2
-      fi
-    fi
-    # First free port of the extension block, for templates that ask `extension_port`.
-    if [[ " ${args[*]-} " != *"extension_port="* ]]; then
-      used=" $(env | sed -n 's/^FYSO_EXT_[A-Z0-9_]*_PORT=//p' | tr '\n' ' ') "
-      for port in $(seq $((FYSO_HTTP_PORT + 10)) $((FYSO_HTTP_PORT + 19))); do
-        [[ $used == *" $port "* ]] || { args+=(-d "extension_port=$port"); break; }
-      done
-    fi
-    copier copy --trust "$src" . ${args[@]+"${args[@]}"}
-    refresh
-    [[ -n "${EXT_APPLY:-}" ]] || activate
+    exec node framework/scripts/ext.cjs add "$@"
     ;;
   update)
     # `ext:update [ext] [-- copier args]`. Copier refuses to update a dirty tree,
@@ -89,6 +43,11 @@ case "$action" in
     # Panel install/upgrade (fyso-ext-install): one commit per change, then load
     # the new processes and routes into the running stack. Prints JSON.
     mode=${1:-${MODE:-}}; id=${2:-${ID:-}}
+    # Adding is ext.cjs's (the desktop app calls it directly on native Windows).
+    if [ "$mode" = add ]; then
+      shift $(( $# < 2 ? $# : 2 ))
+      exec node framework/scripts/ext.cjs apply add "$id" "$@"
+    fi
     [[ $mode =~ ^(add|update|remove|recover)$ && $id =~ ^[a-z][a-z0-9-]{1,30}$ ]] || fail 'Usage: ext.sh apply <add|update|remove|recover> <id> [-- -d key=value ...]'
     # A local caller (the menu bar app) may pass Copier answers to `add`: only `-d key=value` pairs.
     data=()
@@ -131,48 +90,35 @@ case "$action" in
       exit 0
     fi
     changed=false
-    if [ "$mode" = add ]; then
-      changed=true
-      [ ! -e "$answers" ] || fail "$id is already installed"
-      EXT_APPLY=1 "$0" add "$id" -- --defaults ${data[@]+"${data[@]}"} >&2
-      version=$(read_version "$answers")
-      # Commit only this extension's slots (docs/extensions-contract.md §2), never other work.
-      slots=("$answers" ".config/mise/conf.d/ext-$id.toml" "extensions/$id")
-      while IFS= read -r file; do slots+=("$file"); done < <(node -e 'require("./framework/scripts/extensions.cjs").workflows(process.argv[1]).forEach(f=>console.log(f))' "$id")
-      existing=(); for file in "${slots[@]}"; do [ ! -e "$file" ] || existing+=("$file"); done
-      git add -- "${existing[@]}" >&2
-      git diff --cached --quiet -- "${existing[@]}" || git commit -q -m "ext: add $id ${version}" -- "${existing[@]}" >&2
-    else
-      [ -e "$answers" ] || fail "$id is not installed"
-      from=$(read_version "$answers")
-      # A running project always has uncommitted state (bot memory), and Copier refuses
-      # to update a dirty tree. Upgrade in a clean worktree of HEAD, then fast-forward.
-      wt=$(mktemp -d "${TMPDIR:-/tmp}/fyso-ext-update.XXXXXXXX")
-      git worktree add -q --detach "$wt" HEAD >&2
-      trap 'git worktree remove --force "$wt" >/dev/null 2>&1 || true' EXIT
-      # A relative local source (../fyso-ext-foo) means the project root, not the worktree.
-      src=$(node -e 'console.log(require("./framework/scripts/extensions.cjs").read(process.argv[1])._src_path)' "$answers")
-      set_source() { node -e 'require("./framework/scripts/extensions.cjs").setSource(process.argv[1], process.argv[2])' "$1" "$2"; }
-      if [[ $src == .* && -d $src ]]; then
-        set_source "$wt/$answers" "$(cd "$src" && pwd)"
-        git -C "$wt" commit -q -m "tmp: absolute extension source" -- "$answers" >&2
-      fi
-      # Update to the version the catalog offers (the panel showed it), as `add` does.
-      # A source that is not the catalog's keeps Copier's choice: its newest release.
-      ref=$(node framework/scripts/marketplace.cjs resolve "$id" 2>/dev/null) || ref=''
-      if [ -n "$ref" ] && [ "${ref%%$'\t'*}" = "$src" ]; then ref=${ref#*$'\t'}; else ref=''; fi
-      (cd "$wt" && copier update --trust --defaults --answers-file "$answers" ${ref:+--vcs-ref "$ref"} >&2)
-      version=$(read_version "$wt/$answers")
-      if [[ $src == .* && -d $src ]]; then
-        set_source "$wt/$answers" "$src"
-        git -C "$wt" reset -q --soft HEAD~1
-      fi
-      git -C "$wt" add -A >&2
-      git -C "$wt" diff --cached --quiet || { git -C "$wt" commit -q -m "ext: update $id ${version}" >&2; changed=true; }
-      git merge -q --ff-only "$(git -C "$wt" rev-parse HEAD)" >&2 \
-        || fail "uncommitted changes in $id's files block the upgrade; commit or discard them"
-      refresh >&2
+    [ -e "$answers" ] || fail "$id is not installed"
+    from=$(read_version "$answers")
+    # A running project always has uncommitted state (bot memory), and Copier refuses
+    # to update a dirty tree. Upgrade in a clean worktree of HEAD, then fast-forward.
+    wt=$(mktemp -d "${TMPDIR:-/tmp}/fyso-ext-update.XXXXXXXX")
+    git worktree add -q --detach "$wt" HEAD >&2
+    trap 'git worktree remove --force "$wt" >/dev/null 2>&1 || true' EXIT
+    # A relative local source (../fyso-ext-foo) means the project root, not the worktree.
+    src=$(node -e 'console.log(require("./framework/scripts/extensions.cjs").read(process.argv[1])._src_path)' "$answers")
+    set_source() { node -e 'require("./framework/scripts/extensions.cjs").setSource(process.argv[1], process.argv[2])' "$1" "$2"; }
+    if [[ $src == .* && -d $src ]]; then
+      set_source "$wt/$answers" "$(cd "$src" && pwd)"
+      git -C "$wt" commit -q -m "tmp: absolute extension source" -- "$answers" >&2
     fi
+    # Update to the version the catalog offers (the panel showed it), as `add` does.
+    # A source that is not the catalog's keeps Copier's choice: its newest release.
+    ref=$(node framework/scripts/marketplace.cjs resolve "$id" 2>/dev/null) || ref=''
+    if [ -n "$ref" ] && [ "${ref%%$'\t'*}" = "$src" ]; then ref=${ref#*$'\t'}; else ref=''; fi
+    (cd "$wt" && copier update --trust --defaults --answers-file "$answers" ${ref:+--vcs-ref "$ref"} >&2)
+    version=$(read_version "$wt/$answers")
+    if [[ $src == .* && -d $src ]]; then
+      set_source "$wt/$answers" "$src"
+      git -C "$wt" reset -q --soft HEAD~1
+    fi
+    git -C "$wt" add -A >&2
+    git -C "$wt" diff --cached --quiet || { git -C "$wt" commit -q -m "ext: update $id ${version}" >&2; changed=true; }
+    git merge -q --ff-only "$(git -C "$wt" rev-parse HEAD)" >&2 \
+      || fail "uncommitted changes in $id's files block the upgrade; commit or discard them"
+    refresh >&2
     activate
     # `changed: false`: already up to date, nothing was committed; `commit` is then null.
     node -e 'const [id,mode,version,from,changed,commit]=process.argv.slice(1);console.log(JSON.stringify({id,mode,version:version||null,from:from||null,changed:changed==="true",commit:changed==="true"?commit:null}))' \

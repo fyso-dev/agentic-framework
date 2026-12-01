@@ -80,10 +80,12 @@ export class Environments {
   readonly traySupported: boolean;
   readonly shell: Shell;
   readonly onChange: (snapshot: Snapshot) => void;
-  readonly check: (socket: string, distribution?: string) => Promise<Access>;
+  readonly check: (socket: string, distribution?: string, folder?: string) => Promise<Access>;
   readonly observers: Observers;
   /** The WSL distribution of each environment that has one, from the last refresh. */
   #distributions = new Map<string, string>();
+  /** Each environment's folder, from the last refresh (native Windows reads the extension's address there). */
+  #folders = new Map<string, string>();
   readonly now: () => number;
 
   constructor(
@@ -95,7 +97,7 @@ export class Environments {
       check = checkAccess,
       now = Date.now,
       observers = OBSERVERS,
-    }: { check?: (socket: string, distribution?: string) => Promise<Access>; now?: () => number; observers?: Observers } = {},
+    }: { check?: (socket: string, distribution?: string, folder?: string) => Promise<Access>; now?: () => number; observers?: Observers } = {},
   ) {
     this.dir = dir;
     this.traySupported = traySupported;
@@ -117,6 +119,7 @@ export class Environments {
       const registry = await readRegistry(this.dir);
       const observed = await observe(registry.environments, this.observers);
       this.#distributions = new Map(registry.environments.flatMap((e) => (e.distribution ? [[e.id, e.distribution] as const] : [])));
+      this.#folders = new Map(registry.environments.map((e) => [e.id, e.folder] as const));
       const answers = new Map([...this.#access].map(([id, a]) => [id, a.access]));
       next = buildSnapshot(observed, this.#activities, this.traySupported, answers);
     } catch (error) {
@@ -145,7 +148,8 @@ export class Environments {
       if (last && this.now() - last.at < ACCESS_TTL_MS) continue;
       this.#asking.add(e.id);
       const distribution = this.#distributions.get(e.id);
-      void (distribution ? this.check(bizSocket(e.port), distribution) : this.check(bizSocket(e.port)))
+      const folder = this.#folders.get(e.id);
+      void (distribution ? this.check(bizSocket(e.port), distribution) : process.platform === "win32" && folder ? this.check(bizSocket(e.port), undefined, folder) : this.check(bizSocket(e.port)))
         .catch((): Access => "unknown")
         .then(async (access) => {
           this.#asking.delete(e.id);
