@@ -29,6 +29,11 @@ const api = {
   onBiz: (listener) => {
     ipcRenderer.on("fyso:biz-view", (_event, view) => listener(view));
   },
+  enginesView: () => ipcRenderer.invoke("fyso:engines-view"),
+  engines: (command) => ipcRenderer.invoke("fyso:engines", command),
+  onEngines: (listener) => {
+    ipcRenderer.on("fyso:engines-view", (_event, view) => listener(view));
+  },
 };
 
 contextBridge.exposeInMainWorld("fyso", api);

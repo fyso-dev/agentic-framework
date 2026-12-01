@@ -49,6 +49,8 @@ test("both locales have the same keys, and every key the app uses exists", async
   const reasons = ["unreachable", "oauth_not_supported", "registration_failed", "timeout", "denied", "invalid_callback", "token_failed", "refused", "tool_error", "unexpected_response", "invalid_origin"];
   for (const r of reasons) used.add(`biz.reason_${r}`);
   for (const k of ["page_done", "page_failed"]) used.add(`biz.${k}`);
+  for (const k of ["missing_claude", "missing_codex", "signed_out_claude", "signed_out_claude_terminal", "signed_out_codex", "signed_out_pi"]) used.add(`engines.${k}`);
+  for (const r of ["missing", "exited", "timeout", "invalid", "write"]) used.add(`claude.failed_${r}`);
   const missing = [...used].filter((key) => !(key in es));
   assert.deepEqual(missing, []);
 });

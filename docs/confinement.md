@@ -91,7 +91,9 @@ stops with the reason unless `FYSO_CONFINE=off`.
   with a valid login, not across a refresh. For unattended projects prefer
   `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) in `secrets.enc.yaml`.
 - **macOS Keychain logins** (Claude Code without `.credentials.json`) are not reachable
-  from the sandbox; use the token above.
+  from the sandbox; use the token above. The desktop app's "Conectar Claude" writes it into
+  every environment (D100); `run-omb.sh` and `run-dagu.sh` decrypt it at each start and pass
+  it into the sandbox, and Dagu hands it to its steps.
 - **Temporary files.** macOS `mktemp` without a template ignores `TMPDIR` and uses the
   user's temporary folder, which the sandbox denies. Framework scripts always pass
   `"${TMPDIR:-/tmp}/…XXXXXXXX"`, and Dagu hands `TMPDIR` to its steps

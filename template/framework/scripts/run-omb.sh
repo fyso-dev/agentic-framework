@@ -12,6 +12,8 @@ bot_env=()
 while IFS='=' read -r name _; do
   [[ $name == BOT_* || $name == FYSO_EXT_*_PORT ]] && bot_env+=("$name=${!name}")
 done < <(env)
+claude_token=$(claude_token_env)
+[ -z "$claude_token" ] || bot_env+=("$claude_token")
 # Self-hosted connected apps use OMB's native Composio support. The encrypted
 # project secret is mapped only into this server, never inherited from the host.
 # Process-compose can retain an old environment after a panel key update.

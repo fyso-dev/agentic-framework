@@ -8,7 +8,7 @@ const t = (key: string, values?: Record<string, string | number>) => (values ? `
 
 function view(id: string, state: RunState, access: EnvironmentView["access"] = null): EnvironmentView {
   const busy = state === "starting" || state === "stopping"; // the app's own command
-  return { id, name: `Env ${id}`, port: 8400, origin: "local", organization: null, state, folder: `/srv/${id}`, access, log: `/srv/${id}/.data/logs/desktop.log`, miseMissing: false, signIn: "password", can: availableActions(state, busy) };
+  return { id, name: `Env ${id}`, port: 8400, origin: "local", organization: null, state, folder: `/srv/${id}`, access, log: `/srv/${id}/.data/logs/desktop.log`, miseMissing: false, signIn: "password", claude: null, can: availableActions(state, busy) };
 }
 
 const snapshot = (...environments: EnvironmentView[]): Snapshot => ({ environments, traySupported: true, error: null });

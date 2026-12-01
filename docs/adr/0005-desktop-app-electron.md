@@ -38,9 +38,9 @@ The app owns only what nothing else has: the first-run choice, one environment r
 
 **Windows runs each environment inside WSL2** (2026-11-30), as the Qt wizard does. The app calls `wsl.exe --exec` itself for `install.py` and `mise`, with the install request on stdin, instead of `windows.ps1 -Mode Install`, which reads the request (password included) from a file on disk; `windows.ps1 -Mode Check` stays the WSL2 check. Its state comes from inside the distribution: one `wsl.exe` call per poll asks the stacks' sockets, after `wsl.exe --list --running`, so the app never starts a stopped WSL. One module holds this boundary (`installer/desktop/src/environments/wsl.ts`); the design is in the [plan](../desktop-app-plan.md#f6a-design-macos-and-windows).
 
-### Fyso Business and extensions on native Windows (D100)
+### Fyso Business and extensions on native Windows (D101)
 
-2026-12-01, proposed. Main creates, starts and stops Windows environments natively (#135: `Install-FysoNativeDesktop.ps1`, `Invoke-FysoNativeMise.ps1`, the supervisor's loopback status), from the same template source and ref as every other system (`FYSO_SOURCE`, `FYSO_REF`, `main` by default). D100 adds what a Fyso Business environment needs there, keeping that path:
+2026-12-01, proposed. Main creates, starts and stops Windows environments natively (#135: `Install-FysoNativeDesktop.ps1`, `Invoke-FysoNativeMise.ps1`, the supervisor's loopback status), from the same template source and ref as every other system (`FYSO_SOURCE`, `FYSO_REF`, `main` by default). D101 adds what a Fyso Business environment needs there, keeping that path:
 
 - **Install and hooks:** the app installs fyso-ext-biz with `node framework/scripts/ext.cjs apply add biz` on Windows (`ext.sh` elsewhere, which hands over to the same file) and runs the connection step as `connect-extensions.cjs`. The list reads the extension's `/access` on its authenticated loopback (`.data/windows-supervisor/endpoints.json`).
 - **Framework glue in Node** for every system (`ext.cjs`, `panel-actions.cjs`, `snapshot.cjs`…), not PowerShell twins: Linux and macOS run the same code, and the `.sh` files stay as hand-overs.

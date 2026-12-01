@@ -82,6 +82,9 @@ export class Environments {
   readonly onChange: (snapshot: Snapshot) => void;
   readonly check: (socket: string, distribution?: string, folder?: string) => Promise<Access>;
   readonly observers: Observers;
+  /** D100: whether this computer's Claude login is a file confined environments reach. */
+  readonly claudeLogin: () => Promise<boolean>;
+  readonly claudeApplies: boolean;
   /** The WSL distribution of each environment that has one, from the last refresh. */
   #distributions = new Map<string, string>();
   /** Each environment's folder, from the last refresh (native Windows reads the extension's address there). */
@@ -97,7 +100,15 @@ export class Environments {
       check = checkAccess,
       now = Date.now,
       observers = OBSERVERS,
-    }: { check?: (socket: string, distribution?: string, folder?: string) => Promise<Access>; now?: () => number; observers?: Observers } = {},
+      claudeLogin = async () => true,
+      claudeApplies = false,
+    }: {
+      check?: (socket: string, distribution?: string, folder?: string) => Promise<Access>;
+      now?: () => number;
+      observers?: Observers;
+      claudeLogin?: () => Promise<boolean>;
+      claudeApplies?: boolean;
+    } = {},
   ) {
     this.dir = dir;
     this.traySupported = traySupported;
@@ -106,6 +117,8 @@ export class Environments {
     this.check = check;
     this.now = now;
     this.observers = observers;
+    this.claudeLogin = claudeLogin;
+    this.claudeApplies = claudeApplies;
     this.#snapshot = { environments: [], traySupported, error: null };
   }
 
@@ -121,7 +134,8 @@ export class Environments {
       this.#distributions = new Map(registry.environments.flatMap((e) => (e.distribution ? [[e.id, e.distribution] as const] : [])));
       this.#folders = new Map(registry.environments.map((e) => [e.id, e.folder] as const));
       const answers = new Map([...this.#access].map(([id, a]) => [id, a.access]));
-      next = buildSnapshot(observed, this.#activities, this.traySupported, answers);
+      const claudeHost = { applies: this.claudeApplies, login: this.claudeApplies ? await this.claudeLogin() : true };
+      next = buildSnapshot(observed, this.#activities, this.traySupported, answers, claudeHost);
     } catch (error) {
       next = { environments: [], traySupported: this.traySupported, error: (error as Error).message };
     }
@@ -197,6 +211,25 @@ export class Environments {
     const code = await runMiseTask(project.environment, task, project.info.log).catch(() => -1);
     if (code === 0) this.#activities.delete(id);
     else this.#activities.set(id, { kind: "failed", task, code });
+    await this.refresh();
+  }
+
+  /**
+   * Stop and start a running environment, so its services read secrets changed since they
+   * started (process-compose keeps the environment of its first start). Shown on its card.
+   */
+  async restart(id: string): Promise<void> {
+    const project = await this.#project(id);
+    const activity = this.#activities.get(id);
+    if (!project || activity?.kind === "starting" || activity?.kind === "stopping") return;
+    this.#activities.set(id, { kind: "stopping" });
+    await this.refresh();
+    const down = await runMiseTask(project.environment, "down", project.info.log).catch(() => -1);
+    this.#activities.set(id, { kind: "starting" });
+    await this.refresh();
+    const code = down === 0 ? await runMiseTask(project.environment, "up", project.info.log).catch(() => -1) : down;
+    if (code === 0) this.#activities.delete(id);
+    else this.#activities.set(id, { kind: "failed", task: down === 0 ? "up" : "down", code });
     await this.refresh();
   }
 

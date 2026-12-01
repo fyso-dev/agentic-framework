@@ -34,7 +34,7 @@ import { answers } from "../src/registry/legacy.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { readRegistry } from "../src/registry/store.ts";
 import { FAKE_TEAM, startFakeBiz } from "./fake-biz.ts";
-import { appLaunch, appRoot, confineMode, confineOff, http, packagedApp, row, sandboxFlags, sleep, waitState, type Reply } from "./helpers.ts";
+import { appLaunch, appRoot, confineMode, confineOff, http, packagedApp, passEngineStep, row, sandboxFlags, sleep, waitState, type Reply } from "./helpers.ts";
 import { lastJson, panelSession, runStdout, runWorkflow, type WorkflowRun } from "./panel-actions.ts";
 import { fromEnvironment, visibleWindows, watchWindows, type ShownWindow } from "./windows-watch.ts";
 
@@ -411,6 +411,8 @@ try {
   };
   await page.screenshot({ path: join(evidence, "biz-organization.png") });
   await page.click("#biz-bring");
+  // The AI engine step (D100) comes before the form, for Fyso Business creates too.
+  await passEngineStep(page);
   await page.waitForSelector("#create-biz-project:not([hidden])", { timeout: 10_000 });
   result.banner = await page.locator("#create-biz-project-text").innerText();
   await page.click("#create-choose");
