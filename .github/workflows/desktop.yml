@@ -37,12 +37,16 @@ jobs:
             tray: "on"
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Windows: the native live creates download their tools and build the web login.
+    timeout-minutes: ${{ matrix.name == 'windows-x64' && 150 || 60 }}
     defaults:
       run:
         shell: bash
         working-directory: installer/desktop
     env:
+      # The fyso-ext-biz commit the Fyso Business create installs (test only; a person gets the
+      # catalog's latest release, which must be v0.8.8 or later for native Windows).
+      FYSO_EXT_BIZ_TEST_REF: 37775406fb0f6cc6138713e5d560247fdd4686fc
       # Electron and electron-builder downloads, cached between runs. Outside installer/desktop:
       # its package.json says "type": "module", which electron-builder's own CommonJS tools are not.
       ELECTRON_CACHE: ${{ github.workspace }}/.desktop-cache/electron
@@ -56,7 +60,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           # The live create generates its project from this checkout (Copier needs its history).
-          fetch-depth: ${{ (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') && 0 || 1 }}
+          fetch-depth: ${{ (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64' || matrix.name == 'linux-x64') && 0 || 1 }}
       # mise only for `mise generate install-script` (installer/qt/build.py); Node from setup-node,
       # the same pin as installer/desktop/mise.toml.
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
@@ -165,8 +169,10 @@ jobs:
           else
             node driver/smoke.ts
           fi
-      # The installed Windows package must create, start, check, and stop a native environment.
+      # The installed Windows package must create, start, check, and stop a native environment;
+      # there no window of the environment may show (driver/windows-watch.ts).
       - name: Create a local environment
+        id: live
         if: >-
           ${{ !cancelled() && steps.installed.outputs.app &&
           ((matrix.name == 'windows-x64' && github.event_name == 'push') ||
@@ -181,6 +187,46 @@ jobs:
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
           node driver/live-create.ts
+      # An environment brought from Fyso Business (driver/live-biz.ts), on demand like the create
+      # above: against driver/fake-biz.ts (no real account can sign in on a runner), through the
+      # app's own sign-in, form, install and connection step; then the grant, the access the list
+      # shows, the panel's Fyso Business sign-in, the panel's extension update, the extension's two
+      # scheduled workflows through Dagu, the setup and extension checks, Stop and Start. Windows
+      # natively (the installed app, no visible window); Linux with the development Electron and an
+      # unconfined project (FYSO_LIVE_CONFINE=off: the runner lacks the confinement prerequisites).
+      # The template is this checkout and the extension the commit above.
+      - name: Check out fyso-ext-biz for the Fyso Business create
+        id: extension
+        if: >-
+          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'linux-x64' || matrix.name == 'windows-x64') &&
+          (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')) }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: fyso-dev/fyso-ext-biz
+          ref: ${{ env.FYSO_EXT_BIZ_TEST_REF }}
+          path: .desktop-cache/fyso-ext-biz
+          persist-credentials: false
+      - name: Bring an environment from Fyso Business
+        id: biz
+        if: ${{ !cancelled() && steps.extension.outcome == 'success' }}
+        timeout-minutes: 100
+        env:
+          FYSO_LIVE_APP: ${{ runner.os == 'Windows' && steps.installed.outputs.app || '' }}
+          FYSO_LIVE_PORT: "12100"
+          FYSO_LIVE_CONFINE: ${{ runner.os == 'Linux' && 'off' || 'on' }}
+          # No engine is signed in on a runner: a placeholder Pi sign-in stands for it (driver/live-biz.ts).
+          FYSO_LIVE_PLACEHOLDER_ENGINE: "1"
+          FYSO_SOURCE: ${{ github.workspace }}
+          FYSO_REF: ${{ github.sha }}
+        run: |
+          export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
+          export FYSO_EXT_BIZ_SOURCE="$GITHUB_WORKSPACE/.desktop-cache/fyso-ext-biz"
+          [ -n "$FYSO_LIVE_APP" ] || unset FYSO_LIVE_APP
+          if [ "$RUNNER_OS" = Windows ]; then
+            FYSO_EXT_BIZ_SOURCE="$(cygpath -w "$FYSO_EXT_BIZ_SOURCE")" FYSO_SOURCE="$(cygpath -w "$FYSO_SOURCE")" node driver/live-biz.ts
+          else
+            xvfb-run -a node driver/live-biz.ts
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
