@@ -87,6 +87,22 @@ export async function macHostFacts(path: string): Promise<HostFacts> {
   return { tools: found, userNamespaces: null, commandLineTools };
 }
 
+/**
+ * macOS: Apple's own installer of the Command Line Tools. It opens Apple's dialog and returns at
+ * once (non-zero when the tools are there or an install is already under way): the dialog does
+ * the work, and the preflight checks again afterwards.
+ */
+export const CLT_INSTALL = { command: "/usr/bin/xcode-select", args: ["--install"] } as const;
+
+export type Run = (command: string, args: readonly string[]) => Promise<unknown>;
+
+const runQuietly: Run = (command, args) =>
+  new Promise((resolve) => execFile(command, [...args], { timeout: 30_000 }, (error) => resolve(error)));
+
+export async function openCommandLineToolsInstaller(run: Run = runQuietly): Promise<void> {
+  await run(CLT_INSTALL.command, CLT_INSTALL.args);
+}
+
 /** What INSIDE_WSL prints: one line per tool found, then `userns` when bwrap could create a user namespace. */
 export const INSIDE_WSL = `for t in python3 git bwrap socat; do command -v "$t" >/dev/null && echo "$t"; done
 command -v bwrap >/dev/null && bwrap --unshare-user --ro-bind / / true 2>/dev/null && echo userns`;

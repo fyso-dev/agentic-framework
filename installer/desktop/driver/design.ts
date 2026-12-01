@@ -70,7 +70,7 @@ const scenes: Scene[] = [
   { name: "list-registry-error-partial", snapshot: snapshot({ error: "EACCES: permission denied, open '~/.local/share/fyso/registry.json'", environments: [] }), create: partial() },
   { name: "choice", wide: true, view: "new" },
   { name: "form", wide: true, view: "new", step: "local", create: form({ devSource: "~/src/agentic-framework@feat/x" }) },
-  { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "password", "port"] } }) },
+  { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "port"] } }) },
   { name: "form-prerequisites", view: "new", step: "local", create: form({ error: { kind: "prerequisites", missing: ["bwrap", "socat", "userns"], fix: "linux" } }) },
   { name: "running", wide: true, view: "new", create: running() },
   { name: "running-biz-cancelling", view: "new", create: running({ stages: [...stages, "connecting"], stage: "connecting", cancelling: true }) },

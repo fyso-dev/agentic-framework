@@ -13,6 +13,9 @@ const api = {
   onSnapshot: (listener) => {
     ipcRenderer.on("fyso:snapshot", (_event, snapshot) => listener(snapshot));
   },
+  onPassword: (listener) => {
+    ipcRenderer.on("fyso:password", (_event, copy) => listener(copy));
+  },
   onView: (listener) => {
     ipcRenderer.on("fyso:view", (_event, view) => listener(view));
   },

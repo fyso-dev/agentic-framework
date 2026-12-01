@@ -30,8 +30,12 @@ Since macOS 15, Control-click > Open no longer skips this. The browser marks the
 ## What each system needs
 
 - **Linux:** `bubblewrap socat python3 git`, and unprivileged user namespaces (stock Ubuntu 24.04 restricts them; the `.deb` brings its own AppArmor permission for the app, and creating an environment needs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`). The app checks before creating anything and says what is missing.
-- **macOS:** Apple's Command Line Tools (`xcode-select --install`), which bring git and Python 3. The app checks for them. The first environment on a Mac builds the web login (Tinyauth) from its pinned source once (the macOS menu bar app bundles a prebuilt copy instead); on a CI runner the whole first create took about 2.5 minutes.
+- **macOS:** Apple's Command Line Tools, which bring git and Python 3. The app checks for them and, when they are missing, offers a button that opens Apple's installer (`xcode-select --install`); after it finishes, "Ya terminó" checks again and the create goes on. Apple's dialog is not driven on CI: only the command is unit-tested. The first environment on a Mac builds the web login (Tinyauth) from its pinned source once (the macOS menu bar app bundles a prebuilt copy instead); on a CI runner the whole first create took about 2.5 minutes.
 - **Windows:** WSL2 with an Ubuntu distribution named `Ubuntu` that has a non-root user and Python 3 (`wsl --install -d Ubuntu`, restart, open Ubuntu once, then `sudo apt install python3 git curl rsync lsof bubblewrap socat` in it). The app checks this with `installer/qt/runtime/windows.ps1 -Mode Check`, as the Qt wizard does. Environments live inside the distribution (default `~/Fyso`); the app reaches their files through `\\wsl.localhost\Ubuntu\…`, and the panel opens at its `*.localhost` address through WSL's localhost forwarding.
+
+## Panel password
+
+Nobody types one. Each new environment gets the user `admin` and a generated password in the shape `kfmt-pwze-rqsu-7dnx`, which the project keeps encrypted (D64). "Copiar contraseña" on its card, on the done screen and in its tray submenu reads it back with the project's `mise run web-auth:password` (inside WSL on Windows) and puts it in the clipboard; the window never shows it and the app never logs it (D99). It works for environments created with a typed password too; one created before D64 has none stored, and the card says how to set a new one.
 
 ## Development
 
@@ -42,7 +46,7 @@ mise -C installer/desktop run package   # this system's packages into .data/dist
 mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG_STATE_HOME)
 ```
 
-`.github/workflows/desktop.yml` runs on every pull request that touches the app: unit tests, type check, packages and a smoke run of each installed package (`driver/smoke.ts`) on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, plus a dry run of the release publication. A pull request labelled `desktop-live-create` (or a manual run) also creates a local environment from the installed app on macOS and, inside WSL2, on Windows, then starts and stops it from the list (`driver/live-create.ts`).
+`.github/workflows/desktop.yml` runs on every pull request that touches the app: unit tests, type check, packages and a smoke run of each installed package (`driver/smoke.ts`) on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, plus a dry run of the release publication. A pull request labelled `desktop-live-create` (or a manual run) also creates a local environment from the installed app on macOS and, inside WSL2, on Windows, then starts it from the list, signs in to its panel with the password "Copiar contraseña" copied, and stops it (`driver/live-create.ts`). `driver/return.ts` checks locally that a Dock click or a second launch during a Fyso Business sign-in keeps the sign-in on screen and that the browser coming back brings the window to the front on the organization (against `test/biz/fake-biz.ts`).
 
 ## Signing
 

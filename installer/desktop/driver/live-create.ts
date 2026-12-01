@@ -24,7 +24,7 @@ import { WSL_DISTRIBUTION } from "../src/environments/wsl.ts";
 import { canonicalFolder } from "../src/registry/legacy.ts";
 import { addEnvironment, type CanonicalFolder, type Environment, type PortBase } from "../src/registry/model.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../src/registry/store.ts";
-import { row, waitState } from "./helpers.ts";
+import { panelBehindLogin, row, sleep, waitState } from "./helpers.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -69,8 +69,8 @@ try {
   await page.waitForSelector('#create-local[data-create="form"]', { timeout: 5000 });
   await page.fill('input[name="name"]', "CI Create");
   await page.check('input[name="engine"][value="claude"]');
-  await page.fill('input[name="admin"]', "admin");
-  await page.fill('input[name="password"]', "una clave de prueba larga");
+  // No panel user or password to type: the app generates the password.
+  assert.equal(await page.locator('#create-form input[type="password"]').count(), 0);
   await page.fill('input[name="port"]', port);
   const t0 = performance.now();
   await page.click("#create-submit");
@@ -136,11 +136,26 @@ try {
   const info = await readProjectInfo(environment);
   list.panelUrl = info.panelUrl;
   list.gatewayStatus = await gateway(info.panelUrl);
+  // "Copy password" reads the generated password back from the project (through WSL on
+  // Windows), and it signs in to the panel.
+  await listed.evaluate(({ clipboard }) => clipboard.writeText(""));
+  await row(page, environment.id).locator('button[data-action="copy-password"]').click();
+  let password = "";
+  for (const deadline = Date.now() + 120_000; !password && Date.now() < deadline; await sleep(500)) password = await listed.evaluate(({ clipboard }) => clipboard.readText());
+  list.copyNote = await row(page, environment.id).locator("p[data-copy]").getAttribute("data-copy", { timeout: 10_000 }).catch(() => null);
+  list.copiedBytes = Buffer.byteLength(password);
+  list.passwordInPage = password !== "" && (await page.content()).includes(password);
+  const panel = await panelBehindLogin(environment, password);
+  list.panelLogin = { loginStatus: panel.loginStatus, signedInStatus: panel.signedInStatus, signedInTitle: panel.signedInTitle };
   await page.screenshot({ path: join(evidence, "list-running.png") });
   await row(page, environment.id).locator('button[data-action="stop"]').click();
   list.stop = await waitState(page, environment.id, "stopped", 3 * 60_000);
   // The gateway answers a browser without a session with a redirect to the login, or a denial.
   assert.ok([301, 302, 303, 307, 401, 403].includes(list.gatewayStatus as number), `the panel answered ${String(list.gatewayStatus)}`);
+  assert.equal(list.copyNote, "copied", "Copy password did not copy");
+  assert.equal(list.passwordInPage, false, "the password is in the page");
+  assert.equal((list.panelLogin as { loginStatus: number }).loginStatus, 200, "the copied password does not sign in");
+  assert.equal((list.panelLogin as { signedInStatus: number }).signedInStatus, 200);
 } finally {
   await writeFile(join(evidence, "create.json"), JSON.stringify(result, null, 2) + "\n");
   await quit(listed);

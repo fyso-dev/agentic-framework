@@ -115,6 +115,13 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-12-01: **The desktop app asks for no panel password, comes back on its own after the Fyso Business sign-in, and opens Apple's installer.** A tester on macOS returned from authorizing in the browser to the environment list: showing the window (Dock, second launch, tray icon) always sent it to the list. Now it keeps the screen, or shows the sign-in or install under way, and the browser's callback brings the window to the front on the organization. The form no longer has a panel user or password: the app generates one and "Copiar contraseña" reads it back into the clipboard (D99). On macOS, missing Command Line Tools get a button that runs `xcode-select --install` and a "Ya terminó" that checks again. Findings:
+
+- Driven live on Linux, confinement on: the generated password copied from the done screen and the card signs in to the panel (200), is in no process's argv, no plain file and no app output; an environment created with a typed password copies that one. `driver/return.ts` passes here and fails on the previous `main`.
+- Not proven: macOS focus stealing (`app.focus({ steal: true })`) and Apple's dialog, which no runner can drive; only the command is unit-tested. The Biz drivers against a real Fyso Business were type-checked, not run.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/confined/f3-live.json) · [return](../artifacts/delivery-evidence/desktop-app/return.json) · [installer/desktop/README.md](../installer/desktop/README.md#panel-password)
+
 2026-11-30: **The desktop app builds, installs and runs on macOS and Windows, proven on CI runners.** Every pull request that touches it builds the packages on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, installs each and opens it with fresh data folders; on demand it also creates a local environment from the installed app and starts and stops it from the list. On Windows the environment lives in WSL2, which the hosted runner runs. Merging to `main` replaces the `desktop-preview` prerelease with the seven files. Findings:
 
 - electron-builder skips all signing in pull requests, ad hoc included, which left the macOS bundle's seal broken ("damaged" when downloaded). Pull requests now sign ad hoc like the release, and the job checks the seal.

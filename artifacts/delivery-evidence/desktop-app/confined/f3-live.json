@@ -1,71 +1,132 @@
 {
-  "startedAt": "2026-11-29T21:24:55.693Z",
+  "startedAt": "2026-12-01T13:26:16.185Z",
   "source": {
     "source": "<repo>",
-    "ref": "356d1146e2bd5ea1529418b3b78fdd7ccdefa39d",
-    "described": "v0.1.13-37-g356d114",
+    "ref": "cd2aef38b1eff1f3f601818ae6d97be74c87bc5d",
+    "described": "desktop-preview",
     "uncommittedTrackedChanges": true
   },
   "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
   "confine": "on",
   "devOnly": "none in create, cancel and perf; failure skips the preflight",
   "create": {
-    "port": 10060,
+    "port": 12000,
+    "firstRunChoice": {
+      "listHidden": true
+    },
+    "chromiumSandbox": {
+      "anyNoSandboxFlag": true,
+      "renderers": 1,
+      "renderersSandboxed": false,
+      "processes": [
+        {
+          "type": "browser",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "gpu-process",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "utility",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "renderer",
+          "noSandboxFlag": true,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        }
+      ]
+    },
     "create": {
       "stages": [
         {
           "stage": "preparing",
-          "atMs": 73
+          "atMs": 79
         },
         {
           "stage": "generating",
-          "atMs": 331
+          "atMs": 605
         },
         {
           "stage": "configuring",
-          "atMs": 4484
+          "atMs": 5317
         },
         {
           "stage": "starting",
-          "atMs": 6778
+          "atMs": 13257
         },
         {
           "stage": "checking",
-          "atMs": 16546
+          "atMs": 27743
         }
       ],
-      "ms": 18595,
+      "ms": 30328,
       "final": "done"
     },
     "argvSamples": {
-      "samples": 74,
+      "samples": 110,
       "leaks": []
     },
     "confineOffWrittenTo": [],
+    "generatedPassword": {
+      "readableShape": true,
+      "bytes": 19
+    },
+    "doneText": [
+      "F3 Live está listo y en marcha.",
+      "",
+      "Ya figura en tu lista de entornos. El panel te pide el usuario admin y una contraseña: copiala con «Copiar contraseña» y pegala.",
+      "",
+      "Contraseña copiada. En el panel entrá con el usuario admin y pegala; tu navegador puede recordarla para la próxima.",
+      "",
+      "Abrir panel",
+      "Copiar contraseña",
+      "Ver entornos"
+    ],
     "registered": {
       "name": "F3 Live",
       "folder": "<run>/create/projects/f3-live",
-      "port": 10060,
+      "port": 12000,
       "origin": {
         "kind": "local"
-      },
-      "current": true
+      }
     },
     "listedAfterCreate": {
       "seen": [
         "running"
       ],
-      "ms": 2
+      "ms": 3
     },
+    "cardNote": "Contraseña copiada. En el panel entrá con el usuario admin y pegala; tu navegador puede recordarla para la próxima.",
     "copierAnswers": {
-      "_commit": "v0.1.13-37-g356d114",
+      "_commit": "desktop-preview",
       "_src_path": "<repo>",
-      "port_base": "10060",
+      "port_base": "12000",
       "project_slug": "f3-live"
     },
     "doctor": {
       "exit": 0,
-      "ms": 2130,
+      "ms": 2386,
       "tail": [
         "  ✓ web login service answers",
         "  ✓ gateway denies unauthenticated access",
@@ -85,28 +146,41 @@
       "preflightSkippedByApp": false,
       "listeners": {
         "caddy": {
-          "port": 10060,
+          "port": 12000,
           "listener": "caddy",
           "bwrapAncestor": false,
           "otherUserNamespace": false,
           "FYSO_CONFINED": null,
+          "appImageEnv": [],
           "hostSocketsMissingInside": []
         },
         "dagu": {
-          "port": 10061,
+          "port": 12001,
           "listener": "dagu",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
-          "hostSocketsMissingInside": []
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-47710.sock",
+            "fyso-ext-biz-47710.sock",
+            "fyso-mcp-47710.sock",
+            "fyso-sl-47710.sock"
+          ]
         },
         "omb": {
-          "port": 10064,
+          "port": 12004,
           "listener": "MainThread",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
-          "hostSocketsMissingInside": []
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-47710.sock",
+            "fyso-ext-biz-47710.sock",
+            "fyso-mcp-47710.sock",
+            "fyso-sl-47710.sock"
+          ]
         }
       },
       "logsWithPermissionErrors": []
@@ -116,14 +190,14 @@
         "stopping",
         "stopped"
       ],
-      "ms": 266
+      "ms": 265
     },
     "start": {
       "seen": [
         "starting",
         "running"
       ],
-      "ms": 8881
+      "ms": 9396
     },
     "confinementAfterStart": {
       "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
@@ -132,34 +206,47 @@
       "preflightSkippedByApp": false,
       "listeners": {
         "caddy": {
-          "port": 10060,
+          "port": 12000,
           "listener": "caddy",
           "bwrapAncestor": false,
           "otherUserNamespace": false,
           "FYSO_CONFINED": null,
+          "appImageEnv": [],
           "hostSocketsMissingInside": []
         },
         "dagu": {
-          "port": 10061,
+          "port": 12001,
           "listener": "dagu",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
-          "hostSocketsMissingInside": []
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-47710.sock",
+            "fyso-ext-biz-47710.sock",
+            "fyso-mcp-47710.sock",
+            "fyso-sl-47710.sock"
+          ]
         },
         "omb": {
-          "port": 10064,
+          "port": 12004,
           "listener": "MainThread",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
-          "hostSocketsMissingInside": []
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-47710.sock",
+            "fyso-ext-biz-47710.sock",
+            "fyso-mcp-47710.sock",
+            "fyso-sl-47710.sock"
+          ]
         }
       },
       "logsWithPermissionErrors": []
     },
     "panel": {
-      "panelUrl": "http://panel.f3-live-10060.localhost:10060",
+      "panelUrl": "http://panel.f3-live-12000.localhost:12000",
       "anonymousStatus": 302,
       "loginStatus": 200,
       "signedInStatus": 200,
@@ -170,46 +257,70 @@
         "stopping",
         "stopped"
       ],
-      "ms": 267
+      "ms": 525
     },
     "portsAfterStop": [],
     "passwordFoundIn": []
   },
+  "legacy": {
+    "port": 12020,
+    "copiedIsTheTypedOne": true,
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 9390
+    },
+    "panel": {
+      "panelUrl": "http://panel.f3-legacy-12020.localhost:12020",
+      "anonymousStatus": 302,
+      "loginStatus": 200,
+      "signedInStatus": 200,
+      "signedInTitle": "Fyso"
+    },
+    "stop": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 265
+    },
+    "passwordInAppOutput": false
+  },
   "cancel": {
-    "port": 10080,
+    "port": 12040,
     "untilCancel": {
       "stages": [
         {
           "stage": "preparing",
-          "atMs": 77
+          "atMs": 84
         },
         {
           "stage": "generating",
-          "atMs": 335
+          "atMs": 605
         },
         {
           "stage": "configuring",
-          "atMs": 4163
+          "atMs": 4944
         },
         {
           "stage": "starting",
-          "atMs": 6456
+          "atMs": 11564
         }
       ],
-      "ms": 6456,
+      "ms": 11564,
       "final": "running"
     },
     "listenersBeforeCancel": [
-      10081,
-      10086,
-      10089
+      12049
     ],
-    "cancelledAtMs": 8471,
-    "partialAtMs": 10800,
+    "cancelledAtMs": 13587,
+    "partialAtMs": 15931,
     "partialView": [
-      "Cancelaste la creación de F3 Cancel",
-      "Quedó una carpeta a medio crear en <run>/cancel/projects/f3-cancel, detenida y fuera de tu lista. No se puede completar: elimínala y vuelve a crear el entorno.",
-      "Registro: <run>/cancel/<fyso-home>/logs/create-2026-11-29T21-25-28-259Z.log",
+      "Cancelaste la creación de F3 Cancel.",
+      "Quedó una carpeta a medio crear en <run>/cancel/projects/f3-cancel, detenida y fuera de tu lista. No se puede completar: eliminala y volvé a crear el entorno.",
+      "Registro: <run>/cancel/<fyso-home>/logs/create-2026-12-01T13-28-08-760Z.log",
       "Eliminar lo creado"
     ],
     "pending": {
@@ -217,7 +328,7 @@
       "phase": "workflow",
       "folder": "<run>/cancel/projects/f3-cancel",
       "slug": "f3-cancel",
-      "port": 10080
+      "port": 12040
     },
     "inInstallPyRegistry": false,
     "portsAfterCancel": [],
@@ -246,7 +357,7 @@
     },
     "nextLaunch": {
       "registryEnvironments": 0,
-      "listNotice": "La creación de F3 Cancel quedó sin terminar. Ver"
+      "listNotice": "La creación de F3 Cancel quedó sin terminar.\nVer"
     },
     "removeCalls": [
       [
@@ -265,6 +376,6 @@
     }
   },
   "leftRunning": [],
-  "finishedAt": "2026-11-29T21:25:41.694Z",
+  "finishedAt": "2026-12-01T13:28:27.397Z",
   "failures": []
 }

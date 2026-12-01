@@ -67,25 +67,27 @@ export function parseDistributionList(out: Buffer): string[] {
     .filter((line) => DISTRIBUTION.test(line));
 }
 
-type Ran = { readonly code: number | null; readonly stdout: Buffer };
+type Ran = { readonly code: number | null; readonly stdout: Buffer; readonly stderr: Buffer };
 
 /** Run wsl.exe with `args`, `input` on stdin; never throws (code null: it did not start or timed out). */
 export function runWsl(args: readonly string[], options: { input?: string; timeoutMs: number; exe?: WslExe }): Promise<Ran> {
   const [command, ...prefix] = options.exe ?? WSL_EXE;
   return new Promise((resolve) => {
-    const child = spawn(command, [...prefix, ...args], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: { ...process.env, WSL_UTF8: "1" } });
+    const child = spawn(command, [...prefix, ...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, WSL_UTF8: "1" } });
     const chunks: Buffer[] = [];
+    const errors: Buffer[] = [];
     const timer = setTimeout(() => child.kill(), options.timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => errors.push(chunk));
     child.stdin.on("error", () => {});
     child.stdin.end(options.input ?? "");
     child.on("error", () => {
       clearTimeout(timer);
-      resolve({ code: null, stdout: Buffer.concat(chunks) });
+      resolve({ code: null, stdout: Buffer.concat(chunks), stderr: Buffer.concat(errors) });
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      resolve({ code: signal ? null : code, stdout: Buffer.concat(chunks) });
+      resolve({ code: signal ? null : code, stdout: Buffer.concat(chunks), stderr: Buffer.concat(errors) });
     });
   });
 }

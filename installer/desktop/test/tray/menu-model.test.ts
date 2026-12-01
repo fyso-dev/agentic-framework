@@ -35,13 +35,14 @@ test("every environment is one entry with its state, opening a submenu, none mar
 
 test("each submenu follows that environment's state, with the window's rules", () => {
   const cases: [RunState, string[]][] = [
-    ["running", ["open-panel", "stop", "open-folder"]],
-    ["stopped", ["open-panel!", "start", "open-folder"]],
+    ["running", ["open-panel", "stop", "copy-password", "open-folder"]],
+    // the password is read from the project's files: a stopped one has it too
+    ["stopped", ["open-panel!", "start", "copy-password", "open-folder"]],
     // the app's own start or stop in flight: nothing to start or stop until it ends
-    ["starting", ["open-panel!", "start!", "open-folder"]],
-    ["stopping", ["open-panel!", "start!", "open-folder"]],
+    ["starting", ["open-panel!", "start!", "copy-password", "open-folder"]],
+    ["stopping", ["open-panel!", "start!", "copy-password", "open-folder"]],
     // a failed stack can still be stopped, and has no panel
-    ["failed", ["stop", "open-folder"]],
+    ["failed", ["stop", "copy-password", "open-folder"]],
     // a gone folder: no panel, nothing to start or stop
     ["missing", ["open-folder"]],
   ];
@@ -50,7 +51,7 @@ test("each submenu follows that environment's state, with the window's rules", (
 
 test("a stack coming up on its own can be stopped from its submenu", () => {
   const coming = { ...view("a", "starting"), can: availableActions("starting", false) };
-  assert.deepEqual(submenu(trayMenuModel(snapshot(coming), t), "a"), ["open-panel!", "stop", "open-folder"]);
+  assert.deepEqual(submenu(trayMenuModel(snapshot(coming), t), "a"), ["open-panel!", "stop", "copy-password", "open-folder"]);
 });
 
 test("every action in a submenu acts on its own environment", () => {

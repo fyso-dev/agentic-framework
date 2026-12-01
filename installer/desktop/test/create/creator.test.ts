@@ -15,7 +15,7 @@ import type { CreateView } from "../../src/shared/api.ts";
 import { localEnvironment, scratch } from "../registry/helpers.ts";
 
 const PASSWORD = "correct horse ñ battery";
-const form: CreateForm = { name: "Mi proyecto", engine: "claude", admin: "admin", password: PASSWORD, port: "8600" };
+const form: CreateForm = { name: "Mi proyecto", engine: "claude", port: "8600" };
 
 type Harness = {
   creator: Creator;
@@ -56,6 +56,7 @@ async function harness(mode: string, overrides: Partial<CreatorDeps> = {}): Prom
     confirmRemove: async () => true,
     trash: async (folder) => void trashed.push(folder),
     mise: async (place, task) => (mise.push(`${task} ${place.folder}`), 0),
+    password: () => PASSWORD,
     onRegistered: async () => {},
     onChange: (view) => {
       views.push(view);
@@ -104,7 +105,8 @@ test("a finished install is registered last, current left as it was; the passwor
   assert.equal(await readPending(h.data), null);
 
   const given = JSON.parse(await readFile(h.record, "utf8"));
-  assert.equal(given.password_length, PASSWORD.length, "install.py received the password on stdin");
+  assert.equal(given.password_length, PASSWORD.length, "install.py received the generated password on stdin");
+  assert.equal(given.request.admin, "admin");
   assert.deepEqual(given.argv.slice(1), ["--watch-stdin"]);
   assert.equal(given.request.events, true);
   assert.equal(given.request.folder, h.projects);
@@ -223,13 +225,47 @@ test("a refusal before any folder exists returns to the form with install.py's m
 
 test("the form refuses bad input and missing prerequisites before spawning anything", async () => {
   const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }) });
-  await h.creator.command({ kind: "start", origin: "local", form: { ...form, password: "short" } });
-  assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["password"] } });
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, port: "8405" } });
+  assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["port"] } });
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = h.creator.view();
   assert.ok(view.kind === "form" && view.error?.kind === "prerequisites");
   assert.deepEqual(view.error.kind === "prerequisites" && view.error.missing, ["socat", "userns"]);
   await assert.rejects(readFile(h.record), "install.py was never started");
+});
+
+test("macOS without Apple's Command Line Tools: the app opens Apple's installer, and sending the form again checks again", async () => {
+  let installed = false;
+  let opened = 0;
+  const h = await harness("done", {
+    platform: "darwin",
+    hostFacts: async () => ({ tools: installed ? new Set(["python3", "git"]) : new Set<string>(), userNamespaces: null, commandLineTools: installed }),
+    installCommandLineTools: async () => void opened++,
+  });
+  await h.creator.command({ kind: "install-clt" });
+  assert.equal(opened, 0, "nothing to install before the preflight found it missing");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "prerequisites", missing: ["clt", "python3", "git"], fix: "darwin" } });
+  await h.creator.command({ kind: "install-clt" });
+  assert.equal(opened, 1);
+  const waiting = h.creator.view();
+  assert.ok(waiting.kind === "form" && waiting.error?.kind === "prerequisites" && waiting.error.cltInstallStarted === true);
+  // "It finished" before it did: still missing, and the window keeps saying Apple's installer is open.
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const still = h.creator.view();
+  assert.ok(still.kind === "form" && still.error?.kind === "prerequisites" && still.error.cltInstallStarted === true);
+  installed = true;
+  await h.creator.command({ kind: "start", origin: "local", form });
+  assert.equal((await h.waitFor("done")).kind, "done", "the create goes on once the tools are there");
+  assert.equal(opened, 1);
+});
+
+test("without an installer to open (Linux, Windows) the command does nothing", async () => {
+  const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "git"]), userNamespaces: null }) });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const before = h.creator.view();
+  await h.creator.command({ kind: "install-clt" });
+  assert.deepEqual(h.creator.view(), before);
 });
 
 // --- A Fyso Business environment (F4): the extension step after install.py ---

@@ -8,8 +8,8 @@
 //
 //   FYSO_LIVE_WORKSPACE   disposable workspace (a run folder f3-<time> is made inside)
 //   FYSO_LIVE_PORT        first port block to use (default 8600; each install takes the next 20)
-//   FYSO_LIVE_SCENARIOS   comma list of confinement,create,cancel,failure,perf
-//                         (default create,cancel; with FYSO_LIVE_CONFINE=off all but perf)
+//   FYSO_LIVE_SCENARIOS   comma list of confinement,create,legacy,cancel,failure,perf
+//                         (default create,legacy,cancel; with FYSO_LIVE_CONFINE=off all but perf)
 //   FYSO_LIVE_PERF_RUNS   app and direct install.py runs each, interleaved (default 3)
 //   FYSO_LIVE_CONFINE     on (default) or off; see confineMode in driver/helpers.ts
 //
@@ -22,7 +22,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from "playwright-core";
 import { readPending } from "../src/create/pending.ts";
 import { requestLine } from "../src/create/request.ts";
 import { answers } from "../src/registry/legacy.ts";
@@ -55,13 +55,14 @@ import {
 const resources = join(appRoot, ".data", "installer", "package", "packages", "dev.fyso.setup", "data");
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/create.ts"));
 const firstPort = Number(process.env.FYSO_LIVE_PORT || 8600);
-const scenarios = new Set((process.env.FYSO_LIVE_SCENARIOS || (confineMode === "on" ? "create,cancel" : "confinement,create,cancel,failure")).split(","));
+const scenarios = new Set((process.env.FYSO_LIVE_SCENARIOS || (confineMode === "on" ? "create,legacy,cancel" : "confinement,create,legacy,cancel,failure")).split(","));
 const perfRuns = Number(process.env.FYSO_LIVE_PERF_RUNS || 3);
 const runDir = join(workspace, `f3-${new Date().toISOString().replace(/[:.]/g, "-")}`);
 const ref = (await run("git", ["-C", repo, "rev-parse", "HEAD"])).stdout.trim();
 const described = (await run("git", ["-C", repo, "describe", "--tags", "--always", ref])).stdout.trim();
 const dirty = (await run("git", ["-C", repo, "status", "--porcelain", "--untracked-files=no"])).stdout.trim();
-// One password for every install of the run: in memory only, scrubbed from the evidence.
+// The app generates each panel password; this one is typed into install.py directly, as the
+// form did before (the legacy and perf scenarios). In memory only, scrubbed from the evidence.
 // FYSO_LIVE_PASSWORD_FILE keeps it in a file of the caller's, so driver/live.ts can sign in later.
 const password = process.env.FYSO_LIVE_PASSWORD_FILE
   ? (await readFile(process.env.FYSO_LIVE_PASSWORD_FILE, "utf8")).trim()
@@ -99,23 +100,44 @@ async function newRun(name: string): Promise<Run> {
   return r;
 }
 
-/** Every process of this user whose command line holds the password; sampled while installing. */
-function argvWatch(): { stop: () => Promise<{ samples: number; leaks: string[] }> } {
+/**
+ * The command lines of this user's processes, sampled while installing and kept in memory, so
+ * a password the app generates can be looked for once "Copy password" gives it.
+ */
+function argvWatch(): { stop: () => Promise<{ samples: number; leaksOf: (secret: string) => string[] }> } {
   let stopped = false;
   let samples = 0;
-  const leaks = new Set<string>();
+  const seen = new Set<string>();
   const loop = (async () => {
     while (!stopped) {
       for (const pid of await readdir("/proc").catch(() => [])) {
         if (!/^\d+$/.test(pid)) continue;
-        const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
-        if (cmdline.includes(password)) leaks.add(cmdline.split("\0")[0] ?? pid);
+        seen.add(await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => ""));
       }
       samples++;
       await sleep(200);
     }
   })();
-  return { stop: async () => ((stopped = true), await loop, { samples, leaks: [...leaks] }) };
+  const leaksOf = (secret: string) => [...new Set([...seen].filter((c) => c.includes(secret)).map((c) => c.split("\0")[0] ?? "?"))];
+  return { stop: async () => ((stopped = true), await loop, { samples, leaksOf }) };
+}
+
+/**
+ * Click a "Copy password" button and return what it put in the clipboard. The window only says
+ * it was copied (`note[data-copy]`); the password itself never reaches the page.
+ */
+async function copyPassword(app: ElectronApplication, page: Page, button: Locator, note: string): Promise<string> {
+  await app.evaluate(({ clipboard }) => clipboard.writeText(""));
+  await button.click();
+  // An earlier copy's note may still show: the clipboard filling is what says this one is done.
+  let copied = "";
+  for (const deadline = Date.now() + 60_000; !copied && Date.now() < deadline; await sleep(200)) copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+  await page.waitForSelector(note, { timeout: 5000 });
+  assert.equal(await page.getAttribute(note, "data-copy"), "copied", await page.locator(note).innerText());
+  assert.ok(copied.length >= 12, "the clipboard holds a password");
+  assert.equal((await page.content()).includes(copied), false, "the password is in the page");
+  replacements[copied] = "<password>";
+  return copied;
 }
 
 // --- The app ---
@@ -171,8 +193,7 @@ async function fillForm(page: Page, name: string, port: number): Promise<void> {
   await page.waitForFunction(() => document.getElementById("create-folder")?.textContent?.includes("projects"), null, { timeout: 5000 });
   await page.fill('input[name="name"]', name);
   await page.check('input[name="engine"][value="claude"]');
-  await page.fill('input[name="admin"]', "admin");
-  await page.fill('input[name="password"]', password);
+  assert.equal(await page.locator('#create-form input[type="password"], #create-form input[name="admin"]').count(), 0, "the form asks for no panel user or password");
   await page.fill('input[name="port"]', String(port));
 }
 
@@ -276,7 +297,14 @@ async function createAndOperate(): Promise<unknown> {
     out.argvSamples = await argv.stop();
     out.confineOffWrittenTo = await confine.stop();
     assert.equal(progress.final, "done", `ended in ${progress.final}: ${await page.locator("#create-local").innerText()}`);
+    // Nobody typed a password: the done screen copies the generated one.
+    const panelPassword = await copyPassword(app, page, page.locator("#create-copy-password"), "#create-done-copied[data-copy]");
+    out.generatedPassword = { readableShape: /^[a-z2-9]{4}(-[a-z2-9]{4}){3}$/.test(panelPassword), bytes: Buffer.byteLength(panelPassword) };
+    assert.equal((out.generatedPassword as { readableShape: boolean }).readableShape, true, "not D64's readable shape");
+    out.doneText = (await page.locator("#create-done").innerText()).split("\n");
     await shot(page, "f3-done.png");
+    const argvSamples = out.argvSamples as { samples: number; leaksOf: (secret: string) => string[] };
+    out.argvSamples = { samples: argvSamples.samples, leaks: argvSamples.leaksOf(panelPassword) };
     assert.deepEqual((out.argvSamples as { leaks: string[] }).leaks, [], "the password was in a process's argv");
 
     const registry = await readRegistry(r.home);
@@ -292,8 +320,12 @@ async function createAndOperate(): Promise<unknown> {
     await page.click("#create-to-list");
     await page.waitForSelector(`article[data-env-id="${env.id}"]`, { timeout: 5000 });
     const listed = await waitState(page, env.id, "running", 30_000);
-    await shot(page, "f3-list.png");
     out.listedAfterCreate = listed;
+    // The same password from the environment's card, read back from the project (D64).
+    const fromCard = await copyPassword(app, page, row(page, env.id).locator('button[data-action="copy-password"]'), `article[data-env-id="${env.id}"] p[data-copy]`);
+    assert.equal(fromCard, panelPassword, "the card copies the password the environment was created with");
+    out.cardNote = await row(page, env.id).locator("p[data-copy]").innerText();
+    await shot(page, "f3-list.png");
 
     const a = answers(await readFile(join(folder, ".copier-answers.yml"), "utf8"));
     out.copierAnswers = { _commit: a.get("_commit"), _src_path: a.get("_src_path"), port_base: a.get("port_base"), project_slug: a.get("project_slug") };
@@ -314,7 +346,7 @@ async function createAndOperate(): Promise<unknown> {
     await row(page, env.id).locator('button[data-action="start"]').click();
     out.start = await waitState(page, env.id, "running", 240_000);
     out.confinementAfterStart = await confinementProof(folder, port, r.state, doctor.out, output.join(""));
-    const panel = await panelBehindLogin(env, password);
+    const panel = await panelBehindLogin(env, panelPassword);
     out.panel = panel;
     assert.ok([302, 401].includes(panel.anonymousStatus as number), "the panel answered without a login");
     assert.equal(panel.loginStatus, 200);
@@ -327,10 +359,10 @@ async function createAndOperate(): Promise<unknown> {
     assert.equal(await exists(`/tmp/fyso-${a.get("project_slug")}-${port}.sock`), false);
 
     const leaks = [
-      ...(await grepTree(r.home, password)),
-      ...(await grepTree(r.state, password)),
-      ...(await grepTree(folder, password)),
-      ...(output.join("").includes(password) ? ["app stdout/stderr"] : []),
+      ...(await grepTree(r.home, panelPassword)),
+      ...(await grepTree(r.state, panelPassword)),
+      ...(await grepTree(folder, panelPassword)),
+      ...(output.join("").includes(panelPassword) ? ["app stdout/stderr"] : []),
     ];
     out.passwordFoundIn = leaks;
     assert.deepEqual(leaks, [], "the password is stored in plain text somewhere");
@@ -338,6 +370,54 @@ async function createAndOperate(): Promise<unknown> {
   } finally {
     await argv.stop();
     await confine.stop();
+    await app.close();
+  }
+}
+
+/**
+ * An environment created before the app generated passwords (its person typed one, here into
+ * install.py directly, as the old form did): the app lists it and "Copy password" gives that one.
+ */
+async function legacy(): Promise<unknown> {
+  const r = await newRun("legacy");
+  const port = takePort();
+  const out: Record<string, unknown> = { port };
+  result.legacy = out;
+  const confine = confineOff(r.projects);
+  const line = requestLine(
+    { name: "F3 Legacy", engine: "claude", port: String(port) },
+    { folder: r.projects, password, lang: "es", source: { source: repo, ref, dev: true }, excludedPorts: [] },
+  );
+  const child = spawn("python3", [join(resources, "install.py"), "--watch-stdin"], { env: { ...process.env, XDG_STATE_HOME: r.state }, stdio: ["pipe", "ignore", "ignore"] });
+  child.stdin.write(line);
+  const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  child.stdin.destroy();
+  await confine.stop();
+  const folder = join(r.projects, (await readdir(r.projects))[0]!);
+  started.push({ folder, state: r.state, port });
+  assert.equal(code, 0, `install.py exited ${code}`);
+  await stopProject(folder, r.state);
+  const { app, page, output } = await launch(r, devSkip);
+  try {
+    const env = (await readRegistry(r.home)).environments[0];
+    assert.ok(env, "the app picked up the environment install.py registered");
+    await page.click("#back").catch(() => {});
+    await page.waitForSelector(`article[data-env-id="${env.id}"]`, { timeout: 15_000 });
+    const copied = await copyPassword(app, page, row(page, env.id).locator('button[data-action="copy-password"]'), `article[data-env-id="${env.id}"] p[data-copy]`);
+    out.copiedIsTheTypedOne = copied === password;
+    assert.equal(copied, password, "the card copies the password typed at creation");
+    await row(page, env.id).locator('button[data-action="start"]').click();
+    out.start = await waitState(page, env.id, "running", 240_000);
+    const panel = await panelBehindLogin(env, copied);
+    out.panel = panel;
+    assert.equal(panel.loginStatus, 200);
+    assert.equal(panel.signedInStatus, 200);
+    await row(page, env.id).locator('button[data-action="stop"]').click();
+    out.stop = await waitState(page, env.id, "stopped", 120_000);
+    out.passwordInAppOutput = output.join("").includes(copied);
+    assert.equal(out.passwordInAppOutput, false, "the app logged the password");
+    return out;
+  } finally {
     await app.close();
   }
 }
@@ -479,8 +559,8 @@ async function directCreate(i: number): Promise<number> {
   const confine = confineOff(r.projects);
   try {
     const line = requestLine(
-      { name: `F3 Perf Direct ${i}`, engine: "claude", admin: "admin", password, port: String(port) },
-      { folder: r.projects, lang: "es", source: { source: repo, ref, dev: true }, excludedPorts: [] },
+      { name: `F3 Perf Direct ${i}`, engine: "claude", port: String(port) },
+      { folder: r.projects, password, lang: "es", source: { source: repo, ref, dev: true }, excludedPorts: [] },
     );
     const t0 = performance.now();
     const child = spawn("python3", [join(resources, "install.py"), "--watch-stdin"], {
@@ -526,13 +606,14 @@ async function perf(): Promise<unknown> {
 await mkdir(evidence, { recursive: true });
 await mkdir(runDir, { recursive: true });
 assert.ok(await exists(join(resources, "install.py")), "run `mise run stage-installer` first");
-for (let p = firstPort; p < firstPort + 20 * (4 + 2 * perfRuns); p += 20) {
+for (let p = firstPort; p < firstPort + 20 * (5 + 2 * perfRuns); p += 20) {
   assert.deepEqual(await listeners(p), [], `port block ${p} is in use before the run`);
 }
 log(`run folder ${runDir}; source ${described}`);
 try {
   if (scenarios.has("confinement")) await check("confinement", confinement);
   if (scenarios.has("create")) await check("create", createAndOperate);
+  if (scenarios.has("legacy")) await check("legacy", legacy);
   if (scenarios.has("cancel")) await check("cancel", cancel);
   if (scenarios.has("failure")) await check("failure", failure);
   if (scenarios.has("perf")) await check("perf", perf);

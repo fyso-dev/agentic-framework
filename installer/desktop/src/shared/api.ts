@@ -12,8 +12,20 @@ import type { BizDepartment, BizProject } from "../biz/reading.ts";
 
 export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, FormField, Missing, Phase, RunState, Stage };
 
-export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "remove";
-export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel", "open-folder", "remove"];
+export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "copy-password" | "remove";
+export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel", "open-folder", "copy-password", "remove"];
+
+/**
+ * What "Copy password" did. The password itself never reaches the window: the main process
+ * writes it to the clipboard. `user` is the panel user to sign in with.
+ */
+export type PasswordCopy =
+  | { readonly id: string; readonly kind: "copied"; readonly user: string }
+  /** Created before projects kept their passwords (D64). */
+  | { readonly id: string; readonly kind: "not-stored"; readonly user: string }
+  /** The project signs in through a login service shared with other projects. */
+  | { readonly id: string; readonly kind: "shared" }
+  | { readonly id: string; readonly kind: "failed" };
 
 export type EnvironmentView = {
   readonly id: string;
@@ -52,7 +64,13 @@ export type View = "list" | "new";
 /** Why the create form could not start, or why an install that created nothing failed. */
 export type CreateError =
   | { readonly kind: "invalid"; readonly fields: readonly FormField[] }
-  | { readonly kind: "prerequisites"; readonly missing: readonly Missing[]; readonly fix: PrerequisitesFix }
+  | {
+      readonly kind: "prerequisites";
+      readonly missing: readonly Missing[];
+      readonly fix: PrerequisitesFix;
+      /** macOS: Apple's installer of the Command Line Tools was opened from the app. */
+      readonly cltInstallStarted?: boolean;
+    }
   | { readonly kind: "resources" }
   /** The Fyso Business sign-in or choice was no longer there when the form was sent. */
   | { readonly kind: "biz-expired" }
@@ -99,9 +117,11 @@ export type CreateCommand =
   | { readonly kind: "cancel" }
   | { readonly kind: "resume" }
   | { readonly kind: "remove" }
-  | { readonly kind: "reset" };
+  | { readonly kind: "reset" }
+  /** macOS: open Apple's installer of the Command Line Tools the preflight found missing. */
+  | { readonly kind: "install-clt" };
 
-export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset"];
+export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset", "install-clt"];
 
 /** The preload's `window.fyso`. */
 export type FysoApi = {
@@ -109,6 +129,7 @@ export type FysoApi = {
   texts(): Promise<Texts>;
   act(kind: ActionKind, id: string): Promise<void>;
   onSnapshot(listener: (snapshot: Snapshot) => void): void;
+  onPassword(listener: (copy: PasswordCopy) => void): void;
   onView(listener: (view: View) => void): void;
   createView(): Promise<CreateView>;
   create(command: CreateCommand): Promise<void>;
