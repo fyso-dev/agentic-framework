@@ -1,0 +1,91 @@
+{
+  "startedAt": "2026-11-27T16:37:18.231Z",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "perf": {
+    "launchToRenderedListMs": [
+      426
+    ],
+    "rows": 5,
+    "registryEnvironments": 5,
+    "budgetMs": 3000
+  },
+  "rendererIsolation": {
+    "require": "undefined",
+    "process": "undefined",
+    "api": [
+      "act",
+      "onSnapshot",
+      "onView",
+      "snapshot",
+      "texts"
+    ],
+    "url": "app://fyso/"
+  },
+  "listMatchesRegistry": {
+    "environments": 5,
+    "states": [
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped"
+    ]
+  },
+  "start": {
+    "seen": [
+      "starting",
+      "running"
+    ],
+    "ms": 8888,
+    "listeners": [
+      8400,
+      8401,
+      8404,
+      8405,
+      8406,
+      8408,
+      8409
+    ]
+  },
+  "panelBehindLogin": {
+    "panelUrl": "http://panel.desktop-spike-8400.localhost:8400",
+    "anonymousStatus": 302,
+    "loginStatus": 200,
+    "signedInStatus": 200,
+    "signedInTitle": "Fyso"
+  },
+  "openPanelAndFolder": [
+    [
+      "url",
+      "http://panel.desktop-spike-8400.localhost:8400"
+    ],
+    [
+      "path",
+      "<spike-workspace>/projects/desktop-spike"
+    ]
+  ],
+  "stop": {
+    "seen": [
+      "stopping",
+      "stopped"
+    ],
+    "ms": 262,
+    "listeners": []
+  },
+  "makeCurrentFromWindow": {
+    "current": "Spike desktop",
+    "registry": "378e021c-d2d4-49f6-9f0d-22be080ee921",
+    "window": [
+      "378e021c-d2d4-49f6-9f0d-22be080ee921"
+    ]
+  },
+  "noTrayFallback": {
+    "notice": "Tu escritorio no muestra iconos en la barra superior, así que Fyso funciona solo con esta ventana: al cerrarla, Fyso se cierra.",
+    "closingWindowQuits": true
+  },
+  "blockAfter": {
+    "listeners": []
+  },
+  "finishedAt": "2026-11-27T16:37:29.449Z",
+  "failures": []
+}

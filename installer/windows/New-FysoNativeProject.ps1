@@ -15,8 +15,11 @@ param(
 
     [string]$TemplateSource = 'https://github.com/fyso-dev/agentic-framework.git',
     [string]$TemplateRef,
-    [string]$ToolsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Fyso\tools'),
-    [string]$ArchiveDirectory
+    [string]$ToolsDirectory,
+    [string]$ArchiveDirectory,
+    [string]$ProjectName = $ProjectSlug,
+    [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$')]
+    [string]$AdminUser = 'admin'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +28,11 @@ if (($PortBase % 10 -ne 0) -or ($PortBase -eq 8080)) {
 }
 $destinationPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if (Test-Path -LiteralPath $destinationPath) { throw "Destination already exists: $destinationPath" }
+# Python preserves the extended path during Copier's recursive writes. Keep the
+# normal Windows path for Git and for the desktop registry.
+$copyDestination = if ($destinationPath.StartsWith('\\?\')) { $destinationPath }
+elseif ($destinationPath.StartsWith('\\')) { '\\?\UNC\' + $destinationPath.Substring(2) }
+else { '\\?\' + $destinationPath }
 if (Test-Path -LiteralPath $TemplateSource -ErrorAction SilentlyContinue) {
     $TemplateSource = (Resolve-Path -LiteralPath $TemplateSource).Path
 } elseif (!$TemplateRef) {
@@ -41,8 +49,8 @@ try {
         '--from', 'copier==9.19.1', 'copier', 'copy', '--trust', '--defaults'
     )
     if ($TemplateRef) { $arguments += "--vcs-ref=$TemplateRef" }
-    $arguments += @('--data', "project_name=$ProjectSlug", '--data', "project_slug=$ProjectSlug",
-        '--data', "port_base=$PortBase", '--data', "engine=$Engine", '--', $TemplateSource, $destinationPath)
+    $arguments += @('--data', "project_name=$ProjectName", '--data', "project_slug=$ProjectSlug", '--data', "admin_user=$AdminUser",
+        '--data', "port_base=$PortBase", '--data', "engine=$Engine", '--', $TemplateSource, $copyDestination)
     & $mise @arguments
     if ($LASTEXITCODE -ne 0) { throw "Project generation failed (exit code $LASTEXITCODE)." }
     & $git -C $destinationPath init --initial-branch=main

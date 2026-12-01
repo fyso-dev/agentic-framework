@@ -1,0 +1,261 @@
+{
+  "startedAt": "2026-11-30T11:18:38.225Z",
+  "source": {
+    "framework": "<repo>",
+    "ref": "75b8912acb162be6afb602f86ad33e3b9c331fb8",
+    "described": "v0.1.18-56-g75b8912"
+  },
+  "extension": {
+    "source": "<ext-checkout>",
+    "head": "952d26bff7724992f22599e68cb55adfd8395c73",
+    "described": "v0.8.5-1-g952d26b"
+  },
+  "biz": "http://localhost:8787",
+  "chromiumOsSandbox": "on (packaged app)",
+  "confine": "on",
+  "devOnly": "FYSO_BIZ_URL and FYSO_EXT_BIZ_SOURCE overrides",
+  "bring": {
+    "port": 10940,
+    "handedToBrowserMs": 216,
+    "authorizeRequest": {
+      "scope": "mcp",
+      "codeChallengeMethod": "S256",
+      "redirect": "http://127.0.0.1:<port>/callback",
+      "hasState": true
+    },
+    "browser": {
+      "askedForPassword": true,
+      "landedOn": "/login"
+    },
+    "signInToChoiceMs": 31097,
+    "organizationScreen": {
+      "title": "Tu entorno de Local Org",
+      "access": "Administras Local Org en Fyso Business: tienes acceso completo a todos sus departamentos.",
+      "departments": [
+        "Operaciones\nRol: Líder",
+        "Ventas\nRol: Líder"
+      ],
+      "session": "Es la organización con la que tienes la sesión abierta en Fyso Business (local-org). Si perteneces a otra y quieres traer esa, cambia de organización en Fyso Business e inicia sesión de nuevo.",
+      "alreadyHere": null,
+      "bring": "Traer el entorno de Local Org"
+    },
+    "banner": "Organización Local Org",
+    "prefilledName": "Local Org",
+    "install": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 75
+        },
+        {
+          "stage": "generating",
+          "atMs": 341
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4437
+        },
+        {
+          "stage": "starting",
+          "atMs": 12888
+        },
+        {
+          "stage": "checking",
+          "atMs": 23156
+        },
+        {
+          "stage": "connecting",
+          "atMs": 25721
+        }
+      ],
+      "ms": 59597,
+      "final": "done"
+    },
+    "totalMs": 90863,
+    "confineOffWrittenTo": [],
+    "registered": {
+      "id": "22f4b555-14a8-42b4-a90e-af382f050e4d",
+      "name": "F4 Biz",
+      "folder": "<run>/app/projects/f4-biz",
+      "port": 10940,
+      "origin": {
+        "kind": "biz",
+        "bizUrl": "http://localhost:8787",
+        "organization": "local-org",
+        "organizationName": "Local Org",
+        "account": null,
+        "projectId": null,
+        "projectName": null
+      }
+    },
+    "readBack": {
+      "extensionAnswers": {
+        "_commit": "v0.8.5-1-g952d26b",
+        "_src_path": ".data/src/fyso-ext-biz",
+        "biz_url": "http://localhost:8787",
+        "biz_access_organization": "local-org",
+        "biz_access_project": ""
+      },
+      "extensionStepLog": [
+        "[2026-11-30T11:19:36.556Z] $ mise run ext:add .data/src/fyso-ext-biz -- --defaults --vcs-ref HEAD -d biz_url=http://localhost:8787 -d biz_access_organization=local-org",
+        "[2026-11-30T11:20:10.377Z] mise run: exit 0"
+      ],
+      "peopleSync": {
+        "missing": "ENOENT: no such file or directory"
+      },
+      "bizTeams": {
+        "departments": {
+          "Transversal": {
+            "equipoId": "00000000-0000-4000-8000-0000000000e2",
+            "version": 1,
+            "digest": "516caeeab86b08e6308a2f7bccd50e343a87d323fc51f4c460fad8c21765b0a0",
+            "bots": [
+              "Asistente Transversal"
+            ],
+            "managed": true
+          },
+          "Ventas": {
+            "equipoId": "00000000-0000-4000-8000-0000000000e1",
+            "version": 1,
+            "digest": "57796095bbc23ac5157cab09d1e68c5f7023622e7c9b26977fe08252f249dd76",
+            "bots": [
+              "Asistente de Ventas"
+            ],
+            "managed": true
+          }
+        }
+      },
+      "managedByBiz": {
+        "departments": [
+          "Transversal",
+          "Ventas"
+        ],
+        "bots": [
+          "Asistente de Ventas",
+          "Asistente Transversal"
+        ]
+      },
+      "peopleDirectory": [],
+      "panelUrl": "http://panel.f4-biz-10940.localhost:10940",
+      "openMausBotBots": [
+        "Asistente de Ventas · team Ventas · idle · id 173c91f2-c3f1-466e-b871-b4ffbb572eee",
+        "Asistente Transversal · team Transversal · idle · id 0f16dd3d-3d5d-402b-ad46-2330ea328b68"
+      ],
+      "openMausBotChannels": []
+    },
+    "listed": {
+      "state": {
+        "seen": [
+          "running"
+        ],
+        "ms": 3
+      },
+      "text": [
+        "F4 Biz",
+        "Actual",
+        "",
+        "En marcha · Fyso Business · Local Org · Puertos 10940–10959",
+        "",
+        "Detener",
+        "Abrir panel",
+        "Abrir carpeta",
+        "Usar como actual",
+        "Quitar de la lista"
+      ]
+    },
+    "accessLine": {
+      "settledMs": 2,
+      "shown": null
+    },
+    "accessRoute": {
+      "kind": "no-answer"
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 3094,
+      "tail": [
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "biz": [
+        "Fyso Biz MCP: authenticated and context available"
+      ]
+    },
+    "confinement": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/app/projects/f4-biz (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 10940,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 10941,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-10600.sock",
+            "fyso-connectors-10630.sock",
+            "fyso-e2e-admin-10600.sock",
+            "fyso-e2e-member-10630.sock",
+            "fyso-ext-biz-10600.sock",
+            "fyso-ext-biz-10630.sock",
+            "fyso-ext-biz-10940.sock",
+            "fyso-mcp-10600.sock",
+            "fyso-mcp-10630.sock"
+          ]
+        },
+        "omb": {
+          "port": 10944,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-10600.sock",
+            "fyso-connectors-10630.sock",
+            "fyso-e2e-admin-10600.sock",
+            "fyso-e2e-member-10630.sock",
+            "fyso-ext-biz-10600.sock",
+            "fyso-ext-biz-10630.sock",
+            "fyso-ext-biz-10940.sock",
+            "fyso-mcp-10600.sock",
+            "fyso-mcp-10630.sock"
+          ]
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "stop": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 266
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 20312
+    }
+  },
+  "finishedAt": "2026-11-30T11:20:50.311Z",
+  "failures": []
+}

@@ -4,6 +4,12 @@ The target is a generated Fyso project that runs on Windows, opens the authentic
 
 Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
 
+The [desktop app](../installer/desktop/README.md) uses these PowerShell scripts to generate and prepare new Windows environments. The desktop preview workflow checks creation, the web login and the start and stop actions through the packaged app on Windows x64.
+
+When a previous Windows supervisor leaves its state behind, the next start clears that state if its loopback port refuses the connection. If the port accepts connections but the status check fails, startup preserves the state and reports the original error.
+
+The desktop candidate was installed through NSIS on Windows 11 ARM64 under x64 emulation. The app generated and configured an isolated project. After resuming it with the startup fixes, doctor, registration, and stop passed. Restart was intermittent on that host, so the authenticated desktop lifecycle still needs the Windows x64 acceptance run.
+
 PowerShell handles installation and lifecycle commands. Each project has its own ten-port block, encrypted credentials, data and authenticated supervisor. The runtime provisions Pi through mise. Install the Claude or Codex CLI separately if you select it, and sign in to the selected engine interactively.
 
 `Install-FysoNativeTools.ps1` is the standalone bootstrap for pinned MinGit and mise. It checks the Windows build and CPU architecture, verifies the official ZIP archives with pinned SHA-256 hashes, and installs portable copies under the current user's local application data. It returns the executable paths for the next installer stage. Use `-ArchiveDirectory` to supply the original release ZIPs from a local cache.

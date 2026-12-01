@@ -61,13 +61,14 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Routes | `extensions/<ext>/Caddyfile` | Caddy: `import {$FYSO_ROOT}/extensions/*/Caddyfile` (verified: an empty glob is valid). Each `http://<app>.{$FYSO_WEB_DOMAIN}` site inherits the panel's web-login rule unless the project declares that app (D58) |
 | Browser request authorization | `extensions/<ext>/authorize.caddy` | Caddy imports these directives inside `fyso_login`, after Tinyauth authenticates the request and before browser application handlers run. |
 | Browser OAuth return | `GET /extensions/<ext>/oauth/callback` | Caddy routes this navigation to `GET /profile/callback` on the extension's private socket after web authentication and authorization. The extension must validate and consume the OAuth state and bind it to the initiating browser. |
+| Browser sign-in page | `GET /extensions/<ext>/sign-in` | Caddy routes this navigation to `GET /profile/sign-in` on the extension's private socket after web authentication and authorization, outside the cross-site `/api/*` guard. A policy that redirects a person to its sign-in page uses this path: Firefox labels the redirect from the panel root `Sec-Fetch-Site: cross-site`. The page must have no side effects and refuse framing. Requires `access-api.json` version 2. |
 | Panel permission report | `extensions/<ext>/panel-access.caddy` | A provider serves `GET /api/panel-access` after gateway authentication. HTTP 204 means unmanaged access. HTTP 200 with `{"capabilities":[]}` reports the current principal's effective permissions. The panel uses these for navigation and the gateway still checks protected requests. |
 | Remote MCP authorization | `extensions/<ext>/mcp-authorize` | An empty marker enables checks on the extension's private socket. `POST /mcp-access/check` receives `principal`, `method`, and the optional `tool`; only HTTP 204 grants access. A principal may be a project credential, a validated local user, or a delegated credential of the form `fyso-ext-<ext>.<secret>`. For delegated authentication the issuing extension receives the SHA-256 digest with method `authenticate`. Only that extension receives the digest. |
 | OAuth provider definitions | `extensions/<ext>/tinyauth.providers.yaml` | Native Tinyauth provider map, loaded only for extensions with a Copier answers file. Project provider IDs take precedence. Missing `${FYSO_AUTH_*}` values leave a provider pending. Project-owned app access rules still apply. |
 | Page declarations | `extensions/<ext>/pages/*.yaml` | Generic panel navigation (§9) |
 | Public page assets | `extensions/<ext>/panel/**` | Authenticated Caddy static file server (§9) |
 | Panel tile | `extensions/<ext>/app.yaml` | `panel-data.cjs` → `apps.json`, with `group: "extension"` |
-| Connection hook (optional) | `extensions/<ext>/connect.sh` | Runs through `run-ext.sh` after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. Must be idempotent and preserve unrelated project state |
+| Connection hook (optional) | `extensions/<ext>/connect.sh` | Runs through `run-ext.sh` after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. On `up` a failing hook is reported and the start still succeeds; install and update report the failure. Must be idempotent and preserve unrelated project state |
 | Health check | `extensions/<ext>/doctor.sh` | `mise run doctor` runs each one |
 | Secret names | `extensions/<ext>/secrets.yaml` | `run-ext.sh`, doctor, panel |
 | Setup step (optional) | `extensions/<ext>/setup.yaml` | Panel Setup checklist, `fyso-setup-check` (D51) |
@@ -434,7 +435,8 @@ Features that need HTTPS check the scheme, not a particular extension.
 ### Managed access compatibility
 
 `framework/panel/access-api.json` version 1 marks projects with the browser
-authorization, permission report, and remote MCP authorization slots.
+authorization, permission report, and remote MCP authorization slots. Version 2 adds the
+browser sign-in page route.
 Extensions that enable managed access should require this marker during
 installation. Installing a policy extension into an older gateway must not
 silently enable a mode that the gateway cannot enforce.

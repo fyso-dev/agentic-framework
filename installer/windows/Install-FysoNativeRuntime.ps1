@@ -1,8 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ProjectDirectory,
-    [string]$ToolsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Fyso\tools'),
-    [string]$ArchiveDirectory
+    [string]$ToolsDirectory,
+    [string]$ArchiveDirectory,
+    [string]$InitialPassword
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,7 @@ $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDi
 $oldPath = $env:Path
 $oldSopsRops = $env:MISE_SOPS_ROPS
 $oldAgeKey = $env:SOPS_AGE_KEY_FILE
+$oldInitialPassword = $env:FYSO_INITIAL_PASSWORD
 Push-Location $project
 try {
     $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$oldPath"
@@ -32,7 +34,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not provision the verified Windows release binaries.' }
     & $mise install
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the generated project dependencies.' }
-    & $mise run setup
+    try {
+        if ($InitialPassword) { $env:FYSO_INITIAL_PASSWORD = $InitialPassword }
+        & $mise run setup
+    } finally {
+        $env:FYSO_INITIAL_PASSWORD = $oldInitialPassword
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Could not initialize project encryption.' }
     & $mise run web-auth:install
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows web login service.' }

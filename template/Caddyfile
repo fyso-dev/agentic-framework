@@ -307,6 +307,15 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		rewrite * /profile/callback?{query}
 		reverse_proxy unix//tmp/fyso-ext-{re.extensionOAuthCallback.1}-{$FYSO_HTTP_PORT}.sock
 	}
+	# The same for the sign-in page a policy redirects to: Firefox labels that redirect cross-site.
+	@extensionSignIn {
+		method GET
+		path_regexp extensionSignIn ^/extensions/([a-z][a-z0-9-]{1,30})/sign-in$
+	}
+	handle @extensionSignIn {
+		rewrite * /profile/sign-in
+		reverse_proxy unix//tmp/fyso-ext-{re.extensionSignIn.1}-{$FYSO_HTTP_PORT}.sock
+	}
 	# Only extension-owned public page assets are exposed, never other slots.
 	@extensionPage path_regexp extensionPage ^/extensions/[a-z][a-z0-9-]{1,30}/panel/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$
 	handle @extensionPage {

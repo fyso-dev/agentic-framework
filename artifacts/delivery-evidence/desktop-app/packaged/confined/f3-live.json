@@ -1,0 +1,239 @@
+{
+  "startedAt": "2026-11-29T22:18:04.311Z",
+  "source": {
+    "source": "<repo>",
+    "ref": "f17816c92916a0179f1d2bda4a829b132b98c65a",
+    "described": "v0.1.13-42-gf17816c",
+    "uncommittedTrackedChanges": false
+  },
+  "chromiumOsSandbox": "on (packaged app)",
+  "confine": "on",
+  "devOnly": "none in create, cancel and perf; failure skips the preflight",
+  "create": {
+    "port": 10280,
+    "firstRunChoice": {
+      "listHidden": true
+    },
+    "chromiumSandbox": {
+      "anyNoSandboxFlag": false,
+      "renderers": 1,
+      "renderersSandboxed": true,
+      "processes": [
+        {
+          "type": "browser",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": false,
+          "ownUserNamespace": true,
+          "seccomp": 0
+        },
+        {
+          "type": "zygote",
+          "noSandboxFlag": false,
+          "ownUserNamespace": true,
+          "seccomp": 0
+        },
+        {
+          "type": "gpu-process",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "utility",
+          "noSandboxFlag": false,
+          "ownUserNamespace": false,
+          "seccomp": 0
+        },
+        {
+          "type": "renderer",
+          "noSandboxFlag": false,
+          "ownUserNamespace": true,
+          "seccomp": 2
+        }
+      ]
+    },
+    "create": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 75
+        },
+        {
+          "stage": "generating",
+          "atMs": 333
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4994
+        },
+        {
+          "stage": "starting",
+          "atMs": 7300
+        },
+        {
+          "stage": "checking",
+          "atMs": 17046
+        }
+      ],
+      "ms": 19098,
+      "final": "done"
+    },
+    "argvSamples": {
+      "samples": 78,
+      "leaks": []
+    },
+    "confineOffWrittenTo": [],
+    "registered": {
+      "name": "F3 Live",
+      "folder": "<run>/create/projects/f3-live",
+      "port": 10280,
+      "origin": {
+        "kind": "local"
+      },
+      "current": true
+    },
+    "listedAfterCreate": {
+      "seen": [
+        "running"
+      ],
+      "ms": 3
+    },
+    "copierAnswers": {
+      "_commit": "v0.1.13-42-gf17816c",
+      "_src_path": "<repo>",
+      "port_base": "10280",
+      "project_slug": "f3-live"
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 2266,
+      "tail": [
+        "  ✓ web login service answers",
+        "  ✓ gateway denies unauthenticated access",
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "warnings": []
+    },
+    "confinement": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 10280,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 10281,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "omb": {
+          "port": 10284,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "stop1": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 266
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 8629
+    },
+    "confinementAfterStart": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 10280,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 10281,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "omb": {
+          "port": 10284,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f3-live",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "panel": {
+      "panelUrl": "http://panel.f3-live-10280.localhost:10280",
+      "anonymousStatus": 302,
+      "loginStatus": 200,
+      "signedInStatus": 200,
+      "signedInTitle": "Fyso"
+    },
+    "stop2": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 264
+    },
+    "portsAfterStop": [],
+    "passwordFoundIn": []
+  },
+  "leftRunning": [],
+  "finishedAt": "2026-11-29T22:18:37.563Z",
+  "failures": []
+}

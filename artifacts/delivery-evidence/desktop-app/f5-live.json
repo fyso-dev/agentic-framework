@@ -1,0 +1,297 @@
+{
+  "startedAt": "2026-11-29T23:03:48.760Z",
+  "source": {
+    "framework": "<repo>",
+    "ref": "0504c2069b090d69b5d8608a577a999c46b14457"
+  },
+  "extension": {
+    "source": "<ext-checkout>",
+    "head": "0aa1390493bb05ef43cbc7d1a6068b4226b232e2",
+    "dirty": false
+  },
+  "biz": "http://localhost:8787",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "confine": "on",
+  "devOnly": "FYSO_BIZ_URL and FYSO_EXT_BIZ_SOURCE overrides",
+  "firstLaunchMs": 514,
+  "createBoth": {
+    "local": {
+      "final": "done",
+      "ms": 18553
+    },
+    "biz": {
+      "askedForPassword": true,
+      "final": "done",
+      "ms": 80564
+    },
+    "confineOffWrittenTo": [],
+    "registry": {
+      "current": "biz",
+      "environments": [
+        {
+          "name": "F5 Local",
+          "port": 10440,
+          "origin": "local"
+        },
+        {
+          "name": "F5 Biz",
+          "port": 10460,
+          "origin": "biz"
+        }
+      ]
+    },
+    "running": {
+      "local": {
+        "seen": [
+          "running"
+        ],
+        "ms": 4
+      },
+      "biz": {
+        "seen": [
+          "running"
+        ],
+        "ms": 3
+      }
+    },
+    "bizAccess": {
+      "seen": [
+        "checking",
+        "connected"
+      ],
+      "ms": 257,
+      "text": "Con acceso en Fyso Business."
+    },
+    "extensionAnswer": {
+      "access": "connected",
+      "checkedAt": "2026-11-29T23:05:28.943Z"
+    }
+  },
+  "signInPanels": {
+    "local": [
+      "panel login 200"
+    ],
+    "biz": [
+      "panel login 200",
+      "asked: Continuar con Fyso Biz",
+      "Biz consent"
+    ]
+  },
+  "relaunch": {
+    "afterQuit": {
+      "localListeners": 7,
+      "bizListeners": 8
+    },
+    "launchToListMs": 542,
+    "rows": [
+      {
+        "id": "877d1cf6-2a7e-4c76-9558-3317c6e89e3f",
+        "current": "false",
+        "text": "F5 Local | En marcha · Local · Puertos 10440–10459 | Detener"
+      },
+      {
+        "id": "53aecfa9-546c-45d2-b2ea-d7a0e52efd0f",
+        "current": "true",
+        "text": "F5 Biz | Actual | En marcha · Fyso Business · Puertos 10460–10479"
+      }
+    ],
+    "states": {
+      "local": {
+        "seen": [
+          "running"
+        ],
+        "ms": 4
+      },
+      "biz": {
+        "seen": [
+          "running"
+        ],
+        "ms": 3
+      }
+    },
+    "bizAccess": {
+      "seen": [
+        "connected"
+      ],
+      "ms": 3,
+      "text": "Con acceso en Fyso Business."
+    }
+  },
+  "switching": {
+    "windowSwitchesMs": [
+      60,
+      51,
+      50,
+      47,
+      56,
+      43,
+      49,
+      55,
+      48,
+      44
+    ],
+    "medianMs": 50,
+    "maxMs": 60,
+    "tray": {
+      "before": [
+        {
+          "id": 241,
+          "label": "F5 Local · En marcha",
+          "checked": false
+        },
+        {
+          "id": 242,
+          "label": "F5 Biz · En marcha",
+          "checked": true
+        }
+      ],
+      "after": [
+        {
+          "id": 265,
+          "label": "F5 Local · En marcha",
+          "checked": true
+        },
+        {
+          "id": 266,
+          "label": "F5 Biz · En marcha",
+          "checked": false
+        }
+      ]
+    },
+    "statesAfter": {
+      "local": "running",
+      "biz": "running"
+    }
+  },
+  "baseline": {
+    "windowSwitchesMs": [
+      49,
+      57,
+      50,
+      44,
+      54,
+      48,
+      50,
+      49,
+      49,
+      48
+    ],
+    "medianMs": 49,
+    "maxMs": 57
+  },
+  "panels": {
+    "local": {
+      "handedUrl": "http://panel.f5-local-10440.localhost:10440",
+      "landedOn": "http://panel.f5-local-10440.localhost:10440/",
+      "title": "Puesta a punto · F5 Local",
+      "signInPrompt": false,
+      "profileStatus": null
+    },
+    "biz": {
+      "handedUrl": "http://panel.f5-biz-10460.localhost:10460",
+      "landedOn": "http://panel.f5-biz-10460.localhost:10460/",
+      "title": "Puesta a punto · F5 Biz",
+      "signInPrompt": false,
+      "profileStatus": 200
+    }
+  },
+  "independence": {
+    "localStop": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 269
+    },
+    "localListeners": [],
+    "bizState": "running",
+    "bizListeners": 8,
+    "current": "local"
+  },
+  "lostAccess": {
+    "window": {
+      "seen": [
+        "connected",
+        "no-access"
+      ],
+      "ms": 256,
+      "text": "Sin acceso: Fyso Business ya no te da acceso a este proyecto (te quitaron el nivel o los departamentos). Pide a un admin de tu organización que te lo devuelva."
+    },
+    "extensionAnswer": {
+      "access": "no_access",
+      "checkedAt": "2026-11-29T23:05:39.212Z"
+    },
+    "trayLabel": "F5 Biz · En marcha · Sin acceso",
+    "restored": {
+      "seen": [
+        "no-access",
+        "connected"
+      ],
+      "ms": 257,
+      "text": "Con acceso en Fyso Business."
+    }
+  },
+  "outage": {
+    "window": {
+      "seen": [
+        "unreachable"
+      ],
+      "ms": 2,
+      "text": "No se pudo comprobar el acceso: Fyso Business no responde. No quiere decir que lo hayas perdido; Fyso vuelve a intentarlo solo."
+    },
+    "extensionAnswer": {
+      "access": "unreachable",
+      "checkedAt": "2026-11-29T23:05:40.441Z",
+      "error": "connection_failed"
+    },
+    "trayLabel": "F5 Biz · En marcha",
+    "state": "running",
+    "restored": {
+      "seen": [
+        "unreachable",
+        "connected"
+      ],
+      "ms": 256,
+      "text": "Con acceso en Fyso Business."
+    }
+  },
+  "revokedGrant": {
+    "revocationStatus": 200,
+    "window": {
+      "seen": [
+        "revoked"
+      ],
+      "ms": 2,
+      "text": "Sin acceso: Fyso Business ya no acepta la conexión de este entorno, porque se revocó la conexión o un admin desactivó tu cuenta. Si tu cuenta sigue activa, vuelve a conectarlo desde el panel (Fyso Biz → Conectar con Fyso Business); si no, habla con un admin de tu organización."
+    },
+    "extensionAnswer": {
+      "access": "revoked",
+      "checkedAt": "2026-11-29T23:05:52.358Z"
+    }
+  },
+  "removal": {
+    "asked": [
+      "¿Quitar «F5 Local» de la lista? | Fyso deja de mostrarlo aquí. La carpeta <run>/app/projects/f5-local y todo su contenido quedan intactos."
+    ],
+    "listed": [
+      "F5 Biz"
+    ],
+    "dismissed": [
+      "<run>/app/projects/f5-local"
+    ],
+    "folderKept": true,
+    "removeEnabledWhileRunning": false,
+    "afterRelaunch": [
+      "F5 Biz"
+    ]
+  },
+  "finishedAt": "2026-11-29T23:05:53.525Z",
+  "afterStop": {
+    "listeners": {
+      "local": [],
+      "biz": []
+    },
+    "sockets": []
+  },
+  "failures": []
+}

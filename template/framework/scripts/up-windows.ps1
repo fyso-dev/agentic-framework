@@ -13,14 +13,35 @@ $state = New-FysoPrivateDirectory (Join-Path $env:FYSO_DATA 'windows-supervisor'
 $config = Join-Path $state 'stack.yaml'
 $endpoints = Join-Path $state 'endpoints.json'
 $portFile = Join-Path $state 'port'
+$tokenFile = Join-Path $state 'token'
 $pc = Join-Path $PSScriptRoot 'pc-windows.ps1'
 
 $lock = [IO.File]::Open((Join-Path $state 'start.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 $startedHere = $false
 try {
     if (Test-Path -LiteralPath $portFile) {
-        & $pc status
-        return
+        try {
+            & $pc status
+            return
+        } catch {
+            $statusError = $_
+            $client = [Net.Sockets.TcpClient]::new()
+            try {
+                $client.Connect('127.0.0.1', [int](Get-Content -LiteralPath $portFile -Raw))
+            } catch {
+                $connectionError = $_.Exception.GetBaseException()
+                if ($connectionError -is [Net.Sockets.SocketException] -and
+                    $connectionError.SocketErrorCode -eq [Net.Sockets.SocketError]::ConnectionRefused) {
+                    Remove-Item -LiteralPath $portFile
+                    if (Test-Path -LiteralPath $tokenFile) { Remove-Item -LiteralPath $tokenFile }
+                } else {
+                    throw $statusError
+                }
+            } finally {
+                $client.Dispose()
+            }
+            if (Test-Path -LiteralPath $portFile) { throw $statusError }
+        }
     }
     Remove-Item -LiteralPath $config, $endpoints -ErrorAction SilentlyContinue
     foreach ($task in @('windows-workflows.cjs', 'mcp-config.cjs', 'extensions.cjs check', 'panel-data.cjs config', 'brand.cjs install')) {
@@ -39,8 +60,10 @@ try {
     & $pc up -Config $config -ControlPort ([int]$control)
     $port = $env:FYSO_HTTP_PORT
     $domain = $env:FYSO_WEB_DOMAIN
-    for ($attempt = 0; $attempt -lt 60; $attempt++) {
-        $code = & curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 2 -H "Host: panel.${domain}:$port" "http://127.0.0.1:$port/"
+    $deadline = [DateTime]::UtcNow.AddMinutes(4)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        # Use the same unauthenticated API probe as doctor. Page responses vary by user agent.
+        $code = & curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 2 -H "Host: panel.${domain}:$port" "http://127.0.0.1:$port/api/denied-probe"
         if ($code -eq '401') {
             & node.exe (Join-Path $PSScriptRoot 'check-web-auth.cjs')
             if ($LASTEXITCODE -eq 0) {

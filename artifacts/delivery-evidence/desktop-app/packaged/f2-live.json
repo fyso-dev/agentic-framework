@@ -1,0 +1,217 @@
+{
+  "startedAt": "2026-11-29T22:18:37.996Z",
+  "chromiumOsSandbox": "on (packaged app)",
+  "perf": {
+    "launchToRenderedListMs": [
+      1103,
+      1134,
+      1077,
+      1169,
+      1076
+    ],
+    "rows": 2,
+    "registryEnvironments": 2,
+    "budgetMs": 3000
+  },
+  "chromiumSandbox": {
+    "anyNoSandboxFlag": false,
+    "renderers": 1,
+    "renderersSandboxed": true,
+    "processes": [
+      {
+        "type": "browser",
+        "noSandboxFlag": false,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "zygote",
+        "noSandboxFlag": false,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "zygote",
+        "noSandboxFlag": false,
+        "ownUserNamespace": true,
+        "seccomp": 0
+      },
+      {
+        "type": "zygote",
+        "noSandboxFlag": false,
+        "ownUserNamespace": true,
+        "seccomp": 0
+      },
+      {
+        "type": "gpu-process",
+        "noSandboxFlag": false,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "utility",
+        "noSandboxFlag": false,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "renderer",
+        "noSandboxFlag": false,
+        "ownUserNamespace": true,
+        "seccomp": 2
+      }
+    ]
+  },
+  "rendererIsolation": {
+    "require": "undefined",
+    "process": "undefined",
+    "api": [
+      "act",
+      "biz",
+      "bizView",
+      "create",
+      "createView",
+      "onBiz",
+      "onCreate",
+      "onSnapshot",
+      "onView",
+      "snapshot",
+      "texts"
+    ],
+    "url": "app://fyso/"
+  },
+  "listMatchesRegistry": {
+    "environments": 2,
+    "states": [
+      "stopped",
+      "stopped"
+    ]
+  },
+  "start": {
+    "seen": [
+      "starting",
+      "running"
+    ],
+    "ms": 8637,
+    "listeners": [
+      10280,
+      10281,
+      10284,
+      10285,
+      10286,
+      10288,
+      10289
+    ],
+    "services": [
+      {
+        "port": 10280,
+        "listener": "caddy",
+        "bwrapAncestor": false,
+        "otherUserNamespace": false,
+        "FYSO_CONFINED": null,
+        "appImageEnv": [],
+        "hostSocketsMissingInside": []
+      },
+      {
+        "port": 10281,
+        "listener": "dagu",
+        "bwrapAncestor": true,
+        "otherUserNamespace": true,
+        "FYSO_CONFINED": "f3-live",
+        "appImageEnv": [],
+        "hostSocketsMissingInside": []
+      },
+      {
+        "port": 10284,
+        "listener": "MainThread",
+        "bwrapAncestor": true,
+        "otherUserNamespace": true,
+        "FYSO_CONFINED": "f3-live",
+        "appImageEnv": [],
+        "hostSocketsMissingInside": []
+      }
+    ]
+  },
+  "panelBehindLogin": {
+    "panelUrl": "http://panel.f3-live-10280.localhost:10280",
+    "anonymousStatus": 302,
+    "loginStatus": 200,
+    "signedInStatus": 200,
+    "signedInTitle": "Fyso"
+  },
+  "openPanelAndFolder": [
+    [
+      "url",
+      "http://panel.f3-live-10280.localhost:10280"
+    ],
+    [
+      "path",
+      "<spike-workspace>/projects/f3-live"
+    ]
+  ],
+  "stop": {
+    "seen": [
+      "stopping",
+      "stopped"
+    ],
+    "ms": 256,
+    "listeners": []
+  },
+  "makeCurrentFromWindow": {
+    "current": "F3 Live",
+    "registry": "057fd4f4-ba9d-485a-9665-a1a5355eb649",
+    "window": [
+      "057fd4f4-ba9d-485a-9665-a1a5355eb649"
+    ]
+  },
+  "tray": {
+    "menuBefore": [
+      "( ) F3 Live · Detenido",
+      "(x) F3 Live · Detenido",
+      "Actual: F3 Live [disabled]",
+      "Iniciar",
+      "Abrir panel [disabled]",
+      "Abrir carpeta",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "trayItem": {
+      "bus": ":1.972",
+      "menu": "/com/canonical/dbusmenu",
+      "ownerPid": "the app's main process"
+    },
+    "currentBefore": "F3 Live",
+    "clicked": "F3 Live · Detenido",
+    "registryCurrentAfter": {
+      "id": "25d858d1-74c1-492f-b08b-de0e2c3e9e57",
+      "name": "F3 Live"
+    },
+    "checkedAfter": [
+      "F3 Live · Detenido"
+    ],
+    "newEnvironmentOpensCreateForm": true
+  },
+  "closeKeepsAppInTray": {
+    "afterClose": "hidden, app alive",
+    "afterOpenFromTray": "visible"
+  },
+  "secondLaunchFocusesFirst": {
+    "secondExit": 0,
+    "secondExitMs": 743,
+    "firstWindow": {
+      "visible": true,
+      "focused": true
+    },
+    "trayStillOwnedByFirst": true
+  },
+  "quit": {
+    "exited": true
+  },
+  "topBarWithoutApp": "ok",
+  "blockAfter": {
+    "listeners": []
+  },
+  "finishedAt": "2026-11-29T22:19:00.077Z",
+  "failures": []
+}

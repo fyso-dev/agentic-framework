@@ -52,8 +52,11 @@ async function main(env=process.env) {
       throw new Error(typeof detail==='string'?`OpenMausBot: ${detail}`:'OpenMausBot command failed; inspect the native run logs');
     }
   };
-  async function sections() {const res=await fetch(`http://127.0.0.1:${port}/api/sidebar-sections`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native team list unavailable');return (await res.json()).sections??[];}
-  async function bots() {const res=await fetch(`http://127.0.0.1:${port}/api/bots`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native bot list unavailable');return (await res.json()).bots;}
+  // A fresh connection per request: the sync steps below (snapshot, CLI, git) block the event loop past
+  // OpenMausBot's keep-alive, so a pooled socket may already be closed when it is reused ("fetch failed").
+  const request=(url,init={})=>fetch(url,{...init,headers:{...init.headers,connection:'close'}});
+  async function sections() {const res=await request(`http://127.0.0.1:${port}/api/sidebar-sections`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native team list unavailable');return (await res.json()).sections??[];}
+  async function bots() {const res=await request(`http://127.0.0.1:${port}/api/bots`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native bot list unavailable');return (await res.json()).bots;}
   async function state() {
     const live=await bots();
     const dir=path.join(base,'current');fs.mkdirSync(dir,{recursive:true});
@@ -96,7 +99,7 @@ async function main(env=process.env) {
       patch.team=team;
     }
     let connectionsRevision;
-    if(patch.tools) connectionsRevision=await require('./connections.cjs').checkSelection(patch.tools,env,target);
+    if(patch.tools) connectionsRevision=await require('./connections.cjs').checkSelection(patch.tools,env,target,request);
     const plan={...(connectionsRevision ? {connectionsRevision} : {}),action,targetId:target?.id||null,targetName:target?.name||null,patch,base:current.digest};
     const planId=sha(canonical(plan)),dir=path.join(base,'plans',planId);
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -125,7 +128,7 @@ async function main(env=process.env) {
     const current=await state();
     if(current.digest!==plan.base)throw new Error('plan is stale; request a fresh preview');
     const target=current.live.find(b=>b.id===plan.targetId);
-    if(plan.patch.tools && await require('./connections.cjs').checkSelection(plan.patch.tools,env,target)!==plan.connectionsRevision)throw new Error('connections changed; request a fresh preview');
+    if(plan.patch.tools && await require('./connections.cjs').checkSelection(plan.patch.tools,env,target,request)!==plan.connectionsRevision)throw new Error('connections changed; request a fresh preview');
     if(plan.action!=='create')guardTarget(target,plan.action,plan.patch);
     // Build and scan the future project file BEFORE touching the runtime.
     const marker='__FYSO_ROOT__';
@@ -145,7 +148,7 @@ async function main(env=process.env) {
     let native;
     if(plan.action==='delete') {
       guardTarget((await bots()).find(b=>b.id===plan.targetId),'delete');
-      const res=await fetch(`http://127.0.0.1:${port}/api/bots/${encodeURIComponent(plan.targetId)}`,{method:'DELETE',headers:{'content-type':'application/json'},signal:AbortSignal.timeout(10000)});
+      const res=await request(`http://127.0.0.1:${port}/api/bots/${encodeURIComponent(plan.targetId)}`,{method:'DELETE',headers:{'content-type':'application/json'},signal:AbortSignal.timeout(10000)});
       if(!res.ok)throw new Error('native exact-ID deletion failed');native={deleted:1};
     } else native=JSON.parse(cli(['team','apply',path.join(dir,'team.json'),'--json']));
     const verified=await bots();
@@ -158,7 +161,8 @@ async function main(env=process.env) {
     if(plan.patch.tools && canonical(require('./connections.cjs').validateTools(found?.toolScope||{}))!==canonical(plan.patch.tools))throw new Error('native tool selection did not match the plan');
     fs.writeFileSync(projectFile,projectText);
     execFileSync('git',['add','--','project/bots/team.yaml']);
-    execFileSync('framework/scripts/check-paths.sh',[],{stdio:['ignore','pipe','pipe']});
+    // Only the file committed here, as the snapshot does (D88): a template source saved elsewhere must not block it.
+    execFileSync('framework/scripts/check-paths.sh',['project/bots/team.yaml'],{stdio:['ignore','pipe','pipe']});
     try{execFileSync('git',['diff','--cached','--quiet','--','project/bots/team.yaml']);}
     catch{execFileSync('git',['commit','-q','-m',`bots: ${plan.action} through Bot Architect`,'--','project/bots/team.yaml']);}
     snapshot();

@@ -1,0 +1,128 @@
+{
+  "startedAt": "2026-11-27T16:37:02.582Z",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "perf": {
+    "launchToRenderedListMs": [
+      479,
+      480,
+      492
+    ],
+    "rows": 5,
+    "registryEnvironments": 5,
+    "budgetMs": 3000
+  },
+  "rendererIsolation": {
+    "require": "undefined",
+    "process": "undefined",
+    "api": [
+      "act",
+      "onSnapshot",
+      "onView",
+      "snapshot",
+      "texts"
+    ],
+    "url": "app://fyso/"
+  },
+  "listMatchesRegistry": {
+    "environments": 5,
+    "states": [
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped"
+    ]
+  },
+  "start": {
+    "seen": [
+      "starting",
+      "running"
+    ],
+    "ms": 8640,
+    "listeners": [
+      8400,
+      8401,
+      8404,
+      8405,
+      8406,
+      8408,
+      8409
+    ]
+  },
+  "panelBehindLogin": {
+    "panelUrl": "http://panel.desktop-spike-8400.localhost:8400",
+    "anonymousStatus": 302,
+    "loginStatus": 200,
+    "signedInStatus": 200,
+    "signedInTitle": "Fyso"
+  },
+  "openPanelAndFolder": [
+    [
+      "url",
+      "http://panel.desktop-spike-8400.localhost:8400"
+    ],
+    [
+      "path",
+      "<spike-workspace>/projects/desktop-spike"
+    ]
+  ],
+  "stop": {
+    "seen": [
+      "stopping",
+      "stopped"
+    ],
+    "ms": 270,
+    "listeners": []
+  },
+  "makeCurrentFromWindow": {
+    "current": "Spike desktop",
+    "registry": "8d8f96ca-cc07-4c94-b5d3-6f7afae93633",
+    "window": [
+      "8d8f96ca-cc07-4c94-b5d3-6f7afae93633"
+    ]
+  },
+  "tray": {
+    "menuBefore": [
+      "( ) Desktop Spike · Detenido",
+      "(x) Spike desktop · Detenido",
+      "( ) Spike desktop · Detenido",
+      "( ) Spike desktop · Detenido",
+      "( ) Spike desktop · Detenido",
+      "Actual: Spike desktop [disabled]",
+      "Iniciar",
+      "Abrir panel [disabled]",
+      "Abrir carpeta",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "trayItem": {
+      "bus": ":1.797",
+      "menu": "/com/canonical/dbusmenu",
+      "ownerPid": "the app's main process"
+    },
+    "currentBefore": "Spike desktop",
+    "clicked": "Desktop Spike · Detenido",
+    "registryCurrentAfter": {
+      "id": "c009a7ae-9ee2-482f-8da2-b87e63cfaeec",
+      "name": "Desktop Spike"
+    },
+    "checkedAfter": [
+      "Desktop Spike · Detenido"
+    ],
+    "newEnvironmentOpensPlaceholder": true
+  },
+  "closeKeepsAppInTray": {
+    "afterClose": "hidden, app alive",
+    "afterOpenFromTray": "visible"
+  },
+  "quit": {
+    "exited": true
+  },
+  "topBarWithoutApp": "ok",
+  "blockAfter": {
+    "listeners": []
+  },
+  "finishedAt": "2026-11-27T16:37:17.716Z",
+  "failures": []
+}

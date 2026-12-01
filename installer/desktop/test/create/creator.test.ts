@@ -1,0 +1,342 @@
+// The create flow against a stand-in install.py (fake-install.py: same arguments, stdin and
+// events) and a recorded `mise`: what gets registered, what is left pending, what runs.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Creator, type CreatorDeps } from "../../src/create/creator.ts";
+import { readPending } from "../../src/create/pending.ts";
+import type { CreateForm } from "../../src/create/request.ts";
+import type { Bring } from "../../src/biz/flow.ts";
+import { legacySources, reconcile } from "../../src/registry/legacy.ts";
+import { readRegistry, updateRegistry } from "../../src/registry/store.ts";
+import type { EnvironmentId } from "../../src/registry/model.ts";
+import type { CreateView } from "../../src/shared/api.ts";
+import { localEnvironment, scratch } from "../registry/helpers.ts";
+
+const PASSWORD = "correct horse ñ battery";
+const form: CreateForm = { name: "Mi proyecto", engine: "claude", admin: "admin", password: PASSWORD, port: "8600" };
+
+type Harness = {
+  creator: Creator;
+  root: string;
+  data: string;
+  projects: string;
+  record: string;
+  views: CreateView[];
+  mise: string[];
+  trashed: string[];
+  waitFor: (kind: CreateView["kind"]) => Promise<CreateView>;
+};
+
+async function harness(mode: string, overrides: Partial<CreatorDeps> = {}): Promise<Harness> {
+  const root = await realpath(await scratch());
+  const data = join(root, "home");
+  const projects = join(root, "projects");
+  const resources = join(root, "resources");
+  await mkdir(resources, { recursive: true });
+  await writeFile(join(resources, "install.py"), await readFile(join(import.meta.dirname, "fake-install.py")));
+  const record = join(root, "record.json");
+  process.env.FAKE_MODE = mode;
+  process.env.FAKE_RECORD = record;
+  process.env.XDG_STATE_HOME = join(root, "state");
+  const views: CreateView[] = [];
+  const mise: string[] = [];
+  const trashed: string[] = [];
+  const waiters: (() => void)[] = [];
+  const creator = new Creator({
+    dataDir: data,
+    resources,
+    lang: "es",
+    source: { source: "gh:fyso-dev/agentic-framework", ref: "main", dev: false },
+    platform: "linux",
+    path: async () => process.env.PATH ?? "",
+    hostFacts: null,
+    spawn: (command, args, options) => spawn(process.platform === "win32" && command === "python3" ? "python" : command, args, {
+      ...options,
+      env: { ...options.env, PYTHONUTF8: "1" },
+    }),
+    chooseFolder: async () => projects,
+    confirmRemove: async () => true,
+    trash: async (folder) => void trashed.push(folder),
+    mise: async (place, task) => (mise.push(`${task} ${place.folder}`), 0),
+    onRegistered: async () => {},
+    onChange: (view) => {
+      views.push(view);
+      for (const w of waiters.splice(0)) w();
+    },
+    ...overrides,
+  });
+  await creator.command({ kind: "choose-folder" });
+  const waitFor = async (kind: CreateView["kind"]) => {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const view = creator.view();
+      if (view.kind === kind && !(view.kind === "partial" && view.busy)) return view;
+      if (Date.now() > deadline) throw new Error(`no ${kind} view; last ${JSON.stringify(view)}`);
+      await new Promise<void>((r) => {
+        waiters.push(r);
+        setTimeout(r, 100);
+      });
+    }
+  };
+  return { creator, root, data, projects, record, views, mise, trashed, waitFor };
+}
+
+async function logText(data: string): Promise<string> {
+  const dir = join(data, "logs");
+  const files = await readdir(dir);
+  return (await Promise.all(files.map((f) => readFile(join(dir, f), "utf8")))).join("\n");
+}
+
+test("a finished install is registered last, current left as it was; the password only went through stdin", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
+  const h = await harness("done");
+  // An environment the macOS app made current: the new one is added after it and does not take its place.
+  await updateRegistry(h.data, (r) => ({ ...r, current: "old" as EnvironmentId, environments: [localEnvironment("old", join(h.root, "old"), 8400)] }));
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const done = await h.waitFor("done");
+  const registry = await readRegistry(h.data);
+  assert.deepEqual(registry.environments.map((e) => e.id).slice(0, 1), ["old"]);
+  assert.equal(registry.environments.length, 2);
+  const environment = registry.environments[1]!;
+  assert.deepEqual(
+    { name: environment.name, folder: environment.folder, port: environment.port, origin: environment.origin },
+    { name: "Mi proyecto", folder: join(h.projects, "fake-project"), port: 8600, origin: { kind: "local" } },
+  );
+  assert.equal(registry.current, "old");
+  assert.equal(done.kind === "done" && done.id, environment.id);
+  assert.equal(await readPending(h.data), null);
+
+  const given = JSON.parse(await readFile(h.record, "utf8"));
+  assert.equal(given.password_length, PASSWORD.length, "install.py received the password on stdin");
+  assert.deepEqual(given.argv.slice(1), ["--watch-stdin"]);
+  assert.equal(given.request.events, true);
+  assert.equal(given.request.folder, h.projects);
+  const everything = [JSON.stringify(given.argv), JSON.stringify(given.env), await logText(h.data), JSON.stringify(h.views), await readFile(join(h.data, "environments.json"), "utf8")];
+  for (const text of everything) assert.equal(text.includes(PASSWORD), false, "the password leaked outside stdin");
+  assert.deepEqual(h.mise, [], "nothing to clean up");
+});
+
+test("a doctor failure leaves a stopped, unregistered project to resume or remove; reconcile skips it", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
+  const h = await harness("fail-doctor");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = await h.waitFor("partial");
+  assert.ok(view.kind === "partial");
+  assert.deepEqual([view.reason, view.phase, view.canResume], ["failed", "doctor", true]);
+  // Why it stopped, in doctor's words, without opening the log.
+  const checks = [
+    "claude is not signed in but project/bots/team.yaml uses it: sign in, or move those bots to a signed-in engine",
+    "no coding engine is signed in: run 'claude' and /login, 'codex login --device-auth', or 'pi auth login openai-codex'",
+  ];
+  assert.deepEqual(view.checks, checks);
+  const folder = join(h.projects, "fake-project");
+  assert.deepEqual(h.mise, [`down ${folder}`], "what the install started is stopped");
+  assert.equal((await readRegistry(h.data)).environments.length, 0);
+  assert.equal((await readPending(h.data))?.outcome, "failed");
+
+  // install.py listed it in projects.txt before doctor; the launch reconcile must not import it.
+  const report = await reconcile(h.data, legacySources(h.data), await Creator.unfinishedFolders(h.data));
+  assert.deepEqual(report.added, []);
+  assert.deepEqual(report.skipped.map((s) => s.reason), ["unfinished"]);
+
+  // The next launch offers the same choice.
+  const next = new Creator({ ...({} as CreatorDeps), dataDir: h.data, source: { source: "", ref: "", dev: false } } as CreatorDeps);
+  await next.init();
+  const relaunched = next.view();
+  assert.equal(relaunched.kind, "partial");
+  assert.deepEqual(relaunched.kind === "partial" ? relaunched.checks : null, checks, "the reason survives a relaunch");
+
+  await h.creator.command({ kind: "resume" });
+  const done = await h.waitFor("done");
+  assert.deepEqual(h.mise.slice(1), [`up ${folder}`, `doctor ${folder}`]);
+  assert.equal((await readRegistry(h.data)).environments[0]?.id, done.kind === "done" ? done.id : null);
+  assert.equal(await readPending(h.data), null);
+});
+
+test("cancelling mid-workflow stops install.py and leaves only a folder to remove", async () => {
+  const h = await harness("hold");
+  void h.creator.command({ kind: "start", origin: "local", form });
+  const deadline = Date.now() + 10_000;
+  while (!(await readPending(h.data)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  await h.creator.command({ kind: "cancel" });
+  const view = await h.waitFor("partial");
+  assert.ok(view.kind === "partial");
+  assert.deepEqual([view.reason, view.phase, view.canResume], ["cancelled", "workflow", false]);
+  assert.equal((await readRegistry(h.data)).environments.length, 0);
+  assert.match(await logText(h.data), /"outcome": "cancelled"/);
+
+  await h.creator.command({ kind: "remove" });
+  assert.equal((await h.waitFor("form")).kind, "form");
+  const folder = join(h.projects, "fake-project");
+  assert.deepEqual(h.trashed, [folder]);
+  assert.deepEqual(h.mise, [`down ${folder}`, `down ${folder}`], "stopped after the cancel and again before removal");
+  assert.equal(await readPending(h.data), null);
+});
+
+test("cancelling before the workflow created the folder leaves nothing to resume or remove", async () => {
+  const h = await harness("hold-early");
+  void h.creator.command({ kind: "start", origin: "local", form });
+  const deadline = Date.now() + 10_000;
+  while (!(await readPending(h.data)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  await h.creator.command({ kind: "cancel" });
+  await h.waitFor("form");
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: null });
+  assert.equal(await readPending(h.data), null);
+  assert.deepEqual(h.mise, []);
+});
+
+test("a remove that cannot reach the trash keeps the record and the choice", async () => {
+  const h = await harness("fail-workflow", { trash: async () => Promise.reject(new Error("no trash here")) });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await h.waitFor("partial");
+  await h.creator.command({ kind: "remove" });
+  const view = await h.waitFor("partial");
+  assert.ok(view.kind === "partial" && view.busy === null, "the buttons work again");
+  assert.equal((await readPending(h.data))?.outcome, "failed");
+});
+
+test("an error of the app itself during an install never leaves the window running", async () => {
+  const h = await harness("done", {
+    spawn: () => {
+      throw new Error("spawn broke");
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = h.creator.view();
+  assert.ok(view.kind === "form" && view.error?.kind === "failed");
+});
+
+test("a workflow failure names the failed step and cannot be resumed", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
+  const h = await harness("fail-workflow");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = await h.waitFor("partial");
+  assert.ok(view.kind === "partial");
+  assert.deepEqual([view.reason, view.phase, view.failedStep, view.canResume], ["failed", "workflow", "tool_node", false]);
+  await h.creator.command({ kind: "resume" });
+  assert.equal(h.creator.view().kind, "partial", "resume is refused");
+});
+
+test("a refusal before any folder exists returns to the form with install.py's message", async () => {
+  const h = await harness("refuse");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = await h.waitFor("form");
+  assert.ok(view.kind === "form" && view.error?.kind === "failed");
+  assert.match(view.error.kind === "failed" ? (view.error.message ?? "") : "", /already open/);
+  assert.equal(await readPending(h.data), null);
+});
+
+test("the form refuses bad input and missing prerequisites before spawning anything", async () => {
+  const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }) });
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, password: "short" } });
+  assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["password"] } });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = h.creator.view();
+  assert.ok(view.kind === "form" && view.error?.kind === "prerequisites");
+  assert.deepEqual(view.error.kind === "prerequisites" && view.error.missing, ["socat", "userns"]);
+  await assert.rejects(readFile(h.record), "install.py was never started");
+});
+
+// --- A Fyso Business environment (F4): the extension step after install.py ---
+
+const BIZ_ORIGIN = { kind: "biz", bizUrl: "http://localhost:3000", organization: "acme", organizationName: "Acme SA", account: null, projectId: null, projectName: null } as const;
+
+/** A stand-in for the Biz step: records calls; `exit` decides how the extension install ends. */
+function bring(exit: number | "hold") {
+  const calls: string[] = [];
+  let finish: (code: number) => void = () => {};
+  const value: Bring = {
+    origin: BIZ_ORIGIN,
+    connect: async (folder) => {
+      calls.push(`connect ${folder}`);
+      const exited = exit === "hold" ? new Promise<number>((r) => (finish = r)) : Promise.resolve(exit);
+      return { cancel: () => (calls.push("cancel"), finish(130)), exited };
+    },
+    release: async () => void calls.push("release"),
+  };
+  return { value, calls };
+}
+
+test("Biz: after install.py the extension step runs, then the environment is registered with its Biz origin", async () => {
+  const b = bring(0);
+  const h = await harness("done", { takeBring: () => b.value });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const running = h.views.find((v) => v.kind === "running" && v.stage === "connecting");
+  assert.ok(running?.kind === "running" && running.stages.at(-1) === "connecting", "the progress shows the Biz stage");
+  await h.waitFor("done");
+  const folder = join(h.projects, "fake-project");
+  assert.deepEqual(b.calls, [`connect ${folder}`, "release"]);
+  const environment = (await readRegistry(h.data)).environments[0]!;
+  assert.deepEqual(environment.origin, BIZ_ORIGIN);
+  assert.equal(JSON.stringify(h.views).includes("accessToken"), false);
+});
+
+test("Biz: a local start never shows the Biz stage, and a Biz start without a chosen project creates nothing", async () => {
+  const h = await harness("done", { takeBring: () => null });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "biz-expired" } });
+  await assert.rejects(readFile(h.record), "install.py was never started");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await h.waitFor("done");
+  assert.ok(h.views.every((v) => v.kind !== "running" || !v.stages.includes("connecting")));
+});
+
+test("Biz: an install that fails before the hand-off revokes the grant and keeps nothing resumable", async () => {
+  const b = bring(0);
+  const h = await harness("fail-doctor", { takeBring: () => b.value });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const view = await h.waitFor("partial");
+  assert.ok(view.kind === "partial" && !view.canResume);
+  assert.deepEqual(b.calls, ["release"], "never connected, so the grant is given back");
+  assert.deepEqual((await readPending(h.data))?.origin, BIZ_ORIGIN);
+});
+
+test("Biz: cancelling during the extension step stops it and leaves a folder to remove, never to resume", async () => {
+  const b = bring("hold");
+  const h = await harness("done", { takeBring: () => b.value, extensionInstalled: async () => true });
+  void h.creator.command({ kind: "start", origin: "biz", form });
+  const deadline = Date.now() + 10_000;
+  while (!b.calls.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  await h.creator.command({ kind: "cancel" });
+  const view = await h.waitFor("partial");
+  const folder = join(h.projects, "fake-project");
+  assert.ok(view.kind === "partial");
+  // The answers may already exist, but the extension may be half applied: remove only.
+  assert.deepEqual([view.reason, view.phase, view.canResume], ["cancelled", "extension", false]);
+  assert.deepEqual(b.calls, [`connect ${folder}`, "cancel", "release"]);
+  assert.deepEqual(h.mise, [`down ${folder}`]);
+  assert.equal((await readRegistry(h.data)).environments.length, 0);
+  await h.creator.command({ kind: "resume" });
+  assert.deepEqual(h.mise, [`down ${folder}`], "resume is refused");
+});
+
+test("Biz: an extension step that failed with the extension installed resumes with up, the hooks and doctor", async () => {
+  const b = bring(1);
+  let installed = false;
+  const h = await harness("done", { takeBring: () => b.value, extensionInstalled: async () => installed });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const failed = await h.waitFor("partial");
+  assert.ok(failed.kind === "partial" && failed.reason === "failed" && !failed.canResume, "not without the extension");
+  installed = true;
+  await h.creator.init(); // as the next launch
+  const view = h.creator.view();
+  assert.ok(view.kind === "partial" && view.canResume);
+  await h.creator.command({ kind: "resume" });
+  await h.waitFor("done");
+  const folder = join(h.projects, "fake-project");
+  assert.deepEqual(h.mise.slice(1), [`up ${folder}`, `connect ${folder}`, `doctor ${folder}`]);
+  assert.deepEqual((await readRegistry(h.data)).environments[0]?.origin, BIZ_ORIGIN);
+});
+
+test("Biz: removing a partial install revokes the grant it holds before the trash", async () => {
+  const b = bring(1);
+  const forgotten: string[] = [];
+  const h = await harness("done", { takeBring: () => b.value, forget: async (folder) => void forgotten.push(folder) });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const view = await h.waitFor("partial");
+  assert.ok(view.kind === "partial" && view.reason === "failed" && view.phase === "extension");
+  await h.creator.command({ kind: "remove" });
+  await h.waitFor("form");
+  const folder = join(h.projects, "fake-project");
+  assert.deepEqual([forgotten, h.trashed], [[folder], [folder]]);
+});

@@ -16,6 +16,7 @@ function generatePassword() {
 
 try {
   const env = process.env;
+  const suppliedPassword = env.FYSO_INITIAL_PASSWORD !== undefined || Boolean(env.FYSO_INITIAL_PASSWORD_FILE);
   const user = env.FYSO_ADMIN_USER;
   if (!/^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/.test(user || '')) throw Error('Invalid project administrator username.');
   const recipient = run('age-keygen.exe', ['-y', env.SOPS_AGE_KEY_FILE]);
@@ -36,9 +37,10 @@ try {
   const secrets = {FYSO_ADMIN_PASSWORD: randomBytes(32).toString('base64url')};
   let password;
   if (!env.FYSO_AUTH_UPSTREAM) {
-    password = env.FYSO_INITIAL_PASSWORD_FILE
+    password = env.FYSO_INITIAL_PASSWORD ?? (env.FYSO_INITIAL_PASSWORD_FILE
       ? fs.readFileSync(env.FYSO_INITIAL_PASSWORD_FILE, 'utf8').split(/\r?\n/, 1)[0]
-      : generatePassword();
+      : generatePassword());
+    delete env.FYSO_INITIAL_PASSWORD;
     const bytes = Buffer.byteLength(password);
     if (bytes < 12 || bytes > 72) throw Error('Password must contain 12-72 bytes.');
     const hash = run('caddy.exe', ['hash-password', '--algorithm', 'bcrypt', '--bcrypt-cost', '12'], password);
@@ -58,7 +60,7 @@ try {
     fs.writeFileSync('secrets.enc.yaml', `${encrypted}\n`, {flag: 'wx'});
   }
   console.log('Project encryption initialized.');
-  if (password && !env.FYSO_INITIAL_PASSWORD_FILE) {
+  if (password && !suppliedPassword) {
     console.log(`User      ${user}\nPassword  ${password}`);
   }
 } catch (error) {
