@@ -10,9 +10,10 @@ import type { SignIn } from "../environments/project.ts";
 import type { RunState } from "../environments/state.ts";
 import type { BizCommand, BizFailureReason, BizView } from "../biz/flow.ts";
 import type { BizDepartment, BizProject } from "../biz/reading.ts";
+import type { EngineState, EngineStates } from "../engines/engines.ts";
 
 export type { SignIn };
-export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, FormField, Missing, Phase, RunState, Stage };
+export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, EngineState, EngineStates, FormField, Missing, Phase, RunState, Stage };
 
 export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "copy-password" | "remove";
 export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel", "open-folder", "copy-password", "remove"];
@@ -54,6 +55,11 @@ export type EnvironmentView = {
   readonly log: string;
   /** The last start or stop failed because mise is not installed. */
   readonly miseMissing: boolean;
+  /**
+   * Its bots use Claude and it has no login they can reach (`not-connected`), or it holds the
+   * token but its framework is too old to hand it over (`needs-update`). Null: nothing to say.
+   */
+  readonly claude: "not-connected" | "needs-update" | null;
   readonly can: { readonly start: boolean; readonly stop: boolean; readonly openPanel: boolean; readonly remove: boolean };
 };
 
@@ -131,6 +137,50 @@ export type CreateCommand =
 
 export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset", "install-clt"];
 
+/**
+ * "Conectar Claude" (D100): a long-lived Claude Code token for every environment. The token never
+ * reaches the window, which sends one only when the person pastes it.
+ */
+export type ClaudeConnectView =
+  | { readonly kind: "idle" }
+  /** `claude setup-token` waits for the browser; `url` is its sign-in page once it printed it. */
+  | { readonly kind: "signing-in"; readonly url: string | null; readonly asksCode: boolean }
+  | { readonly kind: "saving" }
+  | {
+      readonly kind: "saved";
+      /** Environments that hold it now. Zero: none yet, the next one created gets it. */
+      readonly environments: number;
+      /** Their framework does not hand it to the services yet: they need the panel's Update. */
+      readonly needsUpdate: readonly string[];
+      /** Where it could not be written (names). */
+      readonly failed: readonly string[];
+    }
+  | { readonly kind: "failed"; readonly reason: "missing" | "exited" | "timeout" | "invalid" | "write" };
+
+export type EnginesView = {
+  /** Null until the first check finished. */
+  readonly states: EngineStates | null;
+  readonly checking: boolean;
+  /** Whether "Conectar Claude" is offered for Claude's current state on this system. */
+  readonly canConnectClaude: boolean;
+  readonly claude: ClaudeConnectView;
+  /** Where the person started it: the engine step, or an environment's card. */
+  readonly from: "engines" | "card";
+};
+
+export type EnginesCommand =
+  | { readonly kind: "check" }
+  | { readonly kind: "connect"; readonly from: "engines" | "card" }
+  /** A code the browser showed, typed into `claude setup-token`. */
+  | { readonly kind: "code"; readonly code: string }
+  /** A token the person got with `claude setup-token` in a terminal. */
+  | { readonly kind: "token"; readonly token: string }
+  | { readonly kind: "reopen" }
+  | { readonly kind: "cancel" }
+  | { readonly kind: "dismiss" };
+
+export const ENGINES_COMMANDS: readonly EnginesCommand["kind"][] = ["check", "connect", "code", "token", "reopen", "cancel", "dismiss"];
+
 /** The preload's `window.fyso`. */
 export type FysoApi = {
   snapshot(): Promise<Snapshot>;
@@ -145,6 +195,9 @@ export type FysoApi = {
   bizView(): Promise<BizView>;
   biz(command: BizCommand): Promise<void>;
   onBiz(listener: (view: BizView) => void): void;
+  enginesView(): Promise<EnginesView>;
+  engines(command: EnginesCommand): Promise<void>;
+  onEngines(listener: (view: EnginesView) => void): void;
 };
 
 declare global {

@@ -11,7 +11,7 @@
 // becomes an environment. A cancelled or failed one with a folder stays a pending record
 // (pending.ts) whose services are stopped, offered to resume or remove. No Electron here:
 // dialogs, trash and spawning come in as functions so the flow runs in tests too.
-import { access, readFile, stat } from "node:fs/promises";
+import { access, appendFile, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type CanonicalFolder, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
@@ -73,6 +73,15 @@ export type CreatorDeps = {
   /** Revoke the grant a Biz partial install holds before its folder goes to the trash. */
   readonly forget?: (folder: string, origin: Origin) => Promise<void>;
   readonly onChange: (view: CreateView) => void;
+  /**
+   * D100: the Claude Code token every environment of this machine gets ("Conectar Claude"), or
+   * null. The install's own doctor sees it in its environment; once the install finished, it is
+   * written to the project's secrets and the services restart to read it.
+   */
+  readonly claudeToken?: () => Promise<string | null>;
+  readonly writeClaudeToken?: (folder: string, token: string) => Promise<boolean>;
+  /** The token the connect flow kept in memory is now in an environment. */
+  readonly claudeShared?: () => void;
 };
 
 type Running = {
@@ -289,6 +298,7 @@ export class Creator {
     const excludedPorts = [...reservedPortBlocks(registry).flatMap((b) => [b.first, b.last]), ...hostPorts];
     const command = await this.#installCommand(script);
     if (!command) return this.#set({ kind: "form", error: { kind: "resources" } });
+    const claudeToken = await this.#claudeToken();
     const startedAt = Date.now();
     const log = join(this.#deps.dataDir, "logs", `create-${new Date(startedAt).toISOString().replace(/[:.]/g, "-")}.log`);
     const running: Running = {
@@ -315,7 +325,7 @@ export class Creator {
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
         request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
-        env: { ...withoutAppImage(process.env), PATH: path },
+        env: { ...withoutAppImage(process.env), PATH: path, ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
         log,
         onEvent: (event) => this.#onEvent(running, event),
         onLine: (line) => {
@@ -326,7 +336,9 @@ export class Creator {
       });
       if (running.cancelling) running.run.cancel(); // cancelled while it was being spawned
       const code = await running.run.exited;
-      await this.#finish(running, code === 0 && running.target && bring && !running.cancelling ? await this.#connect(running, running.target, bring) : code);
+      const connected = code === 0 && running.target && bring && !running.cancelling ? await this.#connect(running, running.target, bring) : code;
+      if (connected === 0 && running.target && claudeToken && !running.cancelling) await this.#giveClaude(running.target.folder, log, claudeToken);
+      await this.#finish(running, connected);
     } catch (error) {
       await this.#fail(running, error);
     } finally {
@@ -350,6 +362,26 @@ export class Creator {
     const linuxScript = converted.stdout.toString("utf8").trim();
     if (converted.code !== 0 || !linuxScript.startsWith("/")) return null;
     return { command: "wsl.exe", args: wslArgs(distribution, null, ["python3", linuxScript, "--watch-stdin"]) };
+  }
+
+  /** The token for a new environment, where environments run confined on this machine. */
+  async #claudeToken(): Promise<string | null> {
+    if (this.#deps.nativeWindows || this.#deps.distribution || !this.#deps.claudeToken) return null;
+    return this.#deps.claudeToken().catch(() => null);
+  }
+
+  /**
+   * Write the token into the new project and restart its services so they read it. A failure
+   * leaves the environment as it is: its card then offers "Conectar Claude".
+   */
+  async #giveClaude(folder: string, log: string, token: string): Promise<void> {
+    const note = (line: string) => appendFile(log, `[${new Date().toISOString()}] ${line}\n`).catch(() => {});
+    if (!(await this.#deps.writeClaudeToken?.(this.#local(folder), token).catch(() => false))) return note("claude: the token could not be saved in secrets.enc.yaml");
+    this.#deps.claudeShared?.();
+    await note("claude: token saved in secrets.enc.yaml; restarting the services");
+    const mise = this.#deps.mise ?? runMiseTask;
+    const place = this.#place(folder);
+    if ((await mise(place, "down", log).catch(() => -1)) === 0) await mise(place, "up", log).catch(() => -1);
   }
 
   /** The Biz step: hand the grant to the project and install fyso-ext-biz bound to it. */
@@ -493,6 +525,11 @@ export class Creator {
     this.#set(await this.#partial(pending, "resuming"));
     const mise = this.#deps.mise ?? runMiseTask;
     const place = this.#place(pending.folder);
+    // Before `up`, so the services start with it (an install stopped before its secrets existed: not written).
+    const claudeToken = await this.#claudeToken();
+    if (claudeToken && (await exists(join(this.#local(pending.folder), "secrets.enc.yaml")))) {
+      if (await this.#deps.writeClaudeToken?.(this.#local(pending.folder), claudeToken).catch(() => false)) this.#deps.claudeShared?.();
+    }
     const up = await mise(place, "up", pending.log).catch(() => -1);
     const connected = up === 0 && origin.kind === "biz" ? await mise(place, "connect", pending.log).catch(() => -1) : up;
     const doctor = connected === 0 ? await mise(place, "doctor", pending.log).catch(() => -1) : -1;

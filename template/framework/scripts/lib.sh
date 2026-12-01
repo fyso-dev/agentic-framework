@@ -37,6 +37,20 @@ clean_exec() {
 # The age key that opens this developer's or server's secrets (setup.sh).
 admin_age_key() { printf '%s' "${MISE_SOPS_AGE_KEY_FILE:-${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}}"; }
 
+# One value of secrets.enc.yaml, decrypted now: process-compose keeps the environment of its
+# first start, so a service reads a secret changed since then here. Empty when it is not there.
+project_secret() {
+  [ -f secrets.enc.yaml ] && grep -q "^$1:" secrets.enc.yaml || return 0
+  SOPS_AGE_KEY_FILE="$(admin_age_key)" sops decrypt --extract "[\"$1\"]" secrets.enc.yaml
+}
+
+# Claude Code's long-lived token (D100) as NAME=value, when the project holds one: confined
+# processes cannot reach a login Claude Code keeps in the macOS Keychain.
+claude_token_env() {
+  local token; token=$(project_secret CLAUDE_CODE_OAUTH_TOKEN)
+  [ -z "$token" ] || printf 'CLAUDE_CODE_OAUTH_TOKEN=%s' "$token"
+}
+
 # Like clean_exec, but the command runs confined to this project's folder (D93,
 # confine.cjs): it cannot read the home folder, other projects or the shared age key.
 # FYSO_CONFINE=off runs it as clean_exec does. Same arguments: NAME=value…, then the command.
