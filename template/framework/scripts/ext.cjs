@@ -274,7 +274,13 @@ function apply(argv, env = process.env) {
       changed = true;
     }
     const head = git(['-C', wt, 'rev-parse', 'HEAD'], {capture: true}).trim();
-    if (git(['merge', '-q', '--ff-only', head], {out: 2, check: false}) !== 0) fail(`uncommitted changes in ${id}'s files block the upgrade; commit or discard them`);
+    // The project may have committed meanwhile (a scheduled snapshot): then the update's one commit
+    // is applied on top of it, which fails only where the extension's own files changed locally.
+    if (git(['merge', '-q', '--ff-only', head], {out: 2, check: false}) !== 0 && changed &&
+      git(['cherry-pick', head], {out: 2, check: false}) !== 0) {
+      git(['cherry-pick', '--abort'], {quiet: true, check: false});
+      fail(`uncommitted changes in ${id}'s files block the upgrade; commit or discard them`);
+    }
   } finally {
     run('git', ['worktree', 'remove', '--force', wt], {quiet: true, check: false});
   }

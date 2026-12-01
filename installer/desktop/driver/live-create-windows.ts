@@ -49,6 +49,7 @@ const result: Record<string, unknown> = { platform: process.platform, arch: proc
 const save = () => writeFile(join(evidence, "create-windows.json"), JSON.stringify(result, null, 2) + "\n");
 
 // The desktop before the app starts: what is there already (the WSL step's window, Explorer) is not the environment's.
+const DRIVER_START = new Date();
 const baseline = await visibleWindows();
 // An empty desktop means the enumeration itself failed (Explorer always has a window): no vacuous pass.
 assert.ok(baseline.length > 0, "no visible window enumerated on the desktop");
@@ -75,16 +76,18 @@ async function running(): Promise<Record<string, number>> {
 }
 
 /**
- * A person who sees the environment's console window closes it. Measure what that does: the
- * supervisor's processes, the programs running and the signed-in panel before, then the window's
- * close (WM_CLOSE; Windows Terminal with several tabs asks first, so a window still there after
- * five seconds is ended, as a person confirming would), then the same 15 seconds later.
+ * A person who sees the environment's console tabs closes them. Measure what that does: the
+ * supervisor's processes, the programs running and the signed-in panel before, then the tabs'
+ * close, then the same 15 seconds later. Closing a Windows Terminal tab ends its console host
+ * (OpenConsole), which sends the programs attached to it CTRL_CLOSE_EVENT; that is what this does,
+ * to the hosts started since the driver began. Never the whole window: the runner's own agent is
+ * a tab of the same Windows Terminal (closing it ended run 46642610000).
  */
 async function closeEnvironmentWindows(environment: { folder: string; port: number }, shown: ShownWindow[], panel: () => Promise<unknown>): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = { windows: shown.map((w) => `${w.process} [${w.className}]: ${w.title}`) };
   out.before = { supervisor: await supervisorStates(environment.folder), running: await running(), panel: await panel().catch((e: Error) => e.message) };
-  const pids = [...new Set(shown.map((w) => w.pid))].join(",");
-  const close = `$ids = @(${pids}); foreach ($id in $ids) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { \"$id closeMainWindow=$($p.CloseMainWindow())\" } }; Start-Sleep -Seconds 5; foreach ($id in $ids) { if (Get-Process -Id $id -ErrorAction SilentlyContinue) { \"$id still open: ended\"; Stop-Process -Id $id -Force } else { \"$id closed\" } }`;
+  const since = DRIVER_START.toISOString();
+  const close = `$since = [DateTime]::Parse('${since}').ToLocalTime(); Get-CimInstance Win32_Process -Filter \"Name='OpenConsole.exe'\" | Where-Object { $_.CreationDate -gt $since } | ForEach-Object { \"ended console host $($_.ProcessId) (parent $($_.ParentProcessId))\"; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; exit 0`;
   out.close = (await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", close], { windowsHide: true })).stdout.split(/\r?\n/).filter(Boolean);
   await sleep(15_000);
   out.after = { supervisor: await supervisorStates(environment.folder), running: await running(), panel: await panel().catch((e: Error) => e.message), windows: (await shownNow()).map((w) => `${w.process}: ${w.title}`) };
