@@ -110,8 +110,11 @@ async function writeStack(env) {
     service('web-auth', [`${data}/web-auth/bin/tinyauth.exe`], {...base, TINYAUTH_CONFIGFILE: `${runtime}/config.yaml`},
       probe(base.FYSO_AUTH_PORT, '/api/healthz'), {working_dir: runtime});
   }
+  // The supervisor runs with its own LOCALAPPDATA and APPDATA (start-windows-supervisor.cjs).
+  // Workflow steps run mise (`mise where`, yaml-lib.cjs), which needs the person's folders.
+  const windowsHome = use(['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'HOME']);
   service('dagu', ['dagu.exe', 'start-all'], {
-    ...base, ...secretTools, ...admin, DAGU_HOME: `${data}/dagu`, DAGU_DAGS_DIR: `${root}/project/workflows`,
+    ...base, ...secretTools, ...windowsHome, ...admin, DAGU_HOME: `${data}/dagu`, DAGU_DAGS_DIR: `${root}/project/workflows`,
     DAGU_WIKI_DIR: `${root}/project/wiki`, DAGU_HOST: '127.0.0.1', DAGU_PORT: base.FYSO_DAGU_PORT,
     DAGU_SCHEDULER_PORT: env.FYSO_DAGU_SCHEDULER_PORT,
     DAGU_WORKER_HEALTH_PORT: env.FYSO_DAGU_WORKER_HEALTH_PORT,
@@ -134,7 +137,6 @@ async function writeStack(env) {
   // Each extension's processes get the project's FYSO_* settings (what extensions.cjs run passes
   // on), their declared secrets and their private API address and token.
   const projectSettings = Object.fromEntries(Object.entries(env).filter(([name]) => /^FYSO_/.test(name) && !/^FYSO_AUTH_/.test(name) && !/^FYSO_ADMIN_PASSWORD$/.test(name)));
-  const windowsHome = use(['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'HOME']);
   for (const [id, api] of Object.entries(extensionApis)) {
     const declared = use(secrets(id).map(entry => entry.name));
     const values = {...projectSettings, ...base, ...secretTools, ...windowsHome, ...declared,

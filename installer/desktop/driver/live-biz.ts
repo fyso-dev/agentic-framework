@@ -233,6 +233,17 @@ async function keepLogs(environment: Environment | null, log: string | null): Pr
     }
   }
   await cp(join(folder, ".copier-answers.ext-biz.yml"), join(evidence, "biz-project-logs", "copier-answers.ext-biz.yml")).catch(() => {});
+  // Dagu's run logs (Bot Architect, the extension's workflows): what a failed step said.
+  const runs = join(folder, ".data", "dagu", "logs");
+  for (const entry of await readdir(runs, { recursive: true }).catch(() => [] as string[])) {
+    const file = join(runs, entry);
+    if (!/\.(log|out|err)$/i.test(entry) || /token|secret/i.test(entry)) continue;
+    const text = await readFile(file, "utf8").catch(() => null);
+    if (text === null || text.length > 256_000) continue;
+    const to = join(evidence, "biz-project-logs", "dagu-runs", entry);
+    await mkdir(join(to, ".."), { recursive: true });
+    await writeFile(to, scrub(text));
+  }
 }
 
 /**
