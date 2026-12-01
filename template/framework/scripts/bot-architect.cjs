@@ -45,7 +45,7 @@ async function main(env=process.env) {
   fs.mkdirSync(base,{recursive:true,mode:0o700});
   const yaml=yamlLib();
   const cli=(args)=>{
-    try{return execFileSync('openmausbot',[...args,'--port',String(port)],{encoding:'utf8',maxBuffer:8*1024*1024});}
+    try{return require('./omb-cli.cjs').ombExec([...args,'--port',String(port)]);}
     catch(error){
       let detail;try{detail=JSON.parse(String(error.stdout)).error;}catch{}
       throw new Error(typeof detail==='string'?`OpenMausBot: ${detail}`:'OpenMausBot command failed; inspect the native run logs');
@@ -141,7 +141,7 @@ async function main(env=process.env) {
     const projectText=doc.toString().replaceAll(marker,'${FYSO_ROOT}');
     fs.writeFileSync(path.join(dir,'project.yaml'),projectText,{mode:0o600});
     execFileSync('gitleaks',['dir',dir,'--no-banner','--redact'],{stdio:['ignore','ignore','pipe']});
-    const snapshot=()=>{for(const step of ['bots','memory','commit'])execFileSync('framework/scripts/snapshot.sh',[step],{stdio:['ignore','pipe','pipe']});};
+    const snapshot=()=>{for(const step of ['bots','memory','commit'])execFileSync(process.execPath,['framework/scripts/snapshot.cjs',step],{stdio:['ignore','pipe','pipe'],windowsHide:true});};
     snapshot();
     const before=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
     let native;
@@ -161,7 +161,7 @@ async function main(env=process.env) {
     fs.writeFileSync(projectFile,projectText);
     execFileSync('git',['add','--','project/bots/team.yaml']);
     // Only the file committed here, as the snapshot does (D88): a template source saved elsewhere must not block it.
-    execFileSync('framework/scripts/check-paths.sh',['project/bots/team.yaml'],{stdio:['ignore','pipe','pipe']});
+    execFileSync(process.execPath,['framework/scripts/check-paths.cjs','project/bots/team.yaml'],{stdio:['ignore','pipe','pipe'],windowsHide:true});
     try{execFileSync('git',['diff','--cached','--quiet','--','project/bots/team.yaml']);}
     catch{execFileSync('git',['commit','-q','-m',`bots: ${plan.action} through Bot Architect`,'--','project/bots/team.yaml']);}
     snapshot();

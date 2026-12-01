@@ -24,6 +24,7 @@ import { canonicalFolder } from "../src/registry/legacy.ts";
 import { addEnvironment, type CanonicalFolder, type Environment, type PortBase } from "../src/registry/model.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../src/registry/store.ts";
 import { panelBehindLogin, passEngineStep, row, sleep, waitState } from "./helpers.ts";
+import { fromEnvironment, visibleWindows, watchWindows, type ShownWindow } from "./windows-watch.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -63,6 +64,12 @@ function gateway(url: URL, headers: Record<string, string> = {}, body?: string):
     req.end(body);
   });
 }
+// Native Windows: no window of the environment may show at any moment (driver/windows-watch.ts),
+// sampled from before the app starts until the last Stop. An empty desktop means the enumeration
+// itself failed (Explorer always has a window): no vacuous pass.
+const baseline: ShownWindow[] = process.platform === "win32" ? await visibleWindows() : [];
+assert.ok(process.platform !== "win32" || baseline.length > 0, "no visible window enumerated on the desktop");
+const watch = process.platform === "win32" ? watchWindows(baseline) : null;
 let environment: Environment | undefined;
 const app = await launch();
 try {
@@ -77,6 +84,7 @@ try {
   await page.fill('input[name="port"]', port);
   const t0 = performance.now();
   await page.click("#create-submit");
+  watch?.mark("create");
   const stages: { stage: string; atS: number }[] = [];
   let seenRunning = false;
   for (;;) {
@@ -114,6 +122,7 @@ try {
     environment = registry.environments[0]!;
     assert.equal(environment.distribution, undefined);
     await page.click("#create-to-list");
+    watch?.mark("list: Stop after the create");
     await row(page, environment.id).locator('button[data-action="stop"]').click();
     await waitState(page, environment.id, "stopped", 3 * 60_000);
   } else {
@@ -131,6 +140,9 @@ try {
     await clearPending(home);
     environment = registered;
   }
+} catch (error) {
+  if (watch) result.windowsSeen = await watch.stop();
+  throw error;
 } finally {
   await writeFile(join(evidence, "create.json"), JSON.stringify(result, null, 2) + "\n");
   await quit(app);
@@ -145,6 +157,7 @@ try {
   const page = await listed.firstWindow();
   await page.waitForSelector(`#list[data-ready="true"] article[data-env-id="${environment.id}"]`, { timeout: 30_000 });
   list.before = await row(page, environment.id).locator("[data-state]").getAttribute("data-state");
+  watch?.mark("list: Start, panel and Stop");
   await row(page, environment.id).locator('button[data-action="start"]').click();
   list.start = await waitState(page, environment.id, "running", 5 * 60_000);
   const info = await readProjectInfo(environment);
@@ -186,8 +199,13 @@ try {
   assert.equal((list.panelLogin as { loginStatus: number }).loginStatus, 200, "the copied password does not sign in");
   assert.equal((list.panelLogin as { signedInStatus: number }).signedInStatus, 200);
 } finally {
+  if (watch) result.windowsSeen = await watch.stop();
   await writeFile(join(evidence, "create.json"), JSON.stringify(result, null, 2) + "\n");
   await quit(listed);
+}
+if (watch) {
+  const shown = (result.windowsSeen as { seen: (ShownWindow & { at: string })[] }).seen.filter(fromEnvironment);
+  assert.deepEqual(shown.map((w) => `${w.at}: ${w.process} [${w.className}] ${w.title}`), [], "a window of the environment showed");
 }
 console.log(`create: ${String(result.final)} after ${String(result.seconds)} s, doctor checks ${JSON.stringify((result.pending as { checks?: unknown } | null)?.checks)}`);
 console.log(`list: ${JSON.stringify(list)}`);

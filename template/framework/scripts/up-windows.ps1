@@ -16,12 +16,23 @@ $portFile = Join-Path $state 'port'
 $tokenFile = Join-Path $state 'token'
 $pc = Join-Path $PSScriptRoot 'pc-windows.ps1'
 
+# Extension connection hooks sync with outside services (Fyso Biz), as up.sh runs them: the stack
+# works without them and they run again on the next start, so a failed hook is a warning, not a
+# failed start.
+function Connect-FysoExtensions {
+    & node.exe (Join-Path $PSScriptRoot 'connect-extensions.cjs')
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "An extension's connection step failed (see above). The services are running; it runs again on the next start. 'mise run doctor' to inspect."
+    }
+}
+
 $lock = [IO.File]::Open((Join-Path $state 'start.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 $startedHere = $false
 try {
     if (Test-Path -LiteralPath $portFile) {
         try {
             & $pc status
+            Connect-FysoExtensions
             return
         } catch {
             $statusError = $_
@@ -68,6 +79,7 @@ try {
             & node.exe (Join-Path $PSScriptRoot 'check-web-auth.cjs')
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "Panel: http://panel.${domain}:$port"
+                Connect-FysoExtensions
                 return
             }
         }

@@ -40,7 +40,7 @@ test('values reach SOPS only through stdin; only secrets.enc.yaml is committed; 
  assert.ok(f.commands.every(c=>!JSON.stringify(c.args).includes(value)&&!JSON.stringify(c.args).includes(other)));
  const commit=f.commands.find(c=>c.args[0]==='commit');
  assert.deepEqual(commit.args,['commit','-qm','extensions: configure langfuse','--','secrets.enc.yaml']);
- assert.deepEqual(f.commands.at(-1).args,['exec','--','framework/scripts/ext.sh','configured','langfuse']);
+ assert.deepEqual(f.commands.at(-1).args,['exec','--','node','framework/scripts/ext.cjs','configured','langfuse']);
  assert.equal(fs.readFileSync(path.join(f.root,'secrets.enc.yaml'),'utf8'),'new encrypted data');
  assert.equal(fs.existsSync(path.join(f.env.FYSO_DATA,'connector-settings.lock')),false);
 }));

@@ -148,9 +148,9 @@ export async function waitState(page: Page, id: string, want: string, timeoutMs:
   }
 }
 
-type Reply = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
+export type Reply = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
 
-function http(port: number, host: string, path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
+export function http(port: number, host: string, path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const req = request(
       { host: "127.0.0.1", port, path, method: init.method ?? "GET", headers: { Host: `${host}:${port}`, ...init.headers }, timeout: 10_000 },

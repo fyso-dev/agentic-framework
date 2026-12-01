@@ -1,0 +1,14 @@
+# How the gateway reaches an extension's private API (D79) on Linux and macOS: its owner-only
+# Unix socket. framework/caddy/ext-tcp.caddy is the native Windows form of the same two snippets.
+#   import fyso_ext_upstream <id>                       reverse_proxy to the extension
+#   import fyso_ext_forward_auth <id> <uri> { ... }     forward_auth to it; the block adds subdirectives
+(fyso_ext_upstream) {
+	reverse_proxy unix//tmp/fyso-ext-{args[0]}-{$FYSO_HTTP_PORT}.sock
+}
+
+(fyso_ext_forward_auth) {
+	forward_auth unix//tmp/fyso-ext-{args[0]}-{$FYSO_HTTP_PORT}.sock {
+		uri {args[1]}
+		{block}
+	}
+}

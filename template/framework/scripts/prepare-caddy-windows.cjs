@@ -53,6 +53,8 @@ async function prepare(env = process.env) {
     FYSO_WEB_SCHEME: scheme, FYSO_WEB_PORT_SUFFIX: portSuffix ? `:${portSuffix}` : '',
     FYSO_AUTH_UPSTREAM: env.FYSO_AUTH_UPSTREAM || `127.0.0.1:${env.FYSO_AUTH_PORT}`,
     FYSO_MCP_NETWORK: 'tcp',
+    // Extension private APIs over authenticated loopback (framework/caddy/ext-tcp.caddy).
+    FYSO_EXT_NETWORK: 'tcp',
     FYSO_MCP_SOCKET: `127.0.0.1:${loopbackPort(env.FYSO_MCP_PORT)}`,
     ...(env.FYSO_AUTH_UPSTREAM && {FYSO_MCP_AUTHORIZATION_RESPONSE: 'fyso_mcp_shared_authorization'}),
     FYSO_CONNECTOR_SETUP_NETWORK: 'tcp',

@@ -49,7 +49,7 @@ class RelativeExtensionSource(unittest.TestCase):
                 run(COPIER + ['copy', '--trust', '--defaults', '../' + source.name, '.'])
                 scripts = project / 'framework/scripts'
                 scripts.mkdir(parents=True)
-                for script in ['ext.sh', 'lib.sh', 'extensions.cjs', 'which.cjs']:
+                for script in ['ext.sh', 'ext.cjs', 'lib.sh', 'extensions.cjs', 'which.cjs', 'github-auth.cjs']:
                     shutil.copy2(ROOT / 'template/framework/scripts' / script, scripts)
                 for script in ['mcp-config.cjs', 'panel-data.cjs']:
                     (scripts / script).write_text('process.exit(0);\n')
