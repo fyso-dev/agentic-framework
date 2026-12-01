@@ -57,14 +57,24 @@ $arguments = @('--address', '127.0.0.1', '--port', $ControlPort, '--token-file',
     '--config', $configPath, '--log-file', $log, '--disable-dotenv', 'up', '--tui=false')
 $process = $null
 try {
-    Push-Location -LiteralPath $env:FYSO_ROOT
+    $childEnvironment = @('SystemRoot', 'SystemDrive', 'ComSpec', 'Path', 'PATHEXT', 'TEMP', 'TMP',
+        'HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'WINDIR')
+    $saved = [Environment]::GetEnvironmentVariables('Process')
+    $root = $env:FYSO_ROOT
     try {
-        $supervisorId = & node.exe (Join-Path $PSScriptRoot 'start-windows-supervisor.cjs') $executable $state @arguments
+        foreach ($name in $saved.Keys) {
+            if ($name -notin $childEnvironment) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+        }
+        $env:LOCALAPPDATA = $state
+        $env:APPDATA = $state
+        # Give the supervisor a hidden console its Windows child processes can inherit.
+        $quoted = $arguments | ForEach-Object { '"{0}"' -f $_ }
+        $process = Start-Process -FilePath $executable -ArgumentList $quoted -WorkingDirectory $root -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput (Join-Path $state 'startup.log') -RedirectStandardError (Join-Path $state 'startup-error.log')
     } finally {
-        Pop-Location
+        foreach ($name in @('LOCALAPPDATA', 'APPDATA')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
     }
-    if ($LASTEXITCODE -ne 0) { throw "Could not launch the Windows supervisor. See $log." }
-    $process = [Diagnostics.Process]::GetProcessById([int]$supervisorId)
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while ([DateTime]::UtcNow -lt $deadline -and !$process.HasExited) {
         try {
