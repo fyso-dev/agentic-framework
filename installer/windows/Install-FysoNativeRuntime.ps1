@@ -34,8 +34,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not provision the verified Windows release binaries.' }
     # A download mise could not open as an archive ("failed to open zip archive", measured on the
     # x64 runner in 3 of 5 first creates, always one tool) fails the whole install, and the same
-    # install passes again at once. Say what the download held, drop it and try again, three times
-    # at most: a cache file is all that is removed.
+    # install passes again at once. This matches jdx/mise#16284 (GitHub's CDN answering status 618
+    # with a short body, kept as the file up to mise 2026.11.16). Say what the download held, drop
+    # it and try again, three times at most: a cache file is all that is removed.
     $downloads = Join-Path $(if ($env:MISE_DATA_DIR) { $env:MISE_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'mise' }) 'downloads'
     for ($attempt = 1; ; $attempt++) {
         & $mise install
