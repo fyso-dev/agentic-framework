@@ -19,7 +19,7 @@ test("the window's light and dark tokens are the panel's", async () => {
   const app = await readFile(join(root, "src", "renderer", "style.css"), "utf8");
   const themes = [
     { name: "light", panel: tokens(panel, /^\.fy-light \{/m), app: tokens(app, /^\/\* Light theme/m) },
-    { name: "dark", panel: tokens(panel, /^\.fy-dark \{/m), app: tokens(app, /prefers-color-scheme: dark\) \{\n  :root \{/) },
+    { name: "dark", panel: tokens(panel, /^\.fy-dark \{/m), app: tokens(app, /prefers-color-scheme: dark\) \{\r?\n  :root \{/) },
   ];
   for (const theme of themes) {
     assert.ok(theme.app.size >= 20, `${theme.name}: too few tokens read`);

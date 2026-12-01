@@ -5,7 +5,7 @@ import { findById, removeEnvironment, type Environment, type EnvironmentId } fro
 import { readRegistry, updateRegistry } from "../registry/store.ts";
 import { bizSocket, checkAccess, type Access } from "../environments/access.ts";
 import { runMiseTask } from "../environments/mise.ts";
-import { probe, toProbe } from "../environments/probe.ts";
+import { probeAt, toProbe } from "../environments/probe.ts";
 import { projectInfo, readProjectInfo, type ProjectInfo } from "../environments/project.ts";
 import { buildSnapshot, type Observed } from "../environments/snapshot.ts";
 import { askSocketsInWsl, localFolder, runningDistributions } from "../environments/wsl.ts";
@@ -56,7 +56,7 @@ export async function observe(environments: readonly Environment[], observers: O
         return { environment, info, folderExists: true, probe: { kind: "absent" as const } };
       }
       const { info, folderExists } = await observers.look(environment);
-      return { environment, info, folderExists, probe: environment.distribution ? null : await probe(info.socket) };
+      return { environment, info, folderExists, probe: environment.distribution ? null : await probeAt(environment, info.socket) };
     }),
   );
   // A distribution's stacks are asked together.

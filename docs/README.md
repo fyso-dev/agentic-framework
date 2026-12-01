@@ -41,6 +41,8 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Install from the private GitHub repository: prerequisites, startup, updates and recovery | [installation.md](installation.md) |
 | Publish a running panel via Fyso Biz | [Managed panel publication brief](biz-panel-publication.md) |
 | End-user installer: verified macOS swiftDialog prototype (D35); selected Linux Qt Installer Framework direction and proposed Windows/WSL2 architecture (D38); project creation without compiling the web login, bundled macOS binary and timings (D87) | [installer.md](installer.md) |
+| Windows command-line installation and project operations via Ubuntu on WSL 2 | [Windows guide](../installer/windows/README.md) |
+| Native Windows runtime prerequisites and integration test | [Native Windows runtime](windows-native.md) |
 | macOS menu bar app and `fyso` CLI: one native app lists, opens, creates, switches, starts and stops instances; Biz edition with sign-in hand-off, signing/notarization, updates from GitHub Releases (D85, D86) | [ADR 0003](adr/0003-menu-bar-app.md) · [installer.md](installer.md#menu-bar-app-and-cli--d85) |
 | Configuration (native formats only) | [PLAN §5](PLAN.md#5-configuration--native-formats-only) |
 | Versioning: snapshot, memory, replication | [PLAN §6](PLAN.md#6-versioning--the-simple-model) |
@@ -130,6 +132,16 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 - Not proven: macOS focus stealing (`app.focus({ steal: true })`) and Apple's dialog, which no runner can drive; only the command is unit-tested. The Biz drivers against a real Fyso Business were type-checked, not run.
 
 [Evidence](../artifacts/delivery-evidence/desktop-app/confined/f3-live.json) · [return](../artifacts/delivery-evidence/desktop-app/return.json) · [installer/desktop/README.md](../installer/desktop/README.md#panel-password)
+
+Desktop Windows integration uses the native runtime for new local projects and retains the WSL transport for registered WSL projects. The desktop release workflow runs the native lifecycle on Windows x64 before publication. [Desktop installer](../installer/desktop/README.md)
+
+Windows startup now recovers supervisor state left by an interrupted run when the stored loopback port refuses the connection. Startup also uses the same unauthenticated API route as doctor to detect gateway readiness. [Native Windows runtime](windows-native.md)
+
+The hosted Windows x64 installer run found that Git Bash can put GNU tar ahead of Windows tar. Native dependency and Tinyauth extraction now select Windows tar explicitly so drive-letter archive paths are read locally. [Native Windows runtime](windows-native.md)
+
+2026-11-28: The native Windows investigation found pinned ARM64 builds of Dagu and process-compose. Tinyauth packaging, private service transport and agent confinement remain open. [Native Windows runtime](windows-native.md)
+
+2026-11-28: Added a PowerShell and Bash entry point for the existing Copier and mise installation flow inside WSL 2. Windows runtime acceptance remains pending. [Windows guide](../installer/windows/README.md)
 
 2026-11-30: **The desktop app builds, installs and runs on macOS and Windows, proven on CI runners.** Every pull request that touches it builds the packages on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, installs each and opens it with fresh data folders; on demand it also creates a local environment from the installed app and starts and stops it from the list. On Windows the environment lives in WSL2, which the hosted runner runs. Merging to `main` replaces the `desktop-preview` prerelease with the seven files. Findings:
 

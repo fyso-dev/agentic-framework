@@ -1,6 +1,7 @@
 // The create flow against a stand-in install.py (fake-install.py: same arguments, stdin and
 // events) and a recorded `mise`: what gets registered, what is left pending, what runs.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -52,6 +53,10 @@ async function harness(mode: string, overrides: Partial<CreatorDeps> = {}): Prom
     platform: "linux",
     path: async () => process.env.PATH ?? "",
     hostFacts: null,
+    spawn: (command, args, options) => spawn(process.platform === "win32" && command === "python3" ? "python" : command, args, {
+      ...options,
+      env: { ...options.env, PYTHONUTF8: "1" },
+    }),
     chooseFolder: async () => projects,
     confirmRemove: async () => true,
     trash: async (folder) => void trashed.push(folder),

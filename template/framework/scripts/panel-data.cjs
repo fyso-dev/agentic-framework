@@ -1,8 +1,6 @@
 // YAML parsing uses the small, explicitly pinned yaml CLI package from mise.
 const fs = require('node:fs');
-const { createRequire } = require('node:module');
-const { execFileSync } = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const yaml = require('./yaml-lib.cjs')();
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
 const env = process.env;
 const readTeam = () => yaml.parse(fs.readFileSync('project/bots/team.yaml', 'utf8').replaceAll('${FYSO_ROOT}', env.FYSO_ROOT));
@@ -14,7 +12,7 @@ const urls = Object.fromEntries(['panel','auth','dagu','omb'].map(app => [app, w
 if (process.argv[2] === 'config') {
   require('./bot-versioning.cjs').write();
   const extensions = require('./extensions.cjs');
-  const appFiles = [...fs.globSync('framework/apps/*.yaml'), ...fs.globSync('project/apps/*/app.yaml'), ...extensions.glob('extensions/*/app.yaml')];
+  const appFiles = ['framework/apps/*.yaml', 'project/apps/*/app.yaml', 'extensions/*/app.yaml'].flatMap(extensions.glob);
   const apps = appFiles.map(file => {
     const substitute = value => typeof value === 'string' ? value.replace(/\$\{(FYSO_[A-Za-z0-9_]+)\}/g, (match,name) => env[name] ?? match) :
       Array.isArray(value) ? value.map(substitute) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k,v]) => [k,substitute(v)])) : value;

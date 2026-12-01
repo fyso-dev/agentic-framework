@@ -1,7 +1,7 @@
 // Bringing an environment up to the create form: what the window sees, and that no grant is
 // left unused in Biz whichever way the person leaves.
 import assert from "node:assert/strict";
-import { stat, readFile, readlink } from "node:fs/promises";
+import { mkdir, stat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { CHECKOUT_LINK, extensionArgs, extensionSource, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
@@ -202,9 +202,11 @@ test("hand-off: the grant file is owner-only and in the extension's format; the 
   if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
   if (process.platform !== "win32") assert.equal((await stat(join(folder, ".data", "ext", "biz"))).mode & 0o777, 0o700);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), grant);
-  await linkCheckout(folder, { kind: "checkout", path: "/src/fyso-ext-biz" });
-  await linkCheckout(folder, { kind: "checkout", path: "/src/fyso-ext-biz" });
-  assert.equal(await readlink(join(folder, CHECKOUT_LINK)), resolve("/src/fyso-ext-biz"));
+  const checkout = resolve(folder, "fyso-ext-biz");
+  await mkdir(checkout);
+  await linkCheckout(folder, { kind: "checkout", path: checkout });
+  await linkCheckout(folder, { kind: "checkout", path: checkout });
+  assert.equal(await realpath(join(folder, CHECKOUT_LINK)), await realpath(checkout));
   const revoked: Grant[] = [];
   assert.equal(await revokeGrantFile(folder, origin, async (g) => (revoked.push(g), true)), true);
   assert.equal(await revokeGrantFile(folder, parseBizUrl("https://fyso.biz")!, async () => true), false, "another origin's grant is not touched");

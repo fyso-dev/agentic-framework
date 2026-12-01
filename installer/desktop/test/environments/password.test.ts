@@ -17,6 +17,8 @@ test("a failure says why when the task does", () => {
   const notStored = "The password of admin is not stored: it was set before passwords were kept. Set a new one with: mise run web-auth:password -- --new\n";
   assert.deepEqual(passwordFrom(1, "", notStored), { kind: "not-stored" });
   assert.deepEqual(passwordFrom(1, "", "✗ this project uses the shared login at 127.0.0.1:9100: manage users and app permissions there\n"), { kind: "shared" });
+  // The native Windows script says it its own way.
+  assert.deepEqual(passwordFrom(1, "", "Manage users on the shared web login project.\n"), { kind: "shared" });
   assert.deepEqual(passwordFrom(127, "", "mise: command not found"), { kind: "failed" });
   assert.deepEqual(passwordFrom(null, "kfmt-pwze-rqsu-7dnx\n", ""), { kind: "failed" }, "timed out: nothing it printed is trusted");
 });

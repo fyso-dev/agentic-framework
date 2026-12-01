@@ -2,7 +2,7 @@
 // `mise run web-auth:password` (D64), which decrypts it from secrets.enc.yaml. Its output stays
 // in memory: unlike start and stop (mise.ts), nothing here writes a log.
 import { execFile } from "node:child_process";
-import { personPath, withoutAppImage } from "./mise.ts";
+import { miseCommand, personPath, withoutAppImage } from "./mise.ts";
 import { miseArgv, runWsl, wslArgs, WSL_EXE, type Place, type WslExe } from "./wsl.ts";
 
 export const PASSWORD_TASK: readonly string[] = ["run", "web-auth:password"];
@@ -21,7 +21,7 @@ export type PasswordRead =
 export function passwordFrom(code: number | null, stdout: string, stderr: string): PasswordRead {
   if (code !== 0) {
     if (stderr.includes("is not stored")) return { kind: "not-stored" };
-    if (stderr.includes("shared login")) return { kind: "shared" };
+    if (/shared (web )?login/.test(stderr)) return { kind: "shared" };
     return { kind: "failed" };
   }
   const password = stdout.split(/\r?\n/).filter((line) => line !== "").at(-1) ?? "";
@@ -32,14 +32,15 @@ export function passwordFrom(code: number | null, stdout: string, stderr: string
 function runLocal(folder: string, path: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const env = { ...withoutAppImage(process.env), PATH: path };
-    execFile("mise", [...PASSWORD_TASK], { cwd: folder, env, timeout: TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+    const { command, args } = miseCommand(PASSWORD_TASK);
+    execFile(command, args, { cwd: folder, env, timeout: TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
       resolve({ code, stdout: String(stdout), stderr: String(stderr) });
     });
   });
 }
 
-/** Read the administrator's panel password of the project at `place` (inside WSL when it lives there). */
+/** Read the administrator's panel password of the project at `place` (inside WSL when it lives there, through the native mise wrapper on Windows). */
 export async function readPanelPassword(place: Place, exe: WslExe = WSL_EXE): Promise<PasswordRead> {
   if (place.distribution) {
     const ran = await runWsl(wslArgs(place.distribution, place.folder, miseArgv(PASSWORD_TASK)), { timeoutMs: TIMEOUT_MS, exe });

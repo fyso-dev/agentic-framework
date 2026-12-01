@@ -75,12 +75,13 @@ mac:
   artifactName: Fyso-${version}-mac-${arch}.${ext}
 dmg:
   artifactName: Fyso-${version}-${arch}.dmg
-# Windows: the environments run inside WSL2. install.py runs there from the installed files, and
-# windows.ps1 checks WSL2 as the Qt wizard does.
+# Windows: the desktop installer delegates project creation and setup to PowerShell.
 win:
   extraResources:
-    - from: .data/installer/package/packages/dev.fyso.setup/data
+    - from: ../windows
       to: installer
+      filter:
+        - "*Native*.ps1"
   target:
     - nsis
   icon: build/icon.png

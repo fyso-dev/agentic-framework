@@ -10,6 +10,18 @@ import { miseArgv, wslArgs, WSL_EXE, type Place } from "./wsl.ts";
 const run = promisify(execFile);
 
 let loginPath: Promise<string> | null = null;
+let nativeMise: string | undefined;
+
+export function configureNativeMise(script: string): void {
+  nativeMise = script;
+}
+
+/** How `mise <args>` starts on this machine: through the native Windows wrapper when one is configured. */
+export function miseCommand(args: readonly string[]): { command: string; args: string[] } {
+  return nativeMise
+    ? { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", nativeMise, ...args] }
+    : { command: "mise", args: [...args] };
+}
 
 /**
  * The environment without what the AppImage launcher adds: its mount on PATH and
@@ -79,9 +91,10 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   await handle.write(`\n[${new Date().toISOString()}] $ mise ${args.join(" ")}\n`);
   const stdio = ["ignore", handle.fd, handle.fd] as const;
   const [wsl, ...prefix] = WSL_EXE;
+  const local = miseCommand(args);
   const child = place.distribution
     ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
-    : spawn("mise", [...args], { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: true });
+    : spawn(local.command, local.args, { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: !nativeMise, windowsHide: true });
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));
     child.on("exit", (status, signal) => resolve(status ?? (signal ? 1 : 0)));
@@ -92,7 +105,7 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   });
   const cancel = () => {
     try {
-      if (place.distribution) child.kill();
+      if (place.distribution || nativeMise) child.kill();
       else if (child.pid) process.kill(-child.pid, "SIGTERM");
     } catch {
       // already gone
