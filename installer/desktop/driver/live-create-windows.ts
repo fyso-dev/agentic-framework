@@ -1,7 +1,9 @@
 // A local environment created end to end on Windows from the installed app, natively (no WSL):
 // the app's form runs the framework owner's scripts and the project's own `up` and `doctor`
 // (doctor checks no engine sign-in on Windows, so the create must finish). Then the
-// authenticated panel through the gateway, and from the list: Stop, Start, Stop. Used by
+// authenticated panel through the gateway, and from the list: Stop, Start, Stop. The whole time,
+// no window of the environment may show (windows-watch.ts, compared with the desktop before the
+// app started); one that does is closed as a person would, recording what that stopped. Used by
 // .github/workflows/desktop.yml on windows-2025 (x64).
 //
 //   FYSO_LIVE_APP      the installed fyso.exe
@@ -18,8 +20,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { readPending } from "../src/create/pending.ts";
+import { askSupervisor } from "../src/environments/windows-native.ts";
 import { readRegistry } from "../src/registry/store.ts";
-import { panelBehindLogin, row, waitState } from "./helpers.ts";
+import { panelBehindLogin, row, sleep, waitState } from "./helpers.ts";
+import { fromEnvironment, visibleWindows, watchWindows, type ShownWindow } from "./windows-watch.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -44,11 +48,45 @@ delete env.FYSO_REF;
 const result: Record<string, unknown> = { platform: process.platform, arch: process.arch };
 const save = () => writeFile(join(evidence, "create-windows.json"), JSON.stringify(result, null, 2) + "\n");
 
-/** The windows of this session's processes that have one: a console window there is a regression. */
-async function visibleWindows(): Promise<string[]> {
-  const script = "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { \"$($_.ProcessName): $($_.MainWindowTitle)\" }";
+// The desktop before the app starts: what is there already (the WSL step's window, Explorer) is not the environment's.
+const baseline = await visibleWindows();
+result.windowsBefore = baseline.map((w) => `${w.process}: ${w.title}`);
+const watch = watchWindows(baseline);
+const shownNow = async (): Promise<ShownWindow[]> => {
+  const before = new Set(baseline.map((w) => `${w.process}|${w.className}|${w.title}`));
+  return (await visibleWindows()).filter((w) => !before.has(`${w.process}|${w.className}|${w.title}`) && fromEnvironment(w));
+};
+
+/** The environment's processes as its supervisor reports them: name -> status (restarts). */
+async function supervisorStates(folder: string): Promise<Record<string, string> | string> {
+  const asked = await askSupervisor(folder, "/processes", 5000);
+  if (asked.kind !== "json") return asked.kind;
+  const data = (asked.body as { data?: { name: string; status: string; restarts?: number; is_ready?: string }[] }).data ?? [];
+  return Object.fromEntries(data.map((p) => [p.name, `${p.status}${p.is_ready && p.is_ready !== "-" ? ` ${p.is_ready}` : ""}${p.restarts ? ` (${p.restarts} restarts)` : ""}`]));
+}
+
+/** Which of the environment's programs are running, by name (pids). */
+async function running(): Promise<Record<string, number>> {
+  const script = "Get-Process caddy,dagu,process-compose,tinyauth,node,mise,powershell,WindowsTerminal,OpenConsole -ErrorAction SilentlyContinue | Group-Object ProcessName | ForEach-Object { \"$($_.Name)=$($_.Count)\" }";
   const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true });
-  return stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return Object.fromEntries(stdout.split(/\r?\n/).filter((l) => l.includes("=")).map((l) => [l.split("=")[0]!, Number(l.split("=")[1])]));
+}
+
+/**
+ * A person who sees the environment's console window closes it. Measure what that does: the
+ * supervisor's processes, the programs running and the signed-in panel before, then the window's
+ * close (WM_CLOSE; Windows Terminal with several tabs asks first, so a window still there after
+ * five seconds is ended, as a person confirming would), then the same 15 seconds later.
+ */
+async function closeEnvironmentWindows(environment: { folder: string; port: number }, shown: ShownWindow[], panel: () => Promise<unknown>): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = { windows: shown.map((w) => `${w.process} [${w.className}]: ${w.title}`) };
+  out.before = { supervisor: await supervisorStates(environment.folder), running: await running(), panel: await panel().catch((e: Error) => e.message) };
+  const pids = [...new Set(shown.map((w) => w.pid))].join(",");
+  const close = `$ids = @(${pids}); foreach ($id in $ids) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { \"$id closeMainWindow=$($p.CloseMainWindow())\" } }; Start-Sleep -Seconds 5; foreach ($id in $ids) { if (Get-Process -Id $id -ErrorAction SilentlyContinue) { \"$id still open: ended\"; Stop-Process -Id $id -Force } else { \"$id closed\" } }`;
+  out.close = (await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", close], { windowsHide: true })).stdout.split(/\r?\n/).filter(Boolean);
+  await sleep(15_000);
+  out.after = { supervisor: await supervisorStates(environment.folder), running: await running(), panel: await panel().catch((e: Error) => e.message), windows: (await shownNow()).map((w) => `${w.process}: ${w.title}`) };
+  return out;
 }
 
 /**
@@ -131,9 +169,10 @@ async function follow(page: Page, t0: number): Promise<void> {
     if (stage && stages.at(-1)?.stage !== stage) {
       stages.push({ stage, atS });
       console.log(`stage ${stage} at ${atS} s`);
+      watch.mark(`create: ${stage}`);
       if (stage === "checking" && !windowsSeen) {
         windowsSeen = true;
-        result.windowsWhileRunning = await visibleWindows().catch((e: Error) => [`error: ${e.message}`]);
+        result.windowsWhileRunning = (await shownNow().catch(() => [])).map((w) => `${w.process}: ${w.title}`);
         await page.screenshot({ path: join(evidence, "create-windows-running.png") });
       }
     }
@@ -219,9 +258,17 @@ try {
   await row(page, environment.id).locator('button[data-action="start"]').click();
   list.start = await waitState(page, environment.id, "running", 5 * 60_000);
   list.panelAgain = await panelBehindLogin(environment, PASSWORD);
-  list.windowsWhileRunning = await visibleWindows().catch((e: Error) => [`error: ${e.message}`]);
+  watch.mark("list: running after Start");
+  await watch.sample();
+  const shown = await shownNow();
+  list.windowsWhileRunning = shown.map((w) => `${w.process} [${w.className}]: ${w.title}`);
+  if (shown.length) {
+    await page.screenshot({ path: join(evidence, "list-windows-console.png") });
+    list.closeWindow = await closeEnvironmentWindows(environment, shown, () => panelBehindLogin(environment, PASSWORD));
+  }
   await row(page, environment.id).locator('button[data-action="stop"]').click();
-  list.stopAgain = await waitState(page, environment.id, "stopped", 3 * 60_000);
+  list.stopAgain = await waitState(page, environment.id, "stopped", 3 * 60_000).catch((e: Error) => e.message);
+  assert.equal(typeof list.stopAgain, "object", `the last Stop: ${String(list.stopAgain)}`);
   for (const key of ["panel", "panelAgain"] as const) {
     const panel = list[key] as { anonymousStatus: number; loginStatus: number; signedInStatus: number };
     assert.ok([301, 302, 303, 307, 401, 403].includes(panel.anonymousStatus), `${key}: an anonymous browser got ${panel.anonymousStatus}`);
@@ -229,8 +276,12 @@ try {
     assert.equal(panel.signedInStatus, 200, `${key}: the signed-in panel answered ${panel.signedInStatus}`);
   }
 } finally {
+  const watched = await watch.stop();
+  result.windowsSeen = watched;
   await save();
   await quit(listed);
 }
 console.log(`create: ${String(result.final)} after ${String(result.seconds)} s`);
 console.log(`list: ${JSON.stringify(list)}`);
+const environmentWindows = (result.windowsSeen as { seen: (ShownWindow & { at: string })[] }).seen.filter(fromEnvironment);
+assert.deepEqual(environmentWindows.map((w) => `${w.at}: ${w.process} [${w.className}] ${w.title}`), [], "a window of the environment showed");

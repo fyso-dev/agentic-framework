@@ -46,7 +46,7 @@ jobs:
     env:
       # The fyso-ext-biz commit the Fyso Business create installs (test only; a person gets the
       # catalog's latest release).
-      FYSO_EXT_BIZ_TEST_REF: 131a3ba7dfc395fc1a13c2d9e15b89f5764b1f81
+      FYSO_EXT_BIZ_TEST_REF: fdc84cafae480b41297886b55df2f85ca3911862
       # Electron and electron-builder downloads, cached between runs. Outside installer/desktop:
       # its package.json says "type": "module", which electron-builder's own CommonJS tools are not.
       ELECTRON_CACHE: ${{ github.workspace }}/.desktop-cache/electron

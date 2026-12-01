@@ -86,15 +86,22 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
     await handle.close();
     return { cancel: () => {}, exited: Promise.resolve(127) };
   }
+  // Natively on Windows the output comes through pipes, not the log file's handle: libuv gives a
+  // child a console without a window (CREATE_NO_WINDOW) only when no handle of ours is inherited,
+  // and this app has no console, so mise would get a console of its own, which Windows shows.
   const child = place.distribution
     ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
     : tools
-      ? spawn(tools.mise, nativeMiseArgs(args), { cwd: place.folder, env: nativeEnv(process.env, tools), stdio: [...stdio], windowsHide: true })
+      ? spawn(tools.mise, nativeMiseArgs(args), { cwd: place.folder, env: nativeEnv(process.env, tools), stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
       : spawn("mise", [...args], { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: true });
+  for (const out of [child.stdout, child.stderr]) out?.on("data", (chunk: Buffer) => void handle.write(chunk).catch(() => {}));
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));
     child.on("exit", (status, signal) => resolve(status ?? (signal ? 1 : 0)));
   }).then(async (code) => {
+    // The stack `up` started may hold the pipes' other ends for as long as it runs.
+    child.stdout?.destroy();
+    child.stderr?.destroy();
     await handle.write(`[${new Date().toISOString()}] mise ${args[0] ?? ""}: exit ${code}\n`);
     await handle.close();
     return code;

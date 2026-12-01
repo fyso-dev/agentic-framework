@@ -3,8 +3,11 @@
 // "browser" (here the driver follows it; the fake approves at once), the organization screen,
 // the create form, the install and the extension's connection step. Then what a person relies on:
 // the grant in the project, the access the list shows (the extension's /access verdict, read by
-// the app), the panel's "Sign in with Fyso Biz" completing against the fake, and Stop and Start
-// from the list. One driver for Linux, macOS and Windows (natively there).
+// the app), the panel's "Sign in with Fyso Biz" completing against the fake. Then the extension
+// updated through the panel's own action (fyso-ext-install, MODE=update, to a new commit of the
+// checkout) and its two scheduled workflows run once through Dagu, as the panel starts them; Stop
+// and Start from the list. On Windows no window of the environment may show the whole time. One
+// driver for Linux, macOS and Windows (natively there).
 //
 //   FYSO_SMOKE_DIR        an empty folder for this run's app data, projects and evidence
 //   FYSO_LIVE_PORT        the port block to ask for (a multiple of 10)
@@ -30,6 +33,8 @@ import type { Environment } from "../src/registry/model.ts";
 import { readRegistry } from "../src/registry/store.ts";
 import { FAKE_TEAM, startFakeBiz } from "./fake-biz.ts";
 import { appLaunch, confineMode, confineOff, http, packagedApp, row, sandboxFlags, sleep, waitState, type Reply } from "./helpers.ts";
+import { lastJson, panelSession, runStdout, runWorkflow, type WorkflowRun } from "./panel-actions.ts";
+import { fromEnvironment, visibleWindows, watchWindows, type ShownWindow } from "./windows-watch.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -279,6 +284,51 @@ function placeholderEngine(): { stop: () => Promise<string[]> } {
   return { stop: async () => ((stopped = true), await loop, wrote) };
 }
 
+/** A step's `output` value (Dagu names it as declared, or in lower case), parsed as the JSON it printed. */
+const outputJson = (run: WorkflowRun, name: string) => lastJson(String(run.outputs[name] ?? run.outputs[name.toLowerCase()] ?? ""));
+
+/**
+ * A new commit of the extension checkout the project installed from (its `.data/src` link), so
+ * the panel's update has something to bring: one file in the extension's own folder.
+ */
+async function newExtensionCommit(): Promise<string> {
+  const source = process.env.FYSO_EXT_BIZ_SOURCE!;
+  const git = (args: string[]) => promisify(execFile)("git", ["-C", source, "-c", "user.name=Fyso CI", "-c", "user.email=ci@example.invalid", ...args], { windowsHide: true });
+  await writeFile(join(source, "extensions", "biz", "ci-update.txt"), "Delivered by the panel's extension update in CI.\n");
+  await git(["add", "extensions/biz/ci-update.txt"]);
+  await git(["commit", "-q", "-m", "ci: a change for the panel's update"]);
+  return (await git(["rev-parse", "--short", "HEAD"])).stdout.trim();
+}
+
+/**
+ * The extension updated through the panel (fyso-ext-install, as its Extensions screen asks), then
+ * its scheduled workflows run once as the panel starts them: the dispatch (no target configured:
+ * it reports that and succeeds) and the organization sync. Each must succeed and print its JSON:
+ * a step that never ran its program (a Bash script handed to Windows' file association) prints
+ * nothing.
+ */
+async function panelExtensionChecks(environment: Environment, page: Page): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const session = await panelSession(environment, PASSWORD);
+  out.newCommit = await newExtensionCommit();
+  watch?.mark("panel: extension update");
+  const update = await runWorkflow(session, "fyso-ext-install", { ID: "biz", MODE: "update" }, 15 * 60_000);
+  out.update = { ...update, outputs: undefined, result: outputJson(update, "RESULT") };
+  out.deliveredFile = await access(join(environment.folder, "extensions", "biz", "ci-update.txt")).then(() => true, () => false);
+  out.accessAfterUpdate = await accessShown(page, environment.id, "connected", 4 * 60_000);
+  out.signInPageAfterUpdate = (await panelBizSignIn(environment)).signInPage;
+  watch?.mark("panel: scheduled workflows");
+  const dispatch = await runWorkflow(session, "ext-biz-dispatch", null, 5 * 60_000);
+  out.dispatch = { ...dispatch, outputs: undefined, printed: lastJson(await runStdout(environment.folder, "ext-biz-dispatch", dispatch.runId)) };
+  const sync = await runWorkflow(session, "ext-biz-sync", null, 10 * 60_000);
+  out.sync = { ...sync, outputs: undefined, result: outputJson(sync, "RESULT") ?? lastJson(await runStdout(environment.folder, "ext-biz-sync", sync.runId)) };
+  return out;
+}
+
+// Windows: the desktop before the app starts, then every few seconds until the end.
+const baseline: ShownWindow[] = windows ? await visibleWindows() : [];
+const watch = windows ? watchWindows(baseline) : null;
+
 const unconfined = confineOff(projects);
 const placeholder = placeholderEngine();
 let environment: Environment | null = null;
@@ -351,6 +401,18 @@ try {
   assert.equal(signIn.redirectedToBiz, true, "the sign-in goes to Biz");
   assert.equal(signIn.callback, 303, "the callback from Biz");
   assert.equal(signIn.bizSessionCookie, true, "the Biz session after the callback");
+  list.panelExtension = await panelExtensionChecks(environment, page);
+  const checks = list.panelExtension as { update: { statusLabel: string; result: Record<string, unknown> | null }; deliveredFile: boolean; signInPageAfterUpdate: number; dispatch: { statusLabel: string; printed: Record<string, unknown> | null }; sync: { statusLabel: string; result: Record<string, unknown> | null } };
+  assert.equal(checks.update.statusLabel, "succeeded", "the panel's extension update");
+  assert.equal(checks.update.result?.mode, "update", "the update's result");
+  assert.equal(checks.update.result?.changed, true, "the update brought the new commit");
+  assert.equal(checks.deliveredFile, true, "the new commit's file is in the project");
+  assert.equal(checks.signInPageAfterUpdate, 200, "the extension serves after the update");
+  assert.equal(checks.dispatch.statusLabel, "succeeded", "the scheduled dispatch");
+  assert.equal(typeof checks.dispatch.printed?.enabled, "boolean", "the dispatch ran and printed its result");
+  assert.equal(checks.sync.statusLabel, "succeeded", "the scheduled sync");
+  assert.equal(typeof checks.sync.result?.status, "string", "the sync ran and printed its result");
+  watch?.mark("list: Stop and Start");
   await row(page, environment.id).locator('button[data-action="stop"]').click();
   list.stop = await waitState(page, environment.id, "stopped", 3 * 60_000);
   await row(page, environment.id).locator('button[data-action="start"]').click();
@@ -364,6 +426,7 @@ try {
   result.error = (error as Error).stack ?? String(error);
   throw error;
 } finally {
+  if (watch) result.windowsSeen = await watch.stop();
   await keepLogs(environment, createLog).catch(() => {});
   result.unconfinedProjects = (await unconfined.stop()).length;
   result.placeholderEngine = await placeholder.stop();
@@ -372,3 +435,7 @@ try {
   await biz.close();
 }
 console.log(`biz create: ${JSON.stringify((result.create as { final: string }).final)}; list: ${JSON.stringify(result.list)}`);
+if (windows) {
+  const shown = (result.windowsSeen as { seen: (ShownWindow & { at: string })[] }).seen.filter(fromEnvironment);
+  assert.deepEqual(shown.map((w) => `${w.at}: ${w.process} [${w.className}] ${w.title}`), [], "a window of the environment showed");
+}
