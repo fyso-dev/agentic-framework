@@ -6,7 +6,7 @@ async function run() {
   const env=process.env;
   fs.mkdirSync(env.FYSO_DATA,{recursive:true});
   const tmp=fs.mkdtempSync(path.join(env.FYSO_DATA,'bot-export.'));
-  const cli=args=>execFileSync(...require('./omb-cli.cjs').ombCommand([...args,'--port',env.FYSO_OMB_PORT]),{encoding:'utf8',maxBuffer:8*1024*1024,windowsHide:true});
+  const cli=args=>require('./omb-cli.cjs').ombExec([...args,'--port',env.FYSO_OMB_PORT]);
   try {
     cli(['team','export','--out',path.join(tmp,'team.yaml')]);
     const team=yaml.parse(fs.readFileSync(path.join(tmp,'team.yaml'),'utf8'));

@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {ombCommand} = require('./omb-cli.cjs');
+const {ombExec} = require('./omb-cli.cjs');
 
 const PATHS = ['state', 'project/workflows', 'project/wiki'];
 class Failure extends Error {}
@@ -26,8 +26,7 @@ function snapshot(step, env = process.env) {
     node(['framework/scripts/export-bots.cjs']);
     console.log('bots exported');
   } else if (step === 'memory') {
-    const [command, args] = ombCommand(['bots', '--json', '--port', env.FYSO_OMB_PORT]);
-    for (const bot of JSON.parse(run(command, args, {capture: true})).bots) {
+    for (const bot of JSON.parse(ombExec(['bots', '--json', '--port', env.FYSO_OMB_PORT])).bots) {
       const src = path.join(env.FYSO_DATA, 'omb', 'workspaces', bot.id), dst = path.join('state', 'memory', bot.name);
       if (!fs.existsSync(src) || !fs.statSync(src).isDirectory()) continue;
       fs.mkdirSync(dst, {recursive: true});

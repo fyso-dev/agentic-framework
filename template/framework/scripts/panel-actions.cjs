@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {ombCommand} = require('./omb-cli.cjs');
+const {ombRun} = require('./omb-cli.cjs');
 
 class Failure extends Error {}
 const fail = message => { throw new Failure(message); };
@@ -26,7 +26,15 @@ function run(command, args, {out = 2, check = true, failure} = {}) {
   }
 }
 const node = (args, options) => run(process.execPath, args, options);
-const omb = (args, options) => run(...ombCommand([...args, '--port', process.env.FYSO_OMB_PORT]), options);
+/** The CLI on this project's port; its answer goes to the `out` file (or stdout/stderr) as run() does. */
+function omb(args, {out = 2, check = true} = {}) {
+  const result = ombRun([...args, '--port', process.env.FYSO_OMB_PORT]);
+  if (result.stderr) process.stderr.write(result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`);
+  if (typeof out === 'string') fs.writeFileSync(out, result.stdout, {mode: 0o600});
+  else (out === 1 ? process.stdout : process.stderr).write(result.stdout);
+  if (check && result.status !== 0) fail(`openmausbot ${args.slice(0, 2).join(' ')} failed (exit ${result.status})`);
+  return result.status;
+}
 const same = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
 function panelActions(op, env = process.env) {

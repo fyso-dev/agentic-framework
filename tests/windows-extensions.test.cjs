@@ -89,3 +89,16 @@ test('a Windows restart waits until the stopped project no longer listens', asyn
   assert.ok(Number(waited.stdout) >= 1200 + 2000 - 300, `returned after ${waited.stdout} ms`);
   assert.ok(Date.now() - started < 10000);
 });
+
+test('the OpenMausBot CLI\'s shutdown abort on Windows is read by its answer, never elsewhere', () => {
+  const {abortedAfterAnswer} = require('../template/framework/scripts/omb-cli.cjs');
+  const stderr = 'Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\\win\\async.c, line 76\r\n';
+  const run = (stdout, extra = {}) => ({status: 3, stdout, stderr, ...extra});
+  assert.equal(abortedAfterAnswer(run('{"bots":[]}'), 'win32'), true);
+  assert.equal(abortedAfterAnswer(run('warning\n{"created":1}'), 'win32'), true);
+  assert.equal(abortedAfterAnswer(run('{"error":"unknown model"}'), 'win32'), false, 'an answer that names an error stays a failure');
+  assert.equal(abortedAfterAnswer(run('{"ok":false}'), 'win32'), false);
+  assert.equal(abortedAfterAnswer(run('{"bots":[]}', {stderr: 'Error: boom'}), 'win32'), false, 'any other failure stays a failure');
+  assert.equal(abortedAfterAnswer(run('{"bots":[]}'), 'linux'), false, 'only on Windows');
+  assert.equal(abortedAfterAnswer(run('{"bots":[]}', {status: 0}), 'win32'), false);
+});

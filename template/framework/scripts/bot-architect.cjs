@@ -45,7 +45,7 @@ async function main(env=process.env) {
   fs.mkdirSync(base,{recursive:true,mode:0o700});
   const yaml=yamlLib();
   const cli=(args)=>{
-    try{return execFileSync(...require('./omb-cli.cjs').ombCommand([...args,'--port',String(port)]),{encoding:'utf8',maxBuffer:8*1024*1024,windowsHide:true});}
+    try{return require('./omb-cli.cjs').ombExec([...args,'--port',String(port)]);}
     catch(error){
       let detail;try{detail=JSON.parse(String(error.stdout)).error;}catch{}
       throw new Error(typeof detail==='string'?`OpenMausBot: ${detail}`:'OpenMausBot command failed; inspect the native run logs');
