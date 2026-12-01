@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { hostFacts, missingPrerequisites, parseInsideWsl, prerequisitesFix } from "../../src/create/preflight.ts";
+import { CLT_INSTALL, hostFacts, missingPrerequisites, openCommandLineToolsInstaller, parseInsideWsl, prerequisitesFix } from "../../src/create/preflight.ts";
 import { scratch } from "../registry/helpers.ts";
 
 const all = new Set(["python3", "git", "bwrap", "socat"]);
@@ -52,4 +52,12 @@ test("facts come from PATH and from bwrap actually creating a user namespace", {
   await writeFile(join(dir, "socat"), "not executable");
   await chmod(join(dir, "socat"), 0o644);
   assert.deepEqual(missingPrerequisites("linux", await hostFacts(dir)), ["socat"]);
+});
+
+test("the app opens Apple's installer with xcode-select --install by its absolute path, no shell", async () => {
+  assert.deepEqual(CLT_INSTALL, { command: "/usr/bin/xcode-select", args: ["--install"] });
+  const ran: [string, readonly string[]][] = [];
+  await openCommandLineToolsInstaller(async (command, args) => void ran.push([command, args]));
+  assert.deepEqual(ran, [["/usr/bin/xcode-select", ["--install"]]]);
+  // Apple's dialog itself cannot be driven here (nor on CI): only the command is checked.
 });

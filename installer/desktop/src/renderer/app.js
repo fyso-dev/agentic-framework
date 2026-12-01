@@ -11,6 +11,7 @@ import i18nextModule from "./vendor/i18next.js";
 /** @typedef {import("../shared/api.ts").CreateError} CreateError */
 /** @typedef {import("../shared/api.ts").Stage} Stage */
 /** @typedef {import("../shared/api.ts").BizView} BizView */
+/** @typedef {import("../shared/api.ts").PasswordCopy} PasswordCopy */
 
 /** @type {import("i18next").i18n} */
 const i18next = i18nextModule;
@@ -49,6 +50,8 @@ let step = "choice";
 function show(view) {
   // Opening "New environment" starts at the choice unless something is under way.
   if (view === "new" && currentView !== "new" && createView?.kind === "form" && bizView.kind === "idle") step = "choice";
+  // A sign-in or a choice under way (the app was brought back to it): show that, not the choice.
+  if (view === "new" && bizView.kind !== "idle") step = "biz";
   currentView = view;
   // "New environment" opens this view; while it is open the button would lead nowhere.
   byId("new").hidden = view === "new";
@@ -67,6 +70,9 @@ function renderNew() {
   local.hidden = !installing && step !== "local" && !bizForm;
   byId("back-choice").hidden = installing || step === "choice";
   byId("create-lead").hidden = bizForm;
+  // A Fyso Business environment always gets a generated password: no choice there.
+  byId("create-password-choice").hidden = bizForm;
+  if (bizForm) choosePassword(false);
   const banner = byId("create-biz-project");
   banner.hidden = !bizForm || installing;
   if (bizView.kind === "chosen") {
@@ -100,6 +106,14 @@ function bizSaid(id, message) {
 
 /** @type {readonly EnvironmentView[]} */
 let environments = [];
+/** @type {Snapshot | null} */
+let lastSnapshot = null;
+/**
+ * What "Copy password" last did for each environment, shown on its card for a while.
+ * @type {Map<string, PasswordCopy>}
+ */
+const copies = new Map();
+const COPY_NOTE_MS = 10_000;
 
 /** @param {Extract<BizView, { kind: "organization" }>} view */
 function renderOrganization(view) {
@@ -209,6 +223,8 @@ function row(e) {
     { class: "actions" },
     e.can.stop ? button("stop", e.id, t("action.stop"), true) : button("start", e.id, t("action.start"), e.can.start),
     button("open-panel", e.id, t("action.open_panel"), e.can.openPanel),
+    // Signing in with Fyso Business, the local password is an emergency key, not offered (D99).
+    ...(e.signIn === "password" ? [button("copy-password", e.id, t("action.copy_password"), e.state !== "missing", "ghost")] : []),
     button("open-folder", e.id, t("action.open_folder"), true, "ghost"),
     button("remove", e.id, t("action.remove"), e.can.remove, "danger-text"),
   );
@@ -219,11 +235,28 @@ function row(e) {
   }
   if (e.state === "failed") item.append(el("p", { class: "hint" }, e.miseMissing ? t("state.mise_missing_hint") : t("state.failed_hint", { log: e.log })));
   if (e.state === "missing") item.append(el("p", { class: "hint is-warn" }, t("state.missing_hint", { folder: e.folder })));
+  const copy = copies.get(e.id);
+  if (copy) item.append(el("p", { class: copy.kind === "copied" ? "hint" : "hint is-warn", "data-copy": copy.kind, role: "status" }, copyText(copy)));
   return item;
+}
+
+/** @param {PasswordCopy} copy */
+function copyText(copy) {
+  switch (copy.kind) {
+    case "copied":
+      return t("password.copied", { user: copy.user, seconds: copy.clearSeconds });
+    case "not-stored":
+      return t("password.not_stored", { user: copy.user });
+    case "shared":
+      return t("password.shared");
+    case "failed":
+      return t("password.failed");
+  }
 }
 
 /** @param {Snapshot} snapshot */
 function render(snapshot) {
+  lastSnapshot = snapshot;
   environments = snapshot.environments;
   notice.hidden = snapshot.traySupported && !snapshot.error;
   notice.textContent = snapshot.error ? `${t("error.registry")} ${snapshot.error}` : t("tray.unavailable");
@@ -233,6 +266,7 @@ function render(snapshot) {
   const empty = el("div", { class: "empty card" }, el("span", { class: "empty-icon", "aria-hidden": "true" }, "+"), el("h2", {}, t("list.empty_title")), el("p", {}, t("list.empty_help")));
   list.replaceChildren(...(rows.length ? rows : [empty]));
   list.setAttribute("data-ready", "true");
+  renderDone();
 }
 
 /**
@@ -258,6 +292,23 @@ const form = /** @type {HTMLFormElement} */ (byId("create-form"));
 const field = (/** @type {string} */ name) => /** @type {HTMLInputElement} */ (form.elements.namedItem(name));
 field("name").value = t("create.default_name");
 field("port").placeholder = t("create.port_auto");
+const passwordChoice = /** @type {HTMLInputElement} */ (byId("create-choose-password"));
+
+/**
+ * "I'd rather choose my password": shows the field. Unticked, the field is emptied, so a password
+ * typed and then given up on is never sent.
+ * @param {boolean} chosen
+ */
+function choosePassword(chosen) {
+  passwordChoice.checked = chosen;
+  byId("create-password-field").hidden = !chosen;
+  byId("create-password-auto").hidden = chosen;
+  if (!chosen) field("chosen-password").value = "";
+}
+passwordChoice.addEventListener("change", () => {
+  choosePassword(passwordChoice.checked);
+  if (passwordChoice.checked) field("chosen-password").focus();
+});
 /** @type {number | null} */
 let elapsedTimer = null;
 
@@ -266,8 +317,12 @@ function errorText(error) {
   switch (error.kind) {
     case "invalid":
       return [t("create.invalid"), ...error.fields.map((f) => t(`create.invalid_${f}`))];
-    case "prerequisites":
-      return [t("create.prerequisites"), ...error.missing.map((m) => t(`create.missing_${m}`)), t(`create.prerequisites_fix_${error.fix}`)];
+    case "prerequisites": {
+      // macOS: the app opens Apple's installer itself (cltActions); the text says what happens.
+      const clt = error.fix === "darwin" && error.missing.includes("clt");
+      const fix = clt ? t(error.cltInstallStarted ? "create.clt_started" : "create.clt_offer") : t(`create.prerequisites_fix_${error.fix}`);
+      return [t("create.prerequisites"), ...error.missing.map((m) => t(`create.missing_${m}`)), fix];
+    }
     case "resources":
       return [t("create.resources")];
     case "biz-expired":
@@ -275,6 +330,23 @@ function errorText(error) {
     case "failed":
       return [t("create.failed"), ...(error.message ? [error.message] : []), t("create.log", { log: error.log })];
   }
+}
+
+/**
+ * The buttons under a macOS preflight that lacks the Command Line Tools: open Apple's installer,
+ * then "It finished", which sends the form again so the preflight checks again.
+ * @param {CreateError} error
+ */
+function cltActions(error) {
+  if (error.kind !== "prerequisites" || error.fix !== "darwin" || !error.missing.includes("clt")) return [];
+  const install = el("button", { type: "button", id: "clt-install", class: error.cltInstallStarted ? "ghost" : "primary" });
+  install.textContent = t(error.cltInstallStarted ? "create.clt_reopen" : "create.clt_install");
+  install.addEventListener("click", () => void fyso.create({ kind: "install-clt" }));
+  if (!error.cltInstallStarted) return [el("div", { class: "actions" }, install)];
+  const done = el("button", { type: "button", id: "clt-done", class: "primary" });
+  done.textContent = t("create.clt_done");
+  done.addEventListener("click", () => form.requestSubmit());
+  return [el("div", { class: "actions" }, done, install)];
 }
 
 /** @param {readonly string[]} tail */
@@ -299,14 +371,13 @@ function renderCreate(view) {
     dev.textContent = view.devSource ? t("create.dev_source", { source: view.devSource }) : "";
     const error = byId("create-error");
     error.hidden = view.error === null;
-    error.replaceChildren(...(view.error ? errorText(view.error).map((line) => el("p", {}, line)) : []));
+    error.replaceChildren(...(view.error ? [...errorText(view.error).map((line) => el("p", {}, line)), ...cltActions(view.error)] : []));
     if (view.error) error.setAttribute("data-error", view.error.kind);
     else error.removeAttribute("data-error");
     renderTail([]);
-  } else {
-    field("password").value = ""; // the password only ever lives in the field until submitted
   }
   if (view.kind === "running") {
+    choosePassword(false); // install.py has it; the window keeps no copy
     byId("create-running-title").textContent = t("create.running", { name: view.name });
     const at = view.stages.indexOf(view.stage);
     byId("create-stages").replaceChildren(
@@ -324,6 +395,7 @@ function renderCreate(view) {
   }
   if (view.kind === "done") {
     byId("create-done-title").textContent = t("create.done", { name: view.name });
+    renderDone();
     renderTail([]);
   }
   if (view.kind === "partial") {
@@ -372,9 +444,8 @@ form.addEventListener("submit", (event) => {
     form: {
       name: field("name").value,
       engine: /** @type {import("../shared/api.ts").CreateForm["engine"]} */ (engine),
-      admin: field("admin").value,
-      password: field("password").value,
       port: field("port").value,
+      ...(step !== "biz" && passwordChoice.checked ? { chosenPassword: field("chosen-password").value } : {}),
     },
   });
 });
@@ -384,6 +455,43 @@ byId("create-resume").addEventListener("click", () => void fyso.create({ kind: "
 byId("create-remove").addEventListener("click", () => void fyso.create({ kind: "remove" }));
 byId("create-open-panel").addEventListener("click", () => {
   if (createView?.kind === "done") void fyso.act("open-panel", createView.id);
+});
+byId("create-copy-password").addEventListener("click", () => {
+  if (createView?.kind === "done") void fyso.act("copy-password", createView.id);
+});
+
+/**
+ * The done screen: how to sign in, and what "Copy password" did. Its environment's sign-in comes
+ * with the list, which may arrive before or after the done view.
+ */
+function renderDone() {
+  if (createView?.kind !== "done") return;
+  const id = createView.id;
+  const biz = environments.find((e) => e.id === id)?.signIn === "biz";
+  byId("create-done-help").textContent = t(biz ? "create.done_help_biz" : "create.done_help");
+  byId("create-copy-password").hidden = biz;
+  const note = byId("create-done-copied");
+  const copy = biz ? undefined : copies.get(id);
+  note.hidden = !copy;
+  note.textContent = copy ? copyText(copy) : "";
+  if (copy) note.setAttribute("data-copy", copy.kind);
+}
+
+/** @type {Map<string, number>} */
+const copyTimers = new Map();
+fyso.onPassword((copy) => {
+  copies.set(copy.id, copy);
+  window.clearTimeout(copyTimers.get(copy.id));
+  copyTimers.set(
+    copy.id,
+    window.setTimeout(() => {
+      copies.delete(copy.id);
+      if (lastSnapshot) render(lastSnapshot);
+      renderDone();
+    }, COPY_NOTE_MS),
+  );
+  if (lastSnapshot) render(lastSnapshot);
+  renderDone();
 });
 byId("create-to-list").addEventListener("click", () => {
   void fyso.create({ kind: "reset" });

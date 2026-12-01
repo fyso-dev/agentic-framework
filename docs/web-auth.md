@@ -160,6 +160,8 @@ also kept, encrypted, in `secrets.enc.yaml` (`FYSO_AUTH_PASSWORDS`, a JSON map) 
 can be read again: whoever can decrypt that file can already replace a hash and sign
 in, so this adds no access. Passwords are printed only by these terminal tasks (they
 are `raw`, because mise redacts secrets in task output); the panel never shows them.
+The desktop app runs `web-auth:password` for its "Copiar contraseña" action and puts the
+result in the clipboard without showing it (D99).
 A user created before D64, or by an installer that sends only the hash, has no stored
 password: `web-auth:password` says so and `--new` fixes it.
 

@@ -139,18 +139,18 @@
               <small class="help" data-i18n="create.engine_help"></small>
             </fieldset>
             <label class="field">
-              <span class="label" data-i18n="create.admin"></span>
-              <input name="admin" autocomplete="off" value="admin" required />
-            </label>
-            <label class="field">
-              <span class="label" data-i18n="create.password"></span>
-              <input name="password" type="password" autocomplete="new-password" required />
-              <small class="help" data-i18n="create.password_help"></small>
-            </label>
-            <label class="field">
               <span class="label" data-i18n="create.port"></span>
               <input name="port" inputmode="numeric" autocomplete="off" />
             </label>
+            <div class="field wide" id="create-password-choice">
+              <small class="help" id="create-password-auto" data-i18n="create.password_auto"></small>
+              <label class="check"><input type="checkbox" id="create-choose-password" /><span data-i18n="create.choose_password"></span></label>
+              <label class="field" id="create-password-field" hidden>
+                <span class="label" data-i18n="create.password"></span>
+                <input name="chosen-password" type="password" autocomplete="new-password" />
+                <small class="help" data-i18n="create.password_help"></small>
+              </label>
+            </div>
           </div>
           <div id="create-error" class="error" role="alert" hidden></div>
           <div class="actions form-foot">
@@ -167,9 +167,11 @@
 
         <div id="create-done" hidden>
           <h3 id="create-done-title"></h3>
-          <p data-i18n="create.done_help"></p>
+          <p id="create-done-help"></p>
+          <p id="create-done-copied" class="hint" role="status" hidden></p>
           <div class="actions">
             <button type="button" class="primary" id="create-open-panel" data-i18n="action.open_panel"></button>
+            <button type="button" id="create-copy-password" data-i18n="action.copy_password"></button>
             <button type="button" id="create-to-list" data-i18n="create.to_list"></button>
           </div>
         </div>

@@ -1,0 +1,40 @@
+{
+  "startedAt": "2026-12-01T13:25:32.463Z",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "biz": "test/biz/fake-biz.ts (stand-in)",
+  "idleOnChoice": {
+    "activate": {
+      "visible": true,
+      "screen": "choice"
+    },
+    "secondInstance": {
+      "visible": true,
+      "screen": "choice"
+    }
+  },
+  "idleOnList": {
+    "visible": true,
+    "screen": "list"
+  },
+  "signingIn": {
+    "activate": {
+      "visible": true,
+      "screen": "biz:signing-in"
+    },
+    "secondInstance": {
+      "visible": true,
+      "screen": "biz:signing-in"
+    }
+  },
+  "callback": {
+    "visible": true,
+    "screen": "biz:organization",
+    "screenAfterListing": "biz:organization",
+    "organization": "Tu entorno de Acme SA."
+  },
+  "organization": {
+    "visible": true,
+    "screen": "biz:organization"
+  },
+  "revokedOnCancel": 1
+}

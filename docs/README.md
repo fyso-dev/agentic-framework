@@ -117,6 +117,22 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-12-01: **"Copiar contraseña" only where the panel takes it, cleared after 30 seconds; a local create may take a chosen password.** A Fyso Business environment whose panel signs in with Fyso Business (fyso-ext-biz's provider fragment plus `oauth.autoRedirect: fyso-biz` in `project/auth/tinyauth.yaml`) has no copy on its card, tray submenu or done screen; one brought with fyso-ext-biz v0.8.6 and every local one keep it. The main process clears the clipboard 30 seconds after a copy if it still holds the password. The local form offers "Prefiero elegir mi contraseña" (D99). Findings:
+
+- Driven live on Linux, confinement on (`driver/create.ts`, scenario chosen): a too-short password is refused on the form; the chosen one signs in to the panel (200), is in no argv, plain file or app output, and "Copiar contraseña" gives it back. Read from outside the app (xclip) with the window hidden, the copy is still there at 25 s and gone at 31 s; something another program copied after it stays.
+- `driver/sign-in.ts` against fixture folders (PR fyso-ext-biz#40's real `tinyauth.yaml` output): the card and the tray drop the copy only for the Biz environment that signs in with Fyso Business.
+- Electron 45's main-process `clipboard.readText()` is asynchronous; quitting waits for the clear.
+- Not proven: against a real Fyso Business environment with fyso-ext-biz#40 installed; the clipboard clear on macOS and Windows (unit-tested only).
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/confined/f3-live.json) · [sign-in](../artifacts/delivery-evidence/desktop-app/sign-in.json) · [installer/desktop/README.md](../installer/desktop/README.md#panel-password)
+
+2026-12-01: **The desktop app asks for no panel password, comes back on its own after the Fyso Business sign-in, and opens Apple's installer.** A tester on macOS returned from authorizing in the browser to the environment list: showing the window (Dock, second launch, tray icon) always sent it to the list. Now it keeps the screen, or shows the sign-in or install under way, and the browser's callback brings the window to the front on the organization. The form no longer has a panel user or password: the app generates one and "Copiar contraseña" reads it back into the clipboard (D99). On macOS, missing Command Line Tools get a button that runs `xcode-select --install` and a "Ya terminó" that checks again. Findings:
+
+- Driven live on Linux, confinement on: the generated password copied from the done screen and the card signs in to the panel (200), is in no process's argv, no plain file and no app output; an environment created with a typed password copies that one. `driver/return.ts` passes here and fails on the previous `main`.
+- Not proven: macOS focus stealing (`app.focus({ steal: true })`) and Apple's dialog, which no runner can drive; only the command is unit-tested. The Biz drivers against a real Fyso Business were type-checked, not run.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/confined/f3-live.json) · [return](../artifacts/delivery-evidence/desktop-app/return.json) · [installer/desktop/README.md](../installer/desktop/README.md#panel-password)
+
 2026-12-01: **Confined workflows failed on macOS when a home-folder PATH entry went through a link.** Seatbelt checks the link itself, and `toolchain()` allowed only where it leads. Node's spawn by name stops with EPERM at the first PATH entry it cannot look into, so every Dagu step that started `which` (or `git`, `sops`, `openmausbot`) failed with `spawnSync which EPERM`. The Bot Architect, the setup check and snapshots were affected. On macOS the links themselves are now readable; nothing beside them is, as a macOS 15 runner showed. Not on Linux, where a denied entry looks empty (ENOENT, skipped) and bubblewrap would bind the link's whole target. Framework scripts find `yaml` and `srt` in-process (`which.cjs`, which also took over the native Windows `yaml` lookup through `mise where npm:yaml`). Existing environments need `copier update`, then `mise run down && mise run up`.
 
 Desktop Windows integration uses the native runtime for new local projects and retains the WSL transport for registered WSL projects. The desktop release workflow runs the native lifecycle on Windows x64 before publication. [Desktop installer](../installer/desktop/README.md)

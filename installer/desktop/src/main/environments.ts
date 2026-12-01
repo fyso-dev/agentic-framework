@@ -173,7 +173,8 @@ export class Environments {
     return environment ? { environment, folder: environment.folder, name: environment.name, info: await readProjectInfo(environment) } : null;
   }
 
-  async act(kind: ActionKind, id: string): Promise<void> {
+  /** "Copy password" is the main process's own (main.ts): it touches the clipboard. */
+  async act(kind: Exclude<ActionKind, "copy-password">, id: string): Promise<void> {
     const project = await this.#project(id);
     if (!project) return;
     if (kind === "open-panel") return this.shell.url(project.info.panelUrl);

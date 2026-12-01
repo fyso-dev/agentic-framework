@@ -6,14 +6,29 @@ import type { Phase, Stage } from "../create/events.ts";
 import type { Missing, PrerequisitesFix } from "../create/preflight.ts";
 import type { CreateForm, FormField } from "../create/request.ts";
 import type { Access } from "../environments/access.ts";
+import type { SignIn } from "../environments/project.ts";
 import type { RunState } from "../environments/state.ts";
 import type { BizCommand, BizFailureReason, BizView } from "../biz/flow.ts";
 import type { BizDepartment, BizProject } from "../biz/reading.ts";
 
+export type { SignIn };
 export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, FormField, Missing, Phase, RunState, Stage };
 
-export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "remove";
-export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel", "open-folder", "remove"];
+export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "copy-password" | "remove";
+export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel", "open-folder", "copy-password", "remove"];
+
+/**
+ * What "Copy password" did. The password itself never reaches the window: the main process
+ * writes it to the clipboard. `user` is the panel user to sign in with.
+ */
+export type PasswordCopy =
+  /** `clearSeconds`: the clipboard drops it after that long, unless something else was copied. */
+  | { readonly id: string; readonly kind: "copied"; readonly user: string; readonly clearSeconds: number }
+  /** Created before projects kept their passwords (D64). */
+  | { readonly id: string; readonly kind: "not-stored"; readonly user: string }
+  /** The project signs in through a login service shared with other projects. */
+  | { readonly id: string; readonly kind: "shared" }
+  | { readonly id: string; readonly kind: "failed" };
 
 export type EnvironmentView = {
   readonly id: string;
@@ -30,6 +45,11 @@ export type EnvironmentView = {
    * (`checking` until the first answer). Null for a local or stopped one: unknown, not guessed.
    */
   readonly access: Access | "checking" | null;
+  /**
+   * `biz`: the panel signs in with Fyso Business, so "Copy password" is not offered (D99).
+   * `password` also when unknown (a WSL environment read while its distribution is stopped).
+   */
+  readonly signIn: SignIn;
   /** The log the start and stop commands write, shown when one fails. */
   readonly log: string;
   /** The last start or stop failed because mise is not installed. */
@@ -52,7 +72,13 @@ export type View = "list" | "new";
 /** Why the create form could not start, or why an install that created nothing failed. */
 export type CreateError =
   | { readonly kind: "invalid"; readonly fields: readonly FormField[] }
-  | { readonly kind: "prerequisites"; readonly missing: readonly Missing[]; readonly fix: PrerequisitesFix }
+  | {
+      readonly kind: "prerequisites";
+      readonly missing: readonly Missing[];
+      readonly fix: PrerequisitesFix;
+      /** macOS: Apple's installer of the Command Line Tools was opened from the app. */
+      readonly cltInstallStarted?: boolean;
+    }
   | { readonly kind: "resources" }
   /** The Fyso Business sign-in or choice was no longer there when the form was sent. */
   | { readonly kind: "biz-expired" }
@@ -99,9 +125,11 @@ export type CreateCommand =
   | { readonly kind: "cancel" }
   | { readonly kind: "resume" }
   | { readonly kind: "remove" }
-  | { readonly kind: "reset" };
+  | { readonly kind: "reset" }
+  /** macOS: open Apple's installer of the Command Line Tools the preflight found missing. */
+  | { readonly kind: "install-clt" };
 
-export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset"];
+export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset", "install-clt"];
 
 /** The preload's `window.fyso`. */
 export type FysoApi = {
@@ -109,6 +137,7 @@ export type FysoApi = {
   texts(): Promise<Texts>;
   act(kind: ActionKind, id: string): Promise<void>;
   onSnapshot(listener: (snapshot: Snapshot) => void): void;
+  onPassword(listener: (copy: PasswordCopy) => void): void;
   onView(listener: (view: View) => void): void;
   createView(): Promise<CreateView>;
   create(command: CreateCommand): Promise<void>;

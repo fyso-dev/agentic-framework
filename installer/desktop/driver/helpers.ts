@@ -7,10 +7,11 @@ import { request } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { Page } from "playwright-core";
+import type { ElectronApplication, Page } from "playwright-core";
 import { answers } from "../src/registry/legacy.ts";
 import { PORT_BLOCK_SIZE, type Environment } from "../src/registry/model.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
+import { localFolder } from "../src/environments/wsl.ts";
 
 export const run = promisify(execFile);
 export const appRoot = join(import.meta.dirname, "..");
@@ -155,6 +156,19 @@ function http(port: number, host: string, path: string, init: { method?: string;
   });
 }
 
+/**
+ * "Copy password" on the done screen of a create: the generated panel password, as the app put
+ * it in the clipboard (the page only says it was copied).
+ */
+export async function copyDonePassword(app: ElectronApplication, page: Page): Promise<string> {
+  await app.evaluate(({ clipboard }) => clipboard.writeText(""));
+  await page.click("#create-copy-password");
+  let copied = "";
+  for (const deadline = Date.now() + 60_000; !copied && Date.now() < deadline; await sleep(200)) copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+  assert.equal(await page.getAttribute("#create-done-copied", "data-copy"), "copied");
+  return copied;
+}
+
 /** The panel refuses an anonymous browser, signs in with the panel user, then serves the SPA. */
 export async function panelBehindLogin(environment: Environment, password: string): Promise<Record<string, unknown>> {
   const info = await readProjectInfo(environment);
@@ -162,7 +176,7 @@ export async function panelBehindLogin(environment: Environment, password: strin
   const domain = url.hostname.replace(/^panel\./, "");
   const browser = { "User-Agent": "Mozilla/5.0 Chrome/130.0.0.0", Accept: "text/html" };
   const anonymous = await http(environment.port, url.hostname, "/", { headers: browser });
-  const user = answers(await readFile(join(environment.folder, ".copier-answers.yml"), "utf8")).get("admin_user") || "admin";
+  const user = answers(await readFile(join(localFolder(environment), ".copier-answers.yml"), "utf8")).get("admin_user") || "admin";
   const login = await http(environment.port, `auth.${domain}`, "/api/user/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

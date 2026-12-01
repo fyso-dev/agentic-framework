@@ -27,7 +27,7 @@ import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type
 import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
 import { atLaunch, canResume, clearPending, readPending, writePending, type PendingCreate } from "./pending.ts";
 import { missingPrerequisites, prerequisitesFix, type HostFacts } from "./preflight.ts";
-import { parseForm, requestLine, type CreateForm, type InstallSource } from "./request.ts";
+import { generatePanelPassword, parseForm, requestLine, type CreateForm, type InstallSource } from "./request.ts";
 
 const TAIL_LINES = 20;
 
@@ -48,6 +48,13 @@ export type CreatorDeps = {
   readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
   readonly trash: (folder: string) => Promise<void>;
   readonly mise?: (place: Place, task: MiseTask, log: string) => Promise<number>;
+  /** The panel password of a new environment; generatePanelPassword unless a test fixes it. */
+  readonly password?: () => string;
+  /**
+   * macOS: open Apple's installer of the Command Line Tools (`xcode-select --install`). Absent
+   * elsewhere; the preflight then only names what is missing.
+   */
+  readonly installCommandLineTools?: () => Promise<void>;
   /**
    * Windows: the WSL2 distribution new environments are created in (install.py runs there and
    * folders are its Linux paths). Null: this machine itself.
@@ -241,6 +248,14 @@ export class Creator {
       case "reset":
         if (s.kind === "done" || s.kind === "form") this.#set({ kind: "form", error: null });
         return;
+      case "install-clt": {
+        const error = s.kind === "form" ? s.error : null;
+        if (error?.kind !== "prerequisites" || !error.missing.includes("clt") || !this.#deps.installCommandLineTools) return;
+        // Apple's dialog does the install; "It finished" sends the form again, which checks again.
+        this.#set({ kind: "form", error: { ...error, cltInstallStarted: true } });
+        await this.#deps.installCommandLineTools().catch((e) => console.error("xcode-select --install:", e));
+        return;
+      }
     }
   }
 
@@ -251,12 +266,18 @@ export class Creator {
   }
 
   async #start(raw: CreateForm, origin: "local" | "biz"): Promise<void> {
-    const parsed = parseForm(raw, this.#folder);
+    const parsed = parseForm(raw, this.#folder, origin);
     if (!parsed.ok) return this.#set({ kind: "form", error: { kind: "invalid", fields: parsed.fields } });
     const path = await this.#deps.path();
     if (this.#deps.hostFacts) {
       const missing = missingPrerequisites(this.#deps.platform, await this.#deps.hostFacts(path));
-      if (missing.length) return this.#set({ kind: "form", error: { kind: "prerequisites", missing, fix: prerequisitesFix(this.#deps.platform) } });
+      if (missing.length) {
+        // Still missing after Apple's installer was opened: say so instead of offering it as new.
+        const before = formError(this.#state);
+        const cltInstallStarted = missing.includes("clt") && before?.kind === "prerequisites" && before.cltInstallStarted === true;
+        const error: CreateError = { kind: "prerequisites", missing, fix: prerequisitesFix(this.#deps.platform), ...(cltInstallStarted ? { cltInstallStarted } : {}) };
+        return this.#set({ kind: "form", error });
+      }
     }
     const script = join(this.#deps.resources, this.#deps.nativeWindows ? "Install-FysoNativeDesktop.ps1" : "install.py");
     if (!(await access(script).then(() => true, () => false))) return this.#set({ kind: "form", error: { kind: "resources" } });
@@ -293,7 +314,7 @@ export class Creator {
       running.run = await runInstall({
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
-        request: requestLine(parsed.form, { folder: this.#folder, lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
+        request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
         env: { ...withoutAppImage(process.env), PATH: path },
         log,
         onEvent: (event) => this.#onEvent(running, event),
@@ -512,6 +533,11 @@ export class Creator {
     this.#tail = [];
     this.#set({ kind: "form", error: null });
   }
+}
+
+/** The error the form shows now, if any. */
+function formError(state: State): CreateError | null {
+  return state.kind === "form" ? state.error : null;
 }
 
 /** Doctor's failed checks from the install's log; none when the log cannot be read. */

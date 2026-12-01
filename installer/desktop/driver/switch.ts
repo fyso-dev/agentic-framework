@@ -27,7 +27,6 @@
 //
 // Development only, said so in the evidence: the FYSO_BIZ_URL and FYSO_EXT_BIZ_SOURCE overrides.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron, chromium, type BrowserContext, type ElectronApplication, type Page } from "playwright-core";
@@ -35,7 +34,7 @@ import { readRegistry } from "../src/registry/store.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { bizSocket } from "../src/environments/access.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
-import { appLaunch, confineMode, confineOff, evidence, exists, listeners, log, repo, required, row, run, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
+import { appLaunch, confineMode, confineOff, copyDonePassword, evidence, exists, listeners, log, repo, required, row, run, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
 import { environmentEntries, trayClick, trayItem, trayMenu, type Tray } from "./tray.ts";
 
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/switch.ts"));
@@ -53,7 +52,8 @@ const runDir = join(workspace, `f5-${new Date().toISOString().replace(/[:.]/g, "
 const ref = (await run("git", ["-C", repo, "rev-parse", "HEAD"])).stdout.trim();
 const extHead = (await run("git", ["-C", extSource, "rev-parse", "HEAD"])).stdout.trim();
 const extDirty = (await run("git", ["-C", extSource, "status", "--porcelain"])).stdout.trim() !== "";
-const password = randomBytes(18).toString("base64url");
+/** Each environment's generated panel password by name, from "Copy password" on the done screen. */
+const passwords = new Map<string, string>();
 const sandbox = await sandboxFlags();
 const home = join(runDir, "app", "home");
 const state = join(runDir, "app", "state");
@@ -74,11 +74,10 @@ const replacements: Record<string, string> = {
   [workspace]: "<spike-workspace>",
   [repo]: "<repo>",
   [extSource]: "<ext-checkout>",
-  [password]: "<password>",
   [person.password]: "<biz-password>",
   [home]: "<run>/app/<fyso-home>",
 };
-const scrub = scrubber(replacements);
+const scrub = (value: unknown) => scrubber(replacements)(value);
 const failures: string[] = [];
 const toStop: string[] = [];
 
@@ -217,8 +216,6 @@ async function fillForm(name: string, port: number): Promise<void> {
   await page.click("#create-choose");
   await page.fill('input[name="name"]', name);
   await page.check('input[name="engine"][value="claude"]');
-  await page.fill('input[name="admin"]', "admin");
-  await page.fill('input[name="password"]', password);
   await page.fill('input[name="port"]', String(port));
 }
 
@@ -279,6 +276,7 @@ async function createBoth(): Promise<unknown> {
   await page.click("#create-submit");
   out.local = { final: await follow(), ms: Math.round(performance.now() - t0) };
   assert.equal((out.local as { final: string }).final, "done", await page.locator("#create-local").innerText());
+  passwords.set("F5 Local", await copyDonePassword(app, page));
   // Fyso Business: sign in in the person's browser, pick the project, create.
   await openNew();
   const before = (await openedUrls()).length;
@@ -298,6 +296,8 @@ async function createBoth(): Promise<unknown> {
   await page.click("#create-submit");
   out.biz = { askedForPassword, final: await follow(), ms: Math.round(performance.now() - t0) };
   assert.equal((out.biz as { final: string }).final, "done", await page.locator("#create-local").innerText());
+  passwords.set("F5 Biz", await copyDonePassword(app, page));
+  for (const generated of passwords.values()) replacements[generated] = "<password>";
   out.confineOffWrittenTo = await confine.stop();
   await page.click("#create-to-list");
   const registry = await readRegistry(home);
@@ -323,7 +323,7 @@ async function signInPanels(): Promise<unknown> {
     const panel = new URL((await readProjectInfo(env)).panelUrl).origin;
     const auth = panel.replace("://panel.", "://auth.");
     await b.goto(`${auth}/login`);
-    const login = await b.evaluate(async (c) => (await fetch("/api/user/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c) })).status, { username: "admin", password });
+    const login = await b.evaluate(async (c) => (await fetch("/api/user/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c) })).status, { username: "admin", password: passwords.get(env.name)! });
     assert.equal(login, 200, "local panel login");
     await b.goto(`${panel}/`);
     await b.waitForLoadState("networkidle").catch(() => {});

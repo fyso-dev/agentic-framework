@@ -11,9 +11,57 @@ export type ProjectFiles = {
   readonly answers: string | null;
   /** .data/panel/project.json, or null when missing. */
   readonly panelProject: string | null;
+  /** project/auth/tinyauth.yaml, the web login's own configuration. */
+  readonly tinyauth?: string | null;
+  /** extensions/biz/tinyauth.providers.yaml, fyso-ext-biz's sign-in provider (D99). */
+  readonly bizProvider?: string | null;
 };
 
-export type ProjectInfo = { readonly slug: string; readonly panelUrl: string; readonly socket: string; readonly log: string };
+/**
+ * How a person signs in to the panel. `biz`: the web login sends them straight to Fyso Business,
+ * so the local password is only an emergency key the window does not offer.
+ */
+export type SignIn = "password" | "biz";
+
+export type ProjectInfo = { readonly slug: string; readonly panelUrl: string; readonly socket: string; readonly log: string; readonly signIn: SignIn };
+
+/** fyso-ext-biz's provider id, the value its connection hook gives `oauth.autoRedirect`. */
+export const BIZ_PROVIDER = "fyso-biz";
+
+/**
+ * `oauth.autoRedirect` in Tinyauth's YAML, read for that one key in block style (how Tinyauth's
+ * docs and fyso-ext-biz write it). Any other shape reads as unset, which keeps the password.
+ */
+export function autoRedirect(text: string): string | null {
+  let inOauth = false;
+  let indent: number | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(#.*)?$/.test(line)) continue;
+    const depth = line.length - line.trimStart().length;
+    if (depth === 0) {
+      inOauth = /^oauth\s*:\s*(#.*)?$/.test(line);
+      indent = null;
+      continue;
+    }
+    if (!inOauth) continue;
+    indent ??= depth;
+    if (depth !== indent) continue;
+    const match = /^autoRedirect\s*:\s*(?:"([^"]*)"|'([^']*)'|([^\s#"']+))\s*(#.*)?$/.exec(line.trim());
+    if (match) return match[1] ?? match[2] ?? match[3] ?? null;
+  }
+  return null;
+}
+
+/**
+ * A Fyso Business environment signs in with Fyso Business when the extension's provider is there
+ * and the login redirects to it. The hook sets the redirect only once the provider's client is
+ * stored, a project that chose another value keeps its password form, and removing the extension
+ * drops the provider (the redirect stays behind). Anything less keeps "Copy password".
+ */
+export function signIn(environment: Environment, files: ProjectFiles): SignIn {
+  const biz = environment.origin.kind === "biz" && files.bizProvider != null && autoRedirect(files.tinyauth ?? "") === BIZ_PROVIDER;
+  return biz ? "biz" : "password";
+}
 
 /** Same name as lib.sh's PC_SOCKET: /tmp/fyso-${FYSO_PROJECT}-${FYSO_HTTP_PORT}.sock. */
 export function socketPath(slug: string, port: number): string {
@@ -38,14 +86,18 @@ export function projectInfo(environment: Environment, files: ProjectFiles): Proj
     panelUrl,
     socket: socketPath(slug, environment.port),
     log: join(localFolder(environment), ".data", "logs", "desktop.log"),
+    signIn: signIn(environment, files),
   };
 }
 
 export async function readProjectInfo(environment: Environment): Promise<ProjectInfo> {
   const folder = localFolder(environment);
-  const [answersText, panelProject] = await Promise.all([
+  const biz = environment.origin.kind === "biz";
+  const [answersText, panelProject, tinyauth, bizProvider] = await Promise.all([
     readOptional(join(folder, ".copier-answers.yml")),
     readOptional(join(folder, ".data", "panel", "project.json")),
+    biz ? readOptional(join(folder, "project", "auth", "tinyauth.yaml")) : null,
+    biz ? readOptional(join(folder, "extensions", "biz", "tinyauth.providers.yaml")) : null,
   ]);
-  return projectInfo(environment, { answers: answersText, panelProject });
+  return projectInfo(environment, { answers: answersText, panelProject, tinyauth, bizProvider });
 }

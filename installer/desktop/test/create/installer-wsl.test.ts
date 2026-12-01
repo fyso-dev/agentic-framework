@@ -12,8 +12,8 @@ test("Windows: install.py runs through wsl.exe with the password on stdin only, 
   const record = join(dir, "calls.jsonl");
   const password = 'una "clave" larga ñ\\';
   const request = requestLine(
-    { name: "Equipo de ventas", engine: "claude", admin: "admin", password, port: "" },
-    { folder: "~/Fyso", lang: "es", source: { source: "gh:fyso-dev/agentic-framework", ref: "main", dev: false }, excludedPorts: [135], wsl: true },
+    { name: "Equipo de ventas", engine: "claude", port: "" },
+    { folder: "~/Fyso", password, lang: "es", source: { source: "gh:fyso-dev/agentic-framework", ref: "main", dev: false }, excludedPorts: [135], wsl: true },
   );
   const args = wslArgs("Ubuntu", null, ["python3", "/mnt/c/Program Files/Fyso/resources/installer/install.py", "--watch-stdin"]);
   const run = await runInstall({

@@ -33,7 +33,7 @@
 // Development only, said so in the evidence: the FYSO_BIZ_URL and FYSO_EXT_BIZ_SOURCE overrides,
 // and with FYSO_LIVE_CONFINE=off the preflight skip and FYSO_CONFINE=off, as in F3.
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
@@ -44,7 +44,7 @@ import type { Environment } from "../src/registry/model.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
 import { bizSocket } from "../src/environments/access.ts";
 import { askSocket } from "../src/environments/probe.ts";
-import { appLaunch, confineMode, confineOff, confinementProof, executablePath, exists, listeners, log, repo, required, row, run, runEvidence as evidence, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
+import { appLaunch, confineMode, confineOff, confinementProof, copyDonePassword, executablePath, exists, listeners, log, repo, required, row, run, runEvidence as evidence, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
 
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/biz.ts"));
 const bizUrl = required("FYSO_BIZ_URL", "driver/biz.ts").replace(/\/$/, "");
@@ -71,7 +71,8 @@ const extHead = (await run("git", ["-C", extSource, "rev-parse", "HEAD"])).stdou
 const extDescribed = (await run("git", ["-C", extSource, "describe", "--tags", "--always", extHead])).stdout.trim();
 // A dev install copies uncommitted changes too: the recorded head would not be what ran.
 assert.equal((await run("git", ["-C", extSource, "status", "--porcelain"])).stdout.trim(), "", "the extension checkout has uncommitted changes");
-const password = randomBytes(18).toString("base64url");
+/** Each environment's generated panel password by name, from "Copy password" on the done screen. */
+const passwords = new Map<string, string>();
 const sandbox = await sandboxFlags();
 let nextPort = firstPort;
 const takePort = () => ((nextPort += 20), nextPort - 20);
@@ -90,7 +91,6 @@ const replacements: Record<string, string> = {
   [workspace]: "<spike-workspace>",
   [repo]: "<repo>",
   [extSource]: "<ext-checkout>",
-  [password]: "<password>",
   ...Object.fromEntries([personA, personB, personC, personD].filter((p) => p.password).map((p) => [p.password, `<biz-password-${p.tag}>`])),
 };
 const scrub = (value: unknown) => scrubber(replacements)(value);
@@ -307,8 +307,6 @@ async function bringOne(name: string, port: number, opts: { shots?: boolean; can
   out.prefilledName = await page.inputValue('input[name="name"]');
   await page.click("#create-choose");
   await page.fill('input[name="name"]', name);
-  await page.fill('input[name="admin"]', "admin");
-  await page.fill('input[name="password"]', password);
   await page.fill('input[name="port"]', String(port));
   const t1 = performance.now();
   await page.click("#create-submit");
@@ -324,6 +322,9 @@ async function bringOne(name: string, port: number, opts: { shots?: boolean; can
   out.install = progress;
   out.totalMs = Math.round(performance.now() - t0);
   assert.equal(progress.final, "done", `ended in ${progress.final}: ${await page.locator("#create-local").innerText()}`);
+  const generated = await copyDonePassword(app, page);
+  replacements[generated] = "<password>";
+  passwords.set(name, generated);
   return out;
 }
 
@@ -424,7 +425,7 @@ async function bring(): Promise<unknown> {
   assert.deepEqual(env.origin, { kind: "biz", bizUrl, organization, organizationName, account: null, projectId, projectName: projectId ? projectName : null });
   out.registered = env;
   const logText = await createLog();
-  for (const secret of [password, String((await grant(env.folder)).raw.accessToken), String((await grant(env.folder)).raw.refreshToken)]) {
+  for (const secret of [passwords.get(env.name)!, String((await grant(env.folder)).raw.accessToken), String((await grant(env.folder)).raw.refreshToken)]) {
     assert.equal(logText.includes(secret), false, "a secret reached the create log");
     assert.equal(JSON.stringify(registry).includes(secret), false, "a secret reached the registry");
   }
@@ -496,7 +497,7 @@ async function personProbe(env: Environment, person: Person, who: string): Promi
   const p = await waiting;
   try {
     await p.goto(`${auth}/login`);
-    const login = await p.evaluate(async (c) => (await fetch("/api/user/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c) })).status, { username: "admin", password });
+    const login = await p.evaluate(async (c) => (await fetch("/api/user/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c) })).status, { username: "admin", password: passwords.get(env.name)! });
     assert.equal(login, 200, "local panel login");
     await p.goto(`${panel}/`);
     await p.waitForLoadState("networkidle").catch(() => {});

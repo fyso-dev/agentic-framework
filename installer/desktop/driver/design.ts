@@ -24,7 +24,7 @@ await mkdir(out, { recursive: true });
 
 // --- Recorded state ---
 
-const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null };
+const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null, signIn: "password" as const };
 const can = (state: string) => ({ start: state === "stopped" || state === "failed", stop: state === "running", openPanel: state === "running", remove: state !== "starting" && state !== "stopping" });
 const env = (e: Partial<EnvironmentView> & Pick<EnvironmentView, "id" | "name" | "port" | "state">): EnvironmentView =>
   ({ ...base, origin: "local", can: can(e.state), ...e }) as EnvironmentView;
@@ -70,7 +70,7 @@ const scenes: Scene[] = [
   { name: "list-registry-error-partial", snapshot: snapshot({ error: "EACCES: permission denied, open '~/.local/share/fyso/registry.json'", environments: [] }), create: partial() },
   { name: "choice", wide: true, view: "new" },
   { name: "form", wide: true, view: "new", step: "local", create: form({ devSource: "~/src/agentic-framework@feat/x" }) },
-  { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "password", "port"] } }) },
+  { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "port"] } }) },
   { name: "form-prerequisites", view: "new", step: "local", create: form({ error: { kind: "prerequisites", missing: ["bwrap", "socat", "userns"], fix: "linux" } }) },
   { name: "running", wide: true, view: "new", create: running() },
   { name: "running-biz-cancelling", view: "new", create: running({ stages: [...stages, "connecting"], stage: "connecting", cancelling: true }) },

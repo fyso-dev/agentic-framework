@@ -16,6 +16,13 @@ export function configureNativeMise(script: string): void {
   nativeMise = script;
 }
 
+/** How `mise <args>` starts on this machine: through the native Windows wrapper when one is configured. */
+export function miseCommand(args: readonly string[]): { command: string; args: string[] } {
+  return nativeMise
+    ? { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", nativeMise, ...args] }
+    : { command: "mise", args: [...args] };
+}
+
 /**
  * The environment without what the AppImage launcher adds: its mount on PATH and
  * LD_LIBRARY_PATH (and two desktop variables) plus its own markers. Everything the app starts,
@@ -84,13 +91,10 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   await handle.write(`\n[${new Date().toISOString()}] $ mise ${args.join(" ")}\n`);
   const stdio = ["ignore", handle.fd, handle.fd] as const;
   const [wsl, ...prefix] = WSL_EXE;
+  const local = miseCommand(args);
   const child = place.distribution
     ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
-    : spawn(
-      nativeMise ? "powershell.exe" : "mise",
-      nativeMise ? ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", nativeMise, ...args] : [...args],
-      { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: !nativeMise, windowsHide: true },
-    );
+    : spawn(local.command, local.args, { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: !nativeMise, windowsHide: true });
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));
     child.on("exit", (status, signal) => resolve(status ?? (signal ? 1 : 0)));
