@@ -117,6 +117,15 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-12-01: **The desktop app opens the panel inside the app, signed in, and switches environments from it (D102).** "Abrir panel" now opens one app window instead of the browser. It signs in through Tinyauth's `POST /api/user/login` with the password the project keeps (D64), read in memory. In that window the project name in the panel's top bar lists the app's environments and "Crear entorno nuevo". Finding: inside Electron, Chromium resolved `*.localhost` to `::1` and did not fall back to the gateway's 127.0.0.1 (`ERR_CONNECTION_REFUSED`), so the app maps `*.localhost` to 127.0.0.1. Verified live on macOS with two running environments, driven over CDP:
+- the panel loads signed in;
+- `window.fysoDesktop` is there and Node is not;
+- the menu lists both environments, and choosing the other one loads it signed in, in the same window;
+- a stopped environment is started and opened (12 s);
+- "Crear entorno nuevo" shows the app's create screen.
+
+Unit tests: the desktop app's and `tests/instance-switcher.test.cjs`. Not verified: Fyso Business environments, WSL2 and native Windows, the packaged app. [desktop README](../installer/desktop/README.md#panel-inside-the-app)
+
 2026-12-01: **"Conectar Claude": one Claude Code connection for every environment (D100).** A macOS tester signed in to Claude Code still saw "Claude: no hay una sesión iniciada" in each environment: the login is in the Keychain, which the sandbox cannot reach. The documented workaround (`CLAUDE_CODE_OAUTH_TOKEN` in `secrets.enc.yaml`) could not work either: `clean_exec` starts OpenMausBot and Dagu with `env -i` and passed only named variables. Findings:
 
 - `claude setup-token` (2.1.333) needs a terminal: with a pipe for stdin it cannot take a pasted code. Under util-linux `script -qec` with stdin a pipe it opens the browser, prints the sign-in URL and a "Paste code here" prompt; a 400-column terminal keeps the token on one line. `claude auth status` exits 0 with `authMethod: oauth_token` for any non-empty token, offline.

@@ -30,6 +30,7 @@ import { desktopTraits } from "./platform.ts";
 import { traySupported } from "./tray-support.ts";
 import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
 import { signInReturned, viewOnShow } from "./window-view.ts";
+import { PanelWindows } from "./panel-windows.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const rendererDir = join(root, "src", "renderer");
@@ -49,6 +50,11 @@ if (nativeWindows) configureNativeMise(join(installerResources, "Invoke-FysoNati
 // A test or live check that sets FYSO_HOME keeps Chromium's own files there too, so it never
 // writes in the person's profile, and its single-instance lock is its own.
 if (process.env.FYSO_HOME) app.setPath("userData", join(process.env.FYSO_HOME, "chromium"));
+
+// Each environment's gateway listens on 127.0.0.1 only (FYSO_BIND). Chromium answers
+// *.localhost with ::1 and, unlike a browser, the embedded panel did not fall back to IPv4:
+// ERR_CONNECTION_REFUSED. The panel windows reach the gateway where it listens.
+app.commandLine.appendSwitch("host-resolver-rules", "MAP *.localhost 127.0.0.1");
 
 /**
  * The design system's fonts and Fyso mark, never copied into this app: the panel's own files
@@ -166,13 +172,19 @@ async function main(): Promise<void> {
   let quitting = false;
   let trayModel = "";
   const clipboardClear = new ClipboardClear(clipboard);
+  const panels = new PanelWindows({
+    icon: join(brandAssets, "brand", "fyso-mark.png"),
+    preload: join(root, "src", "preload", "panel-preload.cjs"),
+    background: () => (nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6"),
+  });
 
   const environments = new Environments(
     dataDir,
     hasTray,
     {
-      url: async (url) => {
-        if (/^https?:\/\//.test(url)) await shell.openExternal(url);
+      panel: async (environment, name, panelUrl) => {
+        const user = answers((await readOptional(join(localFolder(environment), ".copier-answers.yml"))) ?? "").get("admin_user") || "admin";
+        await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment) });
       },
       folder: async (folder) => {
         await shell.openPath(folder);
@@ -412,6 +424,33 @@ async function main(): Promise<void> {
     window.once("ready-to-show", () => window?.show());
     void window.loadURL(`${ORIGIN}/`);
   }
+
+  // The panel window's instance switcher (D102, panel-preload.cjs): only that window, only on
+  // its environment's own site. Ids are checked against the snapshot; nothing else comes in.
+  const fromPanel = (event: IpcMainInvokeEvent) => panels.isPanel(event.sender, event.senderFrame?.url);
+  ipcMain.handle("fyso-panel:environments", (event) => {
+    if (!fromPanel(event)) return null;
+    const current = panels.current;
+    return {
+      items: environments.snapshot.environments.map((e) => ({ id: e.id, name: e.name, state: e.state, current: e.id === current })),
+      canCreate: true,
+    };
+  });
+  ipcMain.handle("fyso-panel:open", async (event, id: unknown) => {
+    if (!fromPanel(event) || typeof id !== "string") return false;
+    const found = environments.snapshot.environments.find((e) => e.id === id);
+    if (!found || found.state === "missing") return false;
+    // A stopped environment is started first; its panel opens once it runs.
+    if (found.state !== "running") await environments.act("start", id);
+    if ((await environments.refresh()).environments.find((e) => e.id === id)?.state !== "running") return false;
+    await environments.act("open-panel", id);
+    return true;
+  });
+  ipcMain.handle("fyso-panel:create", (event) => {
+    if (!fromPanel(event)) return false;
+    showWindow("new", { steal: true });
+    return true;
+  });
 
   ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources } : null));
   ipcMain.handle("fyso:snapshot", (event) => (fromApp(event) ? environments.snapshot : null));

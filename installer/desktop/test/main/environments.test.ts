@@ -35,7 +35,7 @@ async function world() {
   let answer: Access = "connected";
   let confirm = true;
   let clock = 1_000_000;
-  const shell: Shell = { url: async () => {}, folder: async () => {}, confirmRemove: async () => confirm };
+  const shell: Shell = { panel: async () => {}, folder: async () => {}, confirmRemove: async () => confirm };
   const changes: Snapshot[] = [];
   const envs = new Environments(dir, true, shell, (s) => changes.push(s), {
     check: async (socket) => (asked.push(socket), answer),
@@ -53,7 +53,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 test("after a relaunch both origins are listed in registry order, stopped ones without an access answer", async () => {
   const w = await world();
-  const fresh = new Environments(w.dir, true, { url: async () => {}, folder: async () => {}, confirmRemove: async () => false }, () => {});
+  const fresh = new Environments(w.dir, true, { panel: async () => {}, folder: async () => {}, confirmRemove: async () => false }, () => {});
   const s = await fresh.refresh();
   assert.deepEqual(s.environments.map((e) => [e.name, e.origin, e.state, e.access]), [
     ["Local", "local", "stopped", null],
