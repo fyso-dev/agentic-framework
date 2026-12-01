@@ -14,6 +14,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { killTree, nativeEnv, nativeMiseArgs, nativeScript, parseToolPaths, powershellArgs, systemFirst, type NativeTools } from "../environments/windows-native.ts";
 import type { InstallEvent, Target } from "./events.ts";
@@ -183,6 +184,25 @@ export function taskSteps(target: Target, tools: NativeTools): NativeStep[] {
   ];
 }
 
+/**
+ * The project's commits (Bot Architect's, the snapshots) need a Git identity. As install.py does
+ * on Linux and macOS: the person's own when Git has one, else their account name, set in the
+ * project only.
+ */
+export async function ensureGitIdentity(folder: string, env: NodeJS.ProcessEnv, run: (args: string[]) => Promise<{ code: number; out: string }>): Promise<void> {
+  const account = (() => {
+    try {
+      return userInfo().username || "fyso";
+    } catch {
+      return env.USERNAME || "fyso";
+    }
+  })();
+  for (const [key, fallback] of [["user.name", account], ["user.email", `${account}@localhost.local`]] as const) {
+    if ((await run(["-C", folder, "config", key])).code === 0) continue;
+    await run(["-C", folder, "config", key, fallback]);
+  }
+}
+
 export type NativeInstallOptions = {
   readonly form: CreateForm;
   readonly target: Target;
@@ -273,6 +293,7 @@ export async function runNativeInstall(o: NativeInstallOptions): Promise<Install
     phase = "registered";
     o.onEvent({ kind: "phase", phase });
     const env = nativeEnv(base, tools!);
+    await ensureGitIdentity(o.target.folder, env, (args) => run({ step: "web_auth", command: tools!.git, args }, env));
     for (const s of (o.steps ?? taskSteps)(o.target, tools!)) {
       if (cancelled) return 130;
       if (s.step === "doctor") {

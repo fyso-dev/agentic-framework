@@ -10,6 +10,7 @@ import { Creator, type NativeCreate } from "../../src/create/creator.ts";
 import type { Bring } from "../../src/biz/flow.ts";
 import type { InstallEvent } from "../../src/create/events.ts";
 import {
+  ensureGitIdentity,
   blockAllowed,
   chooseTarget,
   NATIVE_TEMPLATE,
@@ -124,7 +125,9 @@ test("an install runs the steps in order, tells the creator where it is, and lea
   );
   assert.ok(calls.every((c) => c.windowsHide), "no console window for any step");
   // The project's tasks get the tools the bootstrap printed, first on PATH, and the pinned SOPS settings.
-  const up = calls[3]!;
+  // The project gets a Git identity when Git has none (here the fake answers that it has one).
+  assert.deepEqual(calls.filter((c) => c.command === tools.git).map((c) => c.args.slice(2)), [["config", "user.name"], ["config", "user.email"]]);
+  const up = calls.find((c) => c.args[2] === "up")!;
   assert.equal(up.command, tools.mise);
   assert.equal(up.env.Path, "C:\\tools\\git\\cmd;C:\\tools\\mise\\bin;C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0;C:\\Users\\ana\\bin");
   assert.match(calls[2]!.env.Path ?? "", /^C:\\Windows\\System32;/, "the scripts get Windows' own tools first too");
@@ -282,4 +285,14 @@ test("a project task that never answers is stopped and fails, so the window neve
   assert.equal(await run.exited, 124);
   assert.deepEqual(events.at(-2), { kind: "step-failed", step: "start" });
   assert.match(await readFile(join(root, "create.log"), "utf8"), /\[start\] no answer after 0 minutes: stopped/);
+});
+
+test("a project gets the account's name as its Git identity only when Git has none", async () => {
+  const asked: string[][] = [];
+  await ensureGitIdentity("C:\\p", {}, async (args) => (asked.push(args), { code: args.length === 4 ? 1 : 0, out: "" }));
+  assert.deepEqual(asked.map((a) => a.slice(2, 4)), [["config", "user.name"], ["config", "user.name"], ["config", "user.email"], ["config", "user.email"]]);
+  assert.match(asked[3]![4]!, /@localhost\.local$/);
+  const kept: string[][] = [];
+  await ensureGitIdentity("C:\\p", {}, async (args) => (kept.push(args), { code: 0, out: "" }));
+  assert.equal(kept.length, 2, "an identity Git already has is kept");
 });
