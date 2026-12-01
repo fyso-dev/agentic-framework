@@ -31,7 +31,7 @@ export const PUBLISHED_TEMPLATE = "https://github.com/fyso-dev/agentic-framework
  * `ref` to "main" and nothing else changes. A rebase of that branch drops the commit: then pin
  * its new one.
  */
-export const NATIVE_TEMPLATE: TemplatePin = { source: PUBLISHED_TEMPLATE, ref: "a6cb51f05421d3bd769739924b2461dfd749b29b" };
+export const NATIVE_TEMPLATE: TemplatePin = { source: PUBLISHED_TEMPLATE, ref: "f0ade27a73aefb4e83293a2cd0457a2e710028b3" };
 
 /** The pin, or FYSO_SOURCE and FYSO_REF (the Qt wizard's development overrides) when set. */
 export function nativeTemplate(env: NodeJS.ProcessEnv): TemplatePin & { readonly dev: boolean } {

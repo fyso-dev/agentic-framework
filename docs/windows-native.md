@@ -61,6 +61,7 @@ On Windows, these tests reported 13 passes and one Unix-domain-socket test skipp
 |---|---|---|
 | Installation and startup | Online MinGit and mise bootstrap on ARM64. A fresh generated project built Tinyauth, initialized encrypted settings and passed startup, doctor and shutdown with warm dependency caches. | First end-to-end install on a clean Windows 11 x64 host or VM. |
 | Panel, Dagu and OpenMausBot | Firefox desktop sign-in on ARM64. Authenticated HTTP checks against all three services on ARM64 and with x64 runtime binaries under emulation. | Browser sign-in on Windows 11 x64. Signed-in engine execution remains unverified. |
+| Extensions (Fyso Business) | On the Windows Server 2025 x64 runner, the desktop app brought an environment from a fake Fyso Business: `fyso-ext-biz` installed, its connection hook created the Biz Partner bot and delivered a department team, its API answered over authenticated loopback, the panel's Fyso Business sign-in completed, Stop and Start. | A real Fyso Business account on a Windows 11 PC. The panel's extension install and update, `ext:update`, extension doctors and the extension's own scheduled workflows (they start `run-ext.sh`). |
 | Project separation | Two ARM64 projects rejected each other's credentials and session tokens, and stopped independently. | Repeat the two-project test on Windows 11 x64. |
 
 ## Implementation notes
