@@ -132,3 +132,44 @@ test('the OpenMausBot CLI\'s shutdown abort on Windows is read by its answer, ne
   assert.equal(abortedAfterAnswer(run('{"bots":[]}'), 'linux'), false, 'only on Windows');
   assert.equal(abortedAfterAnswer(run('{"bots":[]}', {status: 0}), 'win32'), false);
 });
+
+test('an extension check: doctor.cjs wins, a Bash-only doctor is not run on native Windows, none is none', t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const {doctorScript, doctor} = require('../template/framework/scripts/extensions.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-doctor-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  fs.mkdirSync(path.join(root, 'extensions', 'both'), {recursive: true});
+  fs.mkdirSync(path.join(root, 'extensions', 'bash'), {recursive: true});
+  fs.writeFileSync(path.join(root, 'extensions', 'both', 'doctor.cjs'), '');
+  fs.writeFileSync(path.join(root, 'extensions', 'both', 'doctor.sh'), '');
+  fs.writeFileSync(path.join(root, 'extensions', 'bash', 'doctor.sh'), '');
+  assert.deepEqual(doctorScript('both', {root, windows: false}), ['node', 'extensions/both/doctor.cjs']);
+  assert.deepEqual(doctorScript('bash', {root, windows: false}), ['bash', 'extensions/bash/doctor.sh']);
+  assert.equal(doctorScript('bash', {root, windows: true}), null);
+  assert.equal(doctorScript('none', {root, windows: false}), null);
+  // Through the launcher: run-ext.sh, or its Node entry under mise exec on Windows.
+  const cwd = process.cwd();
+  process.chdir(root);
+  t.after(() => process.chdir(cwd));
+  const calls = [];
+  const spawn = status => (command, args) => (calls.push([command, ...args].join(' ')), {status});
+  assert.equal(doctor('both', {windows: true, spawn: spawn(0)}), 'ok');
+  assert.equal(doctor('both', {windows: false, spawn: spawn(3)}), 'failed');
+  assert.equal(doctor('none', {windows: false, spawn: spawn(0)}), 'none');
+  assert.deepEqual(calls, ['mise exec -- node framework/scripts/extensions.cjs run both -- node extensions/both/doctor.cjs',
+    'framework/scripts/run-ext.sh both -- node extensions/both/doctor.cjs']);
+});
+
+test('the panel\'s install workflow passes MODE and ID as variables; ext.cjs apply reads them', t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-apply-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const script = require.resolve('../template/framework/scripts/ext.cjs');
+  const run = env => require('node:child_process').spawnSync(process.execPath, [script, 'apply'], {cwd: root, env: {...process.env, ...env}, encoding: 'utf8'});
+  assert.match(run({MODE: 'recover', ID: 'absent'}).stderr, /absent is not installed/);
+  assert.match(run({MODE: 'reinstall', ID: 'absent'}).stderr, /Usage: ext\.cjs apply/);
+  assert.match(run({MODE: 'update', ID: '../x'}).stderr, /Usage: ext\.cjs apply/);
+  for (const file of ['ext-install.yaml', 'ext-remove.yaml']) {
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'template', 'framework', 'workflows', file), 'utf8'), /command: mise exec -- node framework\/scripts\/ext\.cjs apply\n/);
+  }
+});
