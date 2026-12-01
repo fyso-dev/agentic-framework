@@ -18,6 +18,9 @@ export type SetupTokenSpawn = (
   options: { env: NodeJS.ProcessEnv; onOutput: (chunk: string) => void },
 ) => SetupTokenRun;
 
+/** macOS: script(1) fed through a plain pipe; its exit status is the pipeline's. */
+export const DARWIN_PIPE = 'cat | { /usr/bin/script -q /dev/null /bin/sh -c "$1"; s=$?; pkill -P $$ -x cat; exit $s; }';
+
 /** Wide enough for the token on one line (about 110 characters). */
 const COLUMNS = 400;
 
@@ -31,8 +34,9 @@ export function setupTokenCommand(platform: NodeJS.Platform, claude: string, env
   const { CLAUDE_CODE_OAUTH_TOKEN: _ignored, ...rest } = env;
   const childEnv = { ...rest, FYSO_CLAUDE: claude, SHELL: "/bin/sh", TERM: "xterm-256color", COLUMNS: String(COLUMNS) };
   // macOS's script stops when its input is a socket (Node's pipes are socket pairs: "tcgetattr/ioctl:
-  // Operation not supported on socket"); a plain pipe it accepts, so cat hands the input over.
-  if (platform === "darwin") return { command: "/bin/sh", args: ["-c", 'cat | /usr/bin/script -q /dev/null /bin/sh -c "$1"', "sh", line], env: childEnv };
+  // Operation not supported on socket"); a plain pipe it accepts, so cat hands the input over. When
+  // script ends, cat would keep waiting for input and hold the pipeline open: it is stopped then.
+  if (platform === "darwin") return { command: "/bin/sh", args: ["-c", DARWIN_PIPE, "sh", line], env: childEnv };
   return { command: "script", args: ["-q", "-e", "-c", line, "/dev/null"], env: childEnv };
 }
 

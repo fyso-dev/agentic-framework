@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readOutput, setupTokenCommand, spawnSetupToken, stripTerminal, validToken } from "../../src/engines/setup-token.ts";
+import { DARWIN_PIPE, readOutput, setupTokenCommand, spawnSetupToken, stripTerminal, validToken } from "../../src/engines/setup-token.ts";
 
 const TOKEN = `sk-ant-oat01-${"Ab9_-".repeat(20)}`;
 
@@ -18,7 +18,7 @@ test("script(1) runs the CLI in a wide terminal; its path is an environment vari
   assert.equal(linux.env.CLAUDE_CODE_OAUTH_TOKEN, undefined, "a token in the app's own environment would answer instead of the person");
   const mac = setupTokenCommand("darwin", "/opt/claude", {});
   assert.equal(mac.command, "/bin/sh");
-  assert.deepEqual(mac.args, ["-c", 'cat | /usr/bin/script -q /dev/null /bin/sh -c "$1"', "sh", linux.args[3]], "BSD script refuses a socket as its input: a plain pipe through cat");
+  assert.deepEqual(mac.args, ["-c", DARWIN_PIPE, "sh", linux.args[3]], "BSD script refuses a socket as its input: a plain pipe through cat");
 });
 
 test("the output gives the sign-in URL, the paste prompt and the token, through colours and links", () => {
@@ -64,13 +64,17 @@ printf '\\n\\033[33m%s\\033[39m\\n' "sk-ant-oat01-$(printf 'x%.0s' $(seq 1 $(($(
     const { command, args, env } = setupTokenCommand(process.platform, claude, { PATH: process.env.PATH });
     let out = "";
     const run = spawnSetupToken(command, args, { env, onOutput: (chunk) => (out += chunk) });
-    for (let i = 0; i < 100 && !readOutput(out).asksCode; i++) await new Promise((r) => setTimeout(r, 50));
-    assert.equal(readOutput(out).asksCode, true, `no prompt: ${JSON.stringify(out)}`);
-    run.write("the-code\r");
-    const code = await run.exited;
-    const token = readOutput(out).token;
-    assert.equal(code, 0, JSON.stringify(out));
-    assert.ok(token && token.length >= 380, `the token was wrapped or cut: ${token?.length}`);
+    try {
+      for (let i = 0; i < 100 && !readOutput(out).asksCode; i++) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(readOutput(out).asksCode, true, `no prompt: ${JSON.stringify(out)}`);
+      run.write("the-code\r");
+      const code = await Promise.race([run.exited, new Promise<string>((r) => setTimeout(() => r("still running 10 s after the code"), 10_000))]);
+      const token = readOutput(out).token;
+      assert.equal(code, 0, JSON.stringify(out));
+      assert.ok(token && token.length >= 380, `the token was wrapped or cut: ${token?.length}`);
+    } finally {
+      run.kill(); // never left running when an assertion fails
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
