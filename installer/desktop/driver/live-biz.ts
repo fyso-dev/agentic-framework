@@ -28,6 +28,7 @@ import { promisify } from "node:util";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { readPending } from "../src/create/pending.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
+import { nativeEnv } from "../src/environments/windows-native.ts";
 import { answers } from "../src/registry/legacy.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { readRegistry } from "../src/registry/store.ts";
@@ -337,7 +338,27 @@ async function panelExtensionChecks(environment: Environment, page: Page): Promi
   out.dispatch = { ...dispatch, outputs: undefined, printed: lastJson(await runStdout(environment.folder, "ext-biz-dispatch", dispatch.runId)) };
   const sync = await runWorkflow(session, "ext-biz-sync", null, 10 * 60_000);
   out.sync = { ...sync, outputs: undefined, result: outputJson(sync, "RESULT") ?? lastJson(await runStdout(environment.folder, "ext-biz-sync", sync.runId)) };
+  // The panel's setup check (panel-actions.cjs check), then the extension's own check as
+  // `mise run doctor` runs it (extensions.cjs doctors: one `<ok|failed> <file>` line each).
+  watch?.mark("panel: setup check and extension check");
+  const check = await runWorkflow(session, "fyso-setup-check", null, 5 * 60_000);
+  out.setupCheck = { ...check, outputs: undefined, result: outputJson(check, "CHECK") };
+  out.doctors = await extensionChecks(environment.folder);
   return out;
+}
+
+/** `mise exec -- node framework/scripts/extensions.cjs doctors` in the project, with the mise the app runs (Windows: from the create log). */
+async function extensionChecks(folder: string): Promise<string[]> {
+  let mise = "mise";
+  let runEnv: NodeJS.ProcessEnv = process.env;
+  if (windows) {
+    const found = /\$ (\S+?mise\.exe) run/.exec(await readFile(createLog ?? "", "utf8").catch(() => ""))?.[1];
+    if (!found) return ["error: the create log names no mise.exe"];
+    mise = found;
+    runEnv = nativeEnv(process.env, { git: found, mise: found });
+  }
+  return promisify(execFile)(mise, ["exec", "--", "node", "framework/scripts/extensions.cjs", "doctors"], { cwd: folder, env: runEnv, windowsHide: true, timeout: 5 * 60_000 })
+    .then(({ stdout }) => stdout.split(/\r?\n/).filter(Boolean), (e: { stdout?: string; message: string }) => [...String(e.stdout ?? "").split(/\r?\n/).filter(Boolean), `error: ${e.message.split("\n")[0]}`]);
 }
 
 // Windows: the desktop before the app starts, then every few seconds until the end.
@@ -429,6 +450,10 @@ try {
   assert.equal(typeof checks.dispatch.printed?.enabled, "boolean", "the dispatch ran and printed its result");
   assert.equal(checks.sync.statusLabel, "succeeded", "the scheduled sync");
   assert.equal(typeof checks.sync.result?.status, "string", "the sync ran and printed its result");
+  const setup = (list.panelExtension as { setupCheck: { statusLabel: string; result: Record<string, unknown> | null }; doctors: string[] });
+  assert.equal(setup.setupCheck.statusLabel, "succeeded", "the panel's setup check");
+  assert.ok(setup.setupCheck.result && "checkedAt" in setup.setupCheck.result, "the setup check printed its result");
+  assert.deepEqual(setup.doctors, ["ok extensions/biz/doctor.cjs"], "the extension's check through its launcher");
   watch?.mark("list: Stop and Start");
   await row(page, environment.id).locator('button[data-action="stop"]').click();
   list.stop = await waitState(page, environment.id, "stopped", 3 * 60_000);

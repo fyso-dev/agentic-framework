@@ -18,7 +18,7 @@ Needs macOS 13 (Ventura) or later, as Electron 45 does, and Apple's Command Line
 1. Run the installer. If Windows SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. It installs for your account only, without administrator rights.
 2. Your browser may warn about an uncommon download first: choose to keep the file.
 
-Environments run on Windows itself: needs Windows 11 (x64), about 10 GB free and an internet connection, nothing else to install. The first environment takes about ten minutes (Fyso downloads its tools and builds the panel's sign-in). On Windows, agents run without the isolation they have on Linux and macOS. You can also bring an environment from Fyso Business, as on Linux and macOS. Environments created by an earlier version inside WSL2 keep working.
+Environments run on Windows itself: needs Windows 11 (x64), about 10 GB free and an internet connection, nothing else to install. The first environment takes about ten minutes (Fyso downloads its tools and builds the panel's sign-in). On Windows, agents run without the isolation they have on Linux and macOS. You can also bring an environment from Fyso Business, install and update extensions from the panel and run their scheduled tasks, as on Linux and macOS. No console window stays open while an environment runs. Environments created by an earlier version inside WSL2 keep working.
 
 ### Linux (`Fyso-*.AppImage` or `fyso_*_amd64.deb`, x64)
 
