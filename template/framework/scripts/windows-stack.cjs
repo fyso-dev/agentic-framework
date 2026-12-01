@@ -55,6 +55,34 @@ async function privatePorts(projectPorts, inUse, count = 3) {
   }
 }
 
+/**
+ * OpenMausBot's data-directory lease of a server that is gone. On Windows OpenMausBot judges the
+ * recorded owner by its PID alone, and Windows hands a dead server's PID to new processes within
+ * seconds, so a stop followed by a start (the extension install does one) can find the lease "in
+ * use" and OpenMausBot refuses to start. Called only while this project's start lock is held, no
+ * supervisor runs and its OpenMausBot ports were just proven free: no server of this data
+ * directory can be serving, so the lease is stale and removing it is OpenMausBot's own remedy.
+ * What was found goes to logs/omb-lease.log.
+ */
+function releaseStaleOmbLease(data, alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } }) {
+  const found = [];
+  for (const file of [path.join(data, 'omb', 'openmausbot-server.lease'), path.join(data, 'omb', '.openmausbot-server-child', 'openmausbot-server.lease')]) {
+    let pid = null;
+    try {
+      pid = JSON.parse(fs.readFileSync(file, 'utf8')).pid ?? null;
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+    }
+    fs.rmSync(file, {force: true});
+    found.push(`${new Date().toISOString()} removed ${path.relative(data, file)} (pid ${pid}, ${Number.isInteger(pid) && alive(pid) ? 'a live process now holds that pid' : 'no such process'})`);
+  }
+  if (found.length) {
+    fs.mkdirSync(path.join(data, 'logs'), {recursive: true});
+    fs.appendFileSync(path.join(data, 'logs', 'omb-lease.log'), found.join('\n') + '\n');
+  }
+  return found.length;
+}
+
 async function writeStack(env) {
   const use = names => Object.fromEntries(names.filter(name => env[name]).map(name => [name, env[name]]));
   const base = use(['FYSO_ROOT', 'FYSO_DATA', 'FYSO_PROJECT', 'FYSO_PROJECT_NAME', 'FYSO_WEB_DOMAIN',
@@ -88,6 +116,7 @@ async function writeStack(env) {
   fs.mkdirSync(ombProfile, {recursive: true});
   const ombHome = Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'].map(name => [name, ombProfile]));
   const node = process.execPath.replaceAll('\\', '/');
+  releaseStaleOmbLease(data);
   const services = {};
   const processEnvironment = values => Object.entries(values).map(([name, value]) => `${name}=${value}`);
   const probe = (port, route, headers) => ({
@@ -173,7 +202,7 @@ async function writeStack(env) {
   return control;
 }
 
-module.exports = {extensionProcess};
+module.exports = {extensionProcess, releaseStaleOmbLease};
 if (require.main === module) {
   writeStack(process.env).then(port => console.log(port)).catch(error => {
     console.error(error.message);
