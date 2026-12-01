@@ -7,13 +7,17 @@ const {createRequire} = require('node:module');
 
 /** The real path of `command` as found on PATH; throws ENOENT when no folder has it. */
 function which(command, env = process.env) {
-  for (const dir of String(env.PATH || '').split(path.delimiter)) {
+  // Windows names programs with their extension (process-compose.exe) and spells PATH as Path.
+  const names = process.platform === 'win32' ? [`${command}.exe`, command] : [command];
+  for (const dir of String(env.PATH || env.Path || '').split(path.delimiter)) {
     if (!dir) continue;
-    const file = path.join(dir, command);
-    try {
-      fs.accessSync(file, fs.constants.X_OK);
-      if (fs.statSync(file).isFile()) return fs.realpathSync(file);
-    } catch {}
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        fs.accessSync(file, fs.constants.X_OK);
+        if (fs.statSync(file).isFile()) return fs.realpathSync(file);
+      } catch {}
+    }
   }
   throw Object.assign(new Error(`${command}: not found on PATH`), {code: 'ENOENT'});
 }

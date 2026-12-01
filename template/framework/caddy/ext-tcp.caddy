@@ -1,0 +1,27 @@
+# How the gateway reaches an extension's private API (D79) on native Windows, which has no Unix
+# sockets for Node: authenticated loopback (private-loopback.cjs). Each extension listens on its
+# own private port and accepts a request only with its token in X-Fyso-Ext-Token. Both come from
+# extensions.map, which prepare-caddy-windows.cjs writes from the supervisor's endpoints before
+# adapting this file (`<id> 127.0.0.1:<port> <token>` per line). An unknown id dials port 9 (502).
+(fyso_ext_target) {
+	map {args[0]} {fyso_ext_dial} {fyso_ext_token} {
+		import "{$FYSO_DATA}/caddy/extensions.map"
+		default 127.0.0.1:9 ""
+	}
+}
+
+(fyso_ext_upstream) {
+	import fyso_ext_target {args[0]}
+	reverse_proxy {fyso_ext_dial} {
+		header_up X-Fyso-Ext-Token {fyso_ext_token}
+	}
+}
+
+(fyso_ext_forward_auth) {
+	import fyso_ext_target {args[0]}
+	forward_auth {fyso_ext_dial} {
+		uri {args[1]}
+		header_up X-Fyso-Ext-Token {fyso_ext_token}
+		{block}
+	}
+}

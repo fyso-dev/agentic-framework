@@ -291,7 +291,7 @@ async function exportDepartment(name, {root = process.env.FYSO_ROOT || process.c
   const dir = fs.mkdtempSync(path.join(base, 'export.'));
   try {
     const file = path.join(dir, 'team.yaml');
-    const omb = run || (args => execFileSync('openmausbot', args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}));
+    const omb = run || (args => require('./omb-cli.cjs').ombExec(args));
     try { omb(['team', 'export', '--team', name.trim(), '--out', file, '--port', String(port)]); }
     catch (error) {
       let detail = String(error.stderr || error.stdout || '').trim();

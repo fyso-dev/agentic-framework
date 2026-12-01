@@ -27,12 +27,18 @@ export type Binding = { readonly bizUrl: BizUrl; readonly organization: string; 
  */
 export const CHECKOUT_LINK = ".data/src/fyso-ext-biz";
 
-/** The `mise` arguments that install the extension bound to the organization. */
-export function extensionArgs(source: ExtensionSource, binding: Binding): string[] {
+/**
+ * The `mise` arguments that install the extension bound to the organization. Native Windows has no
+ * Bash: the catalog install runs ext.sh's own Node entry (ext.cjs).
+ */
+export function extensionArgs(source: ExtensionSource, binding: Binding, nativeWindows = false): string[] {
   const answers = ["-d", `biz_access_organization=${binding.organization}`];
   if (binding.projectId) answers.push("-d", `biz_access_project=${binding.projectId}`);
   const url = binding.bizUrl === PRODUCTION_BIZ ? [] : ["-d", `biz_url=${binding.bizUrl}`];
-  if (source.kind === "catalog") return ["exec", "--", "framework/scripts/ext.sh", "apply", "add", "biz", "--", ...url, ...answers];
+  if (source.kind === "catalog") {
+    const apply = nativeWindows ? ["node", "framework/scripts/ext.cjs"] : ["framework/scripts/ext.sh"];
+    return ["exec", "--", ...apply, "apply", "add", "biz", "--", ...url, ...answers];
+  }
   // `--vcs-ref HEAD`: Copier otherwise takes the checkout's newest tag.
   return ["run", "ext:add", CHECKOUT_LINK, "--", "--defaults", "--vcs-ref", "HEAD", "-d", `biz_url=${binding.bizUrl}`, ...answers];
 }

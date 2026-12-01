@@ -18,7 +18,7 @@ Needs macOS 13 (Ventura) or later, as Electron 45 does, and Apple's Command Line
 1. Run the installer. If Windows SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. It installs for your account only, without administrator rights.
 2. Your browser may warn about an uncommon download first: choose to keep the file.
 
-New environments run natively on Windows 11 or later (x64). The first environment downloads the pinned tools and builds the web login. Dagu and OpenMausBot run without OS-level process sandboxing. Existing registered WSL2 environments continue to use their distribution.
+New environments run natively on Windows 11 or later (x64). The first environment downloads the pinned tools and builds the web login. Dagu and OpenMausBot run without OS-level process sandboxing. Existing registered WSL2 environments continue to use their distribution. Environments brought from Fyso Business work on Windows too, with no window of the environment on screen.
 
 ### Linux (`Fyso-*.AppImage` or `fyso_*_amd64.deb`, x64)
 

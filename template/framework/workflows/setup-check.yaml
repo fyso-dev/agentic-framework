@@ -11,5 +11,5 @@ env:
 working_dir: ${ROOT}
 steps:
   - id: check
-    command: framework/scripts/panel-actions.sh check
+    command: node framework/scripts/panel-actions.cjs check
     output: CHECK
