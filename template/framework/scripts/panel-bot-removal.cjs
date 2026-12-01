@@ -2,8 +2,6 @@
 // project's declaration and bind the preview to the exact runtime IDs.
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
-const { createRequire } = require('node:module');
 const { guardTarget } = require('./bot-architect.cjs');
 
 const key = name => name.trim().toLowerCase();
@@ -31,7 +29,7 @@ function removedDeclarations(before, after) {
 
 function clearConsumedAliases(file, indices) {
   if (!indices.length) return;
-  const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], { encoding: 'utf8' }).trim()))('yaml');
+  const yaml = require('./which.cjs').yaml();
   const marker = '__FYSO_PATH_ROOT__';
   const document = yaml.parseDocument(fs.readFileSync(file, 'utf8').replaceAll('${FYSO_ROOT}', marker));
   if (document.errors.length) throw new Error('Proposed declaration could not be saved');

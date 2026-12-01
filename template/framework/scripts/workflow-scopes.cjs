@@ -8,7 +8,6 @@
 // Reads need only the repository. Changes run inside the fyso-workflow-scopes workflow.
 const fs = require('node:fs');
 const path = require('node:path');
-const {createRequire} = require('node:module');
 const {execFileSync} = require('node:child_process');
 
 const NAME = /^[a-z][a-z0-9-]{1,30}$/;
@@ -16,7 +15,7 @@ const RESERVED = ['all', 'default', 'global', 'system'];
 const SERVER = 'framework/scripts/fyso-mcp.cjs';
 const entryName = scope => `dagu-${scope}`;
 const yamlLib = () => {
-  try { return createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding: 'utf8'}).trim()))('yaml'); }
+  try { return require('./which.cjs').yaml(); }
   catch { throw Error('the yaml package is not available: run through mise'); }
 };
 const labelsOf = spec => {

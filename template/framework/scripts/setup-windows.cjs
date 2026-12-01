@@ -26,7 +26,7 @@ try {
   }
   const initialized = fs.existsSync('secrets.enc.yaml');
   if (initialized) {
-    const yaml = require('./yaml-lib.cjs')();
+    const yaml = require('./which.cjs').yaml();
     const secrets = yaml.parse(run('sops.exe', ['decrypt', '--output-type', 'yaml', 'secrets.enc.yaml']));
     if (env.FYSO_AUTH_UPSTREAM || secrets.FYSO_AUTH_USERS) {
       console.log('Existing encrypted secrets preserved.');
@@ -55,7 +55,7 @@ try {
       process.exit(0);
     }
   } else {
-    const yaml = require('./yaml-lib.cjs')();
+    const yaml = require('./which.cjs').yaml();
     const encrypted = run('sops.exe', ['encrypt', '--filename-override', 'secrets.enc.yaml', '--input-type', 'yaml', '--output-type', 'yaml'], yaml.stringify(secrets));
     fs.writeFileSync('secrets.enc.yaml', `${encrypted}\n`, {flag: 'wx'});
   }

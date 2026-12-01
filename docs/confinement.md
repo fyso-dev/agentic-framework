@@ -79,7 +79,12 @@ stops with the reason unless `FYSO_CONFINE=off`.
   PID namespace) cannot reclaim.
 - **PATH links widen what is readable.** Each link in a home-folder `PATH` entry makes
   the folder it leads to readable (the claude CLI's case). A link into a personal folder
-  exposes that whole folder.
+  exposes that whole folder. On macOS a `PATH` entry reached through a link in the home
+  folder (`~/bin` linking elsewhere) also keeps that link readable: Seatbelt checks the
+  link itself, and without it every command started by name failed with EPERM. Not on
+  Linux, where bubblewrap would bind the link's whole target.
+  Framework scripts find `yaml` and `srt` on `PATH` in-process (`which.cjs`), never by
+  starting `which`.
 - **Token refresh.** An engine that refreshes its login by replacing the credential file
   (instead of writing it in place) replaces the link in the private home: the project
   keeps the new token and the user's file keeps the old one. Claude Code was verified

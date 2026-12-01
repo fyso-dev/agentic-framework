@@ -7,7 +7,7 @@
 // A fetched SKILL.md is untrusted text: it is stored and shown, never interpreted here.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
 const {execFileSync, spawnSync} = require('node:child_process');
-const yaml = require('./yaml-lib.cjs')();
+const yaml = require('./which.cjs').yaml();
 
 const SOURCES = 'project/skill-sources.yaml', LOCK = 'project/bots/third-party-skills.json', DIR = 'project/bots/skills';
 const TEAM = 'project/bots/team.yaml', DIRECTORY = 'skills.sh';

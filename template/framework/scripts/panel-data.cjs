@@ -1,6 +1,6 @@
 // YAML parsing uses the small, explicitly pinned yaml CLI package from mise.
 const fs = require('node:fs');
-const yaml = require('./yaml-lib.cjs')();
+const yaml = require('./which.cjs').yaml();
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
 const env = process.env;
 const readTeam = () => yaml.parse(fs.readFileSync('project/bots/team.yaml', 'utf8').replaceAll('${FYSO_ROOT}', env.FYSO_ROOT));

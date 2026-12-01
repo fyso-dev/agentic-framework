@@ -1,7 +1,6 @@
 // Conversational CRUD is orchestration: native OMB partial teams + Dagu + Git snapshots.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const {createRequire}=require('node:module');
 const protectedNames=new Set(['mausbot','workflow architect','run operator','builder','bot architect']);
 const key=name=>String(name).trim().toLowerCase();
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
@@ -36,7 +35,7 @@ function guardTarget(bot,action,patch={}) {
   if(patch.name && key(patch.name)!==key(bot.name) && (bot.chiefOfStaff || protectedNames.has(key(bot.name)))) throw new Error('framework/chief bots cannot be renamed');
   if(action==='delete' && (bot.busy || bot.waitingForTeammates || (bot.activity && bot.activity!=='idle') || (bot.tasks||[]).some(t=>t.busy))) throw new Error('the bot is active; wait until it is idle');
 }
-function yamlLib() {return createRequire(fs.realpathSync(execFileSync('which',['yaml'],{encoding:'utf8'}).trim()))('yaml');}
+function yamlLib() {return require('./which.cjs').yaml();}
 
 async function main(env=process.env) {
   const root=env.FYSO_ROOT,data=env.FYSO_DATA,port=env.FYSO_OMB_PORT;

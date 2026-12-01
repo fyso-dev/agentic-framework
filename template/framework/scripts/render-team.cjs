@@ -1,6 +1,6 @@
 // Keep native team file references relative to their source, not the temporary render.
 const fs=require('node:fs'),path=require('node:path');
-const yaml=require('./yaml-lib.cjs')();
+const yaml=require('./which.cjs').yaml();
 const source=process.argv[2],base=path.resolve(process.argv[3]||path.dirname(source));
 const marker='__FYSO_PATH_ROOT__';
 const team=yaml.parse(fs.readFileSync(source,'utf8').replaceAll('${FYSO_ROOT}',marker));
