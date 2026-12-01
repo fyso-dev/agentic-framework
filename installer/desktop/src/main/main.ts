@@ -212,7 +212,8 @@ async function main(): Promise<void> {
   const claude = new ClaudeConnect({
     platform: process.platform,
     path: () => personPath(),
-    findClaude: (path) => findOnPath("claude", path),
+    // Development only: a live check stands a stub in for `claude setup-token` (driver/claude-connect.ts).
+    findClaude: (path) => (!app.isPackaged && process.env.FYSO_DESKTOP_CLAUDE ? Promise.resolve(process.env.FYSO_DESKTOP_CLAUDE) : findOnPath("claude", path)),
     hostFacts: (path, shared) => hostEngineFacts(path, shared),
     targets: claudeTargets,
     hasToken: async (t) => holdsToken(await readFile(join(t.folder, "secrets.enc.yaml"), "utf8").catch(() => "")),
