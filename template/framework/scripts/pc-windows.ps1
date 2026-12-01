@@ -55,7 +55,12 @@ $arguments = @('--address', '127.0.0.1', '--port', $ControlPort, '--token-file',
     '--config', $configPath, '--log-file', $log, '--disable-dotenv', 'up', '--tui=false')
 $process = $null
 try {
-    $supervisorId = & node.exe (Join-Path $PSScriptRoot 'start-windows-supervisor.cjs') $executable $env:FYSO_ROOT $state @arguments
+    Push-Location -LiteralPath $env:FYSO_ROOT
+    try {
+        $supervisorId = & node.exe (Join-Path $PSScriptRoot 'start-windows-supervisor.cjs') $executable $state @arguments
+    } finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { throw "Could not launch the Windows supervisor. See $log." }
     $process = [Diagnostics.Process]::GetProcessById([int]$supervisorId)
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
