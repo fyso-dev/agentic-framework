@@ -55,6 +55,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Project generation failed (exit code $LASTEXITCODE)." }
     & $git -C $destinationPath init --initial-branch=main
     if ($LASTEXITCODE -ne 0) { throw "Project Git initialization failed (exit code $LASTEXITCODE)." }
+    # The project's own workflows commit (snapshots, Bot Architect). As on Linux and macOS:
+    # the person's Git identity when there is one, else the account name, in the project only.
+    $account = if ($env:USERNAME) { $env:USERNAME } else { 'fyso' }
+    $identity = [ordered]@{ 'user.name' = $account; 'user.email' = "$account@localhost.local" }
+    foreach ($key in $identity.Keys) {
+        $null = & $git -C $destinationPath config $key
+        if ($LASTEXITCODE -eq 0) { continue }
+        & $git -C $destinationPath config $key $identity[$key]
+        if ($LASTEXITCODE -ne 0) { throw "Project Git identity failed (exit code $LASTEXITCODE)." }
+    }
 } finally {
     $env:Path = $oldPath
 }
