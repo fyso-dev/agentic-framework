@@ -562,6 +562,8 @@ function engineText(engine, state) {
 
 /** @param {EnginesView} view */
 function onEngines(view) {
+  // Claude was just connected from the engine step: that is the engine the person wants.
+  if (view.claude.kind === "saved" && enginesView?.claude.kind !== "saved" && view.from === "engines") enginePick = "claude";
   enginesView = view;
   const states = view.states;
   // The first engine ready here, unless the person picked one.

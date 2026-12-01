@@ -203,9 +203,10 @@ export class ClaudeConnect {
       else if (target.running) restart.push(target);
     }
     this.#pending = holding > 0 ? null : token;
-    this.#set(failed.length && holding === 0 && targets.length > 0 ? { kind: "failed", reason: "write" } : { kind: "saved", environments: holding, needsUpdate, failed });
     for (const target of restart) void this.#deps.restart(target).catch((error) => console.error(`restart ${target.id}:`, (error as Error).message));
+    // The engines first, so the window never shows "saved" next to Claude still unconnected.
     await this.check();
+    this.#set(failed.length && holding === 0 && targets.length > 0 ? { kind: "failed", reason: "write" } : { kind: "saved", environments: holding, needsUpdate, failed });
   }
 
   /** The app is quitting: no sign-in outlives it. */
