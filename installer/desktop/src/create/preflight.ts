@@ -1,5 +1,7 @@
 // What this machine lacks before an install can work, checked before anything is created.
-// A generated project runs OpenMausBot and Dagu confined (docs/confinement.md):
+// Every system needs python3 and git (macOS: through Apple's Command Line Tools). When
+// environments run OpenMausBot and Dagu confined (docs/confinement.md; off since D101, see
+// confinement.ts), the sandbox's prerequisites too:
 // - Linux: bubblewrap, socat (sandbox-runtime's own dependency check) and user namespaces,
 //   which stock Ubuntu 24.04 restricts. Without them the install fails late, at `up`, after
 //   creating the project; the confine check there does not notice the user-namespace restriction.
@@ -14,6 +16,7 @@ import { access, constants } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { withoutAppImage } from "../environments/mise.ts";
 import { runWsl, wslArgs, WSL_EXE, type WslExe } from "../environments/wsl.ts";
+import { environmentsConfined } from "./confinement.ts";
 
 export type Missing = "python3" | "git" | "bwrap" | "socat" | "userns" | "clt" | "wsl";
 
@@ -35,14 +38,15 @@ export function prerequisitesFix(platform: NodeJS.Platform): PrerequisitesFix {
   return platform === "darwin" || platform === "win32" ? platform : "linux";
 }
 
-export function missingPrerequisites(platform: NodeJS.Platform, facts: HostFacts): Missing[] {
+/** `confined`: whether new environments run sandboxed, so the sandbox's prerequisites count. */
+export function missingPrerequisites(platform: NodeJS.Platform, facts: HostFacts, confined: boolean = environmentsConfined(platform)): Missing[] {
   if (platform === "win32" && facts.wsl !== true) return ["wsl"];
   const missing: Missing[] = [];
   if (platform === "darwin" && facts.commandLineTools !== true) missing.push("clt");
   if (!facts.tools.has("python3")) missing.push("python3");
   // The install workflow commits the new project; Ubuntu's desktop image does not ship git.
   if (!facts.tools.has("git")) missing.push("git");
-  if (platform === "darwin") return missing;
+  if (platform === "darwin" || !confined) return missing;
   if (!facts.tools.has("bwrap")) missing.push("bwrap");
   if (!facts.tools.has("socat")) missing.push("socat");
   if (facts.userNamespaces === false) missing.push("userns");

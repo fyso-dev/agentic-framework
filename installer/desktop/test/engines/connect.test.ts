@@ -45,6 +45,7 @@ function fake(targets: ConnectTarget[], over: Partial<ConnectDeps> & { holding?:
   f.exit = (code) => resolveExit(code);
   f.connect = new ClaudeConnect({
     platform: "darwin",
+    confined: true,
     path: async () => "/usr/bin",
     findClaude: async () => "/opt/bin/claude",
     hostFacts: async (_path, shared) => ({

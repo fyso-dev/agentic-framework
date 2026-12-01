@@ -3,12 +3,12 @@
 // harness.run) start through here. The OS sandbox is Anthropic's sandbox-runtime used as
 // a library (Seatbelt on macOS, bubblewrap on Linux), pinned in mise.toml. Only the
 // file system and local IPC are confined: the network stays open, servers keep their ports.
-//   confine.cjs run [options] -- <command> [args…]   run confined (plainly when FYSO_CONFINE=off)
+//   confine.cjs run [options] -- <command> [args…]   run confined when FYSO_CONFINE=strict, plainly otherwise
 //   confine.cjs check                                sandbox prerequisites of this host
 //   confine.cjs selftest [options]                   prove the confinement holds here
 // Options: --root <project> --data <.data> --project <slug> --port <http port>
 //          --shared-key <age key file> (repeatable) --allow-read <path> --allow-write <path>
-// Without the sandbox a confined process does not start: only FYSO_CONFINE=off runs it plainly.
+// Off by default (D101): FYSO_CONFINE=strict turns it on. Then a process does not start without the sandbox.
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const {execFileSync, spawn} = require('node:child_process');
@@ -305,7 +305,7 @@ function relay(child, cleanup) {
 }
 
 const enabled = () => {
-  const mode = process.env.FYSO_CONFINE || 'strict';
+  const mode = process.env.FYSO_CONFINE || 'off';
   if (!['strict', 'off'].includes(mode)) fail(`FYSO_CONFINE must be strict or off, not "${mode}"`);
   return mode === 'strict';
 };

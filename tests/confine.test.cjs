@@ -152,19 +152,20 @@ test('macOS: Unix sockets are denied except DNS and the project\'s own', () => {
   assert.ok(!rules.includes("'"));
 });
 
-test('lib.sh confined_exec routes through confine.cjs unless FYSO_CONFINE=off, with a cleared environment', () => fixture(home => {
+test('lib.sh confined_exec routes through confine.cjs only with FYSO_CONFINE=strict (off by default, D101), with a cleared environment', () => fixture(home => {
   const { spawnSync } = require('node:child_process');
   const lib = path.resolve(__dirname, '../template/framework/scripts/lib.sh');
   const bin = path.join(home, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho "NODE $*"\necho "CANARY=${FYSO_CANARY-unset} MODE=${FYSO_CONFINE-unset}"\n', { mode: 0o755 });
   const run = mode => spawnSync('/bin/bash', ['-c', `source ${JSON.stringify(lib)}; confined_exec A=1 /bin/sh -c 'echo PLAIN A=$A CANARY=\${FYSO_CANARY-unset}'`], {
-    encoding: 'utf8', env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, FYSO_ROOT: '/r', FYSO_DATA: '/r/.data', FYSO_PROJECT: 'demo', FYSO_HTTP_PORT: '8400', FYSO_CONFINE: mode, FYSO_CANARY: 'leak' },
+    encoding: 'utf8', env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, FYSO_ROOT: '/r', FYSO_DATA: '/r/.data', FYSO_PROJECT: 'demo', FYSO_HTTP_PORT: '8400', FYSO_CANARY: 'leak', ...(mode === undefined ? {} : { FYSO_CONFINE: mode }) },
   }).stdout;
   const strict = run('strict');
   assert.match(strict, /^NODE \/r\/framework\/scripts\/confine\.cjs run --root \/r --data \/r\/\.data --project demo --port 8400 --shared-key .* -- \/bin\/sh -c /m);
   assert.match(strict, /CANARY=unset MODE=strict/);
   assert.equal(run('off').trim(), 'PLAIN A=1 CANARY=unset');
+  assert.equal(run(undefined).trim(), 'PLAIN A=1 CANARY=unset');
 }));
 
 test('the Unix-socket switch goes where sandbox-runtime reads it: network.allowAllUnixSockets', () => fixture(home => {

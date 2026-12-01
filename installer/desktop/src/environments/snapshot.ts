@@ -15,7 +15,7 @@ export function buildSnapshot(
   traySupported: boolean,
   access: ReadonlyMap<string, Access> = new Map(),
   /**
-   * D100. `applies`: environments here run confined (not native Windows). `login`: this
+   * D100. `applies`: environments here run confined (create/confinement.ts, off by default since D101). `login`: this
    * computer's Claude login is a file they reach.
    */
   claudeHost: { readonly applies: boolean; readonly login: boolean } = { applies: false, login: true },
