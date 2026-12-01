@@ -41,6 +41,7 @@ import {
   log,
   packagedApp,
   panelBehindLogin,
+  passEngineStep,
   repo,
   required,
   row,
@@ -189,10 +190,11 @@ async function fillForm(page: Page, name: string, port: number): Promise<void> {
   if (await page.locator("#new-view").isHidden()) await page.click("#new");
   await page.click("#choose-local"); // the choice F4 puts in front of the local form
   await page.waitForSelector('#create-local[data-create="form"]', { timeout: 5000 });
+  await passEngineStep(page);
   await page.click("#create-choose");
   await page.waitForFunction(() => document.getElementById("create-folder")?.textContent?.includes("projects"), null, { timeout: 5000 });
   await page.fill('input[name="name"]', name);
-  await page.check('input[name="engine"][value="claude"]');
+  assert.equal(await page.locator('#create-form input[name="engine"]:checked').getAttribute("value"), "claude");
   assert.equal(await page.locator('#create-form input[name="admin"]').count(), 0, "the form asks for no panel user");
   assert.equal(await page.locator('#create-form input[type="password"]').isVisible(), false, "the form asks for no password unless the person chooses to");
   await page.fill('input[name="port"]', String(port));

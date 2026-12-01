@@ -44,7 +44,7 @@ import type { Environment } from "../src/registry/model.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
 import { bizSocket } from "../src/environments/access.ts";
 import { askSocket } from "../src/environments/probe.ts";
-import { appLaunch, confineMode, confineOff, confinementProof, copyDonePassword, executablePath, exists, listeners, log, repo, required, row, run, runEvidence as evidence, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
+import { appLaunch, confineMode, confineOff, confinementProof, copyDonePassword, executablePath, exists, listeners, log, passEngineStep, repo, required, row, run, runEvidence as evidence, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
 
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/biz.ts"));
 const bizUrl = required("FYSO_BIZ_URL", "driver/biz.ts").replace(/\/$/, "");
@@ -302,6 +302,7 @@ async function bringOne(name: string, port: number, opts: { shots?: boolean; can
     if (opts.screen) await shot(opts.screen);
     await page.click(`#biz-projects button[data-project-id="${projectId}"]`);
   }
+  await passEngineStep(page);
   await page.waitForSelector('#create-biz-project:not([hidden])', { timeout: 5000 });
   out.banner = await page.locator("#create-biz-project-text").innerText();
   out.prefilledName = await page.inputValue('input[name="name"]');

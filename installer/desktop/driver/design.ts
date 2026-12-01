@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
-import type { BizView, CreateView, EnvironmentView, Snapshot } from "../src/shared/api.ts";
+import type { BizView, CreateView, EnginesView, EnvironmentView, Snapshot } from "../src/shared/api.ts";
 import { appLaunch, log, packagedApp, repo, required, sandboxFlags } from "./helpers.ts";
 
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/design.ts"));
@@ -24,7 +24,7 @@ await mkdir(out, { recursive: true });
 
 // --- Recorded state ---
 
-const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null, signIn: "password" as const };
+const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null, signIn: "password" as const, claude: null };
 const can = (state: string) => ({ start: state === "stopped" || state === "failed", stop: state === "running", openPanel: state === "running", remove: state !== "starting" && state !== "stopping" });
 const env = (e: Partial<EnvironmentView> & Pick<EnvironmentView, "id" | "name" | "port" | "state">): EnvironmentView =>
   ({ ...base, origin: "local", can: can(e.state), ...e }) as EnvironmentView;
@@ -38,6 +38,8 @@ const environments: EnvironmentView[] = [
   env({ id: "e", name: "Ventas", port: 8500, state: "running", ...biz("ventas", "Ventas"), access: "revoked" }),
   env({ id: "f", name: "Soporte", port: 8520, state: "running", ...biz("soporte", "Soporte"), access: "unreachable" }),
   env({ id: "j", name: "Mesa de ayuda", port: 8600, state: "running", ...biz("mesa", "Mesa de ayuda"), access: "not-connected" }),
+  env({ id: "k", name: "Equipo de ventas", port: 8620, state: "running", claude: "not-connected" }),
+  env({ id: "l", name: "Entorno de 2025", port: 8640, state: "stopped", claude: "needs-update" }),
   env({ id: "g", name: "Prototipo de agentes de atención al cliente con un nombre muy largo para ver cómo se corta", port: 8540, state: "stopped" }),
   env({ id: "h", name: "Pruebas", port: 8560, state: "failed" }),
   env({ id: "i", name: "Archivo viejo", port: 8580, state: "missing", folder: "~/Proyectos/clientes/2024/archivo-viejo-con-una-ruta-bastante-larga/entorno" }),
@@ -62,7 +64,23 @@ const organization = (over: Partial<Extract<BizView, { kind: "organization" }>> 
     ...over,
   }) as BizView;
 
-type Scene = { name: string; wide?: boolean; snapshot?: Snapshot; view?: "list" | "new"; step?: "local" | "biz"; create?: CreateView; biz?: BizView };
+// The engine step (D100): a Mac whose Claude login is in the Keychain, and "Conectar Claude".
+const engines = (over: Partial<EnginesView> = {}): EnginesView => ({
+  states: { claude: "keychain", codex: "missing", pi: "signed-out" }, checking: false, canConnectClaude: true, claude: { kind: "idle" }, from: "engines", ...over,
+});
+const allReady: EnginesView = engines({ states: { claude: "ready", codex: "ready", pi: "ready" }, canConnectClaude: false });
+
+type Scene = {
+  name: string;
+  wide?: boolean;
+  snapshot?: Snapshot;
+  view?: "list" | "new";
+  step?: "local" | "biz";
+  create?: CreateView;
+  biz?: BizView;
+  /** The engine step's state; without it a local or Biz form scene continues past the step. */
+  engines?: EnginesView;
+};
 const scenes: Scene[] = [
   { name: "list", wide: true, snapshot: snapshot() },
   { name: "list-empty", wide: true, snapshot: snapshot({ environments: [] }) },
@@ -72,6 +90,11 @@ const scenes: Scene[] = [
   { name: "form", wide: true, view: "new", step: "local", create: form({ devSource: "~/src/agentic-framework@feat/x" }) },
   { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "port"] } }) },
   { name: "form-prerequisites", view: "new", step: "local", create: form({ error: { kind: "prerequisites", missing: ["bwrap", "socat", "userns"], fix: "linux" } }) },
+  { name: "engines-keychain", wide: true, view: "new", step: "local", engines: engines() },
+  { name: "engines-signing-in", view: "new", step: "local", engines: engines({ claude: { kind: "signing-in", url: "https://claude.ai/oauth/authorize?x", asksCode: true } }) },
+  { name: "engines-saved-update", view: "new", step: "local", engines: engines({ states: { claude: "ready", codex: "missing", pi: "signed-out" }, canConnectClaude: false, claude: { kind: "saved", environments: 3, needsUpdate: ["Entorno de 2025"], failed: [] } }) },
+  { name: "engines-failed", view: "new", step: "local", engines: engines({ claude: { kind: "failed", reason: "timeout" } }) },
+  { name: "list-claude-connecting", snapshot: snapshot(), engines: engines({ from: "card", claude: { kind: "signing-in", url: null, asksCode: false } }) },
   { name: "running", wide: true, view: "new", create: running() },
   { name: "running-biz-cancelling", view: "new", create: running({ stages: [...stages, "connecting"], stage: "connecting", cancelling: true }) },
   { name: "done", view: "new", create: { kind: "done", id: "a", name: "Mi proyecto" } },
@@ -121,14 +144,23 @@ async function enter(scene: Scene): Promise<void> {
   await send("fyso:biz-view", { kind: "idle" });
   await send("fyso:create-view", form());
   await send("fyso:snapshot", scene.snapshot ?? snapshot());
+  await send("fyso:engines-view", engines({ claude: { kind: "idle" } }));
   await send("fyso:view", "list");
-  if (scene.view === "new") await send("fyso:view", "new");
+  if (scene.view === "new") {
+    await send("fyso:view", "new");
+    // The app checks this computer's engines on entering; let that answer land before ours.
+    await page.waitForTimeout(300);
+    await page.waitForSelector("#engine-recheck:not([data-busy])", { state: "attached" });
+  }
   if (scene.step === "local") await page.click("#choose-local");
   if (scene.step === "biz") {
     await page.click("#choose-biz"); // FYSO_BIZ_URL is refused: no network, no browser
     await page.waitForSelector('#biz-flow[data-biz="failed"]');
   }
   if (scene.biz) await send("fyso:biz-view", scene.biz);
+  await send("fyso:engines-view", scene.engines ?? allReady);
+  // A form scene shows the form: continue past the engine step with a connected engine.
+  if (!scene.engines && (scene.step === "local" || scene.biz?.kind === "chosen")) await page.click("#engine-continue");
   if (scene.create) await send("fyso:create-view", scene.create);
   await page.mouse.move(1, 1); // no hover left from a click
   await page.mouse.move(2, 2);

@@ -23,7 +23,7 @@ import { readProjectInfo } from "../src/environments/project.ts";
 import { canonicalFolder } from "../src/registry/legacy.ts";
 import { addEnvironment, type CanonicalFolder, type Environment, type PortBase } from "../src/registry/model.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../src/registry/store.ts";
-import { panelBehindLogin, row, sleep, waitState } from "./helpers.ts";
+import { panelBehindLogin, passEngineStep, row, sleep, waitState } from "./helpers.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -70,8 +70,8 @@ try {
   await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
   await page.click("#choose-local");
   await page.waitForSelector('#create-local[data-create="form"]', { timeout: 5000 });
+  await passEngineStep(page);
   await page.fill('input[name="name"]', "CI Create");
-  await page.check('input[name="engine"][value="claude"]');
   // No panel user, and no password to type unless the person ticks "Prefiero elegir mi contraseña".
   assert.equal(await page.locator('#create-form input[type="password"]').isVisible(), false, "no password to type unless the person chooses to");
   await page.fill('input[name="port"]', port);

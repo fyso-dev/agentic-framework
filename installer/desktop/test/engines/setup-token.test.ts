@@ -8,12 +8,12 @@ import { readOutput, setupTokenCommand, spawnSetupToken, stripTerminal, validTok
 const TOKEN = `sk-ant-oat01-${"Ab9_-".repeat(20)}`;
 
 test("script(1) runs the CLI in a wide terminal; its path is an environment variable, never inside the line", () => {
-  const linux = setupTokenCommand("linux", "/home/p/.local/bin/claude", { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "mine", SHELL: "/usr/bin/fish" });
+  const linux = setupTokenCommand("linux", "/opt/tools/bin/claude", { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "mine", SHELL: "/usr/bin/fish" });
   assert.equal(linux.command, "script");
   assert.deepEqual(linux.args.slice(0, 3), ["-q", "-e", "-c"]);
   assert.equal(linux.args.at(-1), "/dev/null");
   assert.match(linux.args[3]!, /^stty cols 400 rows 40 2>\/dev\/null; exec "\$FYSO_CLAUDE" setup-token$/);
-  assert.equal(linux.env.FYSO_CLAUDE, "/home/p/.local/bin/claude");
+  assert.equal(linux.env.FYSO_CLAUDE, "/opt/tools/bin/claude");
   assert.equal(linux.env.SHELL, "/bin/sh", "util-linux script runs the line with $SHELL");
   assert.equal(linux.env.CLAUDE_CODE_OAUTH_TOKEN, undefined, "a token in the app's own environment would answer instead of the person");
   const mac = setupTokenCommand("darwin", "/opt/claude", {});
