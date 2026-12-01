@@ -65,7 +65,8 @@ async function install() {
           const unpacked = path.join(stage, 'unpacked');
           fs.writeFileSync(archive, bytes, {flag: 'wx'});
           fs.mkdirSync(unpacked);
-          checked('tar.exe', ['-xf', archive, '-C', unpacked]);
+          // Git for Windows can put GNU tar on PATH, where it treats drive letters as remote hosts.
+          checked(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', archive, '-C', unpacked]);
           const files = fs.globSync(`**/${tool.executable}`, {cwd: unpacked});
           if (files.length !== 1) throw Error(`Could not find ${tool.executable} in the verified archive.`);
           fs.copyFileSync(path.join(unpacked, files[0]), path.join(payload, tool.executable));

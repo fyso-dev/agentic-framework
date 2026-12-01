@@ -60,7 +60,7 @@ try {
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $env:FYSO_TINYAUTH_SHA256) {
         throw 'Tinyauth source checksum mismatch.'
     }
-    Invoke-Checked 'tar.exe' @('-xzf', $archive, '-C', $source, '--strip-components=1')
+    Invoke-Checked (Join-Path $env:SystemRoot 'System32/tar.exe') @('-xzf', $archive, '-C', $source, '--strip-components=1')
     Invoke-Checked 'mise.exe' @('install', $go)
     Push-Location (Join-Path $source 'frontend')
     try {

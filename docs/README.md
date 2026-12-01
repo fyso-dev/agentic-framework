@@ -121,6 +121,8 @@ Desktop Windows integration uses the native runtime for new local projects and r
 
 Windows startup now recovers supervisor state left by an interrupted run when the stored loopback port refuses the connection. Startup also uses the same unauthenticated API route as doctor to detect gateway readiness. [Native Windows runtime](windows-native.md)
 
+The hosted Windows x64 installer run found that Git Bash can put GNU tar ahead of Windows tar. Native dependency and Tinyauth extraction now select Windows tar explicitly so drive-letter archive paths are read locally. [Native Windows runtime](windows-native.md)
+
 2026-11-28: The native Windows investigation found pinned ARM64 builds of Dagu and process-compose. Tinyauth packaging, private service transport and agent confinement remain open. [Native Windows runtime](windows-native.md)
 
 2026-11-28: Added a PowerShell and Bash entry point for the existing Copier and mise installation flow inside WSL 2. Windows runtime acceptance remains pending. [Windows guide](../installer/windows/README.md)
