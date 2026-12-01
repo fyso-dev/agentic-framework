@@ -29,7 +29,7 @@ export const CHECKOUT_LINK = ".data/src/fyso-ext-biz";
 
 /**
  * The `mise` arguments that install the extension bound to the organization. Native Windows has no
- * Bash: the catalog install runs ext.sh's own Node entry (ext.cjs), and `ext:add` has a Windows form.
+ * Bash: the catalog install runs ext.sh's own Node entry (ext.cjs).
  */
 export function extensionArgs(source: ExtensionSource, binding: Binding, nativeWindows = false): string[] {
   const answers = ["-d", `biz_access_organization=${binding.organization}`];
@@ -71,8 +71,7 @@ export async function linkCheckout(folder: string, source: ExtensionSource): Pro
     () => true,
     () => false,
   );
-  // A junction on Windows: a symbolic link there needs Developer Mode or an administrator.
-  if (!present) await symlink(source.path, link, process.platform === "win32" ? "junction" : undefined);
+  if (!present) await symlink(source.path, link, process.platform === "win32" ? "junction" : "dir");
 }
 
 /**

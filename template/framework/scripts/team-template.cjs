@@ -23,7 +23,7 @@ let yamlLib;
 function yamlModule() {
   // The project's pinned `yaml` CLI (npm:yaml in mise.toml) carries the library.
   if (!yamlLib) {
-    try { yamlLib = require('./yaml-lib.cjs')(); } // `which yaml`, or mise's npm:yaml on Windows
+    try { yamlLib = require('./which.cjs').yaml(); }
     catch { yamlLib = require('yaml'); }
   }
   return yamlLib;

@@ -22,15 +22,9 @@ async function waitFor(names,{states,timeoutMs=120000,pollMs=500,now=Date.now,pa
   }
   return poll();
 }
-/** The first `name` on PATH (with Windows' executable extensions there), resolved; null when absent. */
-function executable(name,env=process.env) {
-  const windows=process.platform==='win32';
-  const dirs=(env.PATH||env.Path||'').split(path.delimiter).filter(Boolean);
-  for(const dir of dirs)for(const suffix of windows?['.exe','']:['']) {
-    const file=path.join(dir,name+suffix);
-    try {if(fs.statSync(file).isFile())return fs.realpathSync(file);} catch {/* next */}
-  }
-  return null;
+/** process-compose as found on PATH, resolved; null when absent. */
+function executable(env) {
+  try {return require('./which.cjs').which('process-compose',env);} catch {return null;}
 }
 /**
  * What must be ready before an extension's hook runs, and how to ask: the project's own
@@ -44,18 +38,18 @@ function supervisor(id,{env=process.env,root=process.cwd(),read=require('./exten
     const state=path.join(env.FYSO_DATA||path.join(root,'.data'),'windows-supervisor');
     const stack=path.join(state,'stack.yaml');
     const core=fs.existsSync(stack)?Object.keys(read(stack).processes||{}).filter(name=>!own.includes(name)&&!/^ext-/.test(name)):[];
-    const exe=binary||executable('process-compose',env);
+    const exe=binary||executable(env);
     if(!exe)throw new Error('process-compose is not on PATH');
     const client=()=>['--address','127.0.0.1','--port',fs.readFileSync(path.join(state,'port'),'utf8').trim(),'--token-file',path.join(state,'token')];
     return {names:[...core,...own],states:async()=>JSON.parse(execFileSync(exe,[...client(),'process','list','-o','json'],{encoding:'utf8',timeout:10000,stdio:['ignore','pipe','pipe'],windowsHide:true}))};
   }
   const socket=`/tmp/fyso-${env.FYSO_PROJECT||'unknown'}-${env.FYSO_HTTP_PORT||0}.sock`;
-  const exe=binary||executable('process-compose',env);
+  const exe=binary||executable(env);
   if(!exe)throw new Error('process-compose is not on PATH');
   const core=fs.existsSync(path.join(root,'process-compose.yaml'))?Object.keys(read(path.join(root,'process-compose.yaml')).processes||{}):[];
   return {names:[...core,...own],states:async()=>JSON.parse(execFileSync(exe,['process','list','-o','json','--unix-socket',socket],{encoding:'utf8',timeout:10000,stdio:['ignore','pipe','pipe']}))};
 }
-module.exports={pending,waitFor,executable,supervisor};
+module.exports={pending,waitFor,supervisor};
 if(require.main===module)(async()=>{
   const {read,validId}=require('./extensions.cjs');
   const [id,socket,exe]=process.argv.slice(2);

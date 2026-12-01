@@ -39,7 +39,7 @@ function withExtensionProviders(config, root, read, expand, env) {
 module.exports = {withExtensionApps, withExtensionProviders};
 
 if (require.main === module) {
-  const yaml = require('./yaml-lib.cjs')();
+  const yaml = require('./which.cjs').yaml();
   const env = process.env;
   const expand = value => {
     if (typeof value === 'string') return value.replace(/\$\{(FYSO_AUTH_[A-Z0-9_]+)\}/g, (_, name) => {

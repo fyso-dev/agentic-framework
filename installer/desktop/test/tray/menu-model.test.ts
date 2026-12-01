@@ -8,7 +8,7 @@ const t = (key: string, values?: Record<string, string | number>) => (values ? `
 
 function view(id: string, state: RunState, access: EnvironmentView["access"] = null): EnvironmentView {
   const busy = state === "starting" || state === "stopping"; // the app's own command
-  return { id, name: `Env ${id}`, port: 8400, origin: "local", organization: null, state, folder: `/srv/${id}`, access, log: `/srv/${id}/.data/logs/desktop.log`, miseMissing: false, can: availableActions(state, busy) };
+  return { id, name: `Env ${id}`, port: 8400, origin: "local", organization: null, state, folder: `/srv/${id}`, access, log: `/srv/${id}/.data/logs/desktop.log`, miseMissing: false, signIn: "password", can: availableActions(state, busy) };
 }
 
 const snapshot = (...environments: EnvironmentView[]): Snapshot => ({ environments, traySupported: true, error: null });
@@ -35,13 +35,14 @@ test("every environment is one entry with its state, opening a submenu, none mar
 
 test("each submenu follows that environment's state, with the window's rules", () => {
   const cases: [RunState, string[]][] = [
-    ["running", ["open-panel", "stop", "open-folder"]],
-    ["stopped", ["open-panel!", "start", "open-folder"]],
+    ["running", ["open-panel", "stop", "copy-password", "open-folder"]],
+    // the password is read from the project's files: a stopped one has it too
+    ["stopped", ["open-panel!", "start", "copy-password", "open-folder"]],
     // the app's own start or stop in flight: nothing to start or stop until it ends
-    ["starting", ["open-panel!", "start!", "open-folder"]],
-    ["stopping", ["open-panel!", "start!", "open-folder"]],
+    ["starting", ["open-panel!", "start!", "copy-password", "open-folder"]],
+    ["stopping", ["open-panel!", "start!", "copy-password", "open-folder"]],
     // a failed stack can still be stopped, and has no panel
-    ["failed", ["stop", "open-folder"]],
+    ["failed", ["stop", "copy-password", "open-folder"]],
     // a gone folder: no panel, nothing to start or stop
     ["missing", ["open-folder"]],
   ];
@@ -50,7 +51,7 @@ test("each submenu follows that environment's state, with the window's rules", (
 
 test("a stack coming up on its own can be stopped from its submenu", () => {
   const coming = { ...view("a", "starting"), can: availableActions("starting", false) };
-  assert.deepEqual(submenu(trayMenuModel(snapshot(coming), t), "a"), ["open-panel!", "stop", "open-folder"]);
+  assert.deepEqual(submenu(trayMenuModel(snapshot(coming), t), "a"), ["open-panel!", "stop", "copy-password", "open-folder"]);
 });
 
 test("every action in a submenu acts on its own environment", () => {
@@ -73,4 +74,10 @@ test("an environment that lost its Fyso Business access says so in its tray entr
     environments(items).map((e) => e.label.split("{")[0]),
     ["tray.environment_lost", "tray.environment_lost", "tray.environment"],
   );
+});
+
+test("an environment that signs in with Fyso Business has no Copy password; the others keep it", () => {
+  const items = trayMenuModel(snapshot({ ...view("b", "running"), origin: "biz", signIn: "biz" }, { ...view("v086", "stopped"), origin: "biz" }), t);
+  assert.deepEqual(submenu(items, "b"), ["open-panel", "stop", "open-folder"]);
+  assert.deepEqual(submenu(items, "v086"), ["open-panel!", "start", "copy-password", "open-folder"]);
 });

@@ -291,6 +291,9 @@ input[name="port"] { font-family: var(--font-mono); font-size: 13px; max-width: 
 .engine:hover { border-color: var(--fy-mute); }
 .engine:has(input:checked) { border: 1.5px solid var(--fy-accent); background: var(--fy-accent-soft); padding: 0 13.5px; }
 .engine:has(input:focus-visible) { outline: 2px solid var(--fy-focus); outline-offset: 2px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; width: fit-content; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--fy-accent); cursor: pointer; }
+input[name="chosen-password"] { max-width: 360px; }
 .form-foot { padding-top: 16px; border-top: 1px solid var(--fy-line); }
 #create-biz-project { justify-content: space-between; }
 

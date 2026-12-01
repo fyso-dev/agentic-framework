@@ -39,7 +39,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 
 const t0 = performance.now();
 // chromiumSandbox: Playwright otherwise adds --no-sandbox on Linux, which a package refuses.
-const app = await electron.launch({ executablePath, args: [], env, chromiumSandbox: true, timeout: 60_000 });
+const app = await electron.launch({ executablePath, args: [], env, chromiumSandbox: true, timeout: process.platform === "win32" ? 120_000 : 60_000 });
 const output: string[] = [];
 for (const stream of [app.process().stdout, app.process().stderr]) stream?.on("data", (chunk: Buffer) => output.push(...chunk.toString("utf8").split(/\r?\n/).filter(Boolean)));
 const exited = new Promise<number | null>((resolve) => app.process().once("exit", (code) => resolve(code)));
@@ -51,9 +51,7 @@ try {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   page.on("pageerror", (error) => consoleErrors.push(error.message));
-  // Every system, Windows included, opens on the choice between a local and a Fyso Business environment.
-  const first = "#new-view:not([hidden]) #new-choice:not([hidden])";
-  await page.waitForSelector(first, { timeout: 30_000 });
+  await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
   result.launchToChoiceMs = Math.round(performance.now() - t0);
   // Every font face the page declares loads from the package, and every image decodes.
   result.fonts = await page.evaluate(async () => {

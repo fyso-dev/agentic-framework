@@ -62,3 +62,11 @@ run = [
   "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
   "node driver/switch.ts",
 ]
+
+[tasks."live:return"]
+description = "Scripted live checks of coming back to the window during a Fyso Business sign-in, against a stand-in Biz (see driver/return.ts)"
+run = [
+  "[ -d node_modules ] || npm ci --no-audit --no-fund",
+  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
+  "node driver/return.ts",
+]

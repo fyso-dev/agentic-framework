@@ -28,12 +28,13 @@ import { promisify } from "node:util";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { readPending } from "../src/create/pending.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
-import { nativeEnv } from "../src/environments/windows-native.ts";
+import { configureNativeMise, miseCommand } from "../src/environments/mise.ts";
+import { readPanelPassword } from "../src/environments/password.ts";
 import { answers } from "../src/registry/legacy.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { readRegistry } from "../src/registry/store.ts";
 import { FAKE_TEAM, startFakeBiz } from "./fake-biz.ts";
-import { appLaunch, confineMode, confineOff, http, packagedApp, row, sandboxFlags, sleep, waitState, type Reply } from "./helpers.ts";
+import { appLaunch, appRoot, confineMode, confineOff, http, packagedApp, row, sandboxFlags, sleep, waitState, type Reply } from "./helpers.ts";
 import { lastJson, panelSession, runStdout, runWorkflow, type WorkflowRun } from "./panel-actions.ts";
 import { fromEnvironment, visibleWindows, watchWindows, type ShownWindow } from "./windows-watch.ts";
 
@@ -50,11 +51,14 @@ const windows = process.platform === "win32";
 const evidence = join(dir, "evidence");
 const home = join(dir, "biz-home");
 const projects = join(dir, "biz-projects");
-const PASSWORD = "una clave de prueba larga";
-const ADMIN = "ana";
 const ORGANIZATION = "acme";
 await mkdir(evidence, { recursive: true });
 await mkdir(projects, { recursive: true });
+// The driver runs project tasks as the app does: on Windows through the framework owner's native
+// mise wrapper (the packaged app ships the same installer/windows files).
+if (windows) configureNativeMise(join(appRoot, "..", "windows", "Invoke-FysoNativeMise.ps1"));
+/** The panel password the app generated (#138), read back as its "Copy password" does. */
+let PASSWORD = "";
 
 // The department's Biz team, delivered by the extension's managed teams: on the engine the form
 // chose (Pi on a runner, see placeholderEngine; Claude, the form's default, elsewhere).
@@ -170,6 +174,11 @@ async function panelBizSignIn(environment: Environment): Promise<Record<string, 
   const domain = panel.hostname.replace(/^panel\./, "");
   const browser = { "User-Agent": "Mozilla/5.0 Chrome/130.0.0.0", Accept: "text/html" };
   const user = answers(await readFile(join(environment.folder, ".copier-answers.yml"), "utf8")).get("admin_user") || "admin";
+  if (!PASSWORD) {
+    const read = await readPanelPassword({ folder: environment.folder });
+    assert.equal(read.kind, "read", "the project keeps the generated panel password");
+    PASSWORD = read.kind === "read" ? read.password : "";
+  }
   const login = await http(environment.port, `auth.${domain}`, "/api/user/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -227,7 +236,7 @@ async function grantFacts(folder: string): Promise<Record<string, unknown>> {
 }
 
 async function keepLogs(environment: Environment | null, log: string | null): Promise<void> {
-  const scrub = (text: string) => text.replaceAll(PASSWORD, "<password>").replace(/fake_(at|rt|code)_[A-Za-z0-9_-]+/g, "fake_$1_<redacted>");
+  const scrub = (text: string) => (PASSWORD ? text.replaceAll(PASSWORD, "<password>") : text).replace(/fake_(at|rt|code)_[A-Za-z0-9_-]+/g, "fake_$1_<redacted>");
   if (log) await writeFile(join(evidence, "biz-create.log"), scrub(await readFile(log, "utf8").catch(() => ""))).catch(() => {});
   const folder = environment?.folder ?? (await readdir(projects).then((n) => (n[0] ? join(projects, n[0]) : null), () => null));
   if (!folder) return;
@@ -347,17 +356,10 @@ async function panelExtensionChecks(environment: Environment, page: Page): Promi
   return out;
 }
 
-/** `mise exec -- node framework/scripts/extensions.cjs doctors` in the project, with the mise the app runs (Windows: from the create log). */
+/** `mise exec -- node framework/scripts/extensions.cjs doctors` in the project, with the mise the app runs. */
 async function extensionChecks(folder: string): Promise<string[]> {
-  let mise = "mise";
-  let runEnv: NodeJS.ProcessEnv = process.env;
-  if (windows) {
-    const found = /\$ (\S+?mise\.exe) run/.exec(await readFile(createLog ?? "", "utf8").catch(() => ""))?.[1];
-    if (!found) return ["error: the create log names no mise.exe"];
-    mise = found;
-    runEnv = nativeEnv(process.env, { git: found, mise: found });
-  }
-  return promisify(execFile)(mise, ["exec", "--", "node", "framework/scripts/extensions.cjs", "doctors"], { cwd: folder, env: runEnv, windowsHide: true, timeout: 5 * 60_000 })
+  const { command, args } = miseCommand(["exec", "--", "node", "framework/scripts/extensions.cjs", "doctors"]);
+  return promisify(execFile)(command, args, { cwd: folder, windowsHide: true, timeout: 5 * 60_000 })
     .then(({ stdout }) => stdout.split(/\r?\n/).filter(Boolean), (e: { stdout?: string; message: string }) => [...String(e.stdout ?? "").split(/\r?\n/).filter(Boolean), `error: ${e.message.split("\n")[0]}`]);
 }
 
@@ -398,8 +400,7 @@ try {
   await page.click("#create-choose");
   await page.fill('input[name="name"]', "CI Biz");
   if (process.env.FYSO_LIVE_PLACEHOLDER_ENGINE === "1") await page.check('input[name="engine"][value="pi"]');
-  await page.fill('input[name="admin"]', ADMIN);
-  await page.fill('input[name="password"]', PASSWORD);
+  // No panel user and no password to type (#138): the app generates the password.
   await page.fill('input[name="port"]', port);
   await page.screenshot({ path: join(evidence, "biz-form.png") });
   await page.click("#create-submit");

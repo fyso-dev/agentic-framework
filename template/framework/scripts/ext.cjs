@@ -74,7 +74,8 @@ function stackRunning() {
 /** The running Windows supervisor's client (pc-windows.ps1's state): `pcw(args)` runs process-compose against it. */
 function windowsSupervisor(env = process.env) {
   const state = path.join(env.FYSO_DATA || '.data', 'windows-supervisor');
-  const exe = require('./extension-ready.cjs').executable('process-compose', env) || fail('process-compose is not on PATH');
+  let exe;
+  try { exe = require('./which.cjs').which('process-compose', env); } catch { fail('process-compose is not on PATH'); }
   const client = ['--address', '127.0.0.1', '--port', fs.readFileSync(path.join(state, 'port'), 'utf8').trim(), '--token-file', path.join(state, 'token')];
   return {state, pcw: (args, options) => run(exe, [...client, ...args], options)};
 }

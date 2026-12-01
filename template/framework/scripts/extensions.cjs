@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawn} = require('node:child_process');
-const yaml = require('./yaml-lib.cjs')();
+const yaml = require('./which.cjs').yaml();
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
 const parse = text => yaml.parse(text);
 function setSource(file, source) {

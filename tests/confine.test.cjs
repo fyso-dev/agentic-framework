@@ -112,6 +112,24 @@ test('the toolchain in the home folder is readable, unless it lies in a denied f
   assert.ok(!p.allowRead.includes(sibling));
 }));
 
+test('macOS: a PATH entry reached through a link in the home folder keeps the link readable', () => fixture(home => {
+  const root = path.join(home, 'work/demo'), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'confine-out-'));
+  for (const dir of [root, path.join(outside, 'bin'), path.join(home, 'real/bin')]) fs.mkdirSync(dir, { recursive: true });
+  fs.symlinkSync(path.join(outside, 'bin'), path.join(home, 'outbin'));
+  fs.symlinkSync(outside, path.join(home, 'nest'));
+  fs.symlinkSync(path.join(home, 'real'), path.join(home, 'inner'));
+  fs.symlinkSync(path.join(outside, 'bin'), path.join(home, 'work/other'));
+  const PATH = ['outbin', 'nest/bin', 'inner/bin', 'work/other'].map(d => path.join(home, d)).join(':');
+  const p = policy({ root, sharedKeys: [], allowRead: [], allowWrite: [] }, { PATH }, home, 'darwin');
+  for (const link of ['outbin', 'nest', 'inner', 'real/bin']) assert.ok(p.allowRead.includes(path.join(home, link)), link);
+  assert.ok(!p.allowRead.includes(path.join(home, 'nest/bin')));
+  assert.ok(!p.allowRead.includes(path.join(home, 'work/other')), 'a link beside the project stays denied');
+  // Linux binds a link's whole target: ~/inner would expose all of ~/real.
+  const linux = policy({ root, sharedKeys: [], allowRead: [], allowWrite: [] }, { PATH }, home, 'linux');
+  for (const link of ['outbin', 'nest', 'inner']) assert.ok(!linux.allowRead.includes(path.join(home, link)), link);
+  assert.ok(linux.allowRead.includes(path.join(home, 'real/bin')));
+}));
+
 test('options: repeatable keys, colon-separated extra paths, and the command after --', () => {
   const { options, command } = parseArgs(['--root', '/p', '--shared-key', '/k1', '--shared-key', '/k2', '--allow-read', '/a:/b', '--allow-write', '', '--', 'node', 'x']);
   assert.deepEqual(options.sharedKeys, ['/k1', '/k2']);
@@ -194,10 +212,11 @@ test('framework scripts create temporary files under TMPDIR, which Dagu passes t
 test('every framework Copier call runs on a pinned Python',()=>{
   const fs=require('node:fs'),path=require('node:path');
   const dir=path.resolve(__dirname,'../template/framework/scripts');
-  const calls=fs.readdirSync(dir).filter(f=>f.endsWith('.sh')).flatMap(name=>
+  const calls=fs.readdirSync(dir).filter(f=>f.endsWith('.sh')||f==='ext.cjs').flatMap(name=>
     fs.readFileSync(path.join(dir,name),'utf8').split('\n').filter(line=>/uvx\b.*copier==/.test(line)).map(line=>({name,line})));
   assert.ok(calls.length>=3);
-  for (const {name,line} of calls) assert.match(line,/uvx --python \d+\.\d+\.\d+ --from copier==/,name);
+  // ext.cjs spells the same call as an argument list.
+  for (const {name,line} of calls) assert.match(line.replace(/', '/g,' '),/uvx --python \d+\.\d+\.\d+ --from copier==/,name);
 });
 
 // fyso-update clones this repository inside the sandbox (Copier, confined Dagu step).

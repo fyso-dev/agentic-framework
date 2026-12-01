@@ -39,7 +39,8 @@ test("both locales have the same keys, and every key the app uses exists", async
   for (const origin of ["local", "biz"]) used.add(`origin.${origin}`);
   // Keys the window builds from a value (src/renderer/app.js).
   for (const stage of STAGES) used.add(`stage.${stage}`);
-  for (const f of ["name", "folder", "engine", "admin", "password", "port"]) used.add(`create.invalid_${f}`);
+  for (const f of ["name", "folder", "engine", "port"]) used.add(`create.invalid_${f}`);
+  for (const k of ["clt_offer", "clt_started", "clt_install", "clt_reopen"]) used.add(`create.${k}`);
   for (const m of ["python3", "bwrap", "socat", "userns"]) used.add(`create.missing_${m}`);
   for (const r of ["failed", "cancelled", "interrupted"]) used.add(`create.partial_${r}`);
   for (const k of ["cancel", "cancelling", "resume", "resuming", "remove", "removing", "partial_resumable", "partial_removable", "pending_running", "pending_partial"]) {

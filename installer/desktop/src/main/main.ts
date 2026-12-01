@@ -1,52 +1,47 @@
 // The Fyso desktop app (ADR 0005, plan steps F2 to F4): one window and one tray icon over the
 // environment registry. Starting and stopping stay `mise run up|down` in the project; creating
 // one stays installer/qt/runtime/install.py; bringing one from Fyso Business adds fyso-ext-biz.
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { access } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { extensionArgs, extensionSource, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
-import { BIZ_COMMANDS, BizFlow, type BizCommand } from "../biz/flow.ts";
+import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
 import { bizTarget } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
-import { nativeDocsUrl, nativeTemplate } from "../create/native-install.ts";
-import { hostFactsFor, nativeHostFacts } from "../create/preflight.ts";
+import { hostFactsFor, openCommandLineToolsInstaller } from "../create/preflight.ts";
 import { installSource } from "../create/request.ts";
-import { personPath, spawnMise } from "../environments/mise.ts";
-import { useNativeScripts } from "../environments/windows-native.ts";
-import { WSL_DISTRIBUTION } from "../environments/wsl.ts";
-import { legacySources, reconcile } from "../registry/legacy.ts";
-import { appDataDir } from "../registry/store.ts";
-import { ACTION_KINDS, CREATE_COMMANDS, type ActionKind, type CreateCommand, type Snapshot, type View } from "../shared/api.ts";
+import { configureNativeMise, personPath, spawnMise } from "../environments/mise.ts";
+import { readPanelPassword } from "../environments/password.ts";
+import { localFolder } from "../environments/wsl.ts";
+import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
+import { findById } from "../registry/model.ts";
+import { appDataDir, readRegistry } from "../registry/store.ts";
+import { ACTION_KINDS, CREATE_COMMANDS, type ActionKind, type CreateCommand, type PasswordCopy, type Snapshot, type View } from "../shared/api.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import { desktopEntryPaths, ensureDesktopEntry } from "./desktop-entry.ts";
 import { Environments } from "./environments.ts";
 import { createI18n, loadResources, pickLanguage } from "./i18n.ts";
 import { desktopTraits } from "./platform.ts";
 import { traySupported } from "./tray-support.ts";
+import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
+import { signInReturned, viewOnShow } from "./window-view.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const rendererDir = join(root, "src", "renderer");
 const ORIGIN = "app://fyso";
 const dataDir = appDataDir();
 const traits = desktopTraits(process.platform);
-/**
- * Where new environments live: on this machine. Windows creates them natively (D99, ADR 0005);
- * the ones an earlier version created in WSL2 keep their distribution in the registry and are
- * started, stopped and watched there as before.
- */
 const nativeWindows = process.platform === "win32";
-/** The framework owner's native Windows scripts (installer/windows), shipped as plain files. */
-const nativeScripts = app.isPackaged ? join(process.resourcesPath, "windows") : join(root, "..", "windows");
-if (nativeWindows) useNativeScripts(nativeScripts);
 /**
  * install.py with its locales and workflow, staged by `mise run stage-installer`
  * (installer/qt/build.py); a package carries the same folder as plain files (electron-builder.yml).
  */
 const installerResources = app.isPackaged
   ? join(process.resourcesPath, "installer")
-  : join(root, ".data", "installer", "package", "packages", "dev.fyso.setup", "data");
+  : nativeWindows ? join(root, "..", "windows") : join(root, ".data", "installer", "package", "packages", "dev.fyso.setup", "data");
+if (nativeWindows) configureNativeMise(join(installerResources, "Invoke-FysoNativeMise.ps1"));
 
 // A test or live check that sets FYSO_HOME keeps Chromium's own files there too, so it never
 // writes in the person's profile, and its single-instance lock is its own.
@@ -156,6 +151,7 @@ async function main(): Promise<void> {
   let tray: Tray | null = null;
   let quitting = false;
   let trayModel = "";
+  const clipboardClear = new ClipboardClear(clipboard);
 
   const environments = new Environments(
     dataDir,
@@ -197,6 +193,7 @@ async function main(): Promise<void> {
   if ("invalid" in target) console.warn("fyso: FYSO_BIZ_URL is not an HTTPS origin (HTTP only on localhost); Fyso Business sign-in is refused");
   else if (target.dev) console.warn("fyso: FYSO_BIZ_URL points at a development Fyso Business");
   if (extension.kind === "checkout") console.warn("fyso: FYSO_EXT_BIZ_SOURCE installs fyso-ext-biz from a local checkout (development only)");
+  let bizShown: BizView = { kind: "idle" };
   const bizFlow = new BizFlow({
     target,
     // Development checks may shorten it; five minutes as the Swift app otherwise.
@@ -210,20 +207,26 @@ async function main(): Promise<void> {
       await linkCheckout(folder, extension);
       return spawnMise(place, extensionArgs(extension, { bizUrl: grant.origin, organization: origin.organization, projectId: origin.projectId }, nativeWindows), log);
     },
-    onChange: (view) => window?.webContents.send("fyso:biz-view", view),
+    onChange: (view) => {
+      const before = bizShown;
+      bizShown = view;
+      window?.webContents.send("fyso:biz-view", view);
+      // Back from the browser: the window comes to the front on the organization by itself.
+      if (signInReturned(before, view)) showWindow("new", { steal: true });
+    },
   });
   if (skipPreflight) console.warn("fyso: FYSO_DESKTOP_SKIP_PREFLIGHT=1, the create preflight is off (development only)");
-  const template = nativeTemplate(process.env);
-  if (nativeWindows && template.dev) console.warn(`fyso: native environments are generated from ${template.source} @ ${template.ref ?? "main"} (development only)`);
   const creator = new Creator({
     dataDir,
     resources: installerResources,
     lang: lng,
     source: installSource(process.env),
     platform: process.platform,
+    nativeWindows,
     path: () => personPath(),
-    hostFacts: skipPreflight ? null : hostFactsFor(process.platform, { resources: installerResources, distribution: WSL_DISTRIBUTION, lang: lng }),
-    distribution: null,
+    hostFacts: skipPreflight ? null : hostFactsFor(process.platform),
+    ...(process.platform === "darwin" ? { installCommandLineTools: () => openCommandLineToolsInstaller() } : {}),
+    ...(process.env.FYSO_HOME && nativeWindows ? { defaultFolder: join(dataDir, "environments") } : {}),
     chooseFolder: async (current) => {
       const options: Electron.OpenDialogOptions = { defaultPath: current, properties: ["openDirectory", "createDirectory"] };
       const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
@@ -251,21 +254,47 @@ async function main(): Promise<void> {
       await revokeGrantFile(folder, target.url, (grant) => revoke(meta, grant));
     },
     onChange: (view) => window?.webContents.send("fyso:create-view", view),
-    native: nativeWindows
-      ? { template, scripts: nativeScripts, facts: skipPreflight ? null : nativeHostFacts, openDocs: () => shell.openExternal(nativeDocsUrl(template)) }
-      : null,
   });
   await creator.init().catch((error) => console.error("pending create:", error));
 
-  function showWindow(view: View = "list"): void {
+  /**
+   * Show the window on `asked`, or with none (the Dock, a second launch, the tray icon) on what
+   * is under way, else on the screen it had. `steal`: come in front of the browser (macOS).
+   */
+  function showWindow(asked?: View, { steal = false } = {}): void {
     if (!window) createWindow();
     window!.show();
     window!.focus();
-    window!.webContents.send("fyso:view", view);
+    if (steal && process.platform === "darwin") app.focus({ steal: true });
+    const view = viewOnShow(asked, bizFlow.view(), creator.view());
+    if (view) window!.webContents.send("fyso:view", view);
   }
 
   function act(kind: ActionKind, id: string): void {
+    if (kind === "copy-password") return void copyPassword(id).catch((error) => console.error(`copy-password ${id}:`, (error as Error).message));
     environments.act(kind, id).catch((error) => console.error(`${kind} ${id}:`, error));
+  }
+
+  /**
+   * Read the environment's panel password through the project (D64) straight into the
+   * clipboard; the window only learns what happened, and the password is never logged.
+   */
+  async function copyPassword(id: string): Promise<void> {
+    const environment = findById(await readRegistry(dataDir), id);
+    if (!environment) return;
+    const user = answers((await readOptional(join(localFolder(environment), ".copier-answers.yml"))) ?? "").get("admin_user") || "admin";
+    const read = await readPanelPassword(environment);
+    let copy: PasswordCopy;
+    if (read.kind === "read") {
+      await clipboard.writeText(read.password);
+      clipboardClear.copied(read.password);
+      copy = { id, kind: "copied", user, clearSeconds: CLEAR_AFTER_MS / 1000 };
+    } else {
+      copy = read.kind === "not-stored" ? { id, kind: "not-stored", user } : { id, kind: read.kind };
+    }
+    // From the tray, a password that could not be copied is explained in the window.
+    if (copy.kind !== "copied" && !window?.isVisible()) showWindow("list");
+    window?.webContents.send("fyso:password", copy);
   }
 
   function trayTemplate(items: readonly TrayItem[]): Electron.MenuItemConstructorOptions[] {
@@ -364,6 +393,12 @@ async function main(): Promise<void> {
   app.on("before-quit", (event) => {
     quitting = true;
     environments.stop();
+    // A copied password does not outlive the app that promised to clear it.
+    if (clipboardClear.pending) {
+      event.preventDefault();
+      void clipboardClear.flush().finally(() => app.quit());
+      return;
+    }
     if (!released && bizFlow.view().kind !== "idle") {
       // An unused Biz grant is revoked before the app goes away (at most 3 s).
       event.preventDefault();

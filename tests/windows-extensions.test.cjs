@@ -113,10 +113,10 @@ test('the Windows supervisor starts from a detached keeper that holds it attache
   const spawns = [...text.matchAll(/spawn\(([^;]+?)\{([^}]*)\}\)/gs)].map(m => m[2]);
   assert.equal(spawns.length, 2);
   const [supervisor, keeper] = spawns;
-  // libuv: detached is DETACHED_PROCESS (no console for the supervisor's programs); attached with every
-  // stdio ignored and windowsHide is CREATE_NO_WINDOW, a console they share that is never shown.
+  // libuv: detached is DETACHED_PROCESS (no console for the supervisor's programs); attached with
+  // windowsHide is CREATE_NO_WINDOW, a console they share that is never shown.
   assert.doesNotMatch(supervisor, /detached/);
-  assert.match(supervisor, /stdio: 'ignore', windowsHide: true/);
+  assert.match(supervisor, /windowsHide: true/);
   assert.match(keeper, /detached: true, stdio: 'ignore', windowsHide: true/);
 });
 

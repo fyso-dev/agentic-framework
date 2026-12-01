@@ -116,7 +116,7 @@ async function writeStack(env, {reload = false} = {}) {
   const {glob, read, secrets} = require('./extensions.cjs');
   const extensions = glob('extensions/*/process.yaml').map(file => file.split('/')[1])
     .filter(id => fs.existsSync(`.copier-answers.ext-${id}.yml`));
-  const yaml = require('./yaml-lib.cjs')();
+  const yaml = require('./which.cjs').yaml();
   const state = path.join(env.FYSO_DATA, 'windows-supervisor');
   // A reload keeps every private port and token the running services and the gateway already use.
   const previous = reload ? {
@@ -167,7 +167,7 @@ async function writeStack(env, {reload = false} = {}) {
       probe(base.FYSO_AUTH_PORT, '/api/healthz'), {working_dir: runtime});
   }
   // The supervisor runs with its own LOCALAPPDATA and APPDATA (start-windows-supervisor.cjs).
-  // Workflow steps run mise (`mise where`, yaml-lib.cjs), which needs the person's folders.
+  // Workflow steps run mise (`mise where`, which.cjs's yaml), which needs the person's folders.
   const windowsHome = use(['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'HOME']);
   service('dagu', ['dagu.exe', 'start-all'], {
     ...base, ...secretTools, ...windowsHome, ...admin, DAGU_HOME: `${data}/dagu`, DAGU_DAGS_DIR: `${root}/project/workflows`,

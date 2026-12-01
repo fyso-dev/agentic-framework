@@ -9,8 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (!$env:FYSO_ROOT -or !$env:FYSO_DATA) { throw 'Run this command with the Fyso project environment.' }
-# The first match only: with mise's shims also on PATH there are two.
-$executable = (Get-Command process-compose.exe -CommandType Application | Select-Object -First 1).Source
+$install = & mise.exe where 'aqua:F1bonacc1/process-compose'
+if ($LASTEXITCODE -ne 0 -or !$install) { throw 'Could not locate the pinned Process Compose installation.' }
+$executable = Join-Path $install 'process-compose.exe'
 $state = Join-Path $env:FYSO_DATA 'windows-supervisor'
 $portFile = Join-Path $state 'port'
 $tokenFile = Join-Path $state 'token'
@@ -56,7 +57,12 @@ $arguments = @('--address', '127.0.0.1', '--port', $ControlPort, '--token-file',
     '--config', $configPath, '--log-file', $log, '--disable-dotenv', 'up', '--tui=false')
 $process = $null
 try {
-    $supervisorId = & node.exe (Join-Path $PSScriptRoot 'start-windows-supervisor.cjs') $executable $env:FYSO_ROOT $state @arguments
+    Push-Location -LiteralPath $env:FYSO_ROOT
+    try {
+        $supervisorId = & node.exe (Join-Path $PSScriptRoot 'start-windows-supervisor.cjs') $executable $state @arguments
+    } finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { throw "Could not launch the Windows supervisor. See $log." }
     $process = [Diagnostics.Process]::GetProcessById([int]$supervisorId)
     $deadline = [DateTime]::UtcNow.AddSeconds(60)

@@ -24,7 +24,7 @@ await mkdir(out, { recursive: true });
 
 // --- Recorded state ---
 
-const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null };
+const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null, signIn: "password" as const };
 const can = (state: string) => ({ start: state === "stopped" || state === "failed", stop: state === "running", openPanel: state === "running", remove: state !== "starting" && state !== "stopping" });
 const env = (e: Partial<EnvironmentView> & Pick<EnvironmentView, "id" | "name" | "port" | "state">): EnvironmentView =>
   ({ ...base, origin: "local", can: can(e.state), ...e }) as EnvironmentView;
@@ -44,11 +44,11 @@ const environments: EnvironmentView[] = [
 ];
 const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({ environments, traySupported: true, error: null, ...over });
 
-const form = (over: Partial<Extract<CreateView, { kind: "form" }>> = {}): CreateView => ({ kind: "form", folder: "~/Fyso/mi-proyecto", devSource: null, windowsNative: false, error: null, ...over });
+const form = (over: Partial<Extract<CreateView, { kind: "form" }>> = {}): CreateView => ({ kind: "form", folder: "~/Fyso/mi-proyecto", devSource: null, error: null, ...over });
 const stages = ["preparing", "generating", "configuring", "starting", "checking"] as const;
 const tail = ["Copying from template version 0.9.0", "    create  mise.toml", "    create  project/AGENTS.md", "mise install: node@24.15.0 ✓", "uv sync --frozen", "Resolved 42 packages in 1.2s"];
 const running = (over: Partial<Extract<CreateView, { kind: "running" }>> = {}): CreateView => ({
-  kind: "running", name: "Mi proyecto", folder: "~/Fyso/mi-proyecto", stage: "generating", stages, startedAt: Date.now() - 73_000, cancelling: false, windowsNative: false, tail, ...over,
+  kind: "running", name: "Mi proyecto", folder: "~/Fyso/mi-proyecto", stage: "generating", stages, startedAt: Date.now() - 73_000, cancelling: false, tail, ...over,
 });
 const partial = (over: Partial<Extract<CreateView, { kind: "partial" }>> = {}): CreateView => ({
   kind: "partial", name: "Mi proyecto", folder: "~/Fyso/mi-proyecto", reason: "failed", phase: "doctor", failedStep: "doctor",
@@ -70,7 +70,7 @@ const scenes: Scene[] = [
   { name: "list-registry-error-partial", snapshot: snapshot({ error: "EACCES: permission denied, open '~/.local/share/fyso/registry.json'", environments: [] }), create: partial() },
   { name: "choice", wide: true, view: "new" },
   { name: "form", wide: true, view: "new", step: "local", create: form({ devSource: "~/src/agentic-framework@feat/x" }) },
-  { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "password", "port"] } }) },
+  { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "port"] } }) },
   { name: "form-prerequisites", view: "new", step: "local", create: form({ error: { kind: "prerequisites", missing: ["bwrap", "socat", "userns"], fix: "linux" } }) },
   { name: "running", wide: true, view: "new", create: running() },
   { name: "running-biz-cancelling", view: "new", create: running({ stages: [...stages, "connecting"], stage: "connecting", cancelling: true }) },

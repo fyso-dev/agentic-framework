@@ -14,7 +14,7 @@ function collect(root,yaml) {
   return {collectedAt:new Date().toISOString(),commit,projectDirty,bots:[...entries.values()]};
 }
 function write(env=process.env) {
-  const yaml=require('./yaml-lib.cjs')();
+  const yaml=require('./which.cjs').yaml();
   const result=collect(env.FYSO_ROOT||process.cwd(),yaml);
   const target=path.join(env.FYSO_DATA||'.data','panel/bot-versioning.json');fs.mkdirSync(path.dirname(target),{recursive:true});
   const temporary=target+`.${process.pid}.tmp`;fs.writeFileSync(temporary,JSON.stringify(result),{mode:0o600});fs.renameSync(temporary,target);return result;

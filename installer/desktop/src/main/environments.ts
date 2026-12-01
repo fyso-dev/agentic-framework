@@ -149,7 +149,12 @@ export class Environments {
       this.#asking.add(e.id);
       const distribution = this.#distributions.get(e.id);
       const folder = this.#folders.get(e.id);
-      void (distribution ? this.check(bizSocket(e.port), distribution) : process.platform === "win32" && folder ? this.check(bizSocket(e.port), undefined, folder) : this.check(bizSocket(e.port)))
+      void (distribution
+        ? this.check(bizSocket(e.port), distribution)
+        : process.platform === "win32" && folder
+          ? this.check(bizSocket(e.port), undefined, folder)
+          : this.check(bizSocket(e.port))
+      )
         .catch((): Access => "unknown")
         .then(async (access) => {
           this.#asking.delete(e.id);
@@ -177,7 +182,8 @@ export class Environments {
     return environment ? { environment, folder: environment.folder, name: environment.name, info: await readProjectInfo(environment) } : null;
   }
 
-  async act(kind: ActionKind, id: string): Promise<void> {
+  /** "Copy password" is the main process's own (main.ts): it touches the clipboard. */
+  async act(kind: Exclude<ActionKind, "copy-password">, id: string): Promise<void> {
     const project = await this.#project(id);
     if (!project) return;
     if (kind === "open-panel") return this.shell.url(project.info.panelUrl);

@@ -1,8 +1,7 @@
 // Whether a running Fyso Business environment still has its access, as fyso-ext-biz tells it:
 // GET /access on the extension's panel socket (D79; authenticated loopback on native Windows),
 // which asks Biz with the environment's own connection. The app holds no Biz token and never calls Biz itself.
-import { askSocket } from "./probe.ts";
-import { askExtension } from "./windows-native.ts";
+import { askSocket, askWindowsExtension } from "./probe.ts";
 import { askSocketsInWsl } from "./wsl.ts";
 
 /**
@@ -42,7 +41,7 @@ export async function checkAccess(socket: string, distribution?: string, folder?
   const asked = distribution
     ? ((await askSocketsInWsl(distribution, [socket], "/access", TIMEOUT_MS))[0] ?? { kind: "absent" })
     : platform === "win32" && folder
-      ? await askExtension(folder, "biz", "/access", TIMEOUT_MS)
+      ? await askWindowsExtension(folder, "biz", "/access", TIMEOUT_MS)
       : await askSocket(socket, "/access", TIMEOUT_MS);
   return asked.kind === "json" ? parseAccess(asked.body) : "unknown";
 }

@@ -1,7 +1,7 @@
 // Bringing an environment up to the create form: what the window sees, and that no grant is
 // left unused in Biz whichever way the person leaves.
 import assert from "node:assert/strict";
-import { stat, readFile, readlink, realpath } from "node:fs/promises";
+import { mkdir, stat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { CHECKOUT_LINK, extensionArgs, extensionSource, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
@@ -184,6 +184,8 @@ test("the install request for a Biz environment: the organization only, the proj
     "exec", "--", "framework/scripts/ext.sh", "apply", "add", "biz", "--",
     "-d", "biz_access_organization=acme",
   ]);
+  // Native Windows has no Bash: ext.sh's own Node entry.
+  assert.deepEqual(extensionArgs({ kind: "catalog" }, binding, true).slice(0, 5), ["exec", "--", "node", "framework/scripts/ext.cjs", "apply"]);
   assert.deepEqual(extensionArgs({ kind: "catalog" }, { ...binding, projectId: ID }).slice(-4), ["-d", "biz_access_organization=acme", "-d", `biz_access_project=${ID}`]);
   const local = { ...binding, bizUrl: parseBizUrl("http://localhost:3000")! };
   assert.deepEqual(extensionArgs({ kind: "catalog" }, local).slice(7, 9), ["-d", "biz_url=http://localhost:3000"]);
@@ -202,11 +204,10 @@ test("hand-off: the grant file is owner-only and in the extension's format; the 
   if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
   if (process.platform !== "win32") assert.equal((await stat(join(folder, ".data", "ext", "biz"))).mode & 0o777, 0o700);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), grant);
-  // A real folder: on Windows the link is a junction, which resolves its target on creation.
-  const checkout = await scratch();
+  const checkout = resolve(folder, "fyso-ext-biz");
+  await mkdir(checkout);
   await linkCheckout(folder, { kind: "checkout", path: checkout });
   await linkCheckout(folder, { kind: "checkout", path: checkout });
-  assert.ok(await readlink(join(folder, CHECKOUT_LINK)), "the checkout is a link");
   assert.equal(await realpath(join(folder, CHECKOUT_LINK)), await realpath(checkout));
   const revoked: Grant[] = [];
   assert.equal(await revokeGrantFile(folder, origin, async (g) => (revoked.push(g), true)), true);

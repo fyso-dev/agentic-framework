@@ -37,7 +37,7 @@ jobs:
             tray: "on"
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # Windows: the native live create downloads its tools and builds the web login.
+    # Windows: the native live creates download their tools and build the web login.
     timeout-minutes: ${{ matrix.name == 'windows-x64' && 150 || 60 }}
     defaults:
       run:
@@ -45,14 +45,14 @@ jobs:
         working-directory: installer/desktop
     env:
       # The fyso-ext-biz commit the Fyso Business create installs (test only; a person gets the
-      # catalog's latest release).
-      FYSO_EXT_BIZ_TEST_REF: fdc84cafae480b41297886b55df2f85ca3911862
+      # catalog's latest release, which must be v0.8.8 or later for native Windows).
+      FYSO_EXT_BIZ_TEST_REF: 37775406fb0f6cc6138713e5d560247fdd4686fc
       # Electron and electron-builder downloads, cached between runs. Outside installer/desktop:
       # its package.json says "type": "module", which electron-builder's own CommonJS tools are not.
       ELECTRON_CACHE: ${{ github.workspace }}/.desktop-cache/electron
       ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.desktop-cache/electron-builder
     steps:
-      # install.py and its workflow run inside Linux (WSL2 on Windows): keep LF line endings.
+      # Preserve the template's line endings when Copier reads the Windows checkout.
       - name: Keep line endings as committed
         if: runner.os == 'Windows'
         working-directory: .
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           # The live create generates its project from this checkout (Copier needs its history).
-          fetch-depth: ${{ (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') && 0 || 1 }}
+          fetch-depth: ${{ (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64' || matrix.name == 'linux-x64') && 0 || 1 }}
       # mise only for `mise generate install-script` (installer/qt/build.py); Node from setup-node,
       # the same pin as installer/desktop/mise.toml.
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
@@ -83,7 +83,7 @@ jobs:
           case "$RUNNER_OS" in
             Linux) sysctl kernel.apparmor_restrict_unprivileged_userns || true; command -v bwrap socat fusermount fusermount3 || true ;;
             macOS) sw_vers; xcode-select -p || true ;;
-            Windows) wsl.exe --status || true; wsl.exe --version || true; wsl.exe -l -v || true ;;
+            Windows) node -p 'process.arch + " " + require("node:os").release()' ;;
           esac
       - name: Install dependencies
         run: |
@@ -95,7 +95,7 @@ jobs:
           npm run typecheck
           npm test
       - name: Stage install.py and its workflow
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: |
           python=$(command -v python3 || command -v python)
           "$python" ../qt/build.py --target linux --prepare-only --output .data/installer
@@ -169,55 +169,32 @@ jobs:
           else
             node driver/smoke.ts
           fi
-      # Windows: a WSL2 distribution as a person sets it up (a non-root default user, the tools
-      # the environment needs), then the app's WSL layer and its preflight against it
-      # (driver/wsl-check.ts). Hosted Windows runners run WSL2 (measured on windows-2025).
-      - name: Set up WSL2 and check the app's WSL layer
-        id: wsl
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        timeout-minutes: 15
-        env:
-          MSYS_NO_PATHCONV: "1" # Git Bash must pass Linux paths to wsl.exe untouched
-        run: |
-          wsl.exe --install --distribution Ubuntu --no-launch --web-download
-          # --exec runs a program without a shell (or a login PATH): give it one.
-          root() { wsl.exe --distribution Ubuntu --user root --exec /bin/sh -c "$1"; }
-          root 'useradd --create-home --shell /bin/bash fyso'
-          root 'printf "[user]\ndefault=fyso\n" > /etc/wsl.conf'
-          root 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 git curl rsync lsof bubblewrap socat >/dev/null'
-          # The live create clones this checkout from /mnt/d, which belongs to another user.
-          wsl.exe --distribution Ubuntu --user fyso --exec /usr/bin/git config --global --add safe.directory '*'
-          # Stopped, so wsl-check can show the app's poll does not start it.
-          wsl.exe --terminate Ubuntu
-          wsl.exe --list --verbose
-          FYSO_WSL_CHECK_SCRIPT="$(cygpath -w "$PWD/.data/installer/package/packages/dev.fyso.setup/data/windows.ps1")" node driver/wsl-check.ts
-          echo "source=$(wsl.exe --distribution Ubuntu --exec /usr/bin/wslpath -u "$(cygpath -w "$GITHUB_WORKSPACE")" | tr -d '\r')" >> "$GITHUB_OUTPUT"
-      # A local environment end to end from the installed app, only on demand (manual runs, or a
-      # pull request labelled desktop-live-create). macOS (driver/live-create.ts, about 4 minutes):
-      # no coding engine is signed in on a runner, so doctor must fail on that alone; then Start,
-      # the panel and Stop from the list. Windows (driver/live-create-windows.ts): natively, from
-      # the template revision the app pins, then the signed-in panel, Stop, Start and Stop.
+      # The installed Windows package must create, start, check, and stop a native environment;
+      # there no window of the environment may show (driver/windows-watch.ts).
       - name: Create a local environment
         id: live
         if: >-
-          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') &&
-          (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')) }}
-        timeout-minutes: 110
+          ${{ !cancelled() && steps.installed.outputs.app &&
+          ((matrix.name == 'windows-x64' && github.event_name == 'push') ||
+          ((matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') &&
+          (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')))) }}
+        timeout-minutes: 55
         env:
           FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
           FYSO_LIVE_PORT: "12000"
-          FYSO_SOURCE: ${{ runner.os != 'Windows' && github.workspace || '' }}
-          FYSO_REF: ${{ runner.os != 'Windows' && github.sha || '' }}
+          FYSO_SOURCE: ${{ github.workspace }}
+          FYSO_REF: ${{ github.sha }}
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
-          if [ "$RUNNER_OS" = Windows ]; then node driver/live-create-windows.ts; else node driver/live-create.ts; fi
+          node driver/live-create.ts
       # An environment brought from Fyso Business (driver/live-biz.ts), on demand like the create
       # above: against driver/fake-biz.ts (no real account can sign in on a runner), through the
       # app's own sign-in, form, install and connection step; then the grant, the access the list
-      # shows, the panel's Fyso Business sign-in, Stop and Start. Windows natively (the installed
-      # app); Linux with the development Electron and an unconfined project (FYSO_LIVE_CONFINE=off:
-      # the runner lacks the confinement prerequisites). The template is this checkout and the
-      # extension the commit below, a test-only pin until fyso-ext-biz releases it.
+      # shows, the panel's Fyso Business sign-in, the panel's extension update, the extension's two
+      # scheduled workflows through Dagu, the setup and extension checks, Stop and Start. Windows
+      # natively (the installed app, no visible window); Linux with the development Electron and an
+      # unconfined project (FYSO_LIVE_CONFINE=off: the runner lacks the confinement prerequisites).
+      # The template is this checkout and the extension the commit above.
       - name: Check out fyso-ext-biz for the Fyso Business create
         id: extension
         if: >-
@@ -250,15 +227,16 @@ jobs:
           else
             xvfb-run -a node driver/live-biz.ts
           fi
-      - name: Disk used by the native install
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.live.outcome != 'skipped' }}
-        continue-on-error: true
-        run: du -sh "$(cygpath -u "$LOCALAPPDATA")/Fyso" "$(cygpath -u "$USERPROFILE")/Fyso" "$(cygpath -u "$USERPROFILE")/.local/share/mise" "$(cygpath -u "$LOCALAPPDATA")/mise" 2>/dev/null || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: smoke-${{ matrix.name }}
-          path: ${{ runner.temp }}/smoke/evidence
+          path: |
+            ${{ runner.temp }}/smoke/evidence
+            ${{ runner.temp }}/smoke/create-home/logs/create-*.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/logs/desktop.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/startup.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/process-compose.log
           if-no-files-found: warn
           retention-days: 14
       # The files a person downloads (no .app folder: an artifact zip drops its links and modes).

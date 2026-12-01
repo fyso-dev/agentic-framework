@@ -5,12 +5,23 @@ import { mkdir, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { clearStaleSupervisor, isNativeWindows, killTree, nativeEnv, nativeMiseArgs, nativeTools } from "./windows-native.ts";
 import { miseArgv, wslArgs, WSL_EXE, type Place } from "./wsl.ts";
 
 const run = promisify(execFile);
 
 let loginPath: Promise<string> | null = null;
+let nativeMise: string | undefined;
+
+export function configureNativeMise(script: string): void {
+  nativeMise = script;
+}
+
+/** How `mise <args>` starts on this machine: through the native Windows wrapper when one is configured. */
+export function miseCommand(args: readonly string[]): { command: string; args: string[] } {
+  return nativeMise
+    ? { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", nativeMise, ...args] }
+    : { command: "mise", args: [...args] };
+}
 
 /**
  * The environment without what the AppImage launcher adds: its mount on PATH and
@@ -80,21 +91,22 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   await handle.write(`\n[${new Date().toISOString()}] $ mise ${args.join(" ")}\n`);
   const stdio = ["ignore", handle.fd, handle.fd] as const;
   const [wsl, ...prefix] = WSL_EXE;
-  const native = isNativeWindows(place);
-  const tools = native ? await nativeTools().catch(async (error: Error) => (await handle.write(`${error.message}\n`), null)) : null;
-  if (native && !tools) {
-    await handle.close();
-    return { cancel: () => {}, exited: Promise.resolve(127) };
-  }
+  const local = miseCommand(args);
   // Natively on Windows the output comes through pipes, not the log file's handle: libuv gives a
   // child a console without a window (CREATE_NO_WINDOW) only when no handle of ours is inherited,
-  // and this app has no console, so mise would get a console of its own, which Windows shows.
+  // and this app has no console, so the task would get a console of its own, which Windows shows.
+  const piped = nativeMise !== undefined && !place.distribution;
   const child = place.distribution
     ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
-    : tools
-      ? spawn(tools.mise, nativeMiseArgs(args), { cwd: place.folder, env: nativeEnv(process.env, tools), stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
-      : spawn("mise", [...args], { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: true });
-  for (const out of [child.stdout, child.stderr]) out?.on("data", (chunk: Buffer) => void handle.write(chunk).catch(() => {}));
+    : spawn(local.command, local.args, {
+        cwd: place.folder,
+        env: { ...withoutAppImage(process.env), PATH: await personPath() },
+        stdio: piped ? ["ignore", "pipe", "pipe"] : [...stdio],
+        detached: !nativeMise,
+        windowsHide: true,
+      });
+  let written: Promise<unknown> = Promise.resolve();
+  for (const out of [child.stdout, child.stderr]) out?.on("data", (chunk: Buffer) => (written = written.then(() => handle.write(chunk)).catch(() => {})));
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));
     child.on("exit", (status, signal) => resolve(status ?? (signal ? 1 : 0)));
@@ -102,14 +114,14 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
     // The stack `up` started may hold the pipes' other ends for as long as it runs.
     child.stdout?.destroy();
     child.stderr?.destroy();
+    await written;
     await handle.write(`[${new Date().toISOString()}] mise ${args[0] ?? ""}: exit ${code}\n`);
     await handle.close();
     return code;
   });
   const cancel = () => {
     try {
-      if (place.distribution) child.kill();
-      else if (native && child.pid) void killTree(child.pid);
+      if (place.distribution || nativeMise) child.kill();
       else if (child.pid) process.kill(-child.pid, "SIGTERM");
     } catch {
       // already gone
@@ -118,20 +130,9 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   return { cancel, exited };
 }
 
-/**
- * Run a project task in the folder; resolves to its exit code (127: mise missing). On Windows a
- * supervisor that died without `down` is cleared first, so `up` starts it again and `down` has
- * nothing left to stop.
- */
+/** Run a project task in the folder; resolves to its exit code (127: mise missing). */
 export async function runMiseTask(place: Place, task: MiseTask, log: string): Promise<number> {
-  if (isNativeWindows(place) && (task === "up" || task === "down") && (await clearStaleSupervisor(place.folder))) {
-    await mkdir(dirname(log), { recursive: true });
-    const handle = await open(log, "a", 0o600);
-    await handle.write(`[${new Date().toISOString()}] no supervisor runs here (${task})\n`);
-    await handle.close();
-    if (task === "down") return 0;
-  }
   // Native Windows has no Bash: the hooks' Node runner (connect-extensions.sh's own body).
-  const args = task === "connect" && isNativeWindows(place) ? ["exec", "--", "node", "framework/scripts/connect-extensions.cjs"] : TASKS[task];
+  const args = task === "connect" && nativeMise && !place.distribution ? ["exec", "--", "node", "framework/scripts/connect-extensions.cjs"] : TASKS[task];
   return (await spawnMise(place, args, log)).exited;
 }

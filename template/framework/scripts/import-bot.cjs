@@ -1,9 +1,9 @@
 // Import one existing native identity into the project's native team file. No OMB writes.
-const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 async function importBot(env=process.env) {
   const root=env.FYSO_ROOT,data=env.FYSO_DATA,port=env.FYSO_OMB_PORT,id=env.BOT_ID;
   if(!root||!data||!port||!id||!/^[A-Za-z0-9_-]+$/.test(id))throw new Error('import requires project environment and exact BOT_ID');
-  const yaml=createRequire(fs.realpathSync(execFileSync('which',['yaml'],{encoding:'utf8'}).trim()))('yaml');
+  const yaml=require('./which.cjs').yaml();
   const run=(command,args,options={})=>execFileSync(command,args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe'],...options});
   const base=path.join(data,'bot-architect');fs.mkdirSync(base,{recursive:true});
   const lock=path.join(base,'.lock');fs.mkdirSync(lock);

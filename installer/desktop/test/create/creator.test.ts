@@ -1,6 +1,7 @@
 // The create flow against a stand-in install.py (fake-install.py: same arguments, stdin and
 // events) and a recorded `mise`: what gets registered, what is left pending, what runs.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,7 +16,7 @@ import type { CreateView } from "../../src/shared/api.ts";
 import { localEnvironment, scratch } from "../registry/helpers.ts";
 
 const PASSWORD = "correct horse ñ battery";
-const form: CreateForm = { name: "Mi proyecto", engine: "claude", admin: "admin", password: PASSWORD, port: "8600" };
+const form: CreateForm = { name: "Mi proyecto", engine: "claude", port: "8600" };
 
 type Harness = {
   creator: Creator;
@@ -52,10 +53,15 @@ async function harness(mode: string, overrides: Partial<CreatorDeps> = {}): Prom
     platform: "linux",
     path: async () => process.env.PATH ?? "",
     hostFacts: null,
+    spawn: (command, args, options) => spawn(process.platform === "win32" && command === "python3" ? "python" : command, args, {
+      ...options,
+      env: { ...options.env, PYTHONUTF8: "1" },
+    }),
     chooseFolder: async () => projects,
     confirmRemove: async () => true,
     trash: async (folder) => void trashed.push(folder),
     mise: async (place, task) => (mise.push(`${task} ${place.folder}`), 0),
+    password: () => PASSWORD,
     onRegistered: async () => {},
     onChange: (view) => {
       views.push(view);
@@ -104,13 +110,35 @@ test("a finished install is registered last, current left as it was; the passwor
   assert.equal(await readPending(h.data), null);
 
   const given = JSON.parse(await readFile(h.record, "utf8"));
-  assert.equal(given.password_length, PASSWORD.length, "install.py received the password on stdin");
+  assert.equal(given.password_length, PASSWORD.length, "install.py received the generated password on stdin");
+  assert.equal(given.request.admin, "admin");
   assert.deepEqual(given.argv.slice(1), ["--watch-stdin"]);
   assert.equal(given.request.events, true);
   assert.equal(given.request.folder, h.projects);
   const everything = [JSON.stringify(given.argv), JSON.stringify(given.env), await logText(h.data), JSON.stringify(h.views), await readFile(join(h.data, "environments.json"), "utf8")];
   for (const text of everything) assert.equal(text.includes(PASSWORD), false, "the password leaked outside stdin");
   assert.deepEqual(h.mise, [], "nothing to clean up");
+});
+
+test("a local environment can take the password its person chose, through the same stdin; a Biz one never", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
+  const chosen = "mi clave elegida, con ñ y espacios";
+  const h = await harness("done");
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, chosenPassword: "corta" } });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["chosenPassword"] } });
+  await assert.rejects(readFile(h.record), "install.py was never started");
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, chosenPassword: chosen } });
+  await h.waitFor("done");
+  const given = JSON.parse(await readFile(h.record, "utf8"));
+  assert.equal(given.password_length, chosen.length, "install.py received the chosen password, not a generated one");
+  assert.equal("chosenPassword" in given.request, false);
+  const everything = [JSON.stringify(given.argv), JSON.stringify(given.env), await logText(h.data), JSON.stringify(h.views), await readFile(join(h.data, "environments.json"), "utf8")];
+  for (const text of everything) assert.equal(text.includes(chosen), false, "the chosen password leaked outside stdin");
+
+  const b = bring(0);
+  const biz = await harness("done", { takeBring: () => b.value });
+  await biz.creator.command({ kind: "start", origin: "biz", form: { ...form, chosenPassword: chosen } });
+  await biz.waitFor("done");
+  assert.equal(JSON.parse(await readFile(biz.record, "utf8")).password_length, PASSWORD.length, "a Fyso Business environment gets a generated one");
 });
 
 test("a doctor failure leaves a stopped, unregistered project to resume or remove; reconcile skips it", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
@@ -176,7 +204,7 @@ test("cancelling before the workflow created the folder leaves nothing to resume
   while (!(await readPending(h.data)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
   await h.creator.command({ kind: "cancel" });
   await h.waitFor("form");
-  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, windowsNative: false, error: null });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: null });
   assert.equal(await readPending(h.data), null);
   assert.deepEqual(h.mise, []);
 });
@@ -223,13 +251,47 @@ test("a refusal before any folder exists returns to the form with install.py's m
 
 test("the form refuses bad input and missing prerequisites before spawning anything", async () => {
   const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }) });
-  await h.creator.command({ kind: "start", origin: "local", form: { ...form, password: "short" } });
-  assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, windowsNative: false, error: { kind: "invalid", fields: ["password"] } });
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, port: "8405" } });
+  assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["port"] } });
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = h.creator.view();
   assert.ok(view.kind === "form" && view.error?.kind === "prerequisites");
   assert.deepEqual(view.error.kind === "prerequisites" && view.error.missing, ["socat", "userns"]);
   await assert.rejects(readFile(h.record), "install.py was never started");
+});
+
+test("macOS without Apple's Command Line Tools: the app opens Apple's installer, and sending the form again checks again", async () => {
+  let installed = false;
+  let opened = 0;
+  const h = await harness("done", {
+    platform: "darwin",
+    hostFacts: async () => ({ tools: installed ? new Set(["python3", "git"]) : new Set<string>(), userNamespaces: null, commandLineTools: installed }),
+    installCommandLineTools: async () => void opened++,
+  });
+  await h.creator.command({ kind: "install-clt" });
+  assert.equal(opened, 0, "nothing to install before the preflight found it missing");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "prerequisites", missing: ["clt", "python3", "git"], fix: "darwin" } });
+  await h.creator.command({ kind: "install-clt" });
+  assert.equal(opened, 1);
+  const waiting = h.creator.view();
+  assert.ok(waiting.kind === "form" && waiting.error?.kind === "prerequisites" && waiting.error.cltInstallStarted === true);
+  // "It finished" before it did: still missing, and the window keeps saying Apple's installer is open.
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const still = h.creator.view();
+  assert.ok(still.kind === "form" && still.error?.kind === "prerequisites" && still.error.cltInstallStarted === true);
+  installed = true;
+  await h.creator.command({ kind: "start", origin: "local", form });
+  assert.equal((await h.waitFor("done")).kind, "done", "the create goes on once the tools are there");
+  assert.equal(opened, 1);
+});
+
+test("without an installer to open (Linux, Windows) the command does nothing", async () => {
+  const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "git"]), userNamespaces: null }) });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const before = h.creator.view();
+  await h.creator.command({ kind: "install-clt" });
+  assert.deepEqual(h.creator.view(), before);
 });
 
 // --- A Fyso Business environment (F4): the extension step after install.py ---
@@ -269,7 +331,7 @@ test("Biz: after install.py the extension step runs, then the environment is reg
 test("Biz: a local start never shows the Biz stage, and a Biz start without a chosen project creates nothing", async () => {
   const h = await harness("done", { takeBring: () => null });
   await h.creator.command({ kind: "start", origin: "biz", form });
-  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, windowsNative: false, error: { kind: "biz-expired" } });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "biz-expired" } });
   await assert.rejects(readFile(h.record), "install.py was never started");
   await h.creator.command({ kind: "start", origin: "local", form });
   await h.waitFor("done");

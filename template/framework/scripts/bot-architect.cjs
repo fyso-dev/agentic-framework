@@ -35,7 +35,7 @@ function guardTarget(bot,action,patch={}) {
   if(patch.name && key(patch.name)!==key(bot.name) && (bot.chiefOfStaff || protectedNames.has(key(bot.name)))) throw new Error('framework/chief bots cannot be renamed');
   if(action==='delete' && (bot.busy || bot.waitingForTeammates || (bot.activity && bot.activity!=='idle') || (bot.tasks||[]).some(t=>t.busy))) throw new Error('the bot is active; wait until it is idle');
 }
-function yamlLib() {return require('./yaml-lib.cjs')();}
+function yamlLib() {return require('./which.cjs').yaml();}
 
 async function main(env=process.env) {
   const root=env.FYSO_ROOT,data=env.FYSO_DATA,port=env.FYSO_OMB_PORT;

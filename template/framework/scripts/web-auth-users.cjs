@@ -6,7 +6,7 @@
 const fs = require('node:fs'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {randomInt} = require('node:crypto');
-const yaml = require('./yaml-lib.cjs')();
+const yaml = require('./which.cjs').yaml();
 const [action, username] = process.argv.slice(2);
 function run(args, input) {
   const result = spawnSync('sops', args, {input, encoding:'utf8', maxBuffer:4 * 1024 * 1024});

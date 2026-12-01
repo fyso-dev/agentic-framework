@@ -1,8 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ProjectDirectory,
-    [string]$ToolsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Fyso\tools'),
-    [string]$ArchiveDirectory
+    [string]$ToolsDirectory,
+    [string]$ArchiveDirectory,
+    [string]$InitialPassword
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,7 @@ $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDi
 $oldPath = $env:Path
 $oldSopsRops = $env:MISE_SOPS_ROPS
 $oldAgeKey = $env:SOPS_AGE_KEY_FILE
+$oldInitialPassword = $env:FYSO_INITIAL_PASSWORD
 Push-Location $project
 try {
     $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$oldPath"
@@ -30,9 +32,30 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not trust the generated project.' }
     & $mise exec core:node@24.15.0 -- node $bootstrap
     if ($LASTEXITCODE -ne 0) { throw 'Could not provision the verified Windows release binaries.' }
-    & $mise install
-    if ($LASTEXITCODE -ne 0) { throw 'Could not install the generated project dependencies.' }
-    & $mise run setup
+    # A download mise could not open as an archive ("failed to open zip archive", measured on the
+    # x64 runner in 3 of 5 first creates, always one tool) fails the whole install, and the same
+    # install passes again at once. Say what the download held, drop it and try again, three times
+    # at most: a cache file is all that is removed.
+    $downloads = Join-Path $(if ($env:MISE_DATA_DIR) { $env:MISE_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'mise' }) 'downloads'
+    for ($attempt = 1; ; $attempt++) {
+        & $mise install
+        if ($LASTEXITCODE -eq 0) { break }
+        if ($attempt -ge 3) { throw 'Could not install the generated project dependencies.' }
+        Get-ChildItem -LiteralPath $downloads -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            $head = [byte[]]::new(4)
+            $stream = [IO.File]::Open($_.FullName, 'Open', 'Read', 'ReadWrite')
+            try { $read = $stream.Read($head, 0, 4) } finally { $stream.Dispose() }
+            Write-Host "mise download left after a failed install: $($_.Name), $($_.Length) bytes, starts $([BitConverter]::ToString($head, 0, $read))"
+        }
+        Remove-Item -LiteralPath $downloads -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "mise install failed (attempt $attempt of 3); trying again."
+    }
+    try {
+        if ($InitialPassword) { $env:FYSO_INITIAL_PASSWORD = $InitialPassword }
+        & $mise run setup
+    } finally {
+        $env:FYSO_INITIAL_PASSWORD = $oldInitialPassword
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Could not initialize project encryption.' }
     & $mise run web-auth:install
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows web login service.' }

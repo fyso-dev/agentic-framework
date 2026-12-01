@@ -1,10 +1,14 @@
 [CmdletBinding()]
 param(
-    [string]$ToolsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Fyso\tools'),
+    [string]$ToolsDirectory,
     [string]$ArchiveDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$ToolsDirectory) {
+    $ToolsDirectory = if ($env:FYSO_HOME) { Join-Path $env:FYSO_HOME 'tools' }
+    else { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Fyso\tools' }
+}
 if ($env:OS -ne 'Windows_NT' -or [Environment]::OSVersion.Version.Build -lt 22000) {
     throw 'Fyso requires Windows 11 or newer.'
 }
