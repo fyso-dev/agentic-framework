@@ -19,6 +19,13 @@ function which(command, env = process.env) {
 }
 
 // The yaml library ships with the pinned mise `yaml` CLI: load it from beside that command.
-const yaml = (env = process.env) => createRequire(which('yaml', env))('yaml');
+/** The `yaml` library: on Windows from mise's npm:yaml install, elsewhere from beside the `yaml` command on PATH. */
+function yaml(env = process.env) {
+  if (process.platform === 'win32') {
+    const prefix = require('node:child_process').execFileSync('mise.exe', ['where', 'npm:yaml'], {encoding: 'utf8', env}).trim();
+    return require(path.join(prefix, 'node_modules', 'yaml'));
+  }
+  return createRequire(which('yaml', env))('yaml');
+}
 
 module.exports = {which, yaml};

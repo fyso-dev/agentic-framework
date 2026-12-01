@@ -12,8 +12,7 @@ import { bizTarget } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
 import { hostFactsFor } from "../create/preflight.ts";
 import { installSource } from "../create/request.ts";
-import { personPath, spawnMise } from "../environments/mise.ts";
-import { linuxPathOf, localFolder, windowsListeningPorts, WSL_DISTRIBUTION, wslWindowsPath } from "../environments/wsl.ts";
+import { configureNativeMise, personPath, spawnMise } from "../environments/mise.ts";
 import { legacySources, reconcile } from "../registry/legacy.ts";
 import { appDataDir } from "../registry/store.ts";
 import { ACTION_KINDS, CREATE_COMMANDS, type ActionKind, type CreateCommand, type Snapshot, type View } from "../shared/api.ts";
@@ -29,15 +28,15 @@ const rendererDir = join(root, "src", "renderer");
 const ORIGIN = "app://fyso";
 const dataDir = appDataDir();
 const traits = desktopTraits(process.platform);
-/** Windows: environments live in this WSL2 distribution (as with the Qt wizard); elsewhere on this machine. */
-const distribution = process.platform === "win32" ? WSL_DISTRIBUTION : null;
+const nativeWindows = process.platform === "win32";
 /**
  * install.py with its locales and workflow, staged by `mise run stage-installer`
  * (installer/qt/build.py); a package carries the same folder as plain files (electron-builder.yml).
  */
 const installerResources = app.isPackaged
   ? join(process.resourcesPath, "installer")
-  : join(root, ".data", "installer", "package", "packages", "dev.fyso.setup", "data");
+  : nativeWindows ? join(root, "..", "windows") : join(root, ".data", "installer", "package", "packages", "dev.fyso.setup", "data");
+if (nativeWindows) configureNativeMise(join(installerResources, "Invoke-FysoNativeMise.ps1"));
 
 // A test or live check that sets FYSO_HOME keeps Chromium's own files there too, so it never
 // writes in the person's profile, and its single-instance lock is its own.
@@ -196,9 +195,9 @@ async function main(): Promise<void> {
     page: (ok) =>
       `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? "biz.page_done" : "biz.page_failed"))}</p></body>`,
     connect: async (folder, log, grant, origin) => {
-      const place = { folder, distribution: distribution ?? undefined };
-      await handOff(localFolder(place), grant);
-      await linkCheckout(localFolder(place), extension);
+      const place = { folder };
+      await handOff(folder, grant);
+      await linkCheckout(folder, extension);
       return spawnMise(place, extensionArgs(extension, { bizUrl: grant.origin, organization: origin.organization, projectId: origin.projectId }), log);
     },
     onChange: (view) => window?.webContents.send("fyso:biz-view", view),
@@ -210,17 +209,14 @@ async function main(): Promise<void> {
     lang: lng,
     source: installSource(process.env),
     platform: process.platform,
+    nativeWindows,
     path: () => personPath(),
-    hostFacts: skipPreflight ? null : hostFactsFor(process.platform, { resources: installerResources, distribution: WSL_DISTRIBUTION, lang: lng }),
-    distribution,
-    ...(distribution ? { defaultFolder: "~/Fyso", hostListeners: windowsListeningPorts } : {}),
+    hostFacts: skipPreflight ? null : hostFactsFor(process.platform),
+    ...(process.env.FYSO_HOME && nativeWindows ? { defaultFolder: join(dataDir, "environments") } : {}),
     chooseFolder: async (current) => {
-      // Windows: the dialog browses the distribution's files; only a folder inside it is taken.
-      const defaultPath = distribution ? wslWindowsPath(distribution, current.startsWith("/") ? current : "/home") : current;
-      const options: Electron.OpenDialogOptions = { defaultPath, properties: ["openDirectory", "createDirectory"] };
+      const options: Electron.OpenDialogOptions = { defaultPath: current, properties: ["openDirectory", "createDirectory"] };
       const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-      const chosen = result.canceled ? null : (result.filePaths[0] ?? null);
-      return chosen && distribution ? linuxPathOf(distribution, chosen) : chosen;
+      return result.canceled ? null : (result.filePaths[0] ?? null);
     },
     confirmRemove: async (name, folder) => {
       const options: Electron.MessageBoxOptions = {

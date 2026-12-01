@@ -128,9 +128,12 @@ async function listenSocket(server,socket) {
 }
 module.exports={validate,configure,createServer,listenSocket,runUpdate,SetupError};
 if(require.main===module){
-  for(const name of ['FYSO_ROOT','FYSO_DATA','FYSO_OMB_PORT','FYSO_HTTP_PORT','FYSO_CONNECTOR_SETUP_SOCKET','FYSO_ADMIN_USER','FYSO_ADMIN_PASSWORD'])if(!process.env[name])throw new Error(`Missing ${name}`);
+  const windows = process.platform === 'win32';
+  const endpoint = windows ? 'FYSO_CONNECTOR_SETUP_PORT' : 'FYSO_CONNECTOR_SETUP_SOCKET';
+  for(const name of ['FYSO_ROOT','FYSO_DATA','FYSO_OMB_PORT','FYSO_HTTP_PORT',endpoint,'FYSO_ADMIN_USER','FYSO_ADMIN_PASSWORD'])if(!process.env[name])throw new Error(`Missing ${name}`);
   process.umask(0o077);
   const server=createServer();
-  listenSocket(server,process.env.FYSO_CONNECTOR_SETUP_SOCKET).catch(()=>{console.error('Connector setup socket unavailable');process.exitCode=1;});
+  const listen = windows ? require('./private-loopback.cjs').listenLoopback : listenSocket;
+  Promise.resolve().then(()=>listen(server,process.env[endpoint])).catch(()=>{console.error('Connector setup listener unavailable');process.exitCode=1;});
   process.once('SIGTERM',()=>server.close(()=>process.exit(0)));
 }

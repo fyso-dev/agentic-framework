@@ -5,6 +5,7 @@
 // stdin for init/add: the native entry, then optionally a line with the password.
 const fs = require('node:fs'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {randomInt} = require('node:crypto');
 const yaml = require('./which.cjs').yaml();
 const [action, username] = process.argv.slice(2);
 function run(args, input) {
@@ -12,17 +13,8 @@ function run(args, input) {
   if (result.status !== 0) throw Error('SOPS could not update the encrypted users; secrets were not changed');
   return result.stdout;
 }
-// sops reads a file, and on Linux /dev/stdin cannot be opened when stdin is the socket node provides.
-function encrypt(args, text) {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fyso-sops-'));
-  try {
-    const file = path.join(dir, 'plain');
-    fs.writeFileSync(file, text, {mode:0o600});
-    return run([...args, file]);
-  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
-}
 try {
-  if (!['init','add','remove','show'].includes(action) || !/^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/.test(username || '')) throw Error('Invalid action or username');
+  if (!['init','add','add-generated','remove','show'].includes(action) || !/^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/.test(username || '')) throw Error('Invalid action or username');
   const original = fs.readFileSync('secrets.enc.yaml', 'utf8');
   const secrets = yaml.parse(run(['decrypt', '--output-type', 'yaml', 'secrets.enc.yaml']));
   const entries = String(secrets.FYSO_AUTH_USERS || '').split(/[\n,]+/).filter(Boolean);
@@ -44,7 +36,18 @@ try {
     users.delete(username);
     delete passwords[username];
   } else {
-    const input = fs.readFileSync(0, 'utf8');
+    let input;
+    if (action === 'add-generated') {
+      const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+      const password = Array.from({length:4}, () => Array.from({length:4}, () => alphabet[randomInt(alphabet.length)]).join('')).join('-');
+      const result = spawnSync('caddy.exe', ['hash-password', '--algorithm', 'bcrypt', '--bcrypt-cost', '12'], {
+        input: password, encoding: 'utf8', windowsHide: true,
+      });
+      if (result.status !== 0) throw Error('Caddy could not hash the new password');
+      input = `${username}:${result.stdout.trim()}\n${password}`;
+    } else {
+      input = fs.readFileSync(0, 'utf8');
+    }
     const at = input.indexOf('\n');
     const entry = at < 0 ? input : input.slice(0, at), password = at < 0 ? '' : input.slice(at + 1);
     if (!entry.startsWith(`${username}:$2`) || entry.includes(',') || password.includes('\n')) throw Error('Invalid native bcrypt user entry');
@@ -54,7 +57,7 @@ try {
   }
   secrets.FYSO_AUTH_USERS = [...users.values()].join(',');
   if (Object.keys(passwords).length) secrets.FYSO_AUTH_PASSWORDS = JSON.stringify(passwords); else delete secrets.FYSO_AUTH_PASSWORDS;
-  const encrypted = encrypt(['encrypt', '--filename-override', 'secrets.enc.yaml', '--input-type', 'yaml', '--output-type', 'yaml'], yaml.stringify(secrets));
+  const encrypted = run(['encrypt', '--filename-override', 'secrets.enc.yaml', '--input-type', 'yaml', '--output-type', 'yaml'], yaml.stringify(secrets));
   // A concurrent editor must never be overwritten.
   if (fs.readFileSync('secrets.enc.yaml', 'utf8') !== original) throw Error('Secrets changed concurrently; retry');
   const temporary = `secrets.enc.yaml.${process.pid}.tmp`;
@@ -67,4 +70,5 @@ try {
   const runtime = path.join(process.env.FYSO_DATA, 'web-auth/runtime');
   for (const name of ['sessions.db', 'sessions.db-wal', 'sessions.db-shm']) fs.rmSync(path.join(runtime,name), {force:true});
   console.log('Encrypted local users updated; all web sessions invalidated. App permissions are in project/auth/tinyauth.yaml.');
+  if (action === 'add-generated') console.log(`User      ${username}\nPassword  ${passwords[username]}`);
 } catch (error) { console.error(error.message); process.exitCode = 1; }

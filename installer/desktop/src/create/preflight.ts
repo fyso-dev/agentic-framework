@@ -110,9 +110,8 @@ export function windowsHostFacts(script: string, distribution: string, lang: "es
   };
 }
 
-/** This system's check; `resources` is the staged installer folder (windows.ps1 lives there). */
-export function hostFactsFor(platform: NodeJS.Platform, options: { resources: string; distribution: string; lang: "es" | "en" }): (path: string) => Promise<HostFacts> {
-  if (platform === "darwin") return macHostFacts;
-  if (platform === "win32") return windowsHostFacts(join(options.resources, "windows.ps1"), options.distribution, options.lang);
-  return hostFacts;
+/** Native Windows prerequisites are checked by the PowerShell installer. */
+export function hostFactsFor(platform: NodeJS.Platform): ((path: string) => Promise<HostFacts>) | null {
+  if (platform === "win32") return null;
+  return platform === "darwin" ? macHostFacts : hostFacts;
 }

@@ -35,11 +35,12 @@ _message_after_copy: |
     git init -b main
     git add .
     git commit -m "chore: initialize Fyso project"
-    mise trust && mise install
+    mise trust
+    mise install
     mise run setup      # encryption key + secrets file; choose a local login password
     mise run up         # Dagu, OpenMausBot and Caddy
 
-  Then open http://panel.localhost:{{ port_base }}
+  Then open http://panel.{{ web_domain or (project_slug ~ '-' ~ port_base ~ '.localhost') }}:{{ port_base }}
 
 project_name:
   type: str

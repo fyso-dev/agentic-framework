@@ -12,7 +12,7 @@ const urls = Object.fromEntries(['panel','auth','dagu','omb'].map(app => [app, w
 if (process.argv[2] === 'config') {
   require('./bot-versioning.cjs').write();
   const extensions = require('./extensions.cjs');
-  const appFiles = [...fs.globSync('framework/apps/*.yaml'), ...fs.globSync('project/apps/*/app.yaml'), ...extensions.glob('extensions/*/app.yaml')];
+  const appFiles = ['framework/apps/*.yaml', 'project/apps/*/app.yaml', 'extensions/*/app.yaml'].flatMap(extensions.glob);
   const apps = appFiles.map(file => {
     const substitute = value => typeof value === 'string' ? value.replace(/\$\{(FYSO_[A-Za-z0-9_]+)\}/g, (match,name) => env[name] ?? match) :
       Array.isArray(value) ? value.map(substitute) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k,v]) => [k,substitute(v)])) : value;

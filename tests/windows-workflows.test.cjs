@@ -1,0 +1,42 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+test('Windows refreshes framework workflow copies and preserves project edits', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-windows-workflows-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const project = path.join(root, 'project', 'workflows');
+  const framework = path.join(root, 'framework', 'workflows');
+  for (const folder of [project, framework]) fs.mkdirSync(folder, {recursive: true});
+  const source = path.join(framework, 'example.yaml');
+  const workflow = path.join(project, 'fyso-example.yaml');
+  const custom = path.join(project, 'custom.yaml');
+  const original = 'name: initial\n';
+  fs.writeFileSync(source, original);
+  fs.writeFileSync(workflow, '../../framework/workflows/example.yaml\r\n');
+  fs.writeFileSync(custom, 'name: custom\n');
+  const refresh = () => execFileSync(process.execPath,
+    [path.join(__dirname, '../template/framework/scripts/windows-workflows.cjs')],
+    {env: {...process.env, FYSO_ROOT: root}});
+
+  refresh();
+  assert.match(fs.readFileSync(workflow, 'utf8'), /\nname: initial\n$/);
+  const refreshed = 'name: refreshed\n';
+  fs.writeFileSync(source, refreshed);
+  fs.writeFileSync(workflow, fs.readFileSync(workflow, 'utf8').replaceAll('\n', '\r\n'));
+  refresh();
+  assert.match(fs.readFileSync(workflow, 'utf8'), /\nname: refreshed\n$/);
+  const current = fs.readFileSync(workflow, 'utf8');
+  fs.unlinkSync(source);
+  refresh();
+  assert.equal(fs.readFileSync(workflow, 'utf8'), current);
+  const userEdit = fs.readFileSync(workflow, 'utf8').replace('name: refreshed', 'name: edited');
+  fs.writeFileSync(workflow, userEdit);
+  fs.writeFileSync(source, original);
+  refresh();
+  assert.equal(fs.readFileSync(workflow, 'utf8'), userEdit);
+  assert.equal(fs.readFileSync(custom, 'utf8'), 'name: custom\n');
+});

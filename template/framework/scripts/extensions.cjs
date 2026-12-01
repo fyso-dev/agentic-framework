@@ -1,5 +1,6 @@
 // Fixed extension slots; no registry or secret values on disk.
 const fs = require('node:fs');
+const path = require('node:path');
 const {spawn} = require('node:child_process');
 const yaml = require('./which.cjs').yaml();
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
@@ -9,7 +10,7 @@ function setSource(file, source) {
   answers.set('_src_path', source);
   fs.writeFileSync(file, answers.toString());
 }
-const glob = pattern => [...fs.globSync(pattern)].sort();
+const glob = pattern => fs.globSync(pattern).map(file => file.split(path.sep).join('/')).sort();
 const validId = id => /^[a-z][a-z0-9-]{1,30}$/.test(id);
 function secrets(id) {
   const file = `extensions/${id}/secrets.yaml`;

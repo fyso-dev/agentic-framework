@@ -1,7 +1,8 @@
 // Ask a stack's Unix sockets (Node's http, the same request the Swift app sends with curl):
 // its process-compose socket for its processes, and fyso-ext-biz's panel socket for its access.
-import { request } from "node:http";
-import { stat } from "node:fs/promises";
+import { request, type RequestOptions } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { parseProcesses, type Probe } from "./state.ts";
 import { askSocketsInWsl, type Place } from "./wsl.ts";
 
@@ -16,8 +17,12 @@ export async function askSocket(socket: string, path: string, timeoutMs = TIMEOU
   } catch {
     return { kind: "absent" };
   }
+  return ask({ socketPath: socket, path, timeout: timeoutMs });
+}
+
+function ask(options: RequestOptions): Promise<Asked> {
   return new Promise((resolve) => {
-    const req = request({ socketPath: socket, path, timeout: timeoutMs }, (res) => {
+    const req = request(options, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => (body += chunk));
@@ -50,7 +55,18 @@ export async function probe(socket: string): Promise<Probe> {
 
 /** Ask a socket of an environment's host: this machine, or its WSL distribution. */
 export async function probeAt(place: Place, socket: string): Promise<Probe> {
+  if (!place.distribution && process.platform === "win32") return probeWindows(place.folder);
   if (!place.distribution) return probe(socket);
   const [asked] = await askSocketsInWsl(place.distribution, [socket], "/processes", TIMEOUT_MS);
   return toProbe(asked ?? { kind: "absent" });
+}
+
+/** Use the same authenticated loopback endpoint as the project's Windows supervisor CLI. */
+export async function probeWindows(folder: string): Promise<Probe> {
+  const state = join(folder, ".data", "windows-supervisor");
+  const port = Number((await readFile(join(state, "port"), "utf8").catch(() => "")).trim());
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return { kind: "absent" };
+  const token = (await readFile(join(state, "token"), "utf8").catch(() => "")).trim();
+  if (!/^[a-f0-9]{32}$/.test(token)) return { kind: "no-answer" };
+  return toProbe(await ask({ host: "127.0.0.1", port, path: "/processes", timeout: TIMEOUT_MS, headers: { "X-PC-Token-Key": token } }));
 }
