@@ -80,7 +80,7 @@ test("a Keychain-only Mac is offered the connection; the token setup-token print
   assert.equal(f.connect.view().states?.claude, "keychain");
   assert.equal(f.connect.view().canConnectClaude, true);
   await f.connect.command({ kind: "connect", from: "engines" });
-  assert.equal(f.spawned[0]?.command, "/usr/bin/script");
+  assert.match(f.spawned[0]?.args.join(" ") ?? "", /\/usr\/bin\/script -q \/dev\/null/);
   assert.equal(f.spawned[0]?.env.FYSO_CLAUDE, "/opt/bin/claude");
   f.print(`\x1b]8;;${URL}\x07${URL}\x1b]8;;\x07\r\nPaste code here if prompted >`);
   assert.deepEqual(f.connect.view().claude, { kind: "signing-in", url: URL, asksCode: true });

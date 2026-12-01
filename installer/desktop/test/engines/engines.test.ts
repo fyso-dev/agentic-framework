@@ -39,11 +39,11 @@ test("Codex needs its command and its login file; Pi comes with each environment
 });
 
 test("credential files are where confine.cjs links them from", () => {
-  assert.deepEqual(credentialFiles({}, "/h"), { claude: "/h/.claude/.credentials.json", codex: "/h/.codex/auth.json", pi: "/h/.pi/agent/auth.json" });
-  assert.equal(credentialFiles({ CLAUDE_CONFIG_DIR: "/c" }, "/h").claude, "/c/.credentials.json");
+  assert.deepEqual(credentialFiles({}, "/h"), { claude: join("/h", ".claude", ".credentials.json"), codex: join("/h", ".codex", "auth.json"), pi: join("/h", ".pi", "agent", "auth.json") });
+  assert.equal(credentialFiles({ CLAUDE_CONFIG_DIR: "/c" }, "/h").claude, join("/c", ".credentials.json"));
 });
 
-test("the host check reads the files and asks `claude auth status`, without a token the app was started with", async () => {
+test("the host check reads the files and asks `claude auth status`, without a token the app was started with", { skip: process.platform === "win32" && "a shell-script stub" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "engines-"));
   try {
     const bin = join(dir, "bin");

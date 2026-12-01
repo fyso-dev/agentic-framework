@@ -149,6 +149,7 @@ export class ClaudeConnect {
       this.#stopRun();
       this.#set({ kind: "failed", reason: "timeout" });
     }, this.#deps.timeoutMs ?? TIMEOUT_MS);
+    this.#timer.unref();
     void run.exited.then(() => {
       if (this.#run !== run) return; // finished, cancelled or replaced
       this.#stopRun();

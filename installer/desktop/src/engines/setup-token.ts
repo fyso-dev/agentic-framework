@@ -30,7 +30,9 @@ export function setupTokenCommand(platform: NodeJS.Platform, claude: string, env
   // The person's own token must not answer for them; SHELL is what util-linux script runs `-c` with.
   const { CLAUDE_CODE_OAUTH_TOKEN: _ignored, ...rest } = env;
   const childEnv = { ...rest, FYSO_CLAUDE: claude, SHELL: "/bin/sh", TERM: "xterm-256color", COLUMNS: String(COLUMNS) };
-  if (platform === "darwin") return { command: "/usr/bin/script", args: ["-q", "/dev/null", "/bin/sh", "-c", line], env: childEnv };
+  // macOS's script stops when its input is a socket (Node's pipes are socket pairs: "tcgetattr/ioctl:
+  // Operation not supported on socket"); a plain pipe it accepts, so cat hands the input over.
+  if (platform === "darwin") return { command: "/bin/sh", args: ["-c", 'cat | /usr/bin/script -q /dev/null /bin/sh -c "$1"', "sh", line], env: childEnv };
   return { command: "script", args: ["-q", "-e", "-c", line, "/dev/null"], env: childEnv };
 }
 

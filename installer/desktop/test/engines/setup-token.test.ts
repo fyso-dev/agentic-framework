@@ -17,8 +17,8 @@ test("script(1) runs the CLI in a wide terminal; its path is an environment vari
   assert.equal(linux.env.SHELL, "/bin/sh", "util-linux script runs the line with $SHELL");
   assert.equal(linux.env.CLAUDE_CODE_OAUTH_TOKEN, undefined, "a token in the app's own environment would answer instead of the person");
   const mac = setupTokenCommand("darwin", "/opt/claude", {});
-  assert.equal(mac.command, "/usr/bin/script");
-  assert.deepEqual(mac.args.slice(0, 5), ["-q", "/dev/null", "/bin/sh", "-c", linux.args[3]]);
+  assert.equal(mac.command, "/bin/sh");
+  assert.deepEqual(mac.args, ["-c", 'cat | /usr/bin/script -q /dev/null /bin/sh -c "$1"', "sh", linux.args[3]], "BSD script refuses a socket as its input: a plain pipe through cat");
 });
 
 test("the output gives the sign-in URL, the paste prompt and the token, through colours and links", () => {
@@ -45,7 +45,7 @@ test("a pasted token must look like a Claude OAuth token", () => {
 
 // The real script(1) of this system (util-linux here, BSD on the macOS runner) with a stub CLI that
 // reads a code from its terminal like setup-token does: the pty and the wide terminal are real.
-test("through the system's script(1), the stub CLI gets a terminal, reads a code and prints its token on one line", async () => {
+test("through the system's script(1), the stub CLI gets a terminal, reads a code and prints its token on one line", { skip: process.platform === "win32" && "no script(1): not offered on Windows" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "setup-token-"));
   try {
     const claude = join(dir, "claude");
