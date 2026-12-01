@@ -115,6 +115,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-12-01: **Confined workflows failed on macOS when a home-folder PATH entry went through a link.** Seatbelt checks the link itself, and `toolchain()` allowed only where it leads. Node's spawn by name stops with EPERM at the first PATH entry it cannot look into, so every Dagu step that started `which` (or `git`, `sops`, `openmausbot`) failed with `spawnSync which EPERM`. The Bot Architect, the setup check and snapshots were affected. On macOS the links themselves are now readable; nothing beside them is, as a macOS 15 runner showed. Not on Linux, where a denied entry looks empty (ENOENT, skipped) and bubblewrap would bind the link's whole target. Framework scripts find `yaml` and `srt` in-process (`which.cjs`). Existing environments need `copier update`, then `mise run down && mise run up`.
+
 2026-11-30: **The desktop app builds, installs and runs on macOS and Windows, proven on CI runners.** Every pull request that touches it builds the packages on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, installs each and opens it with fresh data folders; on demand it also creates a local environment from the installed app and starts and stops it from the list. On Windows the environment lives in WSL2, which the hosted runner runs. Merging to `main` replaces the `desktop-preview` prerelease with the seven files. Findings:
 
 - electron-builder skips all signing in pull requests, ad hoc included, which left the macOS bundle's seal broken ("damaged" when downloaded). Pull requests now sign ad hoc like the release, and the job checks the seal.
