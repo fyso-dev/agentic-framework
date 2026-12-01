@@ -42,6 +42,24 @@ function ask(options: RequestOptions): Promise<Asked> {
   });
 }
 
+/**
+ * GET `path` on an extension's private API of a project running natively on Windows: the
+ * authenticated loopback address and token its supervisor gave it (windows-stack.cjs writes them
+ * to endpoints.json while the stack runs). Never throws.
+ */
+export async function askWindowsExtension(folder: string, id: string, path: string, timeoutMs = TIMEOUT_MS): Promise<Asked> {
+  let api: { port?: unknown; token?: unknown } | undefined;
+  try {
+    const endpoints = JSON.parse(await readFile(join(folder, ".data", "windows-supervisor", "endpoints.json"), "utf8")) as { extensions?: Record<string, typeof api> };
+    api = endpoints.extensions?.[id];
+  } catch {
+    return { kind: "absent" };
+  }
+  const port = api?.port, token = api?.token;
+  if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65535 || typeof token !== "string" || !token) return { kind: "absent" };
+  return ask({ host: "127.0.0.1", port: port as number, path, timeout: timeoutMs, headers: { "X-Fyso-Ext-Token": token } });
+}
+
 /** What a process-compose socket's answer says about the stack. */
 export function toProbe(asked: Asked): Probe {
   if (asked.kind !== "json") return asked;

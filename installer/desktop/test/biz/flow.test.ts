@@ -184,6 +184,8 @@ test("the install request for a Biz environment: the organization only, the proj
     "exec", "--", "framework/scripts/ext.sh", "apply", "add", "biz", "--",
     "-d", "biz_access_organization=acme",
   ]);
+  // Native Windows has no Bash: ext.sh's own Node entry.
+  assert.deepEqual(extensionArgs({ kind: "catalog" }, binding, true).slice(0, 5), ["exec", "--", "node", "framework/scripts/ext.cjs", "apply"]);
   assert.deepEqual(extensionArgs({ kind: "catalog" }, { ...binding, projectId: ID }).slice(-4), ["-d", "biz_access_organization=acme", "-d", `biz_access_project=${ID}`]);
   const local = { ...binding, bizUrl: parseBizUrl("http://localhost:3000")! };
   assert.deepEqual(extensionArgs({ kind: "catalog" }, local).slice(7, 9), ["-d", "biz_url=http://localhost:3000"]);

@@ -92,13 +92,29 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
   const stdio = ["ignore", handle.fd, handle.fd] as const;
   const [wsl, ...prefix] = WSL_EXE;
   const local = miseCommand(args);
+  // Natively on Windows the output comes through pipes, not the log file's handle: libuv gives a
+  // child a console without a window (CREATE_NO_WINDOW) only when no handle of ours is inherited,
+  // and this app has no console, so the task would get a console of its own, which Windows shows.
+  const piped = nativeMise !== undefined && !place.distribution;
   const child = place.distribution
     ? spawn(wsl, [...prefix, ...wslArgs(place.distribution, place.folder, miseArgv(args))], { stdio: [...stdio], windowsHide: true })
-    : spawn(local.command, local.args, { cwd: place.folder, env: { ...withoutAppImage(process.env), PATH: await personPath() }, stdio: [...stdio], detached: !nativeMise, windowsHide: true });
+    : spawn(local.command, local.args, {
+        cwd: place.folder,
+        env: { ...withoutAppImage(process.env), PATH: await personPath() },
+        stdio: piped ? ["ignore", "pipe", "pipe"] : [...stdio],
+        detached: !nativeMise,
+        windowsHide: true,
+      });
+  let written: Promise<unknown> = Promise.resolve();
+  for (const out of [child.stdout, child.stderr]) out?.on("data", (chunk: Buffer) => (written = written.then(() => handle.write(chunk)).catch(() => {})));
   const exited = new Promise<number>((resolve) => {
     child.on("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ENOENT" ? 127 : 1));
     child.on("exit", (status, signal) => resolve(status ?? (signal ? 1 : 0)));
   }).then(async (code) => {
+    // The stack `up` started may hold the pipes' other ends for as long as it runs.
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    await written;
     await handle.write(`[${new Date().toISOString()}] mise ${args[0] ?? ""}: exit ${code}\n`);
     await handle.close();
     return code;
@@ -116,5 +132,7 @@ export async function spawnMise(place: Place, args: readonly string[], log: stri
 
 /** Run a project task in the folder; resolves to its exit code (127: mise missing). */
 export async function runMiseTask(place: Place, task: MiseTask, log: string): Promise<number> {
-  return (await spawnMise(place, TASKS[task], log)).exited;
+  // Native Windows has no Bash: the hooks' Node runner (connect-extensions.sh's own body).
+  const args = task === "connect" && nativeMise && !place.distribution ? ["exec", "--", "node", "framework/scripts/connect-extensions.cjs"] : TASKS[task];
+  return (await spawnMise(place, args, log)).exited;
 }
