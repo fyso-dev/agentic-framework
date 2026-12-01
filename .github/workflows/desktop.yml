@@ -185,7 +185,10 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: smoke-${{ matrix.name }}
-          path: ${{ runner.temp }}/smoke/evidence
+          path: |
+            ${{ runner.temp }}/smoke/evidence
+            ${{ runner.temp }}/smoke/create-home/logs/create-*.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/logs/desktop.log
           if-no-files-found: warn
           retention-days: 14
       # The files a person downloads (no .app folder: an artifact zip drops its links and modes).
