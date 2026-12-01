@@ -377,6 +377,8 @@ The answer is data:
 
 Who appears in the list is the list server's decision; the panel does not grant access, and each instance still checks its own login. No extension code runs in the host.
 
+**Inside the Fyso desktop app (D102)** the same menu lists the app's environments instead, with the project name as its button and a "Crear entorno nuevo" entry. The app's panel window exposes `window.fysoDesktop` (`environments()`, `open(id)`, `create()`); the panel validates its answer as it validates a list server's (`src/lib/desktopHost.ts`). An extension's switcher is not shown there. In a browser nothing changes.
+
 ### Optional panel SDK
 
 Direct `ext:add` and `ext:update` activate installed tools and reload the running project before connection hooks, just like panel operations. Hooks wait for core services and their own extension processes, with a two-minute timeout.

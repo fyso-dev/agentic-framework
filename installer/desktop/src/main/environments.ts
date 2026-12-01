@@ -17,7 +17,8 @@ const POLL_MS = 2000;
 export const ACCESS_TTL_MS = 60_000;
 
 export type Shell = {
-  readonly url: (url: string) => Promise<void>;
+  /** Open the environment's panel in the app, signed in (panel-windows.ts). */
+  readonly panel: (environment: Environment, name: string, panelUrl: string) => Promise<void>;
   readonly folder: (folder: string) => Promise<void>;
   /** Ask the person before taking an environment off the list; true to go ahead. */
   readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
@@ -200,7 +201,7 @@ export class Environments {
   async act(kind: Exclude<ActionKind, "copy-password">, id: string): Promise<void> {
     const project = await this.#project(id);
     if (!project) return;
-    if (kind === "open-panel") return this.shell.url(project.info.panelUrl);
+    if (kind === "open-panel") return this.shell.panel(project.environment, project.name, project.info.panelUrl);
     if (kind === "open-folder") return this.shell.folder(localFolder(project.environment));
     if (kind === "remove") return this.#remove(id, project);
     const activity = this.#activities.get(id);

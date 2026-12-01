@@ -55,7 +55,19 @@
     "ombShort": "Agentes",
     "attention": "{{name}}: {{count}}",
     "switchInstance": "Cambiar de instancia",
-    "instances": "Instancias"
+    "instances": "Instancias",
+    "environments": "Entornos",
+    "switchEnvironment": "Cambiar de entorno",
+    "newEnvironment": "Crear entorno nuevo",
+    "envOpening": "Abriendo…",
+    "envState": {
+      "starting": "Iniciando",
+      "stopping": "Deteniendo",
+      "stopped": "Detenido",
+      "failed": "Con error",
+      "missing": "No disponible",
+      "running": "En marcha"
+    }
   },
   "nav": {
     "label": "Secciones",
