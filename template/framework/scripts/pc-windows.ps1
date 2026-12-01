@@ -9,7 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (!$env:FYSO_ROOT -or !$env:FYSO_DATA) { throw 'Run this command with the Fyso project environment.' }
-$executable = (Get-Command process-compose.exe -CommandType Application).Source
+$install = & mise.exe where 'aqua:F1bonacc1/process-compose'
+if ($LASTEXITCODE -ne 0 -or !$install) { throw 'Could not locate the pinned Process Compose installation.' }
+$executable = Join-Path $install 'process-compose.exe'
 $state = Join-Path $env:FYSO_DATA 'windows-supervisor'
 $portFile = Join-Path $state 'port'
 $tokenFile = Join-Path $state 'token'
