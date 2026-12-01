@@ -29,7 +29,7 @@ import { _electron as electron, type ElectronApplication, type Page } from "play
 import { readPending } from "../src/create/pending.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
 import { configureNativeMise, miseCommand } from "../src/environments/mise.ts";
-import { readPanelPassword } from "../src/environments/password.ts";
+import { PASSWORD_TASK, passwordFrom } from "../src/environments/password.ts";
 import { answers } from "../src/registry/legacy.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { readRegistry } from "../src/registry/store.ts";
@@ -174,11 +174,7 @@ async function panelBizSignIn(environment: Environment): Promise<Record<string, 
   const domain = panel.hostname.replace(/^panel\./, "");
   const browser = { "User-Agent": "Mozilla/5.0 Chrome/130.0.0.0", Accept: "text/html" };
   const user = answers(await readFile(join(environment.folder, ".copier-answers.yml"), "utf8")).get("admin_user") || "admin";
-  if (!PASSWORD) {
-    const read = await readPanelPassword({ folder: environment.folder });
-    assert.equal(read.kind, "read", "the project keeps the generated panel password");
-    PASSWORD = read.kind === "read" ? read.password : "";
-  }
+  if (!PASSWORD) PASSWORD = await readPassword(environment.folder);
   const login = await http(environment.port, `auth.${domain}`, "/api/user/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -354,6 +350,26 @@ async function panelExtensionChecks(environment: Environment, page: Page): Promi
   out.setupCheck = { ...check, outputs: undefined, result: outputJson(check, "CHECK") };
   out.doctors = await extensionChecks(environment.folder);
   return out;
+}
+
+/**
+ * The generated panel password, read as "Copy password" reads it (the project's
+ * `mise run web-auth:password`, readPanelPassword's task and parsing), with a longer time limit
+ * and, when it fails, its exit and the end of its stderr in the evidence (never stdout).
+ */
+async function readPassword(folder: string): Promise<string> {
+  const { command, args } = miseCommand(PASSWORD_TASK);
+  const ran = await promisify(execFile)(command, args, { cwd: folder, windowsHide: true, timeout: 5 * 60_000 }).then(
+    ({ stdout, stderr }) => ({ code: 0 as number | string | null, stdout, stderr, killed: false }),
+    (e: { code?: number | string; stdout?: string; stderr?: string; killed?: boolean }) => ({ code: e.code ?? null, stdout: "", stderr: String(e.stderr ?? ""), killed: Boolean(e.killed) }),
+  );
+  const read = passwordFrom(typeof ran.code === "number" ? ran.code : null, ran.stdout, ran.stderr);
+  if (read.kind !== "read") {
+    result.passwordRead = { kind: read.kind, code: ran.code, killed: ran.killed, stderrTail: ran.stderr.slice(-1500) };
+    await save();
+  }
+  assert.equal(read.kind, "read", "the project keeps the generated panel password");
+  return read.kind === "read" ? read.password : "";
 }
 
 /** `mise exec -- node framework/scripts/extensions.cjs doctors` in the project, with the mise the app runs. */
