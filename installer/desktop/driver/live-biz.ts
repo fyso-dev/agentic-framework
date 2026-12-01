@@ -412,12 +412,11 @@ try {
   await page.screenshot({ path: join(evidence, "biz-organization.png") });
   await page.click("#biz-bring");
   // The AI engine step (D100) comes before the form, for Fyso Business creates too.
-  await passEngineStep(page);
+  await passEngineStep(page, process.env.FYSO_LIVE_PLACEHOLDER_ENGINE === "1" ? "pi" : "claude");
   await page.waitForSelector("#create-biz-project:not([hidden])", { timeout: 10_000 });
   result.banner = await page.locator("#create-biz-project-text").innerText();
   await page.click("#create-choose");
   await page.fill('input[name="name"]', "CI Biz");
-  if (process.env.FYSO_LIVE_PLACEHOLDER_ENGINE === "1") await page.check('input[name="engine"][value="pi"]');
   // No panel user and no password to type (#138): the app generates the password.
   await page.fill('input[name="port"]', port);
   await page.screenshot({ path: join(evidence, "biz-form.png") });
