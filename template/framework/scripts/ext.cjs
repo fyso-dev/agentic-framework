@@ -101,7 +101,7 @@ function completed(pcw, name, {timeoutMs = 120_000} = {}) {
 function reloadWindows({login = true} = {}) {
   const {state, pcw} = windowsSupervisor();
   run('mise', ['exec', '--', 'node', 'framework/scripts/windows-stack.cjs', 'reload'], {out: 2});
-  pcw(['--config', path.join(state, 'stack.yaml'), '--disable-dotenv', 'project', 'update'], {out: 2});
+  pcw(['project', 'update', '-f', path.join(state, 'stack.yaml')], {out: 2});
   if (login && !process.env.FYSO_AUTH_UPSTREAM) {
     run('mise', ['exec', '--', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', 'framework/scripts/prepare-web-auth.ps1'], {out: 2});
     pcw(['process', 'restart', 'web-auth'], {out: 2});

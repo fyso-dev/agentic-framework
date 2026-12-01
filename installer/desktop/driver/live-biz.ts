@@ -161,6 +161,7 @@ const jar = (cookies: string[]) => cookies.filter((c) => !/=$/.test(c)).join("; 
  * the form's POST (303 to Biz), Biz's approval (302 back), the callback (303 to the panel page
  * with the Biz session), then the session's status.
  */
+let panelCookie = "";
 async function panelBizSignIn(environment: Environment): Promise<Record<string, unknown>> {
   const info = await readProjectInfo(environment);
   const panel = new URL(info.panelUrl);
@@ -195,6 +196,8 @@ async function panelBizSignIn(environment: Environment): Promise<Record<string, 
   out.callback = callback.status;
   out.callbackLocation = callback.headers.location ?? null;
   const bizSession = cookiesOf(callback);
+  // What the panel's own requests carry from here on (never written to the evidence).
+  panelCookie = jar([...session, ...bizSession]);
   out.bizSessionCookie = bizSession.some((c) => /fyso_biz_profile=/.test(c) && !/=$/.test(c));
   const status = await http(environment.port, panel.hostname, "/api/ext/biz/profile/status", {
     headers: { "User-Agent": browser["User-Agent"], Accept: "application/json", Cookie: jar([...session, ...bizSession]), "Sec-Fetch-Site": "same-origin" },
@@ -309,7 +312,10 @@ async function newExtensionCommit(): Promise<string> {
  */
 async function panelExtensionChecks(environment: Environment, page: Page): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
-  const session = await panelSession(environment, PASSWORD);
+  // The panel of a Biz-bound project admits its API only with the person's Biz session (the
+  // extension's project-access policy): sign in as the person does, then use both cookies.
+  await panelBizSignIn(environment);
+  const session = { ...(await panelSession(environment, PASSWORD)), cookie: panelCookie };
   out.newCommit = await newExtensionCommit();
   watch?.mark("panel: extension update");
   const update = await runWorkflow(session, "fyso-ext-install", { ID: "biz", MODE: "update" }, 15 * 60_000);
@@ -318,6 +324,8 @@ async function panelExtensionChecks(environment: Environment, page: Page): Promi
   out.accessAfterUpdate = await accessShown(page, environment.id, "connected", 4 * 60_000);
   out.signInPageAfterUpdate = (await panelBizSignIn(environment)).signInPage;
   watch?.mark("panel: scheduled workflows");
+  await panelBizSignIn(environment);
+  session.cookie = panelCookie;
   const dispatch = await runWorkflow(session, "ext-biz-dispatch", null, 5 * 60_000);
   out.dispatch = { ...dispatch, outputs: undefined, printed: lastJson(await runStdout(environment.folder, "ext-biz-dispatch", dispatch.runId)) };
   const sync = await runWorkflow(session, "ext-biz-sync", null, 10 * 60_000);
@@ -327,6 +335,8 @@ async function panelExtensionChecks(environment: Environment, page: Page): Promi
 
 // Windows: the desktop before the app starts, then every few seconds until the end.
 const baseline: ShownWindow[] = windows ? await visibleWindows() : [];
+// An empty desktop means the enumeration itself failed (Explorer always has a window): no vacuous pass.
+assert.ok(!windows || baseline.length > 0, "no visible window enumerated on the desktop");
 const watch = windows ? watchWindows(baseline) : null;
 
 const unconfined = confineOff(projects);

@@ -50,6 +50,8 @@ const save = () => writeFile(join(evidence, "create-windows.json"), JSON.stringi
 
 // The desktop before the app starts: what is there already (the WSL step's window, Explorer) is not the environment's.
 const baseline = await visibleWindows();
+// An empty desktop means the enumeration itself failed (Explorer always has a window): no vacuous pass.
+assert.ok(baseline.length > 0, "no visible window enumerated on the desktop");
 result.windowsBefore = baseline.map((w) => `${w.process}: ${w.title}`);
 const watch = watchWindows(baseline);
 const shownNow = async (): Promise<ShownWindow[]> => {

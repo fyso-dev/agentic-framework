@@ -9,7 +9,7 @@ import { answers } from "../src/registry/legacy.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { http, sleep } from "./helpers.ts";
 
-export type PanelSession = { readonly port: number; readonly host: string; readonly origin: string; readonly cookie: string };
+export type PanelSession = { readonly port: number; readonly host: string; readonly origin: string; cookie: string };
 
 /** Sign in with the project's local web login, as the browser does before the panel loads. */
 export async function panelSession(environment: Environment, password: string): Promise<PanelSession> {

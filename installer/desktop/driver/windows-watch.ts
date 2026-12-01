@@ -33,10 +33,11 @@ public static class FysoWindows {
   }
 }
 '@
+$tab = [string][char]9
 foreach ($line in [FysoWindows]::Visible()) {
-  $owner, $cls, $title = $line -split "\t", 3
+  $owner, $cls, $title = $line -split $tab, 3
   $name = (Get-Process -Id ([int]$owner) -ErrorAction SilentlyContinue).ProcessName
-  "$owner\t$name\t$cls\t$title"
+  [string]::Join($tab, @($owner, $name, $cls, $title))
 }`;
 
 export async function visibleWindows(): Promise<ShownWindow[]> {
