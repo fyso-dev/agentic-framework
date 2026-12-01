@@ -1,6 +1,6 @@
 // Native OMB export bundle; ambient CLI skills stay with the host, imported skills travel with the project.
-const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
-const yaml=createRequire(fs.realpathSync(execFileSync('which',['yaml'],{encoding:'utf8'}).trim()))('yaml');
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+const yaml=require('./which.cjs').yaml();
 const {portable}=require('./portable-state.cjs');
 async function run() {
   const env=process.env;

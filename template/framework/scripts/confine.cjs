@@ -103,11 +103,15 @@ function projectSockets({project, port}) {
 
 // Folders the toolchain is read from: mise's data, every PATH entry in the home folder
 // and where its links lead (the claude CLI links into ~/.local/share/claude), unless it
-// lies in a denied folder other than the home folder itself.
+// lies in a denied folder other than the home folder itself. A PATH entry reached through
+// a link in the home folder needs that link readable too: Seatbelt checks the link itself,
+// and a spawn by name stops with EPERM at the first PATH entry it cannot look into.
 function toolchain(env, home, denyRead) {
   const denied = denyRead.filter(p => p !== home);
   const dirs = new Set([env.MISE_DATA_DIR || path.join(home, '.local/share/mise')]);
   for (const dir of String(env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    for (let at = path.resolve(dir); inside(at, home) && at !== home; at = path.dirname(at))
+      try { if (fs.lstatSync(at).isSymbolicLink()) dirs.add(at); } catch {}
     if (!inside(real(dir), home)) continue;
     dirs.add(real(dir));
     let entries = [];
@@ -119,7 +123,7 @@ function toolchain(env, home, denyRead) {
 
 async function runtime() {
   let cli;
-  try { cli = fs.realpathSync(execFileSync('which', ['srt'], {encoding:'utf8'}).trim()); }
+  try { cli = require('./which.cjs').which('srt'); }
   catch { fail("sandbox-runtime is missing; run 'mise install'"); }
   const {SandboxManager} = await import(pathToFileURL(path.join(path.dirname(cli), 'index.js')).href);
   if (!SandboxManager.isSupportedPlatform()) fail(`no OS sandbox for ${process.platform}; set FYSO_CONFINE=off to run unconfined`);

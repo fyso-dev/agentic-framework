@@ -12,6 +12,7 @@ source "$(dirname "$0")/lib.sh"
 # Absolute: both scripts run Copier from a clean worktree of an older commit,
 # which may not contain the GitHub credential helper yet.
 auth="$(cd "$(dirname "$0")" && pwd)/github-auth.cjs"
+which_js="$(cd "$(dirname "$0")" && pwd)/which.cjs"
 ref=${REF:-}; src=${SRC:-}
 [[ -z $ref || $ref =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || fail "REF must be a tag, branch or commit"
 # Inside the sandbox (a Dagu step, D93) Copier cannot run: git init and clone write
@@ -40,11 +41,9 @@ JS
 fi
 answers=.copier-answers.yml
 answer() {
-  node - "$@" <<'JS'
+  FYSO_WHICH_JS="$which_js" node - "$@" <<'JS'
 const fs = require('node:fs');
-const {createRequire} = require('node:module');
-const {execFileSync} = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const yaml = require(process.env.FYSO_WHICH_JS).yaml();
 const [key, file, value] = process.argv.slice(2);
 const answers = yaml.parseDocument(fs.readFileSync(file, 'utf8'));
 if (answers.errors.length) throw answers.errors[0];

@@ -1,8 +1,7 @@
 // Fixed extension slots; no registry or secret values on disk.
 const fs = require('node:fs');
-const {createRequire} = require('node:module');
-const {execFileSync, spawn} = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const {spawn} = require('node:child_process');
+const yaml = require('./which.cjs').yaml();
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
 const parse = text => yaml.parse(text);
 function setSource(file, source) {

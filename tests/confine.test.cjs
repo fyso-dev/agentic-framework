@@ -112,6 +112,20 @@ test('the toolchain in the home folder is readable, unless it lies in a denied f
   assert.ok(!p.allowRead.includes(sibling));
 }));
 
+test('a PATH entry reached through a link in the home folder keeps the link readable', () => fixture(home => {
+  const root = path.join(home, 'work/demo'), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'confine-out-'));
+  for (const dir of [root, path.join(outside, 'bin'), path.join(home, 'real/bin')]) fs.mkdirSync(dir, { recursive: true });
+  fs.symlinkSync(path.join(outside, 'bin'), path.join(home, 'outbin'));
+  fs.symlinkSync(outside, path.join(home, 'nest'));
+  fs.symlinkSync(path.join(home, 'real'), path.join(home, 'inner'));
+  fs.symlinkSync(path.join(outside, 'bin'), path.join(home, 'work/other'));
+  const PATH = ['outbin', 'nest/bin', 'inner/bin', 'work/other'].map(d => path.join(home, d)).join(':');
+  const p = policy({ root, sharedKeys: [], allowRead: [], allowWrite: [] }, { PATH }, home);
+  for (const link of ['outbin', 'nest', 'inner', 'real/bin']) assert.ok(p.allowRead.includes(path.join(home, link)), link);
+  assert.ok(!p.allowRead.includes(path.join(home, 'nest/bin')));
+  assert.ok(!p.allowRead.includes(path.join(home, 'work/other')), 'a link beside the project stays denied');
+}));
+
 test('options: repeatable keys, colon-separated extra paths, and the command after --', () => {
   const { options, command } = parseArgs(['--root', '/p', '--shared-key', '/k1', '--shared-key', '/k2', '--allow-read', '/a:/b', '--allow-write', '', '--', 'node', 'x']);
   assert.deepEqual(options.sharedKeys, ['/k1', '/k2']);

@@ -394,7 +394,7 @@ test('scopes are saved as Dagu labels plus a project MCP entry, committed, and r
 test('the scope server gives a bot Dagu read and execute for its scope only, with OpenMausBot\'s header',{skip:!hasYaml&&'needs the pinned yaml package (mise)'},async()=>{
   const {root}=scopeProject();scopesLib.save(root,{scope:'ventas',workflows:['orders']});
   // The server serves the project it is installed in: install it in the fixture.
-  for(const file of ['fyso-mcp.cjs','project-map.cjs','dagu-mcp.cjs','dagu-scope.cjs','workflow-scopes.cjs','mcp-config.cjs'])fs.copyFileSync(path.join(path.dirname(server),file),path.join(root,'framework/scripts',file));
+  for(const file of ['fyso-mcp.cjs','project-map.cjs','dagu-mcp.cjs','dagu-scope.cjs','workflow-scopes.cjs','mcp-config.cjs','which.cjs'])fs.copyFileSync(path.join(path.dirname(server),file),path.join(root,'framework/scripts',file));
   fs.writeFileSync(path.join(root,'framework/agent-context.md'),'guide');
   const {srv,mcpCalls,port}=await fakeDagu({},DAGU_TOOLS);
   // As a bot's process has it: the port and the header, no login and no mise.

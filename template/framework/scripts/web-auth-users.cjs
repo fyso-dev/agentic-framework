@@ -4,9 +4,8 @@
 // terminal; nothing else prints credentials or decrypted YAML.
 // stdin for init/add: the native entry, then optionally a line with the password.
 const fs = require('node:fs'), path = require('node:path');
-const {createRequire} = require('node:module');
-const {spawnSync, execFileSync} = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const {spawnSync} = require('node:child_process');
+const yaml = require('./which.cjs').yaml();
 const [action, username] = process.argv.slice(2);
 function run(args, input) {
   const result = spawnSync('sops', args, {input, encoding:'utf8', maxBuffer:4 * 1024 * 1024});
