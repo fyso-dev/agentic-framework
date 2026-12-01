@@ -19,7 +19,7 @@ import { canonicalFolder } from "../registry/legacy.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
 import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mise.ts";
 import { probeAt } from "../environments/probe.ts";
-import { localFolder, runWsl, wslArgs, type Place } from "../environments/wsl.ts";
+import { localFolder, runWsl, wslArgs, WSL_DISTRIBUTION, type Place } from "../environments/wsl.ts";
 import { socketPath } from "../environments/project.ts";
 import type { CreateCommand, CreateError, CreateView } from "../shared/api.ts";
 import type { Bring } from "../biz/flow.ts";
@@ -38,6 +38,8 @@ export type CreatorDeps = {
   readonly lang: "es" | "en";
   readonly source: InstallSource;
   readonly platform: NodeJS.Platform;
+  /** Create new environments through the packaged native Windows adapter. */
+  readonly nativeWindows?: boolean;
   /** The PATH the install runs with (the person's login PATH). */
   readonly path: () => Promise<string>;
   /** Null skips the preflight (development only, see main.ts). */
@@ -117,7 +119,8 @@ export class Creator {
 
   /** A folder of this flow (a Linux path inside the distribution on Windows) where it lives. */
   #place(folder: string): Place {
-    return { folder, distribution: this.#deps.distribution ?? undefined };
+    const distribution = this.#deps.distribution ?? (this.#deps.nativeWindows && folder.startsWith("/") ? WSL_DISTRIBUTION : undefined);
+    return { folder, distribution };
   }
 
   /** The folder as this app's own file operations reach it. */
@@ -127,7 +130,7 @@ export class Creator {
 
   /** One spelling per project: symlinks resolved here; inside WSL (no realpath from Windows), normalized. */
   async #canonical(folder: string): Promise<CanonicalFolder | null> {
-    if (!this.#deps.distribution) return canonicalFolder(folder);
+    if (!this.#place(folder).distribution) return canonicalFolder(folder);
     return (await exists(this.#local(folder))) ? (posix.normalize(folder) as CanonicalFolder) : null;
   }
 
@@ -255,7 +258,7 @@ export class Creator {
       const missing = missingPrerequisites(this.#deps.platform, await this.#deps.hostFacts(path));
       if (missing.length) return this.#set({ kind: "form", error: { kind: "prerequisites", missing, fix: prerequisitesFix(this.#deps.platform) } });
     }
-    const script = join(this.#deps.resources, "install.py");
+    const script = join(this.#deps.resources, this.#deps.nativeWindows ? "Install-FysoNativeDesktop.ps1" : "install.py");
     if (!(await access(script).then(() => true, () => false))) return this.#set({ kind: "form", error: { kind: "resources" } });
     // Taken last: from here on the creator owns the Biz grant and must hand it over or revoke it.
     const bring = origin === "biz" ? (this.#deps.takeBring?.() ?? null) : null;
@@ -289,6 +292,7 @@ export class Creator {
     try {
       running.run = await runInstall({
         ...command,
+        nativeWindows: this.#deps.nativeWindows === true,
         request: requestLine(parsed.form, { folder: this.#folder, lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
         env: { ...withoutAppImage(process.env), PATH: path },
         log,
@@ -317,6 +321,9 @@ export class Creator {
    */
   async #installCommand(script: string): Promise<{ command: string; args: string[] } | null> {
     const distribution = this.#deps.distribution;
+    if (this.#deps.nativeWindows) {
+      return { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", script] };
+    }
     if (!distribution) return { command: "python3", args: [script, "--watch-stdin"] };
     const converted = await runWsl(wslArgs(distribution, null, ["wslpath", "-u", script]), { timeoutMs: 30_000 });
     const linuxScript = converted.stdout.toString("utf8").trim();
@@ -398,7 +405,7 @@ export class Creator {
 
   async #finish(s: Running, code: number | null): Promise<void> {
     await this.#saving;
-    if (code === 0 && s.target) return this.#register(s.target, s.name, s.log, s.bring?.origin ?? { kind: "local" });
+    if (code === 0 && s.target && !s.cancelling) return this.#register(s.target, s.name, s.log, s.bring?.origin ?? { kind: "local" });
     if (!s.target || !s.pending || !(await exists(this.#local(s.target.folder)))) {
       // Nothing was created: refused, or stopped before the workflow generated the project.
       await clearPending(this.#deps.dataDir);
@@ -445,7 +452,7 @@ export class Creator {
         id = same.id;
         return registry;
       }
-      const distribution = this.#deps.distribution;
+      const { distribution } = this.#place(target.folder);
       const environment: Environment = { id: newEnvironmentId(), name, folder, ...(distribution ? { distribution } : {}), port, origin };
       id = environment.id;
       return addEnvironment(registry, environment);

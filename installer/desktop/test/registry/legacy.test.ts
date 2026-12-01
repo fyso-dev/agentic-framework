@@ -89,7 +89,7 @@ test("one project reached through a symlink and through both registries is one e
   const { root, dataDir, sources } = await setup();
   const real = await project(join(root, "p", "real"), { name: "Real", slug: "real", port: 8400 });
   const link = join(root, "link");
-  await symlink(real, link);
+  await symlink(real, link, process.platform === "win32" ? "junction" : "dir");
   await writeFile(sources.linuxRegistry, `${link}\n${real}/\n`);
   await writeFile(sources.macRegistry, `8400\t${link}\n`);
 

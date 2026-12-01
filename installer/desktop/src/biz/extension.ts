@@ -65,7 +65,7 @@ export async function linkCheckout(folder: string, source: ExtensionSource): Pro
     () => true,
     () => false,
   );
-  if (!present) await symlink(source.path, link);
+  if (!present) await symlink(source.path, link, process.platform === "win32" ? "junction" : "dir");
 }
 
 /**

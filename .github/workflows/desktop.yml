@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - installer/desktop/**
+      - installer/windows/**
       - installer/qt/runtime/**
       - installer/make-dag.py
       - .github/workflows/desktop.yml
@@ -47,7 +48,7 @@ jobs:
       ELECTRON_CACHE: ${{ github.workspace }}/.desktop-cache/electron
       ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.desktop-cache/electron-builder
     steps:
-      # install.py and its workflow run inside Linux (WSL2 on Windows): keep LF line endings.
+      # Preserve the template's line endings when Copier reads the Windows checkout.
       - name: Keep line endings as committed
         if: runner.os == 'Windows'
         working-directory: .
@@ -78,7 +79,7 @@ jobs:
           case "$RUNNER_OS" in
             Linux) sysctl kernel.apparmor_restrict_unprivileged_userns || true; command -v bwrap socat fusermount fusermount3 || true ;;
             macOS) sw_vers; xcode-select -p || true ;;
-            Windows) wsl.exe --status || true; wsl.exe --version || true; wsl.exe -l -v || true ;;
+            Windows) node -p 'process.arch + " " + require("node:os").release()' ;;
           esac
       - name: Install dependencies
         run: |
@@ -90,7 +91,7 @@ jobs:
           npm run typecheck
           npm test
       - name: Stage install.py and its workflow
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: |
           python=$(command -v python3 || command -v python)
           "$python" ../qt/build.py --target linux --prepare-only --output .data/installer
@@ -164,46 +165,19 @@ jobs:
           else
             node driver/smoke.ts
           fi
-      # Windows: a WSL2 distribution as a person sets it up (a non-root default user, the tools
-      # the environment needs), then the app's WSL layer and its preflight against it
-      # (driver/wsl-check.ts). Hosted Windows runners run WSL2 (measured on windows-2025).
-      - name: Set up WSL2 and check the app's WSL layer
-        id: wsl
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        timeout-minutes: 15
-        env:
-          MSYS_NO_PATHCONV: "1" # Git Bash must pass Linux paths to wsl.exe untouched
-        run: |
-          wsl.exe --install --distribution Ubuntu --no-launch --web-download
-          # --exec runs a program without a shell (or a login PATH): give it one.
-          root() { wsl.exe --distribution Ubuntu --user root --exec /bin/sh -c "$1"; }
-          root 'useradd --create-home --shell /bin/bash fyso'
-          root 'printf "[user]\ndefault=fyso\n" > /etc/wsl.conf'
-          root 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 git curl rsync lsof bubblewrap socat >/dev/null'
-          # The live create clones this checkout from /mnt/d, which belongs to another user.
-          wsl.exe --distribution Ubuntu --user fyso --exec /usr/bin/git config --global --add safe.directory '*'
-          # Stopped, so wsl-check can show the app's poll does not start it.
-          wsl.exe --terminate Ubuntu
-          wsl.exe --list --verbose
-          FYSO_WSL_CHECK_SCRIPT="$(cygpath -w "$PWD/.data/installer/package/packages/dev.fyso.setup/data/windows.ps1")" node driver/wsl-check.ts
-          echo "source=$(wsl.exe --distribution Ubuntu --exec /usr/bin/wslpath -u "$(cygpath -w "$GITHUB_WORKSPACE")" | tr -d '\r')" >> "$GITHUB_OUTPUT"
-      # A local environment end to end from the installed app (driver/live-create.ts): on a runner
-      # no coding engine is signed in, so doctor must fail on that alone; then Start, the panel and
-      # Stop from the list. About 4 minutes, so only on demand: manual runs, or a pull request
-      # labelled desktop-live-create.
+      # The installed Windows package must create, start, check, and stop a native environment.
       - name: Create a local environment
         if: >-
-          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'mac-arm64' || (matrix.name == 'windows-x64' && steps.wsl.outcome == 'success')) &&
-          (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')) }}
+          ${{ !cancelled() && steps.installed.outputs.app &&
+          ((matrix.name == 'windows-x64' && github.event_name == 'push') ||
+          ((matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') &&
+          (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')))) }}
         timeout-minutes: 55
         env:
           FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
           FYSO_LIVE_PORT: "12000"
-          FYSO_SOURCE: ${{ runner.os == 'Windows' && steps.wsl.outputs.source || github.workspace }}
+          FYSO_SOURCE: ${{ github.workspace }}
           FYSO_REF: ${{ github.sha }}
-          # Git Bash would rewrite the Linux path in FYSO_SOURCE into a Windows one for node.
-          MSYS_NO_PATHCONV: "1"
-          MSYS2_ENV_CONV_EXCL: FYSO_SOURCE
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
           node driver/live-create.ts
@@ -211,7 +185,12 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: smoke-${{ matrix.name }}
-          path: ${{ runner.temp }}/smoke/evidence
+          path: |
+            ${{ runner.temp }}/smoke/evidence
+            ${{ runner.temp }}/smoke/create-home/logs/create-*.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/logs/desktop.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/startup.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/process-compose.log
           if-no-files-found: warn
           retention-days: 14
       # The files a person downloads (no .app folder: an artifact zip drops its links and modes).

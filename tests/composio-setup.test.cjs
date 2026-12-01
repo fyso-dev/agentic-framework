@@ -62,7 +62,8 @@ test('HTTP setup requires project login, exact origin, JSON and an exact route',
   const response=await fetch(url+'/api/composio/setup',{method:'POST',headers,body:JSON.stringify({apiKey:key})});assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');assert.deepEqual(await response.json(),{saved:true,active:true});assert.equal(calls,1);
  }finally{await new Promise(resolve=>server.close(resolve));}
 }));
-test('private socket keeps active listeners and non-socket files intact',()=>fixture(async f=>{
+test('private socket keeps active listeners and non-socket files intact',
+ {skip:process.platform==='win32'&&'Unix-domain socket transport'},()=>fixture(async f=>{
  const {listenSocket}=require('../template/framework/scripts/composio-setup.cjs');
  const socket=path.join(f.root,'s'),server=createServer(f.env,async()=>({saved:true,active:true}));
  await listenSocket(server,socket);
@@ -74,6 +75,24 @@ test('private socket keeps active listeners and non-socket files intact',()=>fix
   const regular=path.join(f.root,'keep');fs.writeFileSync(regular,'keep');
   await assert.rejects(listenSocket(createServer(f.env),regular),/unsafe/);assert.equal(fs.readFileSync(regular,'utf8'),'keep');
  }finally{await new Promise(resolve=>server.close(resolve));}
+}));
+
+test('connector loopback transport rejects invalid ports and leaves an active listener in place',()=>fixture(async f=>{
+ const {listenLoopback}=require('../template/framework/scripts/private-loopback.cjs');
+ const active=createServer(f.env);
+ await new Promise(resolve=>active.listen(0,'127.0.0.1',resolve));
+ const port=active.address().port;
+ try {
+  assert.throws(()=>listenLoopback(createServer(f.env),'0'),/explicit project loopback port/);
+  await assert.rejects(listenLoopback(createServer(f.env),port),{code:'EADDRINUSE'});
+  assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status,200);
+ } finally { await new Promise(resolve=>active.close(resolve)); }
+ const connector=createServer(f.env);
+ await listenLoopback(connector,port);
+ try {
+  assert.equal(connector.address().address,'127.0.0.1');
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/composio/setup`,{method:'POST'})).status,401);
+ } finally { await new Promise(resolve=>connector.close(resolve)); }
 }));
 
 test('managed MCP requests use the same private authentication and origin boundary',()=>fixture(async f=>{

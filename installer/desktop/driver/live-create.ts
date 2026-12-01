@@ -3,24 +3,22 @@
 // project, and doctor's only failures must be the missing engine sign-in. The app then
 // leaves a stopped partial install to resume after signing in. Then, as if the person had
 // signed in and resumed, the project goes on the list, and the list's Start, the panel behind
-// the gateway (from this system, through WSL's localhost forwarding on Windows) and Stop are
-// checked. Used on macOS and on Windows (inside WSL2) by .github/workflows/desktop.yml; it runs
+// the gateway and Stop are checked. Used on macOS and native Windows by .github/workflows/desktop.yml; it runs
 // on any system whose preflight passes.
 //
 //   FYSO_LIVE_APP      the packaged executable
 //   FYSO_SMOKE_DIR     an empty folder for this run's app data and evidence
 //   FYSO_LIVE_PORT     the port block to ask for (a multiple of 10)
 //
-// The project goes to ~/Fyso (the form's default, inside WSL on Windows: a native folder dialog
+// The project goes to the form's default folder (a native folder dialog
 // is not driven), from FYSO_SOURCE/FYSO_REF when set. Evidence: <FYSO_SMOKE_DIR>/evidence/create.json and .png.
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { request } from "node:http";
+import { request, type IncomingHttpHeaders } from "node:http";
 import { _electron as electron, type ElectronApplication } from "playwright-core";
 import { clearPending, readPending } from "../src/create/pending.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
-import { WSL_DISTRIBUTION } from "../src/environments/wsl.ts";
 import { canonicalFolder } from "../src/registry/legacy.ts";
 import { addEnvironment, type CanonicalFolder, type Environment, type PortBase } from "../src/registry/model.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../src/registry/store.ts";
@@ -37,30 +35,36 @@ const dir = required("FYSO_SMOKE_DIR");
 const port = required("FYSO_LIVE_PORT");
 const evidence = join(dir, "evidence");
 const home = join(dir, "create-home");
+const admin = "fixture-admin";
+const password = "una clave de prueba larga";
 await mkdir(evidence, { recursive: true });
 const env: Record<string, string> = { ...(process.env as Record<string, string>), FYSO_HOME: home, FYSO_LANG: "en" };
 delete env.ELECTRON_RUN_AS_NODE;
+if (process.platform === "win32") {
+  env.SOPS_AGE_KEY_FILE = join(home, "age.txt");
+  env.MISE_SOPS_AGE_KEY_FILE = env.SOPS_AGE_KEY_FILE;
+}
 
 const result: Record<string, unknown> = { platform: process.platform, arch: process.arch };
-const launch = () => electron.launch({ executablePath, args: [], env, chromiumSandbox: true, timeout: 60_000 });
+const launch = () => electron.launch({ executablePath, args: [], env, chromiumSandbox: true, timeout: process.platform === "win32" ? 120_000 : 60_000 });
 async function quit(app: ElectronApplication): Promise<void> {
   await app.evaluate(({ app }) => app.quit()).catch(() => {});
   await app.close().catch(() => {});
 }
 /** GET / on the gateway with the panel's host name, as a browser on this system would reach it. */
-function gateway(panelUrl: string): Promise<number> {
-  const url = new URL(panelUrl);
+function gateway(url: URL, headers: Record<string, string> = {}, body?: string): Promise<{ status: number; headers: IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: Number(url.port), path: "/", headers: { Host: url.host, Accept: "text/html" }, timeout: 15_000 }, (res) => {
+    const req = request({ host: "127.0.0.1", port: Number(url.port), path: url.pathname, method: body ? "POST" : "GET",
+      headers: { Host: url.host, Accept: "text/html", ...headers }, timeout: 15_000 }, (res) => {
       res.resume();
-      resolve(res.statusCode ?? 0);
+      resolve({ status: res.statusCode ?? 0, headers: res.headers });
     });
     req.on("timeout", () => req.destroy(new Error("timeout")));
     req.on("error", reject);
-    req.end();
+    req.end(body);
   });
 }
-let pendingFolder: string | null = null;
+let environment: Environment | undefined;
 const app = await launch();
 try {
   const page = await app.firstWindow();
@@ -69,8 +73,8 @@ try {
   await page.waitForSelector('#create-local[data-create="form"]', { timeout: 5000 });
   await page.fill('input[name="name"]', "CI Create");
   await page.check('input[name="engine"][value="claude"]');
-  await page.fill('input[name="admin"]', "admin");
-  await page.fill('input[name="password"]', "una clave de prueba larga");
+  await page.fill('input[name="admin"]', admin);
+  await page.fill('input[name="password"]', password);
   await page.fill('input[name="port"]', port);
   const t0 = performance.now();
   await page.click("#create-submit");
@@ -103,27 +107,38 @@ try {
   const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
   const log = pending?.log ?? (newest ? join(logs, newest) : null);
   if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-60);
-  // Expected on a machine with no signed-in engine: everything up to doctor worked, and doctor
-  // failed only on the engine sign-in.
-  assert.equal(result.final, "partial", `the create ended as ${String(result.final)}`);
-  assert.ok(pending, "no partial install was recorded");
-  assert.equal(pending.phase, "doctor", `it stopped before doctor, at ${pending.phase}`);
-  const checks = pending.checks ?? [];
-  assert.ok(checks.length > 0, "doctor reported no failed check");
-  assert.deepEqual(checks.filter((c) => !/signed in/.test(c)), [], "doctor failed on something other than the engine sign-in");
-  assert.equal(result.registered, 0, "a partial install was registered");
-  pendingFolder = pending.folder;
+  if (process.platform === "win32") {
+    assert.equal(result.final, "done");
+    assert.equal(pending, null);
+    const registry = await readRegistry(home);
+    assert.equal(registry.environments.length, 1);
+    environment = registry.environments[0]!;
+    assert.equal(environment.distribution, undefined);
+    await page.click("#create-to-list");
+    await row(page, environment.id).locator('button[data-action="stop"]').click();
+    await waitState(page, environment.id, "stopped", 3 * 60_000);
+  } else {
+    // macOS doctor checks the engine sign-in as well as the running services.
+    assert.equal(result.final, "partial", `the create ended as ${String(result.final)}`);
+    assert.ok(pending, "no partial install was recorded");
+    assert.equal(pending.phase, "doctor", `it stopped before doctor, at ${pending.phase}`);
+    const checks = pending.checks ?? [];
+    assert.ok(checks.length > 0, "doctor reported no failed check");
+    assert.deepEqual(checks.filter((c) => !/signed in/.test(c)), [], "doctor failed on something other than the engine sign-in");
+    assert.equal(result.registered, 0, "a partial install was registered");
+    const folder = await canonicalFolder(pending.folder) as CanonicalFolder;
+    const registered: Environment = { id: newEnvironmentId(), name: "CI Create", folder, port: Number(port) as PortBase, origin: { kind: "local" } };
+    await updateRegistry(home, (r) => addEnvironment(r, registered));
+    await clearPending(home);
+    environment = registered;
+  }
 } finally {
   await writeFile(join(evidence, "create.json"), JSON.stringify(result, null, 2) + "\n");
   await quit(app);
 }
 
 // As after a sign-in and a resume: the project on the list, then Start, the panel, Stop.
-const distribution = process.platform === "win32" ? WSL_DISTRIBUTION : undefined;
-const folder = (distribution ? pendingFolder : await canonicalFolder(pendingFolder!)) as CanonicalFolder;
-const environment: Environment = { id: newEnvironmentId(), name: "CI Create", folder, ...(distribution ? { distribution } : {}), port: Number(port) as PortBase, origin: { kind: "local" } };
-await updateRegistry(home, (r) => addEnvironment(r, environment));
-await clearPending(home);
+assert.ok(environment);
 const listed = await launch();
 const list: Record<string, unknown> = {};
 result.list = list;
@@ -135,7 +150,22 @@ try {
   list.start = await waitState(page, environment.id, "running", 5 * 60_000);
   const info = await readProjectInfo(environment);
   list.panelUrl = info.panelUrl;
-  list.gatewayStatus = await gateway(info.panelUrl);
+  const panel = new URL(info.panelUrl);
+  list.gatewayStatus = (await gateway(panel)).status;
+  if (process.platform === "win32") {
+    const auth = new URL(panel);
+    auth.hostname = panel.hostname.replace(/^panel\./, "auth.");
+    auth.pathname = "/api/user/login";
+    const login = await gateway(auth, { Origin: auth.origin, "Content-Type": "application/json" }, JSON.stringify({ username: admin, password }));
+    assert.equal(login.status, 200, "the Windows login must accept the credentials entered in the app");
+    const cookie = login.headers["set-cookie"]?.[0]?.split(";")[0];
+    assert.ok(cookie, "the Windows login must issue a session cookie");
+    for (const [service, path] of [["panel", "/api/session"], ["dagu", "/api/v1/dags"], ["omb", "/api/bots"]] as const) {
+      const url = new URL(path, panel);
+      url.hostname = panel.hostname.replace(/^panel\./, `${service}.`);
+      assert.equal((await gateway(url, { Cookie: cookie })).status, 200, service);
+    }
+  }
   await page.screenshot({ path: join(evidence, "list-running.png") });
   await row(page, environment.id).locator('button[data-action="stop"]').click();
   list.stop = await waitState(page, environment.id, "stopped", 3 * 60_000);
