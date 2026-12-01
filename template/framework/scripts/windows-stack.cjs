@@ -121,6 +121,13 @@ async function writeStack(env) {
     DAGU_COORDINATOR_HOST: '127.0.0.1', DAGU_COORDINATOR_PORT: env.FYSO_DAGU_COORDINATOR_PORT,
     DAGU_COORDINATOR_HEALTH_PORT: env.FYSO_DAGU_COORDINATOR_HEALTH_PORT,
     DAGU_AUTH_MODE: 'basic', DAGU_AUTH_BASIC_USERNAME: admin.FYSO_ADMIN_USER, DAGU_AUTH_BASIC_PASSWORD: admin.FYSO_ADMIN_PASSWORD,
+    // What a workflow step receives, as run-dagu.sh passes it on Linux and macOS (Bot Architect
+    // needs FYSO_ROOT, FYSO_DATA and FYSO_OMB_PORT), plus what any Windows program needs.
+    ...use(['OPENMAUSBOT_URL', 'ALLOW_INSECURE_HTTP']),
+    DAGU_ENV_PASSTHROUGH_PREFIXES: ['TMPDIR', 'CLAUDE_CODE_TMPDIR', 'FYSO_', 'OPENMAUSBOT_', 'ALLOW_INSECURE_HTTP', 'MISE_DATA_DIR',
+      'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'MISE_TRUSTED_CONFIG_PATHS', 'MISE_SOPS_AGE_KEY_FILE', 'SOPS_AGE_KEY_FILE', 'CLAUDE_CONFIG_DIR',
+      'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'SystemRoot', 'SystemDrive',
+      'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'windir'].join(','),
   }, probe(base.FYSO_DAGU_PORT, '/api/v1/health', {Authorization: auth}));
   service('omb', [node, `${omb}/node_modules/openmausbot/cli.js`, 'serve', '--port', base.FYSO_OMB_PORT,
     '--data-dir', `${data}/omb`, '--no-pair', '--no-open'], {
