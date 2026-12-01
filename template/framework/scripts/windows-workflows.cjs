@@ -6,9 +6,13 @@ const reference = /^\.\.\/\.\.\/framework\/workflows\/([a-z0-9][a-z0-9-]*\.ya?ml
 const generated = /^# Fyso Windows workflow: ([a-z0-9][a-z0-9-]*\.ya?ml) ([0-9a-f]{64})\r?\n/;
 const digest = contents => createHash('sha256').update(contents.replace(/\r\n/g, '\n')).digest('hex');
 // Dagu 2.24.0 on Windows does not expand a variable in `working_dir` (a run of fyso-bot-architect
-// started in `<project>\${FYSO_ROOT}`); it resolves a relative one from the project root, where
-// the supervisor starts it. The Windows copy names the root as `.`.
-const forWindows = contents => contents.replace(/^working_dir: \$\{(?:FYSO_ROOT|ROOT)\}[ \t]*$/m, 'working_dir: .');
+// started in `<project>\${FYSO_ROOT}`) and resolves a relative one from the workflow file's folder
+// (`.` ran in `project\workflows`), so the Windows copy names the project root `../..`.
+// Steps run in PowerShell, which cannot start a Bash script: the ones with a Node form use it.
+const forWindows = contents => contents
+  .replace(/^working_dir: \$\{(?:FYSO_ROOT|ROOT)\}[ \t]*$/m, 'working_dir: ../..')
+  .replace(/\bframework\/scripts\/snapshot\.sh\b/g, 'node framework/scripts/snapshot.cjs')
+  .replace(/\bframework\/scripts\/panel-actions\.sh (plan|apply)\b/g, 'node framework/scripts/panel-actions.cjs $1');
 
 const root = process.env.FYSO_ROOT || process.cwd();
 const project = path.join(root, 'project', 'workflows');

@@ -52,5 +52,20 @@ test('a real symbolic link to a framework workflow becomes a generated copy, whi
   try { fs.symlinkSync('../../framework/workflows/bot-architect.yaml', workflow); } catch { t.skip('symbolic links need Developer Mode here'); return; }
   execFileSync(process.execPath, [path.join(__dirname, '../template/framework/scripts/windows-workflows.cjs')], {env: {...process.env, FYSO_ROOT: root}});
   assert.equal(fs.lstatSync(workflow).isSymbolicLink(), false);
-  assert.match(fs.readFileSync(workflow, 'utf8'), /^# Fyso Windows workflow: bot-architect\.yaml [0-9a-f]{64}\nname: fyso-bot-architect\nworking_dir: \.\n$/);
+  assert.match(fs.readFileSync(workflow, 'utf8'), /^# Fyso Windows workflow: bot-architect\.yaml [0-9a-f]{64}\nname: fyso-bot-architect\nworking_dir: \.\.\/\.\.\n$/);
+});
+
+test('Windows copies start the Node form of a step that has one', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-windows-steps-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const project = path.join(root, 'project', 'workflows');
+  const framework = path.join(root, 'framework', 'workflows');
+  for (const folder of [project, framework]) fs.mkdirSync(folder, {recursive: true});
+  fs.writeFileSync(path.join(framework, 'bots-apply.yaml'), 'steps:\n  - command: framework/scripts/snapshot.sh bots\n  - command: framework/scripts/panel-actions.sh apply\n  - command: framework/scripts/panel-actions.sh check\n');
+  fs.writeFileSync(path.join(project, 'fyso-bots-apply.yaml'), '../../framework/workflows/bots-apply.yaml\n');
+  execFileSync(process.execPath, [path.join(__dirname, '../template/framework/scripts/windows-workflows.cjs')], {env: {...process.env, FYSO_ROOT: root}});
+  const copy = fs.readFileSync(path.join(project, 'fyso-bots-apply.yaml'), 'utf8');
+  assert.match(copy, /command: node framework\/scripts\/snapshot\.cjs bots\n/);
+  assert.match(copy, /command: node framework\/scripts\/panel-actions\.cjs apply\n/);
+  assert.match(copy, /command: framework\/scripts\/panel-actions\.sh check\n/);
 });
