@@ -40,11 +40,10 @@ fi
 
 echo "Extensions"
 node framework/scripts/extensions.cjs check && ok "extension ports and required secrets" || bad "extension configuration failed"
-for check in extensions/*/doctor.sh; do
-  [ -f "$check" ] || continue
-  framework/scripts/run-ext.sh "$(basename "$(dirname "$check")")" -- bash "$check" \
-    && ok "$check" || bad "$check failed"
-done
+# Each extension's check (doctor.cjs, or doctor.sh), through its launcher: extensions.cjs doctors.
+while read -r state check; do
+  [ "$state" = ok ] && ok "$check" || bad "$check failed"
+done < <(node framework/scripts/extensions.cjs doctors || true)
 
 echo "Tools"
 for t in dagu openmausbot caddy process-compose sops; do
