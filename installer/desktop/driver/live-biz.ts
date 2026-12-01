@@ -131,6 +131,7 @@ async function follow(page: Page): Promise<{ final: string; seconds: number; sta
     const atS = Math.round((performance.now() - t0) / 1000);
     if (stage && stages.at(-1)?.stage !== stage) {
       stages.push({ stage, atS });
+      watch?.mark(`create: ${stage}`);
       console.log(`stage ${stage} at ${atS} s`);
     }
     seenRunning ||= state === "running";
@@ -316,6 +317,12 @@ async function panelExtensionChecks(environment: Environment, page: Page): Promi
   // extension's project-access policy): sign in as the person does, then use both cookies.
   await panelBizSignIn(environment);
   const session = { ...(await panelSession(environment, PASSWORD)), cookie: panelCookie };
+  // The catalog install (ext.cjs apply add) commits the extension's files; the checkout install this
+  // driver uses (ext:add) leaves them for the person to commit. Commit them as the catalog does, so
+  // the update runs on what a person has.
+  const project = (args: string[]) => promisify(execFile)("git", ["-C", environment.folder, "-c", "user.name=Fyso CI", "-c", "user.email=ci@example.invalid", ...args], { windowsHide: true });
+  await project(["add", "--", ".copier-answers.ext-biz.yml", ".config/mise/conf.d/ext-biz.toml", "extensions/biz", "project/workflows"]);
+  await project(["commit", "-q", "-m", "ext: add biz", "--", ".copier-answers.ext-biz.yml", ".config/mise/conf.d/ext-biz.toml", "extensions/biz", "project/workflows"]).catch(() => {});
   out.newCommit = await newExtensionCommit();
   watch?.mark("panel: extension update");
   const update = await runWorkflow(session, "fyso-ext-install", { ID: "biz", MODE: "update" }, 15 * 60_000);

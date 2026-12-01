@@ -69,7 +69,7 @@ async function supervisorStates(folder: string): Promise<Record<string, string> 
 
 /** Which of the environment's programs are running, by name (pids). */
 async function running(): Promise<Record<string, number>> {
-  const script = "Get-Process caddy,dagu,process-compose,tinyauth,node,mise,powershell,WindowsTerminal,OpenConsole -ErrorAction SilentlyContinue | Group-Object ProcessName | ForEach-Object { \"$($_.Name)=$($_.Count)\" }";
+  const script = "Get-Process caddy,dagu,process-compose,tinyauth,node,mise,powershell,WindowsTerminal,OpenConsole -ErrorAction SilentlyContinue | Group-Object ProcessName | ForEach-Object { \"$($_.Name)=$($_.Count)\" }; exit 0";
   const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true });
   return Object.fromEntries(stdout.split(/\r?\n/).filter((l) => l.includes("=")).map((l) => [l.split("=")[0]!, Number(l.split("=")[1])]));
 }
@@ -266,7 +266,7 @@ try {
   list.windowsWhileRunning = shown.map((w) => `${w.process} [${w.className}]: ${w.title}`);
   if (shown.length) {
     await page.screenshot({ path: join(evidence, "list-windows-console.png") });
-    list.closeWindow = await closeEnvironmentWindows(environment, shown, () => panelBehindLogin(environment, PASSWORD));
+    list.closeWindow = await closeEnvironmentWindows(environment, shown, () => panelBehindLogin(environment, PASSWORD)).catch((e: Error) => ({ error: e.message }));
   }
   await row(page, environment.id).locator('button[data-action="stop"]').click();
   list.stopAgain = await waitState(page, environment.id, "stopped", 3 * 60_000).catch((e: Error) => e.message);
