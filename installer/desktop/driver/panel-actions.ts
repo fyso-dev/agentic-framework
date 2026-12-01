@@ -30,7 +30,17 @@ export async function panelSession(environment: Environment, password: string): 
 async function api(session: PanelSession, path: string, init: { method?: string; body?: string } = {}): Promise<{ status: number; json: unknown; body: string }> {
   const headers: Record<string, string> = { Accept: "application/json", Cookie: session.cookie, "Sec-Fetch-Site": "same-origin", "User-Agent": "Mozilla/5.0 Chrome/130.0.0.0" };
   if (init.method === "POST") Object.assign(headers, { Origin: session.origin, "Content-Type": "application/json" });
-  const reply = await http(session.port, session.host, `/api/dagu/${path}`, { ...init, headers });
+  // An extension change ends by restarting the gateway; the panel waits that out, and so does this.
+  let reply: Awaited<ReturnType<typeof http>>;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      reply = await http(session.port, session.host, `/api/dagu/${path}`, { ...init, headers });
+      if (reply.status !== 502 || init.method === "POST" || attempt >= 30) break;
+    } catch (error) {
+      if (init.method === "POST" || attempt >= 30 || !/ECONNREFUSED|ECONNRESET|socket hang up/.test(String(error))) throw error;
+    }
+    await sleep(2000);
+  }
   let json: unknown = null;
   try {
     json = JSON.parse(reply.body);

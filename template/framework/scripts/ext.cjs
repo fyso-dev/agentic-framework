@@ -243,7 +243,9 @@ function apply(argv, env = process.env) {
   // update: Copier works in a worktree of HEAD, so a failed update leaves the project untouched;
   // the result reaches the project as one fast-forward commit.
   const {read, setSource} = require('./extensions.cjs');
-  const wt = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fyso-ext-update.'));
+  // Its long form: Windows' TEMP may name it in 8.3 form (RUNNER~1), which Copier then fails to
+  // relate to the same folder as Git reports it.
+  const wt = fs.realpathSync.native(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fyso-ext-update.')));
   fs.rmSync(wt, {recursive: true});
   git(['worktree', 'add', '-q', '--detach', wt, 'HEAD'], {out: 2});
   let changed = false, version = '';
