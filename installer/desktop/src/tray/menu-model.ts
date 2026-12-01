@@ -38,8 +38,9 @@ function actions(e: EnvironmentView, t: Translate): TrayAction[] {
       e.can.stop
         ? { kind: "action", action: "stop", id: e.id, label: t("action.stop"), enabled: true }
         : { kind: "action", action: "start", id: e.id, label: t("action.start"), enabled: e.can.start },
-      { kind: "action", action: "copy-password", id: e.id, label: t("action.copy_password"), enabled: true },
     );
+    // Signing in with Fyso Business, the local password is an emergency key, not offered.
+    if (e.signIn === "password") out.push({ kind: "action", action: "copy-password", id: e.id, label: t("action.copy_password"), enabled: true });
   }
   out.push({ kind: "action", action: "open-folder", id: e.id, label: t("action.open_folder"), enabled: true });
   return out;

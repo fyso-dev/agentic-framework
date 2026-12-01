@@ -6,7 +6,7 @@ import type { Environment, EnvironmentId } from "../../src/registry/model.ts";
 
 const environment = { id: "e1" as EnvironmentId, name: "Demo", folder: "/srv/demo", port: 10200, origin: { kind: "local" } } as unknown as Environment;
 const observed: Observed[] = [
-  { environment, info: { slug: "demo", panelUrl: "http://127.0.0.1:10200", socket: "/tmp/fyso-demo-10200.sock", log: "/srv/demo/.data/logs/desktop.log" }, probe: { kind: "absent" }, folderExists: true },
+  { environment, info: { slug: "demo", panelUrl: "http://127.0.0.1:10200", socket: "/tmp/fyso-demo-10200.sock", log: "/srv/demo/.data/logs/desktop.log", signIn: "password" }, probe: { kind: "absent" }, folderExists: true },
 ];
 const viewAfter = (activity: Activity) => buildSnapshot(observed, new Map(activity ? [["e1", activity]] : []), true).environments[0]!;
 
@@ -19,7 +19,7 @@ test("a start that failed because mise is missing says so; any other failure doe
 
 const biz = { ...environment, id: "b1" as EnvironmentId, name: "Biz", folder: "/srv/biz", port: 10220, origin: { kind: "biz", bizUrl: "https://fyso.biz", organization: "acme", organizationName: null, account: null, projectId: "p1", projectName: "Demo" } } as unknown as Environment;
 const running = { kind: "processes", processes: [{ name: "caddy", status: "Running", ready: true, exitCode: 0 }] } as const;
-const info = { slug: "x", panelUrl: "http://x", socket: "/tmp/none.sock", log: "/x.log" };
+const info = { slug: "x", panelUrl: "http://x", socket: "/tmp/none.sock", log: "/x.log", signIn: "password" } as const;
 
 test("both origins are listed in registry order", () => {
   const views = buildSnapshot([
@@ -46,4 +46,12 @@ test("a vanished folder is missing, offers removal and nothing else; a running s
   const stillUp = buildSnapshot([{ ...observed[0]!, folderExists: false, probe: running }], new Map(), true).environments[0]!;
   assert.equal(stillUp.state, "running");
   assert.equal(stillUp.can.remove, false);
+});
+
+test("how each environment signs in reaches the window and the tray", () => {
+  const views = buildSnapshot([
+    { environment, info, probe: running, folderExists: true },
+    { environment: biz, info: { ...info, signIn: "biz" }, probe: running, folderExists: true },
+  ], new Map(), true).environments;
+  assert.deepEqual(views.map((v) => [v.id, v.signIn]), [["e1", "password"], ["b1", "biz"]]);
 });

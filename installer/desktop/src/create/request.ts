@@ -14,6 +14,11 @@ export type CreateForm = {
   readonly engine: Engine;
   /** Blank: install.py picks the first free block. */
   readonly port: string;
+  /**
+   * Local only, and only when the person chose to type one ("Prefiero elegir mi contraseña"):
+   * 12 to 72 bytes, one line. Absent: the app generates it. It exists only in the request line.
+   */
+  readonly chosenPassword?: string;
 };
 
 export type FormField = keyof CreateForm | "folder";
@@ -50,13 +55,24 @@ function field(raw: Record<string, unknown>, key: string): string {
   return typeof raw[key] === "string" ? (raw[key] as string) : "";
 }
 
-/** Parse what the window sent. Returns the fields that are wrong, or the form. */
-export function parseForm(raw: unknown, folder: string): { ok: true; form: CreateForm } | { ok: false; fields: FormField[] } {
+/** What a panel password must be: install.py's own rule (bcrypt reads 72 bytes at most). */
+export function validPanelPassword(password: string): boolean {
+  const bytes = Buffer.byteLength(password);
+  return bytes >= 12 && bytes <= 72 && !LINE_BREAKS.test(password);
+}
+
+/**
+ * Parse what the window sent. Returns the fields that are wrong, or the form. A chosen password
+ * counts only for a local environment: a Fyso Business one always gets a generated one.
+ */
+export function parseForm(raw: unknown, folder: string, origin: "local" | "biz" = "local"): { ok: true; form: CreateForm } | { ok: false; fields: FormField[] } {
   const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+  const chosen = origin === "local" && "chosenPassword" in r ? field(r, "chosenPassword") : null;
   const form: CreateForm = {
     name: field(r, "name").trim(),
     engine: field(r, "engine") as Engine,
     port: field(r, "port").trim(),
+    ...(chosen === null ? {} : { chosenPassword: chosen }),
   };
   const port = Number(form.port);
   const wrong: FormField[] = [];
@@ -64,12 +80,13 @@ export function parseForm(raw: unknown, folder: string): { ok: true; form: Creat
   if (!folder || LINE_BREAKS.test(folder)) wrong.push("folder");
   if (!ENGINES.includes(form.engine)) wrong.push("engine");
   if (form.port && !(/^\d+$/.test(form.port) && port % 10 === 0 && port >= 1030 && port <= 65520)) wrong.push("port");
+  if (chosen !== null && !validPanelPassword(chosen)) wrong.push("chosenPassword");
   return wrong.length ? { ok: false, fields: wrong } : { ok: true, form };
 }
 
 export type RequestContext = {
   readonly folder: string;
-  /** The generated panel password (generatePanelPassword); 12 to 72 bytes, one line. */
+  /** Generated (generatePanelPassword) unless the person chose one; 12 to 72 bytes, one line. */
   readonly password: string;
   readonly lang: "es" | "en";
   readonly source: InstallSource;

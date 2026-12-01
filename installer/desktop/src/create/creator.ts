@@ -263,7 +263,7 @@ export class Creator {
   }
 
   async #start(raw: CreateForm, origin: "local" | "biz"): Promise<void> {
-    const parsed = parseForm(raw, this.#folder);
+    const parsed = parseForm(raw, this.#folder, origin);
     if (!parsed.ok) return this.#set({ kind: "form", error: { kind: "invalid", fields: parsed.fields } });
     const path = await this.#deps.path();
     if (this.#deps.hostFacts) {
@@ -310,7 +310,7 @@ export class Creator {
     try {
       running.run = await runInstall({
         ...command,
-        request: requestLine(parsed.form, { folder: this.#folder, password: (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
+        request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
         env: { ...withoutAppImage(process.env), PATH: path },
         log,
         onEvent: (event) => this.#onEvent(running, event),

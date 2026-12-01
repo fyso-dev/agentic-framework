@@ -1,16 +1,16 @@
 {
-  "startedAt": "2026-12-01T13:26:16.185Z",
+  "startedAt": "2026-12-01T16:18:01.750Z",
   "source": {
     "source": "<repo>",
-    "ref": "cd2aef38b1eff1f3f601818ae6d97be74c87bc5d",
-    "described": "desktop-preview",
+    "ref": "71ed824818dae7905a11d1c1eaf0d5415d8fe802",
+    "described": "desktop-preview-1-g71ed824",
     "uncommittedTrackedChanges": true
   },
   "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
   "confine": "on",
   "devOnly": "none in create, cancel and perf; failure skips the preflight",
   "create": {
-    "port": 12000,
+    "port": 9000,
     "firstRunChoice": {
       "listHidden": true
     },
@@ -61,30 +61,30 @@
       "stages": [
         {
           "stage": "preparing",
-          "atMs": 79
+          "atMs": 72
         },
         {
           "stage": "generating",
-          "atMs": 605
+          "atMs": 590
         },
         {
           "stage": "configuring",
-          "atMs": 5317
+          "atMs": 4767
         },
         {
           "stage": "starting",
-          "atMs": 13257
+          "atMs": 11674
         },
         {
           "stage": "checking",
-          "atMs": 27743
+          "atMs": 26191
         }
       ],
-      "ms": 30328,
+      "ms": 28753,
       "final": "done"
     },
     "argvSamples": {
-      "samples": 110,
+      "samples": 105,
       "leaks": []
     },
     "confineOffWrittenTo": [],
@@ -97,7 +97,7 @@
       "",
       "Ya figura en tu lista de entornos. El panel te pide el usuario admin y una contraseña: copiala con «Copiar contraseña» y pegala.",
       "",
-      "Contraseña copiada. En el panel entrá con el usuario admin y pegala; tu navegador puede recordarla para la próxima.",
+      "Contraseña copiada: se borra del portapapeles en 30 segundos. En el panel entrá con el usuario admin y pegala; tu navegador puede recordarla para la próxima.",
       "",
       "Abrir panel",
       "Copiar contraseña",
@@ -106,7 +106,7 @@
     "registered": {
       "name": "F3 Live",
       "folder": "<run>/create/projects/f3-live",
-      "port": 12000,
+      "port": 9000,
       "origin": {
         "kind": "local"
       }
@@ -117,16 +117,16 @@
       ],
       "ms": 3
     },
-    "cardNote": "Contraseña copiada. En el panel entrá con el usuario admin y pegala; tu navegador puede recordarla para la próxima.",
+    "cardNote": "Contraseña copiada: se borra del portapapeles en 30 segundos. En el panel entrá con el usuario admin y pegala; tu navegador puede recordarla para la próxima.",
     "copierAnswers": {
-      "_commit": "desktop-preview",
+      "_commit": "desktop-preview-1-g71ed824",
       "_src_path": "<repo>",
-      "port_base": "12000",
+      "port_base": "9000",
       "project_slug": "f3-live"
     },
     "doctor": {
       "exit": 0,
-      "ms": 2386,
+      "ms": 2390,
       "tail": [
         "  ✓ web login service answers",
         "  ✓ gateway denies unauthenticated access",
@@ -146,7 +146,7 @@
       "preflightSkippedByApp": false,
       "listeners": {
         "caddy": {
-          "port": 12000,
+          "port": 9000,
           "listener": "caddy",
           "bwrapAncestor": false,
           "otherUserNamespace": false,
@@ -155,32 +155,22 @@
           "hostSocketsMissingInside": []
         },
         "dagu": {
-          "port": 12001,
+          "port": 9001,
           "listener": "dagu",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
           "appImageEnv": [],
-          "hostSocketsMissingInside": [
-            "fyso-connectors-47710.sock",
-            "fyso-ext-biz-47710.sock",
-            "fyso-mcp-47710.sock",
-            "fyso-sl-47710.sock"
-          ]
+          "hostSocketsMissingInside": []
         },
         "omb": {
-          "port": 12004,
+          "port": 9004,
           "listener": "MainThread",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
           "appImageEnv": [],
-          "hostSocketsMissingInside": [
-            "fyso-connectors-47710.sock",
-            "fyso-ext-biz-47710.sock",
-            "fyso-mcp-47710.sock",
-            "fyso-sl-47710.sock"
-          ]
+          "hostSocketsMissingInside": []
         }
       },
       "logsWithPermissionErrors": []
@@ -190,14 +180,14 @@
         "stopping",
         "stopped"
       ],
-      "ms": 265
+      "ms": 267
     },
     "start": {
       "seen": [
         "starting",
         "running"
       ],
-      "ms": 9396
+      "ms": 9398
     },
     "confinementAfterStart": {
       "doctorLine": "✓ OMB and Dagu confined to <run>/create/projects/f3-live (1 outside paths, Unix sockets, project key)",
@@ -206,7 +196,7 @@
       "preflightSkippedByApp": false,
       "listeners": {
         "caddy": {
-          "port": 12000,
+          "port": 9000,
           "listener": "caddy",
           "bwrapAncestor": false,
           "otherUserNamespace": false,
@@ -215,38 +205,28 @@
           "hostSocketsMissingInside": []
         },
         "dagu": {
-          "port": 12001,
+          "port": 9001,
           "listener": "dagu",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
           "appImageEnv": [],
-          "hostSocketsMissingInside": [
-            "fyso-connectors-47710.sock",
-            "fyso-ext-biz-47710.sock",
-            "fyso-mcp-47710.sock",
-            "fyso-sl-47710.sock"
-          ]
+          "hostSocketsMissingInside": []
         },
         "omb": {
-          "port": 12004,
+          "port": 9004,
           "listener": "MainThread",
           "bwrapAncestor": true,
           "otherUserNamespace": true,
           "FYSO_CONFINED": "f3-live",
           "appImageEnv": [],
-          "hostSocketsMissingInside": [
-            "fyso-connectors-47710.sock",
-            "fyso-ext-biz-47710.sock",
-            "fyso-mcp-47710.sock",
-            "fyso-sl-47710.sock"
-          ]
+          "hostSocketsMissingInside": []
         }
       },
       "logsWithPermissionErrors": []
     },
     "panel": {
-      "panelUrl": "http://panel.f3-live-12000.localhost:12000",
+      "panelUrl": "http://panel.f3-live-9000.localhost:9000",
       "anonymousStatus": 302,
       "loginStatus": 200,
       "signedInStatus": 200,
@@ -257,23 +237,89 @@
         "stopping",
         "stopped"
       ],
-      "ms": 525
+      "ms": 262
     },
     "portsAfterStop": [],
     "passwordFoundIn": []
   },
+  "chosen": {
+    "port": 9020,
+    "tooShort": [
+      "Revisá estos datos:",
+      "La contraseña tiene entre 12 y 72 caracteres, en una sola línea."
+    ],
+    "create": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 81
+        },
+        {
+          "stage": "generating",
+          "atMs": 625
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4973
+        },
+        {
+          "stage": "starting",
+          "atMs": 14959
+        },
+        {
+          "stage": "checking",
+          "atMs": 29677
+        }
+      ],
+      "ms": 31988,
+      "final": "done"
+    },
+    "argvSamples": {
+      "samples": 115,
+      "leaks": []
+    },
+    "confineOffWrittenTo": [],
+    "doneNote": "Contraseña copiada: se borra del portapapeles en 30 segundos. En el panel entrá con el usuario admin y pegala; tu navegador puede recordarla para la próxima.",
+    "listed": {
+      "seen": [
+        "running"
+      ],
+      "ms": 3
+    },
+    "panel": {
+      "panelUrl": "http://panel.f3-chosen-9020.localhost:9020",
+      "anonymousStatus": 302,
+      "loginStatus": 200,
+      "signedInStatus": 200,
+      "signedInTitle": "Fyso"
+    },
+    "clearedWhileHidden": {
+      "windowVisible": false,
+      "at25sHoldsIt": true,
+      "at31s": "empty"
+    },
+    "laterCopyKept": true,
+    "stop": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 267
+    },
+    "passwordFoundIn": []
+  },
   "legacy": {
-    "port": 12020,
+    "port": 9040,
     "copiedIsTheTypedOne": true,
     "start": {
       "seen": [
         "starting",
         "running"
       ],
-      "ms": 9390
+      "ms": 9138
     },
     "panel": {
-      "panelUrl": "http://panel.f3-legacy-12020.localhost:12020",
+      "panelUrl": "http://panel.f3-legacy-9040.localhost:9040",
       "anonymousStatus": 302,
       "loginStatus": 200,
       "signedInStatus": 200,
@@ -284,43 +330,43 @@
         "stopping",
         "stopped"
       ],
-      "ms": 265
+      "ms": 263
     },
     "passwordInAppOutput": false
   },
   "cancel": {
-    "port": 12040,
+    "port": 9060,
     "untilCancel": {
       "stages": [
         {
           "stage": "preparing",
-          "atMs": 84
+          "atMs": 82
         },
         {
           "stage": "generating",
-          "atMs": 605
+          "atMs": 593
         },
         {
           "stage": "configuring",
-          "atMs": 4944
+          "atMs": 4932
         },
         {
           "stage": "starting",
-          "atMs": 11564
+          "atMs": 12336
         }
       ],
-      "ms": 11564,
+      "ms": 12336,
       "final": "running"
     },
     "listenersBeforeCancel": [
-      12049
+      9069
     ],
-    "cancelledAtMs": 13587,
-    "partialAtMs": 15931,
+    "cancelledAtMs": 14353,
+    "partialAtMs": 16688,
     "partialView": [
       "Cancelaste la creación de F3 Cancel.",
       "Quedó una carpeta a medio crear en <run>/cancel/projects/f3-cancel, detenida y fuera de tu lista. No se puede completar: eliminala y volvé a crear el entorno.",
-      "Registro: <run>/cancel/<fyso-home>/logs/create-2026-12-01T13-28-08-760Z.log",
+      "Registro: <run>/cancel/<fyso-home>/logs/create-2026-12-01T16-21-29-777Z.log",
       "Eliminar lo creado"
     ],
     "pending": {
@@ -328,7 +374,7 @@
       "phase": "workflow",
       "folder": "<run>/cancel/projects/f3-cancel",
       "slug": "f3-cancel",
-      "port": 12040
+      "port": 9060
     },
     "inInstallPyRegistry": false,
     "portsAfterCancel": [],
@@ -376,6 +422,6 @@
     }
   },
   "leftRunning": [],
-  "finishedAt": "2026-12-01T13:28:27.397Z",
+  "finishedAt": "2026-12-01T16:21:49.213Z",
   "failures": []
 }

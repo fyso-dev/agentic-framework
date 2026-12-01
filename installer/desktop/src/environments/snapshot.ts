@@ -28,6 +28,7 @@ export function buildSnapshot(
       folder: e.folder,
       access: e.origin.kind === "biz" && state === "running" ? (access.get(e.id) ?? "checking") : null,
       log: info.log,
+      signIn: info.signIn,
       // 127: the shell's "command not found"; spawnMise reports a missing mise with it.
       miseMissing: state === "failed" && activity?.kind === "failed" && activity.code === 127,
       can: availableActions(state, busy),

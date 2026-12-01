@@ -115,6 +115,27 @@ test("a finished install is registered last, current left as it was; the passwor
   assert.deepEqual(h.mise, [], "nothing to clean up");
 });
 
+test("a local environment can take the password its person chose, through the same stdin; a Biz one never", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
+  const chosen = "mi clave elegida, con ñ y espacios";
+  const h = await harness("done");
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, chosenPassword: "corta" } });
+  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["chosenPassword"] } });
+  await assert.rejects(readFile(h.record), "install.py was never started");
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, chosenPassword: chosen } });
+  await h.waitFor("done");
+  const given = JSON.parse(await readFile(h.record, "utf8"));
+  assert.equal(given.password_length, chosen.length, "install.py received the chosen password, not a generated one");
+  assert.equal("chosenPassword" in given.request, false);
+  const everything = [JSON.stringify(given.argv), JSON.stringify(given.env), await logText(h.data), JSON.stringify(h.views), await readFile(join(h.data, "environments.json"), "utf8")];
+  for (const text of everything) assert.equal(text.includes(chosen), false, "the chosen password leaked outside stdin");
+
+  const b = bring(0);
+  const biz = await harness("done", { takeBring: () => b.value });
+  await biz.creator.command({ kind: "start", origin: "biz", form: { ...form, chosenPassword: chosen } });
+  await biz.waitFor("done");
+  assert.equal(JSON.parse(await readFile(biz.record, "utf8")).password_length, PASSWORD.length, "a Fyso Business environment gets a generated one");
+});
+
 test("a doctor failure leaves a stopped, unregistered project to resume or remove; reconcile skips it", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
   const h = await harness("fail-doctor");
   await h.creator.command({ kind: "start", origin: "local", form });

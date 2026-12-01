@@ -25,6 +25,18 @@ test("the same limits as install.py and the Qt wizard, reported per field", () =
   assert.deepEqual(parseForm(null, "/f").ok, false);
 });
 
+test("a chosen password follows install.py's rule: 12 to 72 bytes, one line; only for a local environment", () => {
+  const chosen = (value: unknown, origin: "local" | "biz" = "local") => parseForm({ ...good, chosenPassword: value }, "/f", origin);
+  assert.deepEqual(chosen("doce bytes!!"), { ok: true, form: { ...good, name: "Mi proyecto", chosenPassword: "doce bytes!!" } }, "kept as typed, spaces included");
+  assert.deepEqual(chosen(" doce bytes ").ok, true);
+  for (const bad of ["", "once bytes!", "ñ".repeat(37), "doce bytes\nmas", "doce\rbytes!!", 12]) assert.deepEqual(chosen(bad), { ok: false, fields: ["chosenPassword"] }, JSON.stringify(bad));
+  assert.deepEqual(chosen("ñ".repeat(36)).ok, true, "72 bytes");
+  assert.deepEqual(chosen("", "biz"), { ok: true, form: { ...good, name: "Mi proyecto" } }, "a Fyso Business form ignores it");
+  const line = JSON.parse(requestLine({ ...good, chosenPassword: "doce bytes!!" }, { folder: "/f", password: "doce bytes!!", lang: "es", source: installSource({}), excludedPorts: [] }));
+  assert.equal(line.password, "doce bytes!!");
+  assert.equal("chosenPassword" in line, false, "only the password install.py reads");
+});
+
 test("the request line carries what install.py reads, events on, and nothing else", () => {
   const line = requestLine(
     { ...good, name: "Mi proyecto", port: "8600" },

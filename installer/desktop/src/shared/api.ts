@@ -6,10 +6,12 @@ import type { Phase, Stage } from "../create/events.ts";
 import type { Missing, PrerequisitesFix } from "../create/preflight.ts";
 import type { CreateForm, FormField } from "../create/request.ts";
 import type { Access } from "../environments/access.ts";
+import type { SignIn } from "../environments/project.ts";
 import type { RunState } from "../environments/state.ts";
 import type { BizCommand, BizFailureReason, BizView } from "../biz/flow.ts";
 import type { BizDepartment, BizProject } from "../biz/reading.ts";
 
+export type { SignIn };
 export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, FormField, Missing, Phase, RunState, Stage };
 
 export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "copy-password" | "remove";
@@ -20,7 +22,8 @@ export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel
  * writes it to the clipboard. `user` is the panel user to sign in with.
  */
 export type PasswordCopy =
-  | { readonly id: string; readonly kind: "copied"; readonly user: string }
+  /** `clearSeconds`: the clipboard drops it after that long, unless something else was copied. */
+  | { readonly id: string; readonly kind: "copied"; readonly user: string; readonly clearSeconds: number }
   /** Created before projects kept their passwords (D64). */
   | { readonly id: string; readonly kind: "not-stored"; readonly user: string }
   /** The project signs in through a login service shared with other projects. */
@@ -42,6 +45,11 @@ export type EnvironmentView = {
    * (`checking` until the first answer). Null for a local or stopped one: unknown, not guessed.
    */
   readonly access: Access | "checking" | null;
+  /**
+   * `biz`: the panel signs in with Fyso Business, so "Copy password" is not offered (D99).
+   * `password` also when unknown (a WSL environment read while its distribution is stopped).
+   */
+  readonly signIn: SignIn;
   /** The log the start and stop commands write, shown when one fails. */
   readonly log: string;
   /** The last start or stop failed because mise is not installed. */

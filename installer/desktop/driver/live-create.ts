@@ -69,8 +69,8 @@ try {
   await page.waitForSelector('#create-local[data-create="form"]', { timeout: 5000 });
   await page.fill('input[name="name"]', "CI Create");
   await page.check('input[name="engine"][value="claude"]');
-  // No panel user or password to type: the app generates the password.
-  assert.equal(await page.locator('#create-form input[type="password"]').count(), 0);
+  // No panel user, and no password to type unless the person ticks "Prefiero elegir mi contraseña".
+  assert.equal(await page.locator('#create-form input[type="password"]').isVisible(), false, "no password to type unless the person chooses to");
   await page.fill('input[name="port"]', port);
   const t0 = performance.now();
   await page.click("#create-submit");

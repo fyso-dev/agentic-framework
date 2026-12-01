@@ -70,6 +70,9 @@ function renderNew() {
   local.hidden = !installing && step !== "local" && !bizForm;
   byId("back-choice").hidden = installing || step === "choice";
   byId("create-lead").hidden = bizForm;
+  // A Fyso Business environment always gets a generated password: no choice there.
+  byId("create-password-choice").hidden = bizForm;
+  if (bizForm) choosePassword(false);
   const banner = byId("create-biz-project");
   banner.hidden = !bizForm || installing;
   if (bizView.kind === "chosen") {
@@ -220,7 +223,8 @@ function row(e) {
     { class: "actions" },
     e.can.stop ? button("stop", e.id, t("action.stop"), true) : button("start", e.id, t("action.start"), e.can.start),
     button("open-panel", e.id, t("action.open_panel"), e.can.openPanel),
-    button("copy-password", e.id, t("action.copy_password"), e.state !== "missing", "ghost"),
+    // Signing in with Fyso Business, the local password is an emergency key, not offered (D99).
+    ...(e.signIn === "password" ? [button("copy-password", e.id, t("action.copy_password"), e.state !== "missing", "ghost")] : []),
     button("open-folder", e.id, t("action.open_folder"), true, "ghost"),
     button("remove", e.id, t("action.remove"), e.can.remove, "danger-text"),
   );
@@ -240,7 +244,7 @@ function row(e) {
 function copyText(copy) {
   switch (copy.kind) {
     case "copied":
-      return t("password.copied", { user: copy.user });
+      return t("password.copied", { user: copy.user, seconds: copy.clearSeconds });
     case "not-stored":
       return t("password.not_stored", { user: copy.user });
     case "shared":
@@ -262,6 +266,7 @@ function render(snapshot) {
   const empty = el("div", { class: "empty card" }, el("span", { class: "empty-icon", "aria-hidden": "true" }, "+"), el("h2", {}, t("list.empty_title")), el("p", {}, t("list.empty_help")));
   list.replaceChildren(...(rows.length ? rows : [empty]));
   list.setAttribute("data-ready", "true");
+  renderDone();
 }
 
 /**
@@ -287,6 +292,23 @@ const form = /** @type {HTMLFormElement} */ (byId("create-form"));
 const field = (/** @type {string} */ name) => /** @type {HTMLInputElement} */ (form.elements.namedItem(name));
 field("name").value = t("create.default_name");
 field("port").placeholder = t("create.port_auto");
+const passwordChoice = /** @type {HTMLInputElement} */ (byId("create-choose-password"));
+
+/**
+ * "I'd rather choose my password": shows the field. Unticked, the field is emptied, so a password
+ * typed and then given up on is never sent.
+ * @param {boolean} chosen
+ */
+function choosePassword(chosen) {
+  passwordChoice.checked = chosen;
+  byId("create-password-field").hidden = !chosen;
+  byId("create-password-auto").hidden = chosen;
+  if (!chosen) field("chosen-password").value = "";
+}
+passwordChoice.addEventListener("change", () => {
+  choosePassword(passwordChoice.checked);
+  if (passwordChoice.checked) field("chosen-password").focus();
+});
 /** @type {number | null} */
 let elapsedTimer = null;
 
@@ -355,6 +377,7 @@ function renderCreate(view) {
     renderTail([]);
   }
   if (view.kind === "running") {
+    choosePassword(false); // install.py has it; the window keeps no copy
     byId("create-running-title").textContent = t("create.running", { name: view.name });
     const at = view.stages.indexOf(view.stage);
     byId("create-stages").replaceChildren(
@@ -372,7 +395,7 @@ function renderCreate(view) {
   }
   if (view.kind === "done") {
     byId("create-done-title").textContent = t("create.done", { name: view.name });
-    renderDoneCopy();
+    renderDone();
     renderTail([]);
   }
   if (view.kind === "partial") {
@@ -422,6 +445,7 @@ form.addEventListener("submit", (event) => {
       name: field("name").value,
       engine: /** @type {import("../shared/api.ts").CreateForm["engine"]} */ (engine),
       port: field("port").value,
+      ...(step !== "biz" && passwordChoice.checked ? { chosenPassword: field("chosen-password").value } : {}),
     },
   });
 });
@@ -436,10 +460,18 @@ byId("create-copy-password").addEventListener("click", () => {
   if (createView?.kind === "done") void fyso.act("copy-password", createView.id);
 });
 
-/** The done screen says what "Copy password" did for the new environment. */
-function renderDoneCopy() {
+/**
+ * The done screen: how to sign in, and what "Copy password" did. Its environment's sign-in comes
+ * with the list, which may arrive before or after the done view.
+ */
+function renderDone() {
+  if (createView?.kind !== "done") return;
+  const id = createView.id;
+  const biz = environments.find((e) => e.id === id)?.signIn === "biz";
+  byId("create-done-help").textContent = t(biz ? "create.done_help_biz" : "create.done_help");
+  byId("create-copy-password").hidden = biz;
   const note = byId("create-done-copied");
-  const copy = createView?.kind === "done" ? copies.get(createView.id) : undefined;
+  const copy = biz ? undefined : copies.get(id);
   note.hidden = !copy;
   note.textContent = copy ? copyText(copy) : "";
   if (copy) note.setAttribute("data-copy", copy.kind);
@@ -455,11 +487,11 @@ fyso.onPassword((copy) => {
     window.setTimeout(() => {
       copies.delete(copy.id);
       if (lastSnapshot) render(lastSnapshot);
-      renderDoneCopy();
+      renderDone();
     }, COPY_NOTE_MS),
   );
   if (lastSnapshot) render(lastSnapshot);
-  renderDoneCopy();
+  renderDone();
 });
 byId("create-to-list").addEventListener("click", () => {
   void fyso.create({ kind: "reset" });

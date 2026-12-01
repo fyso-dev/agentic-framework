@@ -8,7 +8,7 @@ const t = (key: string, values?: Record<string, string | number>) => (values ? `
 
 function view(id: string, state: RunState, access: EnvironmentView["access"] = null): EnvironmentView {
   const busy = state === "starting" || state === "stopping"; // the app's own command
-  return { id, name: `Env ${id}`, port: 8400, origin: "local", organization: null, state, folder: `/srv/${id}`, access, log: `/srv/${id}/.data/logs/desktop.log`, miseMissing: false, can: availableActions(state, busy) };
+  return { id, name: `Env ${id}`, port: 8400, origin: "local", organization: null, state, folder: `/srv/${id}`, access, log: `/srv/${id}/.data/logs/desktop.log`, miseMissing: false, signIn: "password", can: availableActions(state, busy) };
 }
 
 const snapshot = (...environments: EnvironmentView[]): Snapshot => ({ environments, traySupported: true, error: null });
@@ -74,4 +74,10 @@ test("an environment that lost its Fyso Business access says so in its tray entr
     environments(items).map((e) => e.label.split("{")[0]),
     ["tray.environment_lost", "tray.environment_lost", "tray.environment"],
   );
+});
+
+test("an environment that signs in with Fyso Business has no Copy password; the others keep it", () => {
+  const items = trayMenuModel(snapshot({ ...view("b", "running"), origin: "biz", signIn: "biz" }, { ...view("v086", "stopped"), origin: "biz" }), t);
+  assert.deepEqual(submenu(items, "b"), ["open-panel", "stop", "open-folder"]);
+  assert.deepEqual(submenu(items, "v086"), ["open-panel!", "start", "copy-password", "open-folder"]);
 });

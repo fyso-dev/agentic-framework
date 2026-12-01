@@ -1,0 +1,46 @@
+{
+  "startedAt": "2026-12-01T16:16:57.186Z",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "cards": {
+    "bizSignIn": [
+      "start",
+      "open-panel",
+      "open-folder",
+      "remove"
+    ],
+    "biz086": [
+      "start",
+      "open-panel",
+      "copy-password",
+      "open-folder",
+      "remove"
+    ],
+    "local": [
+      "start",
+      "open-panel",
+      "copy-password",
+      "open-folder",
+      "remove"
+    ]
+  },
+  "tray": [
+    "Biz con inicio de sesión · Detenido >",
+    "    Abrir panel (disabled)",
+    "    Iniciar",
+    "    Abrir carpeta",
+    "Biz v0.8.6 · Detenido >",
+    "    Abrir panel (disabled)",
+    "    Iniciar",
+    "    Copiar contraseña",
+    "    Abrir carpeta",
+    "Local · Detenido >",
+    "    Abrir panel (disabled)",
+    "    Iniciar",
+    "    Copiar contraseña",
+    "    Abrir carpeta",
+    "Nuevo entorno…",
+    "Abrir Fyso",
+    "Salir de Fyso"
+  ],
+  "passed": true
+}

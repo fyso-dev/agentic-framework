@@ -8,8 +8,8 @@
 //
 //   FYSO_LIVE_WORKSPACE   disposable workspace (a run folder f3-<time> is made inside)
 //   FYSO_LIVE_PORT        first port block to use (default 8600; each install takes the next 20)
-//   FYSO_LIVE_SCENARIOS   comma list of confinement,create,legacy,cancel,failure,perf
-//                         (default create,legacy,cancel; with FYSO_LIVE_CONFINE=off all but perf)
+//   FYSO_LIVE_SCENARIOS   comma list of confinement,create,chosen,legacy,cancel,failure,perf
+//                         (default create,chosen,legacy,cancel; with FYSO_LIVE_CONFINE=off all but perf)
 //   FYSO_LIVE_PERF_RUNS   app and direct install.py runs each, interleaved (default 3)
 //   FYSO_LIVE_CONFINE     on (default) or off; see confineMode in driver/helpers.ts
 //
@@ -55,7 +55,7 @@ import {
 const resources = join(appRoot, ".data", "installer", "package", "packages", "dev.fyso.setup", "data");
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/create.ts"));
 const firstPort = Number(process.env.FYSO_LIVE_PORT || 8600);
-const scenarios = new Set((process.env.FYSO_LIVE_SCENARIOS || (confineMode === "on" ? "create,legacy,cancel" : "confinement,create,legacy,cancel,failure")).split(","));
+const scenarios = new Set((process.env.FYSO_LIVE_SCENARIOS || (confineMode === "on" ? "create,chosen,legacy,cancel" : "confinement,create,chosen,legacy,cancel,failure")).split(","));
 const perfRuns = Number(process.env.FYSO_LIVE_PERF_RUNS || 3);
 const runDir = join(workspace, `f3-${new Date().toISOString().replace(/[:.]/g, "-")}`);
 const ref = (await run("git", ["-C", repo, "rev-parse", "HEAD"])).stdout.trim();
@@ -193,7 +193,8 @@ async function fillForm(page: Page, name: string, port: number): Promise<void> {
   await page.waitForFunction(() => document.getElementById("create-folder")?.textContent?.includes("projects"), null, { timeout: 5000 });
   await page.fill('input[name="name"]', name);
   await page.check('input[name="engine"][value="claude"]');
-  assert.equal(await page.locator('#create-form input[type="password"], #create-form input[name="admin"]').count(), 0, "the form asks for no panel user or password");
+  assert.equal(await page.locator('#create-form input[name="admin"]').count(), 0, "the form asks for no panel user");
+  assert.equal(await page.locator('#create-form input[type="password"]').isVisible(), false, "the form asks for no password unless the person chooses to");
   await page.fill('input[name="port"]', String(port));
 }
 
@@ -366,6 +367,110 @@ async function createAndOperate(): Promise<unknown> {
     ];
     out.passwordFoundIn = leaks;
     assert.deepEqual(leaks, [], "the password is stored in plain text somewhere");
+    return out;
+  } finally {
+    await argv.stop();
+    await confine.stop();
+    await app.close();
+  }
+}
+
+/** The system clipboard as another program sees it (xclip, X11): not through the app itself. */
+async function outsideClipboard(): Promise<string> {
+  return (await run("xclip", ["-o", "-selection", "clipboard"]).catch(() => ({ stdout: "" }))).stdout;
+}
+
+/** Another program copies `text` (xclip keeps serving it in the background until it loses the clipboard). */
+async function outsideCopy(text: string): Promise<void> {
+  await run("sh", ["-c", 'printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1', "sh", text]);
+}
+
+/**
+ * "Prefiero elegir mi contraseña": the panel takes the typed one, "Copy password" gives it back,
+ * and a copied password leaves the clipboard 30 seconds later (window hidden), unless something
+ * else was copied meanwhile. The clipboard is read from outside the app (xclip).
+ */
+async function chosen(): Promise<unknown> {
+  const r = await newRun("chosen");
+  const port = takePort();
+  const out: Record<string, unknown> = { port };
+  result.chosen = out;
+  const typed = `elegida con ñ ${randomBytes(9).toString("base64url")}`;
+  replacements[typed] = "<chosen-password>";
+  const { app, page, output } = await launch(r, devSkip);
+  const confine = confineOff(r.projects);
+  const argv = argvWatch();
+  let folder = "";
+  try {
+    await fillForm(page, "F3 Chosen", port);
+    await page.check("#create-choose-password");
+    await page.fill('input[name="chosen-password"]', "corta");
+    await page.click("#create-submit");
+    await page.waitForSelector('#create-error[data-error="invalid"]:not([hidden])', { timeout: 5000 });
+    out.tooShort = (await page.locator("#create-error").innerText()).split("\n").filter(Boolean);
+    await page.fill('input[name="chosen-password"]', typed);
+    await shot(page, "f3-chosen-form.png");
+    const t0 = performance.now();
+    await page.click("#create-submit");
+    const progress = await follow(page, t0);
+    out.create = progress;
+    out.argvSamples = await argv.stop();
+    out.confineOffWrittenTo = await confine.stop();
+    assert.equal(progress.final, "done", `ended in ${progress.final}: ${await page.locator("#create-local").innerText()}`);
+    assert.equal(await page.inputValue('input[name="chosen-password"]'), "", "the window kept the typed password");
+    const fromDone = await copyPassword(app, page, page.locator("#create-copy-password"), "#create-done-copied[data-copy]");
+    assert.equal(fromDone, typed, "the done screen copies the chosen password");
+    out.doneNote = await page.locator("#create-done-copied").innerText();
+    assert.match(out.doneNote as string, /se borra del portapapeles en 30 segundos/);
+    const argvSamples = out.argvSamples as { samples: number; leaksOf: (secret: string) => string[] };
+    out.argvSamples = { samples: argvSamples.samples, leaks: argvSamples.leaksOf(typed) };
+    assert.deepEqual((out.argvSamples as { leaks: string[] }).leaks, [], "the password was in a process's argv");
+
+    const env: Environment = (await readRegistry(r.home)).environments[0]!;
+    folder = env.folder;
+    started.push({ folder, state: r.state, port });
+    await page.click("#create-to-list");
+    out.listed = await waitState(page, env.id, "running", 60_000);
+    const panel = await panelBehindLogin(env, typed);
+    out.panel = panel;
+    assert.equal(panel.loginStatus, 200, "the panel refused the chosen password");
+    assert.equal(panel.signedInStatus, 200);
+
+    // Copied from the card, then the window hidden: gone from the clipboard after 30 seconds.
+    const card = row(page, env.id).locator('button[data-action="copy-password"]');
+    const note = `article[data-env-id="${env.id}"] p[data-copy]`;
+    assert.equal(await copyPassword(app, page, card, note), typed);
+    const copiedAt = performance.now();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.hide());
+    await sleep(25_000 - (performance.now() - copiedAt));
+    const at25 = await outsideClipboard();
+    await sleep(31_000 - (performance.now() - copiedAt));
+    const at31 = await outsideClipboard();
+    out.clearedWhileHidden = { windowVisible: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible()), at25sHoldsIt: at25 === typed, at31s: at31 === "" ? "empty" : at31 === typed ? "the password" : "something else" };
+    assert.equal(at25, typed, "cleared before 30 seconds");
+    assert.equal(at31, "", "still in the clipboard after 30 seconds");
+
+    // Copied again, then something else copied by another program: that stays.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.show());
+    assert.equal(await copyPassword(app, page, card, note), typed);
+    const againAt = performance.now();
+    await outsideCopy("una dirección que copié después");
+    await sleep(31_000 - (performance.now() - againAt));
+    const later = await outsideClipboard();
+    out.laterCopyKept = later === "una dirección que copié después";
+    assert.equal(out.laterCopyKept, true, `the later copy was replaced: ${later === typed ? "the password" : later === "" ? "empty" : "other"}`);
+    await app.evaluate(({ clipboard }) => clipboard.writeText("")); // xclip lets go of the clipboard
+
+    await row(page, env.id).locator('button[data-action="stop"]').click();
+    out.stop = await waitState(page, env.id, "stopped", 120_000);
+    const leaks = [
+      ...(await grepTree(r.home, typed)),
+      ...(await grepTree(r.state, typed)),
+      ...(await grepTree(folder, typed)),
+      ...(output.join("").includes(typed) ? ["app stdout/stderr"] : []),
+    ];
+    out.passwordFoundIn = leaks;
+    assert.deepEqual(leaks, [], "the chosen password is stored in plain text somewhere");
     return out;
   } finally {
     await argv.stop();
@@ -613,6 +718,7 @@ log(`run folder ${runDir}; source ${described}`);
 try {
   if (scenarios.has("confinement")) await check("confinement", confinement);
   if (scenarios.has("create")) await check("create", createAndOperate);
+  if (scenarios.has("chosen")) await check("chosen", chosen);
   if (scenarios.has("legacy")) await check("legacy", legacy);
   if (scenarios.has("cancel")) await check("cancel", cancel);
   if (scenarios.has("failure")) await check("failure", failure);

@@ -24,7 +24,7 @@ await mkdir(out, { recursive: true });
 
 // --- Recorded state ---
 
-const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null };
+const base = { folder: "~/Fyso/proyecto", log: "~/Fyso/proyecto/.data/logs/up.log", miseMissing: false, organization: null, access: null, signIn: "password" as const };
 const can = (state: string) => ({ start: state === "stopped" || state === "failed", stop: state === "running", openPanel: state === "running", remove: state !== "starting" && state !== "stopping" });
 const env = (e: Partial<EnvironmentView> & Pick<EnvironmentView, "id" | "name" | "port" | "state">): EnvironmentView =>
   ({ ...base, origin: "local", can: can(e.state), ...e }) as EnvironmentView;

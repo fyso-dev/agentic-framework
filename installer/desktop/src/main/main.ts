@@ -25,6 +25,7 @@ import { Environments } from "./environments.ts";
 import { createI18n, loadResources, pickLanguage } from "./i18n.ts";
 import { desktopTraits } from "./platform.ts";
 import { traySupported } from "./tray-support.ts";
+import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
 import { signInReturned, viewOnShow } from "./window-view.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -150,6 +151,7 @@ async function main(): Promise<void> {
   let tray: Tray | null = null;
   let quitting = false;
   let trayModel = "";
+  const clipboardClear = new ClipboardClear(clipboard);
 
   const environments = new Environments(
     dataDir,
@@ -287,8 +289,9 @@ async function main(): Promise<void> {
     const read = await readPanelPassword(environment);
     let copy: PasswordCopy;
     if (read.kind === "read") {
-      clipboard.writeText(read.password);
-      copy = { id, kind: "copied", user };
+      await clipboard.writeText(read.password);
+      clipboardClear.copied(read.password);
+      copy = { id, kind: "copied", user, clearSeconds: CLEAR_AFTER_MS / 1000 };
     } else {
       copy = read.kind === "not-stored" ? { id, kind: "not-stored", user } : { id, kind: read.kind };
     }
@@ -393,6 +396,12 @@ async function main(): Promise<void> {
   app.on("before-quit", (event) => {
     quitting = true;
     environments.stop();
+    // A copied password does not outlive the app that promised to clear it.
+    if (clipboardClear.pending) {
+      event.preventDefault();
+      void clipboardClear.flush().finally(() => app.quit());
+      return;
+    }
     if (!released && bizFlow.view().kind !== "idle") {
       // An unused Biz grant is revoked before the app goes away (at most 3 s).
       event.preventDefault();
