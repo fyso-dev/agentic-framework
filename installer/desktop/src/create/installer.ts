@@ -45,11 +45,17 @@ export async function runInstall(options: InstallOptions): Promise<InstallRun> {
     throw error;
   }
   let written: Promise<unknown> = Promise.resolve();
+  let nativeResult = false;
+  let checkNativeExit = () => {};
   const line = (text: string) => {
     written = written.then(() => log.write(text + "\n"));
     const event = parseLine(text);
     if (event) options.onEvent(event);
     if (!text.startsWith("{")) options.onLine?.(text); // JSON is events or Dagu's machine log
+    if (flag && event?.kind === "result") {
+      nativeResult = true;
+      checkNativeExit();
+    }
   };
   for (const stream of [child.stdout, child.stderr]) {
     let buffer = "";
@@ -73,6 +79,21 @@ export async function runInstall(options: InstallOptions): Promise<InstallRun> {
   const exited = new Promise<number | null>((resolve) => {
     child.on("error", () => resolve(-1));
     child.on("close", (code) => resolve(code));
+    if (flag) {
+      let exitCode: number | null | undefined;
+      // A detached Windows supervisor can inherit the pipes. The installer
+      // has finished once it reports its final result and the parent exits.
+      checkNativeExit = () => {
+        if (!nativeResult || exitCode === undefined) return;
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        resolve(exitCode);
+      };
+      child.on("exit", (code) => {
+        exitCode = code;
+        checkNativeExit();
+      });
+    }
   }).then(async (code) => {
     finished = true;
     await written;
