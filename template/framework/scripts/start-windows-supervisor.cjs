@@ -1,5 +1,6 @@
 const {spawn} = require('node:child_process');
-const {realpathSync} = require('node:fs');
+const {closeSync, openSync, realpathSync} = require('node:fs');
+const {join} = require('node:path');
 
 const [executable, state, ...args] = process.argv.slice(2);
 const resolvedExecutable = realpathSync(executable);
@@ -9,9 +10,15 @@ for (const name of ['SystemRoot', 'SystemDrive', 'ComSpec', 'PATH', 'PATHEXT', '
 }
 
 // Close the mise task's output pipes when the task exits, even as the supervisor runs.
-const supervisor = spawn(resolvedExecutable, args, {
-  env, detached: true, stdio: 'ignore', windowsHide: true,
-});
+const stderr = openSync(join(state, 'startup.log'), 'a');
+let supervisor;
+try {
+  supervisor = spawn(resolvedExecutable, args, {
+    env, detached: true, stdio: ['ignore', stderr, stderr], windowsHide: true,
+  });
+} finally {
+  closeSync(stderr);
+}
 supervisor.once('spawn', () => {
   console.log(supervisor.pid);
   supervisor.unref();

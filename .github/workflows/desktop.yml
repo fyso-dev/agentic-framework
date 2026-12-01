@@ -189,6 +189,8 @@ jobs:
             ${{ runner.temp }}/smoke/evidence
             ${{ runner.temp }}/smoke/create-home/logs/create-*.log
             ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/logs/desktop.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/startup.log
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/process-compose.log
           if-no-files-found: warn
           retention-days: 14
       # The files a person downloads (no .app folder: an artifact zip drops its links and modes).
