@@ -45,7 +45,7 @@ The app owns only what nothing else has: the first-run choice, one environment r
 - **Install and hooks:** the app installs fyso-ext-biz with `node framework/scripts/ext.cjs apply add biz` on Windows (`ext.sh` elsewhere, which hands over to the same file) and runs the connection step as `connect-extensions.cjs`. The list reads the extension's `/access` on its authenticated loopback (`.data/windows-supervisor/endpoints.json`).
 - **Framework glue in Node** for every system (`ext.cjs`, `panel-actions.cjs`, `snapshot.cjs`…), not PowerShell twins: Linux and macOS run the same code, and the `.sh` files stay as hand-overs.
 - **Extension transport:** each extension process gets a private loopback port and token on Windows; the gateway adds the token (`framework/caddy/ext-tcp.caddy`). Linux and macOS keep the Unix socket (`ext-unix.caddy`, the same Caddy JSON as before).
-- **No visible window:** a detached keeper holds process-compose attached with a hidden console, and the app reads native `mise` output through pipes ([why](../windows-native.md#no-console-windows)).
+- **No visible window:** the supervisor starts in a hidden console its programs inherit (#140, `pc-windows.ps1`), and the app reads native `mise` output through pipes ([why](../windows-native.md#no-console-windows)).
 
 This is custom code beyond the panel and glue scripts, which is why it is recorded here. The 100 to 150 MB runtime that ADR 0003 objected to is accepted as the price of one codebase.
 

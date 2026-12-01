@@ -108,18 +108,6 @@ test('an extension change reloads the running Windows supervisor and never resta
   assert.ok(!('web-auth' in reloaded(upstream, fresh)) || reloaded(upstream, fresh)['web-auth'] === undefined);
 });
 
-test('the Windows supervisor starts from a detached keeper that holds it attached with a hidden console', () => {
-  const text = require('node:fs').readFileSync(require.resolve('../template/framework/scripts/start-windows-supervisor.cjs'), 'utf8');
-  const spawns = [...text.matchAll(/spawn\(([^;]+?)\{([^}]*)\}\)/gs)].map(m => m[2]);
-  assert.equal(spawns.length, 2);
-  const [supervisor, keeper] = spawns;
-  // libuv: detached is DETACHED_PROCESS (no console for the supervisor's programs); attached with
-  // windowsHide is CREATE_NO_WINDOW, a console they share that is never shown.
-  assert.doesNotMatch(supervisor, /detached/);
-  assert.match(supervisor, /windowsHide: true/);
-  assert.match(keeper, /detached: true, stdio: 'ignore', windowsHide: true/);
-});
-
 test('the OpenMausBot CLI\'s shutdown abort on Windows is read by its answer, never elsewhere', () => {
   const {abortedAfterAnswer} = require('../template/framework/scripts/omb-cli.cjs');
   const stderr = 'Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\\win\\async.c, line 76\r\n';
