@@ -1,9 +1,9 @@
-// The panel's bot plan and apply (the Bots screen, an extension's managed teams) in Node, so native
-// Windows, which has no Bash, runs the same code as Linux and macOS. panel-actions.sh keeps
-// `check` and hands `plan` and `apply` over. Native CLIs and APIs do the work; stdout is the JSON
+// The panel's setup check and bot plan and apply (the Setup and Bots screens, an extension's
+// managed teams) in Node, so native Windows, which has no Bash, runs the same code as Linux and
+// macOS; panel-actions.sh hands over. Native CLIs and APIs do the work; stdout is the JSON
 // workflow output.
 //
-//   node framework/scripts/panel-actions.cjs plan|apply     (TEAM_B64, TEAM_BASE_B64, REMOVAL_REVISION)
+//   node framework/scripts/panel-actions.cjs check|plan|apply     (TEAM_B64, TEAM_BASE_B64, REMOVAL_REVISION)
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -37,11 +37,43 @@ function omb(args, {out = 2, check = true} = {}) {
 }
 const same = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
-function panelActions(op, env = process.env) {
+/** Exit 0 of a CLI's own sign-in check; false when it is not installed. A shell finds Windows' .cmd shims. */
+function signedIn(command) {
+  const result = spawnSync(command, {stdio: 'ignore', shell: true, windowsHide: true, timeout: 60_000});
+  return !result.error && result.status === 0;
+}
+
+/**
+ * The Setup screen's checks (fyso-setup-check): engine sign-ins, Dagu, the bot plan, and each
+ * extension's setup step: pending while a required secret is empty, then its check's verdict.
+ */
+async function check(tmp, team, env) {
+  const engines = {
+    FYSO_CLAUDE_OK: signedIn('claude auth status'),
+    FYSO_CODEX_OK: signedIn('codex login status'),
+    FYSO_PI_OK: signedIn('pi auth check --provider openai-codex --no-refresh'),
+    FYSO_DAGU_OK: await require('./health-windows.cjs').check('dagu', env).then(() => true, () => false),
+  };
+  omb(['models', '--json'], {out: path.join(tmp, 'models.json')});
+  omb(['team', 'apply', team, '--dry-run', '--json'], {out: path.join(tmp, 'plan.json'), check: false});
+  const ext = require('./extensions.cjs');
+  const rows = ext.glob('extensions/*/setup.yaml').map(file => file.split('/')[1]).map(id => {
+    // Read fresh from the project's mise configuration: a secret may have been saved since this run's start.
+    const missing = spawnSync('mise', ['exec', '--', 'node', '-e', 'console.log(require("./framework/scripts/extensions.cjs").missing(process.argv[1]).join(","))', id],
+      {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true}).stdout?.trim();
+    return `${id}\t${missing ? 'pending' : ext.doctor(id) === 'failed' ? 'failed' : 'done'}\n`;
+  });
+  fs.writeFileSync(path.join(tmp, 'ext-setup.tsv'), rows.join(''), {mode: 0o600});
+  const result = spawnSync(process.execPath, ['framework/scripts/panel-data.cjs', 'check', path.join(tmp, 'models.json'), path.join(tmp, 'plan.json'), path.join(tmp, 'ext-setup.tsv')],
+    {stdio: ['ignore', 'inherit', 'inherit'], env: {...env, ...Object.fromEntries(Object.entries(engines).map(([name, ok]) => [name, String(ok)]))}, windowsHide: true});
+  if (result.error || result.status !== 0) fail('panel-data.cjs check failed');
+}
+
+async function panelActions(op, env = process.env) {
   for (const name of ['FYSO_ROOT', 'FYSO_DATA', 'FYSO_OMB_PORT']) {
     if (!env[name]) fail(`${name} is not set. Run this through mise (mise run …), and run 'mise run setup' once.`);
   }
-  if (op !== 'plan' && op !== 'apply') fail('usage: panel-actions.cjs <plan|apply>');
+  if (!['check', 'plan', 'apply'].includes(op)) fail('usage: panel-actions.cjs <check|plan|apply>');
   const declared = 'project/bots/team.yaml';
   // A private temporary folder keeps previews away from versioned configuration.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-panel.'));
@@ -52,6 +84,7 @@ function panelActions(op, env = process.env) {
     else fs.copyFileSync(declared, team);
     const bots = path.join(env.FYSO_ROOT, 'project', 'bots');
     node(['framework/scripts/render-team.cjs', team, bots], {out: path.join(tmp, 'rendered.yaml')});
+    if (op === 'check') return await check(tmp, path.join(tmp, 'rendered.yaml'), env);
     const current = path.join(tmp, 'current.yaml');
     const review = (mode, out) => {
       // Bots an extension manages (managed-bots.cjs) must stay exactly as recorded.
@@ -111,10 +144,8 @@ function panelActions(op, env = process.env) {
 
 module.exports = {panelActions};
 if (require.main === module) {
-  try {
-    panelActions(process.argv[2]);
-  } catch (error) {
+  panelActions(process.argv[2]).catch(error => {
     console.error(`error: ${error.message}`);
     process.exitCode = 1;
-  }
+  });
 }

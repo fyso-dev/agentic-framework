@@ -17,10 +17,8 @@ $pc = Join-Path $PSScriptRoot 'pc-windows.ps1'
 
 # Extension connection hooks sync with outside services (Fyso Biz), as up.sh runs them: the stack
 # works without them and they run again on the next start, so a failed hook is a warning, not a
-# failed start. ext.cjs, restarting the project for a new extension, runs them itself (and fails
-# on them), so it sets FYSO_UP_SKIP_HOOKS=1.
+# failed start.
 function Connect-FysoExtensions {
-    if ($env:FYSO_UP_SKIP_HOOKS -eq '1') { return }
     & node.exe (Join-Path $PSScriptRoot 'connect-extensions.cjs')
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "An extension's connection step failed (see above). The services are running; it runs again on the next start. 'mise run doctor' to inspect."

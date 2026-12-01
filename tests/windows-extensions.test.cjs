@@ -75,19 +75,49 @@ test('the gateway reaches an extension over its socket, or over loopback with it
   assert.ok(tcp.includes('"X-Fyso-Ext-Token":["{fyso_ext_token}"]'));
 });
 
-test('a Windows restart waits until the stopped project no longer listens', async () => {
-  const {waitForPorts} = require('../template/framework/scripts/ext.cjs');
-  const net = require('node:net');
-  const server = net.createServer();
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  setTimeout(() => server.close(), 1200);
-  const started = Date.now();
-  // Synchronous by design (ext.cjs runs its steps in order): in a child, so this process can close the port.
-  const {promisify} = require('node:util');
-  const waited = await promisify(require('node:child_process').execFile)(process.execPath, ['-e', `const t=Date.now();require(${JSON.stringify(require.resolve('../template/framework/scripts/ext.cjs'))}).waitForPorts([${port}],{timeoutMs:10000});console.log(Date.now()-t)`], {encoding: 'utf8'});
-  assert.ok(Number(waited.stdout) >= 1200 + 2000 - 300, `returned after ${waited.stdout} ms`);
-  assert.ok(Date.now() - started < 10000);
+test('an extension change reloads the running Windows supervisor and never restarts its core services', () => {
+  const {reloaded} = require('../template/framework/scripts/windows-stack.cjs');
+  const running = {
+    'web-auth': {entrypoint: ['tinyauth.exe'], environment: ['A=1']},
+    dagu: {entrypoint: ['dagu.exe', 'start-all'], environment: ['HOME=x']},
+    omb: {entrypoint: ['node.exe', 'cli.js']},
+    'connector-setup': {entrypoint: ['node.exe', 'composio-setup.cjs']},
+    'mcp-remote': {entrypoint: ['node.exe', 'fyso-mcp.cjs'], environment: ['FYSO_MCP_PROXY_TOKEN=kept']},
+    'ext-old-api': {entrypoint: ['node.exe', 'old.cjs']},
+    'prepare-caddy': {entrypoint: ['powershell.exe'], environment: ['FYSO_EXT_OLD_PORT=1']},
+    caddy: {entrypoint: ['caddy.exe']},
+  };
+  // Rendered from a Dagu step's environment, which differs (no HOME): the running Dagu must stay as it runs.
+  const fresh = {
+    'web-auth': {entrypoint: ['tinyauth.exe'], environment: ['A=2']},
+    dagu: {entrypoint: ['dagu.exe', 'start-all'], environment: []},
+    omb: {entrypoint: ['node.exe', 'cli.js', 'changed']},
+    'connector-setup': {entrypoint: ['node.exe']},
+    'mcp-remote': {entrypoint: ['node.exe'], environment: ['FYSO_MCP_PROXY_TOKEN=kept']},
+    'ext-new-api': {entrypoint: ['node.exe', 'new.cjs']},
+    'prepare-caddy': {entrypoint: ['powershell.exe'], environment: ['FYSO_EXT_NEW_PORT=2']},
+    caddy: {entrypoint: ['caddy.exe']},
+  };
+  const stack = reloaded(running, fresh);
+  assert.deepEqual(Object.keys(stack), ['web-auth', 'dagu', 'omb', 'connector-setup', 'mcp-remote', 'ext-new-api', 'prepare-caddy', 'caddy']);
+  for (const name of ['web-auth', 'dagu', 'omb', 'connector-setup', 'mcp-remote']) assert.equal(stack[name], running[name], name);
+  assert.equal(stack['ext-new-api'], fresh['ext-new-api'], 'a new extension process starts; a removed one is gone');
+  assert.equal(stack['prepare-caddy'], fresh['prepare-caddy'], 'the gateway is configured for the new set');
+  // A project run without web login keeps it absent.
+  const {'web-auth': _, ...upstream} = running;
+  assert.ok(!('web-auth' in reloaded(upstream, fresh)) || reloaded(upstream, fresh)['web-auth'] === undefined);
+});
+
+test('the Windows supervisor starts from a detached keeper that holds it attached with a hidden console', () => {
+  const text = require('node:fs').readFileSync(require.resolve('../template/framework/scripts/start-windows-supervisor.cjs'), 'utf8');
+  const spawns = [...text.matchAll(/spawn\(([^;]+?)\{([^}]*)\}\)/gs)].map(m => m[2]);
+  assert.equal(spawns.length, 2);
+  const [supervisor, keeper] = spawns;
+  // libuv: detached is DETACHED_PROCESS (no console for the supervisor's programs); attached with every
+  // stdio ignored and windowsHide is CREATE_NO_WINDOW, a console they share that is never shown.
+  assert.doesNotMatch(supervisor, /detached/);
+  assert.match(supervisor, /stdio: 'ignore', windowsHide: true/);
+  assert.match(keeper, /detached: true, stdio: 'ignore', windowsHide: true/);
 });
 
 test('the OpenMausBot CLI\'s shutdown abort on Windows is read by its answer, never elsewhere', () => {

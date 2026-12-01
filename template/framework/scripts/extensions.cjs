@@ -174,12 +174,45 @@ function run(id, command) {
     } else process.exit(code ?? 1);
   });
 }
-module.exports = {read, parse, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket};
+/** `run-ext.sh <id> -- <program> <file>`, or its Node entry under `mise exec` where there is no Bash. */
+function launcher(id, program, file, windows = process.platform === 'win32') {
+  return windows
+    ? ['mise', ['exec', '--', 'node', 'framework/scripts/extensions.cjs', 'run', id, '--', program, file]]
+    : ['framework/scripts/run-ext.sh', [id, '--', program, file]];
+}
+/**
+ * An extension's health check: `doctor.cjs` (Node, every system) wins over `doctor.sh` (Bash, which
+ * native Windows does not have), as connection hooks do. [program, file], or null when there is
+ * none to run here.
+ */
+function doctorScript(id, {root = '.', windows = process.platform === 'win32'} = {}) {
+  if (fs.existsSync(path.join(root, `extensions/${id}/doctor.cjs`))) return ['node', `extensions/${id}/doctor.cjs`];
+  if (!windows && fs.existsSync(path.join(root, `extensions/${id}/doctor.sh`))) return ['bash', `extensions/${id}/doctor.sh`];
+  return null;
+}
+/** Run one extension's check through its launcher: 'ok', 'failed', or 'none' (it has none to run here). */
+function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', spawn = require('node:child_process').spawnSync} = {}) {
+  const script = doctorScript(id, {windows});
+  if (!script) return 'none';
+  const [command, args] = launcher(id, ...script, windows);
+  const result = spawn(command, args, {stdio, windowsHide: true});
+  return !result.error && result.status === 0 ? 'ok' : 'failed';
+}
+module.exports = {read, parse, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));
     else if (process.argv[2] === 'check') {
       const errors = check(); errors.forEach(e => console.error(e)); process.exitCode = errors.length ? 1 : 0;
+    } else if (process.argv[2] === 'doctors') {
+      // `mise run doctor`: one line per check, `<ok|failed> <file>`; the checks' own output goes to stderr.
+      for (const id of installed().filter(validId)) {
+        const script = doctorScript(id);
+        if (!script) continue;
+        const state = doctor(id, {stdio: ['ignore', 2, 2]});
+        console.log(`${state} ${script[1]}`);
+        if (state === 'failed') process.exitCode = 1;
+      }
     } else throw Error('Unknown extension operation');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

@@ -37,5 +37,11 @@ foreach ($service in 'web-auth', 'dagu', 'omb', 'connector-setup') {
 & node.exe (Join-Path $PSScriptRoot 'check-web-auth.cjs')
 if ($LASTEXITCODE -ne 0) { $failed++ }
 
+# Each extension's check through its launcher, as doctor.sh runs them: one `<ok|failed> <file>` line each.
+foreach ($line in @(& node.exe (Join-Path $PSScriptRoot 'extensions.cjs') doctors)) {
+    $state, $check = "$line" -split ' ', 2
+    if ($state -eq 'ok') { Write-Host "$check ok" } else { Write-Host "$check failed"; $failed++ }
+}
+
 Write-Host 'Windows runtime checks cover service readiness and the web login boundary.'
 exit ([int]($failed -gt 0))

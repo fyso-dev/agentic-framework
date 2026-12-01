@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {glob, missing} = require('./extensions.cjs');
+const {glob, missing, launcher} = require('./extensions.cjs');
 const ready = require('./extension-ready.cjs');
 
 /** The hooks to run, in extension order: [id, program, file]. */
@@ -18,13 +18,6 @@ function hooks({root = process.cwd(), windows = process.platform === 'win32'} = 
     if (fs.existsSync(path.join(root, node))) return [id, 'node', node];
     return [id, windows ? null : 'bash', `extensions/${id}/connect.sh`];
   });
-}
-
-/** `run-ext.sh <id> -- <program> <file>`, or its Node entry under `mise exec` where there is no Bash. */
-function launcher(id, program, file, windows = process.platform === 'win32') {
-  return windows
-    ? ['mise', ['exec', '--', 'node', 'framework/scripts/extensions.cjs', 'run', id, '--', program, file]]
-    : ['framework/scripts/run-ext.sh', [id, '--', program, file]];
 }
 
 async function main() {

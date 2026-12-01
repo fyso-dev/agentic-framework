@@ -1,11 +1,14 @@
-// Extension installs in Node, so native Windows (no Bash) runs the same code as Linux and macOS:
-// `add` (mise run ext:add), the panel's and the desktop app's `apply add`, and the two steps every
-// change ends with, `refresh` and `activate`. ext.sh keeps update, remove, recover and configured,
-// and calls these for the shared steps. Lifecycle stays with Copier (D31).
+// Extension lifecycle in Node, so native Windows (no Bash) runs the same code as Linux and macOS:
+// the ext:* tasks, the panel's install, update and removal (fyso-ext-install, fyso-ext-remove), the
+// desktop app's install and saving an extension's secrets (`configured`). ext.sh hands over here.
+// Lifecycle stays with Copier (D31).
 //
 //   node framework/scripts/ext.cjs add <id|src> [-- copier args]
-//   node framework/scripts/ext.cjs apply add <id> [-- -d key=value ...]     prints JSON
-//   node framework/scripts/ext.cjs refresh | activate
+//   node framework/scripts/ext.cjs update [<id>] [-- copier args]
+//   node framework/scripts/ext.cjs apply <add|update|remove|recover> <id> [-- -d key=value ...]   prints JSON
+//                                  (no arguments: MODE and ID from the environment, as Dagu passes them)
+//   node framework/scripts/ext.cjs configured <id>                                               prints JSON
+//   node framework/scripts/ext.cjs remove <id> | list | search [text] | refresh | activate
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
@@ -19,9 +22,9 @@ const fail = message => { throw new Failure(message); };
  * Run a program to its end. `out`: where its standard output goes ('inherit', or 2 for stderr,
  * as ext.sh's `>&2`); `quiet` discards both. Returns its exit code; `check` fails on non-zero.
  */
-function run(command, args, {out = 'inherit', quiet = false, check = true, env = process.env, capture = false} = {}) {
+function run(command, args, {out = 'inherit', quiet = false, check = true, env = process.env, capture = false, cwd} = {}) {
   const stdio = capture ? ['ignore', 'pipe', 'inherit'] : quiet ? 'ignore' : ['ignore', out, 'inherit'];
-  const result = spawnSync(command, args, {stdio, env, encoding: 'utf8', windowsHide: true});
+  const result = spawnSync(command, args, {stdio, env, cwd, encoding: 'utf8', windowsHide: true});
   if (result.error) fail(`${command}: ${result.error.message}`);
   if (check && result.status !== 0) fail(`${command} ${args.slice(0, 3).join(' ')} failed (exit ${result.status ?? 1})`);
   return capture ? result.stdout : result.status;
@@ -68,39 +71,61 @@ function stackRunning() {
   return pc(['process', 'list'], {quiet: true, check: false}) === 0;
 }
 
-/** Wait (at most a minute) until nothing listens on these loopback ports any more. */
-function waitForPorts(ports, {timeoutMs = 60_000} = {}) {
-  const listening = port => spawnSync(process.execPath, ['-e', `require('net').connect(${Number(port)},'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))`], {windowsHide: true}).status === 0;
+/** The running Windows supervisor's client (pc-windows.ps1's state): `pcw(args)` runs process-compose against it. */
+function windowsSupervisor(env = process.env) {
+  const state = path.join(env.FYSO_DATA || '.data', 'windows-supervisor');
+  const exe = require('./extension-ready.cjs').executable('process-compose', env) || fail('process-compose is not on PATH');
+  const client = ['--address', '127.0.0.1', '--port', fs.readFileSync(path.join(state, 'port'), 'utf8').trim(), '--token-file', path.join(state, 'token')];
+  return {state, pcw: (args, options) => run(exe, [...client, ...args], options)};
+}
+
+/** Wait (at most `timeoutMs`) until one-shot `name` has completed: true when it exited with 0. */
+function completed(pcw, name, {timeoutMs = 120_000} = {}) {
   const end = Date.now() + timeoutMs;
-  const wanted = ports.filter(port => /^\d+$/.test(String(port || '')));
-  while (Date.now() < end && wanted.some(listening)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
-  // The last process may still release its files a moment after its listener.
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+  for (;;) {
+    let state = null;
+    try { state = JSON.parse(pcw(['process', 'list', '-o', 'json'], {capture: true, check: false}) || '[]').find(item => item.name === name); } catch { /* not answering yet */ }
+    if (state && state.status === 'Completed') return state.exit_code === 0;
+    if (Date.now() >= end) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  }
 }
 
 /**
- * Load tools, processes and routes before a hook can contact its own service. Linux and macOS
- * reload the running supervisor and restart the login and the gateway, then run the hooks. Native
- * Windows renders its supervisor configuration at start, so a running project restarts
- * (`mise run down`, then `up` without its own hook run); then the hooks, failing on a failed one
- * as on Linux and macOS.
+ * Native Windows loads an extension change into the running supervisor as Linux and macOS do
+ * (`project update`, then the login and the gateway): windows-stack.cjs renders the stack again
+ * with the project's fresh environment, keeping the core services exactly as they run, so Dagu,
+ * which may be running the panel action that asked for this, is never restarted. The gateway's
+ * configuration step runs again before Caddy restarts.
+ */
+function reloadWindows({login = true} = {}) {
+  const {state, pcw} = windowsSupervisor();
+  run('mise', ['exec', '--', 'node', 'framework/scripts/windows-stack.cjs', 'reload'], {out: 2});
+  pcw(['--config', path.join(state, 'stack.yaml'), '--disable-dotenv', 'project', 'update'], {out: 2});
+  if (login && !process.env.FYSO_AUTH_UPSTREAM) {
+    run('mise', ['exec', '--', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', 'framework/scripts/prepare-web-auth.ps1'], {out: 2});
+    pcw(['process', 'restart', 'web-auth'], {out: 2});
+  }
+  pcw(['process', 'restart', 'prepare-caddy'], {out: 2});
+  if (!completed(pcw, 'prepare-caddy')) fail('the gateway configuration did not complete; see the prepare-caddy log');
+  pcw(['process', 'restart', 'caddy'], {out: 2});
+}
+
+/**
+ * Load tools, processes and routes before a hook can contact its own service: reload the running
+ * supervisor and restart the login and the gateway (natively on Windows: reloadWindows), then run
+ * the hooks, failing on a failed one.
  */
 function activate() {
   installTools();
   if (!stackRunning()) return;
-  if (windows) {
-    run('mise', ['run', '--raw', 'down'], {out: 2});
-    // `down` returns before every service has exited: an OpenMausBot still closing holds its data
-    // folder's lease, and a new one started at once exits (seen on the Windows runner).
-    waitForPorts([process.env.FYSO_HTTP_PORT, process.env.FYSO_OMB_PORT, process.env.FYSO_OMB_WEBHOOK_PORT, process.env.FYSO_DAGU_PORT]);
-    run('mise', ['run', '--raw', 'up'], {out: 2, env: {...process.env, FYSO_UP_SKIP_HOOKS: '1'}});
-    run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2});
-    return;
+  if (windows) reloadWindows();
+  else {
+    pc(['project', 'update'], {out: 2});
+    // The login authority reads app access at startup (D58); sessions survive the restart.
+    pc(['process', 'restart', 'web-auth'], {out: 2});
+    pc(['process', 'restart', 'caddy'], {out: 2});
   }
-  pc(['project', 'update'], {out: 2});
-  // The login authority reads app access at startup (D58); sessions survive the restart.
-  pc(['process', 'restart', 'web-auth'], {out: 2});
-  pc(['process', 'restart', 'caddy'], {out: 2});
   run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2});
 }
 
@@ -146,11 +171,120 @@ function slots(id) {
   return [`.copier-answers.ext-${id}.yml`, `.config/mise/conf.d/ext-${id}.toml`, `extensions/${id}`, ...require('./extensions.cjs').workflows(id)];
 }
 
-/** Panel or desktop install (fyso-ext-install): one commit for the change, then load it. Prints JSON. */
-function applyAdd(argv) {
-  const [mode, id, ...rest] = argv;
-  if (mode !== 'add' || !ID.test(id || '')) fail('Usage: ext.cjs apply add <id> [-- -d key=value ...]');
-  if (rest[0] === '--') rest.shift();
+const readVersion = file => require('./extensions.cjs').read(file)._commit || '';
+const shortHead = () => git(['rev-parse', '--short', 'HEAD'], {capture: true}).trim();
+
+/** `mise run ext:update [<id>] [-- copier args]`: every installed extension, or one. */
+function update(argv) {
+  const {glob} = require('./extensions.cjs');
+  let files = glob('.copier-answers.ext-*.yml');
+  const args = [...argv];
+  if (args.length && !args[0].startsWith('-')) {
+    files = [`.copier-answers.ext-${args.shift()}.yml`];
+    if (!fs.existsSync(files[0])) fail(`extension not installed: ${files[0]}`);
+  }
+  if (args[0] === '--') args.shift();
+  for (const [i, file] of files.entries()) {
+    copier(['update', '--trust', '--answers-file', file, ...args]);
+    if (i < files.length - 1 && git(['status', '--porcelain'], {capture: true}).trim()) {
+      refresh();
+      fail(`updated ${file.slice('.copier-answers.ext-'.length, -4)}; commit the changes, then run 'mise run ext:update' again for the rest`);
+    }
+  }
+  refresh();
+  if (!process.env.EXT_APPLY) activate();
+}
+
+/** `mise run ext:remove <id>`: the extension's slots go; a running login reloads its providers. */
+function remove(argv) {
+  const [id] = argv;
+  const login = ID.test(id || '') && fs.existsSync(`extensions/${id}/tinyauth.providers.yaml`);
+  node(['framework/scripts/ext-lifecycle.cjs', 'remove', ...argv]);
+  refresh();
+  if (!stackRunning()) return;
+  if (windows) reloadWindows({login});
+  else if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
+}
+
+/**
+ * The panel's install, update, removal and recovery (fyso-ext-install, fyso-ext-remove) and the
+ * desktop app's install: one commit for the change, then load it. Prints JSON.
+ */
+function apply(argv, env = process.env) {
+  let [mode = env.MODE, id = env.ID, ...rest] = argv;
+  if (mode === 'add') return applyAdd(id, rest);
+  if (!['update', 'remove', 'recover'].includes(mode) || !ID.test(id || '') || rest.length) {
+    fail('Usage: ext.cjs apply <add|update|remove|recover> <id> [-- -d key=value ...]');
+  }
+  const answers = `.copier-answers.ext-${id}.yml`;
+  if (!fs.existsSync(answers)) fail(`${id} is not installed`);
+  const from = readVersion(answers);
+  if (mode === 'recover') {
+    refresh({out: 2});
+    activate();
+    console.log(JSON.stringify({id, mode, version: from || null, commit: shortHead()}));
+    return;
+  }
+  if (mode === 'remove') {
+    const owned = slots(id);
+    node(['framework/scripts/ext-lifecycle.cjs', 'remove', id], {out: 2});
+    refresh({out: 2});
+    const tracked = owned.filter(file => git(['ls-files', '--', file], {capture: true}).trim());
+    if (tracked.length) {
+      git(['add', '-A', '--', ...tracked], {out: 2});
+      if (git(['diff', '--cached', '--quiet', '--', ...tracked], {check: false}) !== 0) {
+        git(['commit', '-q', '-m', `ext: remove ${id} ${from}`, '--', ...tracked], {out: 2});
+      }
+    }
+    activate();
+    console.log(JSON.stringify({id, mode, version: from || null, commit: shortHead()}));
+    return;
+  }
+  // update: Copier works in a worktree of HEAD, so a failed update leaves the project untouched;
+  // the result reaches the project as one fast-forward commit.
+  const {read, setSource} = require('./extensions.cjs');
+  const wt = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fyso-ext-update.'));
+  fs.rmSync(wt, {recursive: true});
+  git(['worktree', 'add', '-q', '--detach', wt, 'HEAD'], {out: 2});
+  let changed = false, version = '';
+  try {
+    const src = read(answers)._src_path;
+    // A source inside the project (`.data/src/…`) is relative to it: absolute for Copier in the worktree.
+    const local = typeof src === 'string' && src.startsWith('.') && fs.existsSync(src) && fs.statSync(src).isDirectory();
+    if (local) {
+      setSource(path.join(wt, answers), path.resolve(src));
+      git(['-C', wt, 'commit', '-q', '-m', 'tmp: absolute extension source', '--', answers], {out: 2});
+    }
+    let ref = '';
+    const resolved = spawnSync(process.execPath, ['framework/scripts/marketplace.cjs', 'resolve', id], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true});
+    const line = resolved.status === 0 ? resolved.stdout.replace(/\r?\n$/, '') : '';
+    // The catalog's pinned release, only when the extension came from that catalog source.
+    if (line.includes('\t') && line.slice(0, line.indexOf('\t')) === src) ref = line.slice(line.indexOf('\t') + 1);
+    copier(['update', '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
+    version = readVersion(path.join(wt, answers));
+    if (local) {
+      setSource(path.join(wt, answers), src);
+      git(['-C', wt, 'reset', '-q', '--soft', 'HEAD~1'], {out: 2});
+    }
+    git(['-C', wt, 'add', '-A'], {out: 2});
+    if (git(['-C', wt, 'diff', '--cached', '--quiet'], {check: false}) !== 0) {
+      git(['-C', wt, 'commit', '-q', '-m', `ext: update ${id} ${version}`], {out: 2});
+      changed = true;
+    }
+    const head = git(['-C', wt, 'rev-parse', 'HEAD'], {capture: true}).trim();
+    if (git(['merge', '-q', '--ff-only', head], {out: 2, check: false}) !== 0) fail(`uncommitted changes in ${id}'s files block the upgrade; commit or discard them`);
+  } finally {
+    run('git', ['worktree', 'remove', '--force', wt], {quiet: true, check: false});
+  }
+  refresh({out: 2});
+  activate();
+  console.log(JSON.stringify({id, mode, version: version || null, from: from || null, changed, commit: changed ? shortHead() : null}));
+}
+
+/** Install from the panel or the desktop app: `apply add <id> [-- -d key=value ...]`. */
+function applyAdd(id, rest) {
+  if (!ID.test(id || '')) fail('Usage: ext.cjs apply add <id> [-- -d key=value ...]');
+  if (rest[0] === '--') rest = rest.slice(1);
   // A local caller (the desktop app) may pass Copier answers: only `-d key=value` pairs.
   const data = [];
   for (let i = 0; i < rest.length; i += 2) {
@@ -160,26 +294,56 @@ function applyAdd(argv) {
   const answers = `.copier-answers.ext-${id}.yml`;
   if (fs.existsSync(answers)) fail(`${id} is already installed`);
   add([id, '--', '--defaults', ...data], {apply: true, out: 2});
-  const version = require('./extensions.cjs').read(answers)._commit || '';
+  const version = readVersion(answers);
   const existing = slots(id).filter(file => fs.existsSync(file));
   git(['add', '--', ...existing], {out: 2});
   if (git(['diff', '--cached', '--quiet', '--', ...existing], {check: false}) !== 0) {
     git(['commit', '-q', '-m', `ext: add ${id} ${version}`, '--', ...existing], {out: 2});
   }
   activate();
-  const commit = git(['rev-parse', '--short', 'HEAD'], {capture: true}).trim();
-  console.log(JSON.stringify({id, mode: 'add', version: version || null, from: null, changed: true, commit}));
+  console.log(JSON.stringify({id, mode: 'add', version: version || null, from: null, changed: true, commit: shortHead()}));
 }
 
-module.exports = {add, applyAdd, refresh, activate, slots, waitForPorts};
+/**
+ * After an extension's secrets were saved (extension-secrets.cjs): reload what reads them when the
+ * stack runs (its processes and login providers, then its connection hook), regenerate panel data
+ * and run its check. Prints `{missing, check}`; the check's output is never returned.
+ */
+function configured([id] = []) {
+  const ext = require('./extensions.cjs');
+  if (!ID.test(id || '') || !fs.existsSync(`extensions/${id}`)) fail('Usage: ext.cjs configured <id>');
+  if (stackRunning()) {
+    const login = fs.existsSync(`extensions/${id}/tinyauth.providers.yaml`);
+    // Native Windows renders secrets into its supervisor's configuration: render it again.
+    if (windows) reloadWindows({login});
+    else {
+      if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
+      if (fs.existsSync(`extensions/${id}/process.yaml`)) {
+        for (const name of Object.keys(ext.read(`extensions/${id}/process.yaml`)?.processes || {})) pc(['process', 'restart', name], {out: 2, check: false});
+      }
+    }
+    if (fs.existsSync(`extensions/${id}/connect.cjs`) || fs.existsSync(`extensions/${id}/connect.sh`)) {
+      run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2, check: false});
+    }
+  }
+  node(['framework/scripts/panel-data.cjs', 'config'], {out: 2});
+  console.log(JSON.stringify({missing: ext.missing(id), check: ext.doctor(id)}));
+}
+
+module.exports = {add, apply, update, remove, configured, refresh, activate, slots};
 if (require.main === module) {
   try {
     const [operation, ...argv] = process.argv.slice(2);
     if (operation === 'add') add(argv);
-    else if (operation === 'apply') applyAdd(argv);
+    else if (operation === 'update') update(argv);
+    else if (operation === 'apply') apply(argv);
+    else if (operation === 'configured') configured(argv);
+    else if (operation === 'remove') remove(argv);
+    else if (operation === 'list') node(['framework/scripts/ext-lifecycle.cjs', 'list']);
+    else if (operation === 'search') node(['framework/scripts/marketplace.cjs', 'search', ...argv]);
     else if (operation === 'refresh') refresh();
     else if (operation === 'activate') activate();
-    else fail('Usage: ext.cjs <add|apply add|refresh|activate>');
+    else fail('Usage: ext.cjs <add|update|apply|configured|remove|list|search|refresh|activate>');
   } catch (error) {
     console.error(`error: ${error.message}`);
     process.exitCode = 1;

@@ -83,7 +83,20 @@ function releaseStaleOmbLease(data, alive = pid => { try { process.kill(pid, 0);
   return found.length;
 }
 
-async function writeStack(env) {
+/** The services a reload keeps exactly as they run: restarting Dagu would end the panel action that asked for the reload. */
+const CORE = ['web-auth', 'dagu', 'omb', 'connector-setup', 'mcp-remote'];
+
+/**
+ * The stack a running supervisor reloads (`project update`), as Linux and macOS reload theirs after
+ * an extension change: the core services as they run, the extension processes and the gateway's
+ * two steps as rendered now. process-compose restarts only what changed, so Dagu keeps running.
+ */
+function reloaded(previous, fresh) {
+  const kept = Object.fromEntries(CORE.filter(name => previous[name]).map(name => [name, previous[name]]));
+  return {...kept, ...Object.fromEntries(Object.entries(fresh).filter(([name]) => !CORE.includes(name)))};
+}
+
+async function writeStack(env, {reload = false} = {}) {
   const use = names => Object.fromEntries(names.filter(name => env[name]).map(name => [name, env[name]]));
   const base = use(['FYSO_ROOT', 'FYSO_DATA', 'FYSO_PROJECT', 'FYSO_PROJECT_NAME', 'FYSO_WEB_DOMAIN',
     'FYSO_WEB_SCHEME', 'FYSO_HTTP_PORT', 'FYSO_AUTH_PORT', 'FYSO_AUTH_UPSTREAM', 'FYSO_CADDY_ADMIN_PORT',
@@ -103,10 +116,24 @@ async function writeStack(env) {
   const {glob, read, secrets} = require('./extensions.cjs');
   const extensions = glob('extensions/*/process.yaml').map(file => file.split('/')[1])
     .filter(id => fs.existsSync(`.copier-answers.ext-${id}.yml`));
-  const [control, connector, mcp, ...extensionPorts] = await privatePorts(projectPorts, reserved, 3 + extensions.length);
-  const extensionApis = Object.fromEntries(extensions.map((id, i) => [id, {port: extensionPorts[i], token: randomBytes(32).toString('base64url')}]));
+  const yaml = require('./yaml-lib.cjs')();
+  const state = path.join(env.FYSO_DATA, 'windows-supervisor');
+  // A reload keeps every private port and token the running services and the gateway already use.
+  const previous = reload ? {
+    endpoints: JSON.parse(fs.readFileSync(path.join(state, 'endpoints.json'), 'utf8')),
+    processes: yaml.parse(fs.readFileSync(path.join(state, 'stack.yaml'), 'utf8')).processes || {},
+  } : null;
+  const kept = previous ? extensions.filter(id => previous.endpoints.extensions?.[id]) : [];
+  const fresh = extensions.filter(id => !kept.includes(id));
+  const inUse = new Set([...reserved, ...(previous ? [previous.endpoints.control, previous.endpoints.connector, previous.endpoints.mcp,
+    ...Object.values(previous.endpoints.extensions || {}).map(api => api.port)] : [])]);
+  const ports = await privatePorts(previous ? [] : projectPorts, inUse, (previous ? 0 : 3) + fresh.length);
+  const [control, connector, mcp] = previous ? [previous.endpoints.control, previous.endpoints.connector, previous.endpoints.mcp] : ports.splice(0, 3);
+  const extensionApis = Object.fromEntries(extensions.map(id => [id, kept.includes(id) ? previous.endpoints.extensions[id]
+    : {port: ports.shift(), token: randomBytes(32).toString('base64url')}]));
+  const runningToken = (previous?.processes['mcp-remote']?.environment || []).find(entry => entry.startsWith('FYSO_MCP_PROXY_TOKEN='));
   const privateServices = {FYSO_CONNECTOR_SETUP_PORT: connector, FYSO_MCP_PORT: mcp,
-    FYSO_MCP_PROXY_TOKEN: randomBytes(32).toString('base64url')};
+    FYSO_MCP_PROXY_TOKEN: runningToken ? runningToken.slice('FYSO_MCP_PROXY_TOKEN='.length) : randomBytes(32).toString('base64url')};
   const auth = 'Basic ' + Buffer.from(`${admin.FYSO_ADMIN_USER}:${admin.FYSO_ADMIN_PASSWORD}`).toString('base64');
   const root = base.FYSO_ROOT.replaceAll('\\', '/'), data = base.FYSO_DATA.replaceAll('\\', '/');
   base.FYSO_ROOT = root;
@@ -116,7 +143,7 @@ async function writeStack(env) {
   fs.mkdirSync(ombProfile, {recursive: true});
   const ombHome = Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'].map(name => [name, ombProfile]));
   const node = process.execPath.replaceAll('\\', '/');
-  releaseStaleOmbLease(data);
+  if (!reload) releaseStaleOmbLease(data);
   const services = {};
   const processEnvironment = values => Object.entries(values).map(([name, value]) => `${name}=${value}`);
   const probe = (port, route, headers) => ({
@@ -153,6 +180,8 @@ async function writeStack(env) {
     // What a workflow step receives, as run-dagu.sh passes it on Linux and macOS (Bot Architect
     // needs FYSO_ROOT, FYSO_DATA and FYSO_OMB_PORT), plus what any Windows program needs.
     ...use(['OPENMAUSBOT_URL', 'ALLOW_INSECURE_HTTP']),
+    // The key panel actions decrypt the project's settings with (ext-install.yaml, dist-update.yaml), as run-dagu.sh sets it.
+    FYSO_COMPOSIO_AGE_KEY_FILE: env.MISE_SOPS_AGE_KEY_FILE || env.SOPS_AGE_KEY_FILE || path.join(env.USERPROFILE || '', '.config', 'mise', 'age.txt'),
     DAGU_ENV_PASSTHROUGH_PREFIXES: ['TMPDIR', 'CLAUDE_CODE_TMPDIR', 'FYSO_', 'OPENMAUSBOT_', 'ALLOW_INSECURE_HTTP', 'MISE_DATA_DIR',
       'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'MISE_TRUSTED_CONFIG_PATHS', 'MISE_SOPS_AGE_KEY_FILE', 'SOPS_AGE_KEY_FILE', 'CLAUDE_CONFIG_DIR',
       'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'SystemRoot', 'SystemDrive',
@@ -190,11 +219,11 @@ async function writeStack(env) {
     {XDG_CONFIG_HOME: `${data}/caddy`, XDG_DATA_HOME: `${data}/caddy`}, false,
     {depends_on: {'prepare-caddy': {condition: 'process_completed_successfully'}}});
 
-  const state = path.join(data, 'windows-supervisor');
   fs.mkdirSync(path.join(data, 'logs'), {recursive: true});
-  const yaml = require('./yaml-lib.cjs')();
-  fs.writeFileSync(path.join(state, 'stack.yaml'), yaml.stringify({version: '0.5', processes: services}, {defaultStringType: 'QUOTE_SINGLE'}), {flag: 'wx'});
-  fs.writeFileSync(path.join(state, 'endpoints.json'), JSON.stringify({control, connector, mcp, extensions: extensionApis}), {flag: 'wx'});
+  const flag = reload ? 'w' : 'wx';
+  const processes = previous ? reloaded(previous.processes, services) : services;
+  fs.writeFileSync(path.join(state, 'stack.yaml'), yaml.stringify({version: '0.5', processes}, {defaultStringType: 'QUOTE_SINGLE'}), {flag});
+  fs.writeFileSync(path.join(state, 'endpoints.json'), JSON.stringify({control, connector, mcp, extensions: extensionApis}), {flag});
   // Read by ext-tcp.caddy when prepare-caddy adapts the gateway; empty without extensions.
   fs.mkdirSync(path.join(data, 'caddy'), {recursive: true});
   fs.writeFileSync(path.join(data, 'caddy', 'extensions.map'),
@@ -202,9 +231,10 @@ async function writeStack(env) {
   return control;
 }
 
-module.exports = {extensionProcess, releaseStaleOmbLease};
+module.exports = {extensionProcess, releaseStaleOmbLease, reloaded};
 if (require.main === module) {
-  writeStack(process.env).then(port => console.log(port)).catch(error => {
+  // `reload`: render again for the running supervisor (ext.cjs, after an extension change).
+  writeStack(process.env, {reload: process.argv[2] === 'reload'}).then(port => console.log(port)).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

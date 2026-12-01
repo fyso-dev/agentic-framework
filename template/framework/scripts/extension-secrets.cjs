@@ -62,7 +62,7 @@ async function configure(id,input,env=process.env,command=execFileSync,names=dec
   }finally{fs.rmSync(lock,{recursive:true,force:true});}
   // Reload the extension with the new values: processes, connect hook, panel data, doctor.
   let report={};
-  try{report=JSON.parse(run('mise',['exec','--','framework/scripts/ext.sh','configured',id]).trim().split('\n').pop());}catch{}
+  try{report=JSON.parse(run('mise',['exec','--','node','framework/scripts/ext.cjs','configured',id]).trim().split('\n').pop());}catch{}
   return {saved:true,missing:Array.isArray(report.missing)?report.missing:[],check:['ok','failed','none'].includes(report.check)?report.check:'unknown'};
 }
 module.exports={declared,validate,configure,SecretsError};
