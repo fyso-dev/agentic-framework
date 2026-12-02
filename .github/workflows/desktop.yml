@@ -15,6 +15,13 @@ on:
       - .github/workflows/desktop-release.yml
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        # The release's version (desktop-release.yml); builds without one stay 0.0.0, which
+        # never looks for updates (D105).
+        description: The packages' version
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -113,6 +120,7 @@ jobs:
           # electron-builder skips all signing in pull requests, ad hoc included, which leaves the
           # macOS bundle with a broken seal: build pull requests exactly as the release does.
           CSC_FOR_PULL_REQUEST: "true"
+          FYSO_DESKTOP_VERSION: ${{ inputs.version }}
         run: |
           # Each system gets its own certificate; an empty secret must look absent to electron-builder.
           if [ "$RUNNER_OS" = macOS ] && [ -n "$MAC_CSC_LINK" ]; then
@@ -123,6 +131,7 @@ jobs:
           done
           unset MAC_CSC_LINK MAC_CSC_KEY_PASSWORD
           [ "$RUNNER_OS" = Windows ] || unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          [ -n "$FYSO_DESKTOP_VERSION" ] || unset FYSO_DESKTOP_VERSION
           node scripts/package.ts
           ls -la .data/dist
       - name: Install the package
@@ -240,7 +249,8 @@ jobs:
             ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/process-compose.log
           if-no-files-found: warn
           retention-days: 14
-      # The files a person downloads (no .app folder: an artifact zip drops its links and modes).
+      # The files a person downloads (no .app folder: an artifact zip drops its links and modes),
+      # and the update feeds and block maps the installed apps read (D105).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fyso-desktop-${{ matrix.name }}
@@ -250,6 +260,8 @@ jobs:
             installer/desktop/.data/dist/*.dmg
             installer/desktop/.data/dist/*.zip
             installer/desktop/.data/dist/*.exe
+            installer/desktop/.data/dist/*.blockmap
+            installer/desktop/.data/dist/latest*.yml
           if-no-files-found: error
           retention-days: 14
   # What desktop-release.yml would publish from these packages, without publishing: the same
@@ -260,6 +272,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: fyso-desktop-*

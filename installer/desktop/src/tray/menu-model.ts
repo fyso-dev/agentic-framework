@@ -1,7 +1,7 @@
 // The tray menu as data, built from what the window shows. main.ts turns it into an Electron
 // menu; keeping it pure lets the tests read it, and lets main rebuild the native menu only
 // when this model changes (Linux needs setContextMenu again after every change).
-import type { ActionKind, EnvironmentView, Snapshot } from "../shared/api.ts";
+import type { ActionKind, EnvironmentView, Snapshot, UpdateCommand, UpdateView } from "../shared/api.ts";
 
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -22,7 +22,9 @@ export type TrayItem =
   /** One per environment, opening a submenu of its actions. */
   | { readonly kind: "environment"; readonly id: string; readonly label: string; readonly submenu: readonly TrayAction[] }
   | TrayAction
-  | { readonly kind: "new" | "show" | "quit"; readonly label: string };
+  | { readonly kind: "new" | "show" | "quit"; readonly label: string }
+  /** The app's own update (D105): download a newer version, or restart into the downloaded one. */
+  | { readonly kind: "update"; readonly command: UpdateCommand; readonly label: string };
 
 export const lostAccess = (e: EnvironmentView) => e.access === "no-access" || e.access === "revoked";
 
@@ -46,7 +48,14 @@ function actions(e: EnvironmentView, t: Translate): TrayAction[] {
   return out;
 }
 
-export function trayMenuModel(snapshot: Snapshot, t: Translate): TrayItem[] {
+/** The update entry, when there is something the person can do: not while it downloads. */
+function updateItem(update: UpdateView, t: Translate): TrayItem[] {
+  if (update.kind === "ready") return [{ kind: "update", command: "restart", label: t("update.tray_restart", { version: update.version }) }];
+  if (update.kind === "available") return [{ kind: "update", command: "download", label: t("update.tray_download", { version: update.version }) }];
+  return [];
+}
+
+export function trayMenuModel(snapshot: Snapshot, t: Translate, update: UpdateView = { kind: "none" }): TrayItem[] {
   const items: TrayItem[] = [];
   if (snapshot.error) items.push({ kind: "label", label: t("error.registry") });
   else if (snapshot.environments.length === 0) items.push({ kind: "label", label: t("list.empty") });
@@ -60,6 +69,7 @@ export function trayMenuModel(snapshot: Snapshot, t: Translate): TrayItem[] {
     { kind: "new", label: t("action.new") },
     { kind: "show", label: t("tray.show") },
     { kind: "separator" },
+    ...updateItem(update, t),
     { kind: "quit", label: t("tray.quit") },
   );
   return items;

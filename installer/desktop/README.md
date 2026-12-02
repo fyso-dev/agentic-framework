@@ -13,7 +13,18 @@ Every change to this folder on `main` replaces the prerelease **desktop-preview*
 | macOS Intel | `Fyso-*-x64.dmg` (`.zip` too) | natively, confined with Seatbelt |
 | Windows x64 | `Fyso-Setup-*-x64.exe` | natively on Windows 11 |
 
-The builds are not signed with a certificate and do not update themselves.
+The builds are not signed with a certificate.
+
+### Updates
+
+The installed app checks the `desktop-preview` release for a newer build 15 seconds after it starts and every six hours (D105, `src/main/updates.ts`). Each release build has its own version, `0.1.<run number>` of `desktop-release.yml`; local and pull-request packages stay `0.0.0` and never check. The release carries electron-builder's update feeds next to the packages (`latest.yml`, `latest-linux.yml`, `latest-mac.yml` with both macOS architectures, and the `.blockmap` files for differential downloads), and the app reads them with electron-updater from the address in `electron-builder.yml`'s `publish`.
+
+| Package | What the app does |
+| --- | --- |
+| Windows installer, AppImage, macOS signed with a Developer ID | Downloads the new version in the background; "Reiniciar y actualizar" in the window or the tray installs it (or it installs on quit). |
+| `.deb`, macOS without a certificate | Says "Hay una versión nueva" and "Descargar" opens the release page. Squirrel.Mac refuses a new bundle that is not signed by the same team (seen with an ad hoc build: "code failed to satisfy specified code requirement(s)"), so an unsigned Mac app never downloads it. |
+
+A download or install that fails falls back to the release page for the rest of the session. Only the feed request leaves the computer.
 
 ### Opening an unsigned build
 
@@ -64,7 +75,7 @@ mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG
 
 ## Signing
 
-Nothing is signed with a certificate today. The workflows are ready for it: when these repository secrets exist, electron-builder uses them, and when they do not, the build stays unsigned (macOS: ad hoc).
+Nothing is signed with a certificate today. The workflows are ready for it: when these repository secrets exist, electron-builder uses them, and when they do not, the build stays unsigned (macOS: ad hoc). A macOS build signed with a Developer ID updates itself ([Updates](#updates)); the app tells from its own signature at start.
 
 | Secret | What |
 | --- | --- |

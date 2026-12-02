@@ -22,8 +22,10 @@ import { localFolder } from "../environments/wsl.ts";
 import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
 import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
-import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type View } from "../shared/api.ts";
+import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type UpdateCommand, type View, UPDATE_COMMANDS } from "../shared/api.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
+import electronUpdater from "electron-updater";
+import { DOWNLOAD_PAGE, macSigned, Updates, updateMode } from "./updates.ts";
 import { desktopEntryPaths, ensureDesktopEntry } from "./desktop-entry.ts";
 import { Environments } from "./environments.ts";
 import { createI18n, loadResources, pickLanguage } from "./i18n.ts";
@@ -171,6 +173,12 @@ async function main(): Promise<void> {
   let window: BrowserWindow | null = null;
   let tray: Tray | null = null;
   let quitting = false;
+  // The app's own updates (D105): only an installed package has a version and a feed to read.
+  const signed = process.platform === "darwin" && app.isPackaged ? await macSigned(process.execPath) : false;
+  const updates = new Updates(electronUpdater.autoUpdater, updateMode(process.platform, process.env, signed), (view) => {
+    window?.webContents.send("fyso:update-view", view);
+    renderTray(environments.snapshot);
+  });
   let trayModel = "";
   const clipboardClear = new ClipboardClear(clipboard);
   // The page the browser shows after a Fyso Business sign-in returns to the app.
@@ -332,6 +340,13 @@ async function main(): Promise<void> {
   });
   await creator.init().catch((error) => console.error("pending create:", error));
 
+  // A release build has its own version; a local or pull-request package (0.0.0) never updates.
+  if (app.isPackaged && app.getVersion() !== "0.0.0") updates.start();
+  function update(command: UpdateCommand): void {
+    if (command === "restart") updates.restart();
+    else void shell.openExternal(DOWNLOAD_PAGE);
+  }
+
   /**
    * Show the window on `asked`, or with none (the Dock, a second launch, the tray icon) on what
    * is under way, else on the screen it had. `steal`: come in front of the browser (macOS).
@@ -389,6 +404,8 @@ async function main(): Promise<void> {
           return { label: item.label, click: () => showWindow("new") };
         case "show":
           return { label: item.label, click: () => showWindow("list") };
+        case "update":
+          return { label: item.label, click: () => update(item.command) };
         case "quit":
           return { label: item.label, click: () => app.quit() };
       }
@@ -397,7 +414,7 @@ async function main(): Promise<void> {
 
   function renderTray(snapshot: Snapshot): void {
     if (!tray) return;
-    const items = trayMenuModel(snapshot, t);
+    const items = trayMenuModel(snapshot, t, updates.view);
     const serialized = JSON.stringify(items);
     if (serialized === trayModel) return;
     trayModel = serialized;
@@ -479,6 +496,10 @@ async function main(): Promise<void> {
   ipcMain.handle("fyso:act", async (event, kind: unknown, id: unknown) => {
     if (!fromApp(event) || !ACTION_KINDS.includes(kind as ActionKind) || typeof id !== "string") return;
     act(kind as ActionKind, id);
+  });
+  ipcMain.handle("fyso:update-view", (event) => (fromApp(event) ? updates.view : null));
+  ipcMain.handle("fyso:update", (event, command: unknown) => {
+    if (fromApp(event) && UPDATE_COMMANDS.includes(command as UpdateCommand)) update(command as UpdateCommand);
   });
   ipcMain.handle("fyso:engines-view", (event) => (fromApp(event) ? claude.view() : null));
   ipcMain.handle("fyso:engines", async (event, value: unknown) => {

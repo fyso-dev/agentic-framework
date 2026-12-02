@@ -81,3 +81,10 @@ test("an environment that signs in with Fyso Business has no Copy password; the 
   assert.deepEqual(submenu(items, "b"), ["open-panel", "stop", "open-folder"]);
   assert.deepEqual(submenu(items, "v086"), ["open-panel!", "start", "copy-password", "open-folder"]);
 });
+
+test("the app's own update shows before Quit when there is something to do", () => {
+  const items = (update: Parameters<typeof trayMenuModel>[2]) => trayMenuModel(snapshot(), t, update).map((i) => (i.kind === "update" ? `${i.command} ${i.label}` : i.kind));
+  assert.deepEqual(items({ kind: "available", version: "0.1.7" }).slice(-2), ['download update.tray_download{"version":"0.1.7"}', "quit"]);
+  assert.deepEqual(items({ kind: "ready", version: "0.1.7" }).slice(-2), ['restart update.tray_restart{"version":"0.1.7"}', "quit"]);
+  for (const update of [{ kind: "none" }, { kind: "downloading", version: "0.1.7", percent: 3 }] as const) assert.ok(!items(update).some((i) => i.startsWith("download") || i.startsWith("restart")), update.kind);
+});
