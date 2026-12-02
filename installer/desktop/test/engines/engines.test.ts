@@ -12,22 +12,28 @@ const facts = (over: Partial<HostEngineFacts["claude"]> = {}, sharedToken = fals
   sharedToken,
 });
 
-test("a Claude login kept only in the macOS Keychain is not usable by environments", () => {
-  assert.equal(engineStates(facts({ signedIn: true }), "darwin").claude, "keychain");
-  assert.equal(canConnectClaude("keychain", "darwin"), true);
+test("confined environments: a Claude login kept only in the macOS Keychain is not usable", () => {
+  assert.equal(engineStates(facts({ signedIn: true }), "darwin", true).claude, "keychain");
+  assert.equal(canConnectClaude("keychain", "darwin", true), true);
 });
 
-test("a credential file, or the token an environment holds, makes Claude ready", () => {
-  assert.equal(engineStates(facts({ signedIn: true, credentialFile: true }), "linux").claude, "ready");
-  assert.equal(engineStates(facts({}, true), "darwin").claude, "ready");
-  assert.equal(engineStates(facts({ signedIn: false }), "linux").claude, "signed-out");
-  assert.equal(engineStates(facts({ installed: false, credentialFile: true }), "darwin").claude, "missing");
+test("confined environments: a credential file, or the token an environment holds, makes Claude ready", () => {
+  assert.equal(engineStates(facts({ signedIn: true, credentialFile: true }), "linux", true).claude, "ready");
+  assert.equal(engineStates(facts({}, true), "darwin", true).claude, "ready");
+  assert.equal(engineStates(facts({ signedIn: false }), "linux", true).claude, "signed-out");
+  assert.equal(engineStates(facts({ installed: false, credentialFile: true }), "darwin", true).claude, "missing");
 });
 
-test("native Windows runs environments unconfined: a signed-in Claude is ready, and no token is offered", () => {
-  assert.equal(engineStates(facts({ signedIn: true }), "win32").claude, "ready");
-  assert.equal(canConnectClaude("signed-out", "win32"), false);
-  assert.equal(canConnectClaude("ready", "darwin"), false);
+test("unconfined environments (the default, D103): a signed-in Claude is ready however it is kept, and no token is offered", () => {
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    assert.equal(engineStates(facts({ signedIn: true }), platform).claude, "ready");
+    assert.equal(canConnectClaude("keychain", platform), false);
+    assert.equal(canConnectClaude("signed-out", platform), false);
+  }
+  assert.equal(engineStates(facts({ signedIn: false }), "darwin").claude, "signed-out");
+  // Native Windows has no sandbox even when confinement is turned on.
+  assert.equal(engineStates(facts({ signedIn: true }), "win32", true).claude, "keychain");
+  assert.equal(canConnectClaude("ready", "darwin", true), false);
 });
 
 test("Codex needs its command and its login file; Pi comes with each environment and needs its login file", () => {
@@ -62,7 +68,7 @@ test("the host check reads the files and asks `claude auth status`, without a to
       const found = await hostEngineFacts(`${bin}:/usr/bin:/bin`, false, env);
       assert.deepEqual(found.claude, { installed: true, credentialFile: false, signedIn: true });
       assert.equal(found.codex.installed, false);
-      assert.equal(engineStates(found, "darwin").claude, "keychain");
+      assert.equal(engineStates(found, "darwin", true).claude, "keychain");
     } finally {
       process.env = before;
     }

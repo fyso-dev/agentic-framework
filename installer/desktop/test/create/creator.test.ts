@@ -307,13 +307,14 @@ test("a refusal before any folder exists returns to the form with install.py's m
 });
 
 test("the form refuses bad input and missing prerequisites before spawning anything", async () => {
-  const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }) });
+  // Environments run unconfined by default (D103): only the tools every install needs count.
+  const h = await harness("done", { hostFacts: async () => ({ tools: new Set(["python3", "bwrap"]), userNamespaces: false }) });
   await h.creator.command({ kind: "start", origin: "local", form: { ...form, port: "8405" } });
   assert.deepEqual(h.creator.view().kind === "form" && h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "invalid", fields: ["port"] } });
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = h.creator.view();
   assert.ok(view.kind === "form" && view.error?.kind === "prerequisites");
-  assert.deepEqual(view.error.kind === "prerequisites" && view.error.missing, ["socat", "userns"]);
+  assert.deepEqual(view.error.kind === "prerequisites" && view.error.missing, ["git"]);
   await assert.rejects(readFile(h.record), "install.py was never started");
 });
 

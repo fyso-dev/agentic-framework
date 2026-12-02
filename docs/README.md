@@ -63,7 +63,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Human requests: experimental HTTP return contract | [extension guide](../template/framework/extensions/human-requests/extensions/human-requests/HTTP.md) |
 | Human requests: proposed test-only approval scenario | [scenario](../template/framework/extensions/human-requests/extensions/human-requests/docs/approval-case.md) |
 | Human requests: experimental native OpenMausBot send identifiers | [experiment](adr/human-requests-send-id-experiment.md) |
-| Confinement of OMB and Dagu to the project folder: sandbox, project age key, engine credentials, Unix sockets (D93) | [confinement.md](confinement.md) |
+| Confinement of OMB and Dagu to the project folder: sandbox, project age key, engine credentials, Unix sockets (D93); off by default, opt-in with `FYSO_CONFINE=strict` (D103) | [confinement.md](confinement.md) |
 | Isolating XDG state in clean service execution | [spike](adr/spikes/clean-exec-xdg.md) |
 | Auth (subscription and API keys) and health checks | [PLAN §8](PLAN.md#8-auth-and-health-checks) |
 | Panel: customization layer over OMB, rules and i18n | [PLAN §9](PLAN.md#9-panel-customization-layer--launcher-the-only-real-custom-code) |
@@ -116,6 +116,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-01: **Confinement off by default, opt-in module (D103).** New and updated projects run OpenMausBot and Dagu unconfined (`FYSO_CONFINE = "off"` in the generated `mise.toml`); `FYSO_CONFINE = "strict"` restores D93. The desktop app reads one switch (`src/create/confinement.ts`): its preflight drops the sandbox prerequisites and its AI engine step treats a Keychain Claude login as ready. Verified: `tests/confine.test.cjs` (default without the variable runs plainly) and the desktop app's typecheck and 197 tests. Not verified: a generated project started from this branch, the packaged app.
 
 2026-12-01: **The desktop app opens the panel inside the app, signed in, and switches environments from it (D102).** "Abrir panel" now opens one app window instead of the browser. It signs in through Tinyauth's `POST /api/user/login` with the password the project keeps (D64), read in memory. In that window the project name in the panel's top bar lists the app's environments and "Crear entorno nuevo". Finding: inside Electron, Chromium resolved `*.localhost` to `::1` and did not fall back to the gateway's 127.0.0.1 (`ERR_CONNECTION_REFUSED`), so the app maps `*.localhost` to 127.0.0.1. Verified live on macOS with two running environments, driven over CDP:
 - the panel loads signed in;

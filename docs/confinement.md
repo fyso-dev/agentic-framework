@@ -1,8 +1,21 @@
 # Confinement of agent processes (D93)
 
-A project's agents must not leave the project folder. OpenMausBot (the bots and their
-shells) and Dagu (workflow steps, `harness.run`) run inside an OS sandbox by default:
-they read and write the project folder, and nothing else of the user's home.
+When confinement is on, a project's agents cannot leave the project folder. OpenMausBot
+(the bots and their shells) and Dagu (workflow steps, `harness.run`) then run inside an OS
+sandbox: they read and write the project folder, and nothing else of the user's home.
+
+## Default: off (D103)
+
+Confinement is an opt-in module. The generated `mise.toml` sets `FYSO_CONFINE = "off"`, and
+a project without the variable is unconfined too: OpenMausBot and Dagu run with the user's
+own access, the project keeps using the admin age key, and `mise run doctor` warns that they
+are not confined. Everything below describes the module when it is turned on with
+`FYSO_CONFINE = "strict"` (macOS and Linux; native Windows refuses it).
+
+To turn it on for every new environment again: set `FYSO_CONFINE = "strict"` in
+`template/mise.toml.jinja` and `CONFINED_BY_DEFAULT = true` in
+`installer/desktop/src/create/confinement.ts`, so the desktop app asks for the sandbox's
+prerequisites and offers "Conectar Claude" (D100) again.
 
 ## What a confined process can do
 
@@ -53,14 +66,14 @@ through Dagu, which is confined.
 In `mise.toml` `[env]` (or `mise.local.toml` for one machine):
 
 ```toml
-FYSO_CONFINE = "strict"                  # default; "off" runs OMB and Dagu unconfined
+FYSO_CONFINE = "strict"                  # turns confinement on; "off" (the default) runs them unconfined
 FYSO_CONFINE_ALLOW_READ = "/data/shared" # extra folders, separated by ":"
 FYSO_CONFINE_ALLOW_WRITE = "/data/out"
 ```
 
 Linux needs `bubblewrap` and `socat` (`apt install bubblewrap socat`); on Ubuntu 24.04+
 also `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. Without them `up`
-stops with the reason unless `FYSO_CONFINE=off`.
+stops with the reason while `FYSO_CONFINE=strict`.
 
 ## Known limits
 

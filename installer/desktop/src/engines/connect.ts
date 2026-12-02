@@ -8,6 +8,7 @@
 // with no environment yet it stays in memory until the next create takes it. Afterwards new
 // environments get it decrypted from one that holds it. It is never logged and never sent to the
 // window. No Electron here: the browser, the registry and the processes come in as functions.
+import { environmentsConfined } from "../create/confinement.ts";
 import type { ClaudeConnectView, EnginesCommand, EnginesView } from "../shared/api.ts";
 import { canConnectClaude, engineStates, type EngineStates, type HostEngineFacts } from "./engines.ts";
 import { readOutput, setupTokenCommand, spawnSetupToken, validToken, type SetupTokenRun, type SetupTokenSpawn } from "./setup-token.ts";
@@ -17,6 +18,8 @@ export type ConnectTarget = { readonly id: string; readonly name: string; readon
 
 export type ConnectDeps = {
   readonly platform: NodeJS.Platform;
+  /** Whether environments run confined; confinement.ts's default when absent. */
+  readonly confined?: boolean;
   readonly path: () => Promise<string>;
   readonly findClaude: (path: string) => Promise<string | null>;
   readonly hostFacts: (path: string, sharedToken: boolean) => Promise<HostEngineFacts>;
@@ -54,8 +57,12 @@ export class ClaudeConnect {
     this.#deps = deps;
   }
 
+  get #confined(): boolean {
+    return environmentsConfined(this.#deps.platform, this.#deps.confined);
+  }
+
   view(): EnginesView {
-    const canConnect = this.#states !== null && canConnectClaude(this.#states.claude, this.#deps.platform);
+    const canConnect = this.#states !== null && canConnectClaude(this.#states.claude, this.#deps.platform, this.#confined);
     return { states: this.#states, checking: this.#checking, canConnectClaude: canConnect, claude: this.#claude, from: this.#from };
   }
 
@@ -103,7 +110,7 @@ export class ClaudeConnect {
     try {
       const path = await this.#deps.path();
       const shared = this.#pending !== null || (await this.#holder()) !== null;
-      this.#states = engineStates(await this.#deps.hostFacts(path, shared), this.#deps.platform);
+      this.#states = engineStates(await this.#deps.hostFacts(path, shared), this.#deps.platform, this.#confined);
     } catch (error) {
       console.error("engines check:", (error as Error).message);
     } finally {

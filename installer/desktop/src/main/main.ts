@@ -11,6 +11,7 @@ import { metadata, revoke } from "../biz/oauth.ts";
 import { bizTarget } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
 import { hostFactsFor, openCommandLineToolsInstaller } from "../create/preflight.ts";
+import { environmentsConfined } from "../create/confinement.ts";
 import { installSource } from "../create/request.ts";
 import { holdsToken, passesToken, readToken, writeToken } from "../engines/claude-secret.ts";
 import { ClaudeConnect, type ConnectTarget } from "../engines/connect.ts";
@@ -207,15 +208,15 @@ async function main(): Promise<void> {
       renderTray(snapshot);
     },
     {
-      // D100: native Windows runs environments without a sandbox; elsewhere a Keychain login does not reach them.
-      claudeApplies: !nativeWindows,
+      // D100: only confined environments miss a Keychain login (off by default since D103).
+      claudeApplies: environmentsConfined(process.platform),
       claudeLogin: () => stat(credentialFiles(process.env).claude).then((s) => s.isFile(), () => false),
     },
   );
 
   // "Conectar Claude" (D100): the environments of this machine, never a WSL distribution's.
   const claudeTargets = async (): Promise<ConnectTarget[]> => {
-    if (nativeWindows) return [];
+    if (!environmentsConfined(process.platform)) return [];
     const running = new Set(environments.snapshot.environments.filter((e) => e.state === "running").map((e) => e.id));
     return (await readRegistry(dataDir)).environments
       .filter((e) => !e.distribution)

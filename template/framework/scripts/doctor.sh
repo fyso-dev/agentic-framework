@@ -24,8 +24,8 @@ fi
 [ "${FYSO_BIND:-127.0.0.1}" = 127.0.0.1 ] || bad "HTTP web login must remain bound to loopback"
 
 echo "Confinement"
-if [ "${FYSO_CONFINE:-strict}" = off ]; then
-  warn "OMB and Dagu are not confined (FYSO_CONFINE=off)"
+if [ "${FYSO_CONFINE:-off}" = off ]; then
+  warn "OMB and Dagu are not confined (FYSO_CONFINE=off; set it to strict to confine them)"
 elif ! result=$(node framework/scripts/confine.cjs check 2>&1); then
   bad "${result#confine: }"
 elif ! result=$(node framework/scripts/project-key.cjs check 2>&1); then

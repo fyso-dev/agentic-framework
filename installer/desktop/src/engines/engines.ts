@@ -1,4 +1,6 @@
-// Which AI engines this computer can give its environments (D100). Confined environments see an
+// Which AI engines this computer can give its environments (D100). Since D103 environments run
+// unconfined by default (../create/confinement.ts) and reach the person's own login however it
+// is kept. When confined, they see an
 // engine's login only through its credential file, linked into their private home
 // (template/framework/scripts/confine.cjs, ENGINES), so a file is what counts. Claude Code on
 // macOS keeps its login in the Keychain instead: signed in here, unusable there, unless the
@@ -8,6 +10,7 @@ import { execFile } from "node:child_process";
 import { access, constants, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { environmentsConfined } from "../create/confinement.ts";
 import type { Engine } from "../create/request.ts";
 
 export type EngineState =
@@ -31,14 +34,14 @@ export type HostEngineFacts = {
 };
 
 /**
- * The decision, from facts. Native Windows runs environments without a sandbox, so the person's
- * own Claude login reaches them however it is kept.
+ * The decision, from facts. Unconfined environments (the default, and always on native Windows)
+ * reach the person's own Claude login however it is kept.
  */
-export function engineStates(facts: HostEngineFacts, platform: NodeJS.Platform): EngineStates {
+export function engineStates(facts: HostEngineFacts, platform: NodeJS.Platform, confined: boolean = environmentsConfined(platform)): EngineStates {
   const c = facts.claude;
   const claude: EngineState = !c.installed
     ? "missing"
-    : c.credentialFile || facts.sharedToken || (platform === "win32" && c.signedIn)
+    : c.credentialFile || facts.sharedToken || (!confined && c.signedIn)
       ? "ready"
       : c.signedIn
         ? "keychain"
@@ -48,8 +51,8 @@ export function engineStates(facts: HostEngineFacts, platform: NodeJS.Platform):
 }
 
 /** Whether "Conectar Claude" (a token for every environment) is what this computer needs. */
-export function canConnectClaude(state: EngineState, platform: NodeJS.Platform): boolean {
-  return platform !== "win32" && (state === "keychain" || state === "signed-out");
+export function canConnectClaude(state: EngineState, platform: NodeJS.Platform, confined: boolean = environmentsConfined(platform)): boolean {
+  return confined && (state === "keychain" || state === "signed-out");
 }
 
 /** Where each engine keeps its login file, as confine.cjs finds it. */

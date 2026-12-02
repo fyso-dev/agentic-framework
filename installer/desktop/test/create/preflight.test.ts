@@ -7,11 +7,18 @@ import { scratch } from "../registry/helpers.ts";
 
 const all = new Set(["python3", "git", "bwrap", "socat"]);
 
-test("Linux needs python3, git, bubblewrap, socat and user namespaces", () => {
-  assert.deepEqual(missingPrerequisites("linux", { tools: all, userNamespaces: true }), []);
+test("confined Linux needs python3, git, bubblewrap, socat and user namespaces", () => {
+  assert.deepEqual(missingPrerequisites("linux", { tools: all, userNamespaces: true }, true), []);
   // This development host: bwrap present, no socat, AppArmor restricts user namespaces.
-  assert.deepEqual(missingPrerequisites("linux", { tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }), ["socat", "userns"]);
-  assert.deepEqual(missingPrerequisites("linux", { tools: new Set(), userNamespaces: null }), ["python3", "git", "bwrap", "socat"]);
+  assert.deepEqual(missingPrerequisites("linux", { tools: new Set(["python3", "git", "bwrap"]), userNamespaces: false }, true), ["socat", "userns"]);
+  assert.deepEqual(missingPrerequisites("linux", { tools: new Set(), userNamespaces: null }, true), ["python3", "git", "bwrap", "socat"]);
+});
+
+test("unconfined environments (the default, D103) need no sandbox prerequisites: only python3 and git", () => {
+  assert.deepEqual(missingPrerequisites("linux", { tools: new Set(["python3", "git"]), userNamespaces: false }), []);
+  assert.deepEqual(missingPrerequisites("linux", { tools: new Set(), userNamespaces: null }), ["python3", "git"]);
+  assert.deepEqual(missingPrerequisites("win32", { ...parseInsideWsl("python3\ngit\n"), wsl: true }), []);
+  assert.deepEqual(missingPrerequisites("win32", { tools: new Set(), userNamespaces: null, wsl: false }), ["wsl"]);
 });
 
 test("macOS needs Apple's Command Line Tools: without them git and python3 are only stubs", () => {
@@ -22,10 +29,10 @@ test("macOS needs Apple's Command Line Tools: without them git and python3 are o
   assert.equal(prerequisitesFix("darwin"), "darwin");
 });
 
-test("Windows needs a ready WSL2 distribution, then inside it what Linux needs", () => {
+test("Windows needs a ready WSL2 distribution, then inside it what confined Linux needs", () => {
   const inside = parseInsideWsl("python3\ngit\nbwrap\nsocat\nuserns\n");
-  assert.deepEqual(missingPrerequisites("win32", { ...inside, wsl: true }), []);
-  assert.deepEqual(missingPrerequisites("win32", { ...parseInsideWsl("python3\nbwrap\n"), wsl: true }), ["git", "socat", "userns"]);
+  assert.deepEqual(missingPrerequisites("win32", { ...inside, wsl: true }, true), []);
+  assert.deepEqual(missingPrerequisites("win32", { ...parseInsideWsl("python3\nbwrap\n"), wsl: true }, true), ["git", "socat", "userns"]);
   assert.deepEqual(missingPrerequisites("win32", { tools: new Set(), userNamespaces: null, wsl: false }), ["wsl"]);
   assert.deepEqual(missingPrerequisites("win32", { ...inside }), ["wsl"]);
   assert.equal(prerequisitesFix("win32"), "win32");
@@ -48,10 +55,10 @@ test("facts come from PATH and from bwrap actually creating a user namespace", {
   await tool("bwrap", 0);
   await tool("socat", 0);
   facts = await hostFacts(dir);
-  assert.deepEqual(missingPrerequisites("linux", facts), []);
+  assert.deepEqual(missingPrerequisites("linux", facts, true), []);
   await writeFile(join(dir, "socat"), "not executable");
   await chmod(join(dir, "socat"), 0o644);
-  assert.deepEqual(missingPrerequisites("linux", await hostFacts(dir)), ["socat"]);
+  assert.deepEqual(missingPrerequisites("linux", await hostFacts(dir), true), ["socat"]);
 });
 
 test("the app opens Apple's installer with xcode-select --install by its absolute path, no shell", async () => {
