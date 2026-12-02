@@ -15,7 +15,6 @@ test("reports ZIP download bytes and rejects a corrupt archive before extraction
   const version = "fyso-runtime-" + revision.slice(0, 12);
   const base = `https://github.com/fyso-dev/agentic-framework/releases/download/${version}`;
   t.mock.method(globalThis, "fetch", async (url: string) => {
-    if (url.startsWith("https://api.github.com/")) return Response.json([{ tag_name: version, draft: false, prerelease: false }]);
     if (url.endsWith("runtime-manifest.json")) {
       return Response.json({
         schemaVersion: 1, version, frameworkRevision: revision,

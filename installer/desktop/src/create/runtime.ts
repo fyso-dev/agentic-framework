@@ -10,15 +10,14 @@ import { promisify } from "node:util";
 import type { RuntimeProgress } from "../shared/api.ts";
 
 const repository = "fyso-dev/agentic-framework";
-const releases = `https://api.github.com/repos/${repository}/releases`;
 const downloadBase = `https://github.com/${repository}/releases/download`;
-// The first verified public release also works when GitHub rate-limits the listing API.
+const channel = "fyso-runtime-current";
+// Keep the first verified bundle reachable while the channel manifest is being replaced.
 const bootstrapTag = "fyso-runtime-ff890e684136";
 const tagPattern = /^fyso-runtime-[a-f0-9]{12}$/;
 const exec = promisify(execFile);
 
 type Asset = { platform: string; architecture: string; url: string; sha256: string };
-type Release = { tag_name: string; draft: boolean; prerelease: boolean };
 type Manifest = { schemaVersion: number; version: string; frameworkRevision: string; assets: Asset[] };
 
 async function cachedBundle(directory: string, suffix: string): Promise<string | null> {
@@ -35,25 +34,12 @@ async function cachedBundle(directory: string, suffix: string): Promise<string |
   return candidates.filter(candidate => candidate !== null).sort((a, b) => b.time - a.time)[0]?.folder ?? null;
 }
 
-async function latestManifest(signal: AbortSignal): Promise<Manifest | null> {
-  for (let page = 1; ; page += 1) {
-    const response = await fetch(`${releases}?per_page=30&page=${page}`, { signal });
-    if (!response.ok) throw new Error(`Runtime releases HTTP ${response.status}`);
-    const list = await response.json() as Release[];
-    const release = list.find(item => !item.draft && !item.prerelease && tagPattern.test(item.tag_name));
-    if (!release) {
-      if (list.length < 30) return null;
-      continue;
-    }
-    return readManifest(release.tag_name, signal);
-  }
-}
-
 async function readManifest(tag: string, signal: AbortSignal): Promise<Manifest> {
   const metadata = await fetch(`${downloadBase}/${tag}/runtime-manifest.json`, { signal });
   if (!metadata.ok) throw new Error(`Runtime manifest HTTP ${metadata.status}`);
   const manifest = await metadata.json() as Manifest;
-  if (manifest.schemaVersion !== 1 || manifest.version !== tag ||
+  if (manifest.schemaVersion !== 1 || !tagPattern.test(manifest.version) ||
+    (tag !== channel && manifest.version !== tag) ||
     !/^[a-f0-9]{40}$/.test(manifest.frameworkRevision) || !Array.isArray(manifest.assets)) {
     throw new Error("Unsupported Fyso runtime manifest");
   }
@@ -75,7 +61,7 @@ export async function prepareRuntime(
   progress({ kind: "checking" });
   let manifest: Manifest | null = null;
   try {
-    manifest = await latestManifest(AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+    manifest = await readManifest(channel, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
   } catch (error) {
     signal.throwIfAborted();
     console.warn("Fyso runtime discovery:", error);
