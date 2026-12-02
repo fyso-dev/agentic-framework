@@ -35,7 +35,7 @@ test("only packages that can replace themselves update automatically", async () 
   assert.equal(await macSigned(app, async () => "Executable=x\nAuthority=Developer ID Application: Fyso (AB12CD34EF)\nTeamIdentifier=AB12CD34EF\n"), true);
   assert.equal(await macSigned(app, async () => ""), false, "codesign failed");
   assert.equal(await macSigned("/usr/local/bin/electron", async () => "TeamIdentifier=AB12CD34EF"), false, "not a bundle");
-  assert.equal(updateMode("linux", { APPIMAGE: "/home/a/Fyso.AppImage" }), "auto");
+  assert.equal(updateMode("linux", { APPIMAGE: "Fyso.AppImage" }), "auto");
   assert.equal(updateMode("linux", {}), "manual", "a .deb belongs to the package manager");
 });
 
