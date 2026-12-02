@@ -37,7 +37,7 @@ echo "$DIALOG_SHA256  $cache" | shasum -a 256 -c - >/dev/null
 mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$cache" >/dev/null
 cp -R "$mnt/Dialog.app" "$APP/Contents/Helpers/"; hdiutil detach -quiet "$mnt"
 
-# The web login, built from its pinned source (D87; Helpers/tinyauth, a Mach-O to sign).
+# The prebuilt web login (Helpers/tinyauth, a Mach-O to sign).
 ./build-tinyauth.sh "$APP"
 
 # Pinned mise bootstrap, the workflow and the window's step titles.
