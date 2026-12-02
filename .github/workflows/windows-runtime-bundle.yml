@@ -1,0 +1,82 @@
+name: Windows runtime bundle
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-runtime-bundle.yml
+      - scripts/build-windows-runtime.ps1
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a versioned release for this main revision
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            architecture: x64
+          - runner: windows-11-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Assemble the pinned runtime
+        shell: pwsh
+        env:
+          TARGET_ARCH: ${{ matrix.architecture }}
+        run: ./scripts/build-windows-runtime.ps1 -Architecture $env:TARGET_ARCH -OutputDirectory dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fyso-runtime-windows-${{ matrix.architecture }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.repository == 'fyso-dev/agentic-framework' && github.ref == 'refs/heads/main'
+    needs: bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: fyso-windows-runtime-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: fyso-runtime-windows-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the Windows runtime release and its manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum -c fyso-runtime-windows-x64.zip.sha256
+          sha256sum -c fyso-runtime-windows-arm64.zip.sha256
+          tag="windows-runtime-${GITHUB_SHA:0:12}"
+          base="https://github.com/$GH_REPO/releases/download/$tag"
+          jq -n --arg version "$tag" --arg revision "$GITHUB_SHA" --arg base "$base" \
+            --arg x64 "$(cut -d' ' -f1 fyso-runtime-windows-x64.zip.sha256)" \
+            --arg arm64 "$(cut -d' ' -f1 fyso-runtime-windows-arm64.zip.sha256)" \
+            '{schemaVersion:1,version:$version,frameworkRevision:$revision,minWindowsBuild:22000,assets:{
+              x64:{url:($base+"/fyso-runtime-windows-x64.zip"),sha256:$x64},
+              arm64:{url:($base+"/fyso-runtime-windows-arm64.zip"),sha256:$arm64}}}' > windows-runtime.json
+          gh release create "$tag" windows-runtime.json fyso-runtime-windows-* \
+            --target "$GITHUB_SHA" --title "Windows runtime ${GITHUB_SHA:0:12}" \
+            --latest=false --notes "Preassembled Windows x64 and ARM64 runtimes for framework revision $GITHUB_SHA."
