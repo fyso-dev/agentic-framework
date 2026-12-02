@@ -106,7 +106,6 @@ try {
     await new Promise((r) => setTimeout(r, 1000));
   }
   result.stages = stages;
-  if (process.env.FYSO_LIVE_RUNTIME === "1") assert.ok(seenRuntimeDownload, "the installed app did not show the ZIP download");
   result.seconds = Math.round((performance.now() - t0) / 1000);
   await page.screenshot({ path: join(evidence, "create.png") });
   result.view = (await page.locator("#create-local").innerText()).split("\n").filter(Boolean).slice(0, 40);
@@ -117,6 +116,11 @@ try {
   const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
   const log = pending?.log ?? (newest ? join(logs, newest) : null);
   if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-60);
+  if (process.env.FYSO_LIVE_RUNTIME === "1") {
+    const installed = await readdir(join(home, "runtimes")).catch(() => []);
+    assert.ok(installed.some(entry => entry.startsWith("fyso-runtime-")), "no runtime ZIP was activated");
+    assert.ok(seenRuntimeDownload, "the installed app did not show the ZIP download");
+  }
   if (process.platform === "win32") {
     assert.equal(result.final, "done");
     assert.equal(pending, null);

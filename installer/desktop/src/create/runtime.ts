@@ -12,6 +12,8 @@ import type { RuntimeProgress } from "../shared/api.ts";
 const repository = "fyso-dev/agentic-framework";
 const releases = `https://api.github.com/repos/${repository}/releases`;
 const downloadBase = `https://github.com/${repository}/releases/download`;
+// The first verified public release also works when GitHub rate-limits the listing API.
+const bootstrapTag = "fyso-runtime-ff890e684136";
 const tagPattern = /^fyso-runtime-[a-f0-9]{12}$/;
 const exec = promisify(execFile);
 
@@ -43,15 +45,19 @@ async function latestManifest(signal: AbortSignal): Promise<Manifest | null> {
       if (list.length < 30) return null;
       continue;
     }
-    const metadata = await fetch(`${downloadBase}/${release.tag_name}/runtime-manifest.json`, { signal });
-    if (!metadata.ok) throw new Error(`Runtime manifest HTTP ${metadata.status}`);
-    const manifest = await metadata.json() as Manifest;
-    if (manifest.schemaVersion !== 1 || manifest.version !== release.tag_name ||
-      !/^[a-f0-9]{40}$/.test(manifest.frameworkRevision) || !Array.isArray(manifest.assets)) {
-      throw new Error("Unsupported Fyso runtime manifest");
-    }
-    return manifest;
+    return readManifest(release.tag_name, signal);
   }
+}
+
+async function readManifest(tag: string, signal: AbortSignal): Promise<Manifest> {
+  const metadata = await fetch(`${downloadBase}/${tag}/runtime-manifest.json`, { signal });
+  if (!metadata.ok) throw new Error(`Runtime manifest HTTP ${metadata.status}`);
+  const manifest = await metadata.json() as Manifest;
+  if (manifest.schemaVersion !== 1 || manifest.version !== tag ||
+    !/^[a-f0-9]{40}$/.test(manifest.frameworkRevision) || !Array.isArray(manifest.assets)) {
+    throw new Error("Unsupported Fyso runtime manifest");
+  }
+  return manifest;
 }
 
 export async function prepareRuntime(
@@ -74,6 +80,7 @@ export async function prepareRuntime(
     signal.throwIfAborted();
     console.warn("Fyso runtime discovery:", error);
   }
+  if (!manifest && !cached) manifest = await readManifest(bootstrapTag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
   if (!manifest) {
     if (cached) progress({ kind: "cached" });
     return cached;

@@ -15,6 +15,10 @@ def extract(archive, directory):
     root = Path(directory).resolve()
     with zipfile.ZipFile(archive) as source:
         for entry in source.infolist():
+            parts = Path(entry.filename).parts
+            # mise created these shims on the build host; link() registers tools locally.
+            if parts and parts[0] == "tools" and ".mise-bins" in parts:
+                continue
             path = root / entry.filename
             if not path.resolve().is_relative_to(root):
                 raise ValueError(f"Invalid runtime ZIP path: {entry.filename}")
