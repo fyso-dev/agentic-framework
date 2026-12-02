@@ -87,6 +87,7 @@ try {
   watch?.mark("create");
   const stages: { stage: string; atS: number }[] = [];
   let seenRunning = false;
+  let seenRuntimeDownload = false;
   for (;;) {
     const state = await page.getAttribute("#create-local", "data-create");
     const stage = await page.locator("#create-stages li.now").getAttribute("data-stage", { timeout: 1000 }).catch(() => null);
@@ -95,6 +96,7 @@ try {
       stages.push({ stage, atS });
       console.log(`stage ${stage} at ${atS} s`);
     }
+    seenRuntimeDownload ||= (await page.locator("#create-runtime-progress").textContent())?.includes("Downloading runtime") === true;
     seenRunning ||= state === "running";
     if (state !== "running" && (seenRunning || atS > 10)) {
       result.final = state;
@@ -114,6 +116,11 @@ try {
   const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
   const log = pending?.log ?? (newest ? join(logs, newest) : null);
   if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-60);
+  if (process.env.FYSO_LIVE_RUNTIME === "1") {
+    const installed = await readdir(join(home, "runtimes")).catch(() => []);
+    assert.ok(installed.some(entry => entry.startsWith("fyso-runtime-")), "no runtime ZIP was activated");
+    assert.ok(seenRuntimeDownload, "the installed app did not show the ZIP download");
+  }
   if (process.platform === "win32") {
     assert.equal(result.final, "done");
     assert.equal(pending, null);

@@ -427,6 +427,17 @@ function renderCreate(view) {
     tick();
     elapsedTimer = window.setInterval(tick, 1000);
     byId("create-target").textContent = view.folder ? t("create.target", { folder: view.folder }) : "";
+    const runtime = byId("create-runtime-progress");
+    runtime.hidden = !view.runtime;
+    if (view.runtime?.kind === "downloading") {
+      const { received, total } = view.runtime;
+      const mb = (received / 1_000_000).toFixed(1);
+      runtime.textContent = total ? t("runtime.download_progress", {
+        received: mb, total: (total / 1_000_000).toFixed(1), percent: Math.min(100, Math.floor(100 * received / total)),
+      }) : t("runtime.download_bytes", { received: mb });
+    } else {
+      runtime.textContent = view.runtime ? t(`runtime.${view.runtime.kind}`) : "";
+    }
     const cancel = /** @type {HTMLButtonElement} */ (byId("create-cancel"));
     cancel.textContent = t(view.cancelling ? "create.cancelling" : "create.cancel");
     cancel.disabled = view.cancelling;

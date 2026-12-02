@@ -90,6 +90,10 @@ export type CreateError =
   | { readonly kind: "biz-expired" }
   | { readonly kind: "failed"; readonly message: string | null; readonly log: string };
 
+export type RuntimeProgress =
+  | { readonly kind: "checking" | "cached" | "verifying" | "extracting" }
+  | { readonly kind: "downloading"; readonly received: number; readonly total: number | null };
+
 /**
  * Creating a local environment (plan step F3). Folders are shown, never sent back: the main
  * process owns the folder (native dialog) and the partial install it may remove.
@@ -106,6 +110,7 @@ export type CreateView =
       /** Epoch milliseconds, for the elapsed time. */
       readonly startedAt: number;
       readonly cancelling: boolean;
+      readonly runtime?: RuntimeProgress;
       readonly tail: readonly string[];
     }
   | { readonly kind: "done"; readonly id: string; readonly name: string }

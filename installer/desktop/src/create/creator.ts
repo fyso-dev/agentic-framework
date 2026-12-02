@@ -11,9 +11,9 @@
 // becomes an environment. A cancelled or failed one with a folder stays a pending record
 // (pending.ts) whose services are stopped, offered to resume or remove. No Electron here:
 // dialogs, trash and spawning come in as functions so the flow runs in tests too.
-import { access, appendFile, readFile, stat } from "node:fs/promises";
+import { access, appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type CanonicalFolder, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
 import { canonicalFolder } from "../registry/legacy.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
@@ -21,7 +21,7 @@ import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mis
 import { probeAt } from "../environments/probe.ts";
 import { localFolder, runWsl, wslArgs, WSL_DISTRIBUTION, type Place } from "../environments/wsl.ts";
 import { socketPath } from "../environments/project.ts";
-import type { CreateCommand, CreateError, CreateView } from "../shared/api.ts";
+import type { CreateCommand, CreateError, CreateView, RuntimeProgress } from "../shared/api.ts";
 import type { Bring } from "../biz/flow.ts";
 import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type Stage, type Target } from "./events.ts";
 import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
@@ -65,6 +65,7 @@ export type CreatorDeps = {
   /** Where the form starts; ~/Fyso on this machine (inside the distribution on Windows). */
   readonly defaultFolder?: string;
   readonly spawn?: Spawn;
+  readonly prepareRuntime?: (signal: AbortSignal, progress: (event: RuntimeProgress) => void) => Promise<string | null>;
   readonly onRegistered: (id: EnvironmentId) => Promise<void>;
   /** The Fyso Business environment the person chose, taken once the form is valid. */
   readonly takeBring?: () => Bring | null;
@@ -98,6 +99,7 @@ type Running = {
   failedStep: string | null;
   message: string | null;
   run: InstallRun | null;
+  runtime?: RuntimeProgress;
 };
 
 type State =
@@ -183,6 +185,7 @@ export class Creator {
           stages: stagesFor(s.bring !== null),
           startedAt: s.startedAt,
           cancelling: s.cancelling,
+          ...(s.runtime ? { runtime: s.runtime } : {}),
           tail: this.#tail,
         };
       case "done":
@@ -321,11 +324,21 @@ export class Creator {
     let finish!: () => void;
     this.#finished = new Promise((resolve) => (finish = resolve));
     try {
+      let bundle: string | null = null;
+      if (this.#deps.prepareRuntime && !this.#deps.source.dev && !this.#deps.distribution) {
+        const abort = new AbortController();
+        running.run = { cancel: () => abort.abort(), exited: Promise.resolve(null) };
+        bundle = await this.#deps.prepareRuntime(abort.signal, (runtime) => {
+          running.runtime = runtime;
+          this.#emitSoon();
+        });
+        if (running.cancelling) return await this.#finish(running, 130);
+      }
       running.run = await runInstall({
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
         request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
-        env: { ...withoutAppImage(process.env), PATH: path, ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
+        env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py") } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
         log,
         onEvent: (event) => this.#onEvent(running, event),
         onLine: (line) => {
@@ -340,7 +353,12 @@ export class Creator {
       if (connected === 0 && running.target && claudeToken && !running.cancelling) await this.#giveClaude(running.target.folder, log, claudeToken);
       await this.#finish(running, connected);
     } catch (error) {
-      await this.#fail(running, error);
+      if (running.cancelling) await this.#finish(running, 130);
+      else {
+        await mkdir(dirname(log), { recursive: true, mode: 0o700 }).catch(() => {});
+        await appendFile(log, `${String(error)}\n`, { mode: 0o600 }).catch(() => {});
+        await this.#fail(running, error);
+      }
     } finally {
       await bring?.release().catch(() => {}); // no-op once the grant was handed to the project
       finish();
@@ -418,6 +436,7 @@ export class Creator {
 
   #onEvent(s: Running, event: InstallEvent): void {
     s.stage = advance(s.stage, event);
+    if (s.stage !== "preparing") delete s.runtime;
     switch (event.kind) {
       case "target": {
         const { folder, slug, port, url } = event;

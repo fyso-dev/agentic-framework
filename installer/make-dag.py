@@ -40,6 +40,7 @@ lines = [
     "  - PASSWORD_FILE: \"\"  # private file with the chosen password (never the password itself)",
     "  - TINYAUTH_BIN: \"\"   # macOS: the web login binary bundled in the app (D87)",
     "  - TINYAUTH_META: \"\"  # its version, source and binary checksums",
+    "shell: bash",
     "env:",
     "  - MISE_YES: \"1\"",
     "steps:",
