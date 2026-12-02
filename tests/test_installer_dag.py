@@ -27,11 +27,12 @@ class InstallerDag(unittest.TestCase):
         # The web login is never built at install time: no Go or pnpm step (D87).
         self.assertNotIn('core:go', text)
         self.assertNotIn('core:pnpm', text)
+        self.assertIn('shell: bash', text)
         # Tools never wait for the project; npm packages wait only for Node (D87).
-        self.assertRegex(text, r'id: tool_openmausbot\n    run: cd / && MISE_NPM_PACKAGE_MANAGER=npm MISE_NODE_VERSION=[0-9.]+ "\$MISE" install "npm:openmausbot@.*"\n    depends: \[tool_node\]')
-        self.assertRegex(text, r'id: tool_caddy\n    run: cd / && .*\n  - id:')
+        self.assertRegex(text, r'id: tool_openmausbot\n    run: test -z "\$BUNDLE" \|\| exit 0; cd / && MISE_NPM_PACKAGE_MANAGER=npm MISE_NODE_VERSION=[0-9.]+ "\$MISE" install "npm:openmausbot@.*"\n    depends: \[tool_node\]')
+        self.assertRegex(text, r'id: tool_caddy\n    run: test -z "\$BUNDLE" \|\| exit 0; cd / && .*\n  - id:')
         # The bundled web login reaches its step as environment variables.
-        self.assertRegex(text, r'id: web_auth\n    run: >-\n      cd "\$DIR" && FYSO_TINYAUTH_BUNDLED_BIN="\$TINYAUTH_BIN" FYSO_TINYAUTH_BUNDLED_META="\$TINYAUTH_META"\n.*run web-auth:install\n    depends: \[trust, tool_node\]')
+        self.assertRegex(text, r'id: web_auth\n    run: >-\n.* web-auth "\$BUNDLE" "\$DIR"; else\n      cd "\$DIR" && FYSO_TINYAUTH_BUNDLED_BIN="\$TINYAUTH_BIN" FYSO_TINYAUTH_BUNDLED_META="\$TINYAUTH_META"\n.*run web-auth:install; fi\n    depends: \[trust, tool_node\]')
         # setup waits only for what it uses; start waits for every tool and the web login;
         # the first commit comes after setup so it includes .sops.yaml and the secrets.
         self.assertIn('depends: [trust, tool_age, tool_sops, tool_node, tool_yaml, tool_caddy]', text)

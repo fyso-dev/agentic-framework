@@ -61,17 +61,22 @@ foreach ($tool in $tools) {
         $stage = Join-Path $root ([Guid]::NewGuid().ToString('N'))
         $null = New-Item -Path $stage -ItemType Directory
         try {
-            if ($ArchiveDirectory) {
-                $archive = Join-Path $ArchiveDirectory $tool.Archive
-            } else {
-                $archive = Join-Path $stage $tool.Archive
-                Invoke-WebRequest -UseBasicParsing -Uri $tool.Url -OutFile $archive
-            }
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $tool.Hash) {
-                throw "Checksum mismatch for $($tool.Archive)."
-            }
             $payload = Join-Path $stage 'payload'
-            Expand-Archive -LiteralPath $archive -DestinationPath $payload
+            $bundled = if ($env:FYSO_RUNTIME_BUNDLE) { Join-Path $env:FYSO_RUNTIME_BUNDLE "bootstrap/$($tool.Folder)" }
+            if ($bundled -and (Test-Path -LiteralPath $bundled -PathType Container)) {
+                Copy-Item -LiteralPath $bundled -Destination $payload -Recurse
+            } else {
+                if ($ArchiveDirectory) {
+                    $archive = Join-Path $ArchiveDirectory $tool.Archive
+                } else {
+                    $archive = Join-Path $stage $tool.Archive
+                    Invoke-WebRequest -UseBasicParsing -Uri $tool.Url -OutFile $archive
+                }
+                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $tool.Hash) {
+                    throw "Checksum mismatch for $($tool.Archive)."
+                }
+                Expand-Archive -LiteralPath $archive -DestinationPath $payload
+            }
             if (-not (Test-Path -LiteralPath (Join-Path $payload $tool.Executable) -PathType Leaf)) {
                 throw "Expected executable missing from $($tool.Archive)."
             }

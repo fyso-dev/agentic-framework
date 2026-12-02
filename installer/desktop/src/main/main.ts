@@ -12,6 +12,7 @@ import { bizTarget } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
 import { hostFactsFor, openCommandLineToolsInstaller } from "../create/preflight.ts";
 import { environmentsConfined } from "../create/confinement.ts";
+import { prepareRuntime } from "../create/runtime.ts";
 import { installSource } from "../create/request.ts";
 import { holdsToken, passesToken, readToken, writeToken } from "../engines/claude-secret.ts";
 import { ClaudeConnect, type ConnectTarget } from "../engines/connect.ts";
@@ -293,6 +294,7 @@ async function main(): Promise<void> {
     resources: installerResources,
     lang: lng,
     source: installSource(process.env),
+    ...(app.isPackaged ? { prepareRuntime: (signal, progress) => prepareRuntime(dataDir, join(installerResources, "runtime.py"), signal, progress) } : {}),
     platform: process.platform,
     nativeWindows,
     path: () => personPath(),

@@ -43,15 +43,23 @@ $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDi
 $oldPath = $env:Path
 try {
     $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$oldPath"
-    # The caller may already be inside a project with a different SOPS key.
-    $arguments = @(
-        '--no-config', 'exec', 'aqua:astral-sh/uv@0.5.1', '--', 'uvx', '--python', '3.12.7',
-        '--from', 'copier==9.19.1', 'copier', 'copy', '--trust', '--defaults'
-    )
-    if ($TemplateRef) { $arguments += "--vcs-ref=$TemplateRef" }
-    $arguments += @('--data', "project_name=$ProjectName", '--data', "project_slug=$ProjectSlug", '--data', "admin_user=$AdminUser",
-        '--data', "port_base=$PortBase", '--data', "engine=$Engine", '--', $TemplateSource, $copyDestination)
-    & $mise @arguments
+    if ($env:FYSO_RUNTIME_BUNDLE) {
+        $bundle = $env:FYSO_RUNTIME_BUNDLE
+        $manifest = Get-Content -LiteralPath (Join-Path $bundle 'runtime.json') -Raw | ConvertFrom-Json
+        $python = Join-Path $bundle $manifest.python.executable
+        & $python $env:FYSO_RUNTIME_HELPER copy $bundle $TemplateSource $copyDestination `
+            "project_name=$ProjectName" "project_slug=$ProjectSlug" "port_base=$PortBase" "engine=$Engine" "admin_user=$AdminUser"
+    } else {
+        # The caller may already be inside a project with a different SOPS key.
+        $arguments = @(
+            '--no-config', 'exec', 'aqua:astral-sh/uv@0.5.1', '--', 'uvx', '--python', '3.12.7',
+            '--from', 'copier==9.19.1', 'copier', 'copy', '--trust', '--defaults'
+        )
+        if ($TemplateRef) { $arguments += "--vcs-ref=$TemplateRef" }
+        $arguments += @('--data', "project_name=$ProjectName", '--data', "project_slug=$ProjectSlug", '--data', "admin_user=$AdminUser",
+            '--data', "port_base=$PortBase", '--data', "engine=$Engine", '--', $TemplateSource, $copyDestination)
+        & $mise @arguments
+    }
     if ($LASTEXITCODE -ne 0) { throw "Project generation failed (exit code $LASTEXITCODE)." }
     & $git -C $destinationPath init --initial-branch=main
     if ($LASTEXITCODE -ne 0) { throw "Project Git initialization failed (exit code $LASTEXITCODE)." }

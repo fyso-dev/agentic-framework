@@ -87,6 +87,7 @@ try {
   watch?.mark("create");
   const stages: { stage: string; atS: number }[] = [];
   let seenRunning = false;
+  let seenRuntimeDownload = false;
   for (;;) {
     const state = await page.getAttribute("#create-local", "data-create");
     const stage = await page.locator("#create-stages li.now").getAttribute("data-stage", { timeout: 1000 }).catch(() => null);
@@ -95,6 +96,7 @@ try {
       stages.push({ stage, atS });
       console.log(`stage ${stage} at ${atS} s`);
     }
+    seenRuntimeDownload ||= (await page.locator("#create-runtime-progress").textContent())?.includes("Downloading runtime") === true;
     seenRunning ||= state === "running";
     if (state !== "running" && (seenRunning || atS > 10)) {
       result.final = state;
@@ -104,6 +106,7 @@ try {
     await new Promise((r) => setTimeout(r, 1000));
   }
   result.stages = stages;
+  if (process.env.FYSO_LIVE_RUNTIME === "1") assert.ok(seenRuntimeDownload, "the installed app did not show the ZIP download");
   result.seconds = Math.round((performance.now() - t0) / 1000);
   await page.screenshot({ path: join(evidence, "create.png") });
   result.view = (await page.locator("#create-local").innerText()).split("\n").filter(Boolean).slice(0, 40);

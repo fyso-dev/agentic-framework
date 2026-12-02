@@ -1,0 +1,79 @@
+"""Prepare a project from a verified Fyso runtime bundle."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import zipfile
+
+
+def extract(archive, directory):
+    """Extract Unix ZIPs while preserving modes and in-bundle symlinks."""
+    root = Path(directory).resolve()
+    with zipfile.ZipFile(archive) as source:
+        for entry in source.infolist():
+            path = root / entry.filename
+            if not path.resolve().is_relative_to(root):
+                raise ValueError(f"Invalid runtime ZIP path: {entry.filename}")
+            mode = entry.external_attr >> 16
+            if entry.is_dir():
+                path.mkdir(parents=True, exist_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if stat.S_ISLNK(mode):
+                    target = Path(source.read(entry).decode())
+                    if target.is_absolute() or not (path.parent / target).resolve().is_relative_to(root):
+                        raise ValueError(f"Invalid runtime ZIP link: {entry.filename}")
+                    path.symlink_to(target)
+                else:
+                    with source.open(entry) as contents, path.open("xb") as output:
+                        shutil.copyfileobj(contents, output)
+                    if mode:
+                        path.chmod(mode & 0o777)
+
+
+def link(bundle, manifest, mise):
+    for spec, path in manifest["tools"].items():
+        found = subprocess.run([mise, "--no-config", "where", spec], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if found.returncode:
+            subprocess.run([mise, "--no-config", "link", spec, str(bundle / path)], check=True)
+
+
+def copy(bundle, manifest, source, target, *answers):
+    target = Path(target)
+    subprocess.run([
+        sys.executable, "-m", "copier", "copy", "--trust", "--defaults",
+        *[arg for pair in answers for arg in ("--data", pair)],
+        str(bundle / manifest["template"]), str(target),
+    ], env={**os.environ, "PYTHONPATH": str(bundle / manifest["copier"]["modulePath"])}, check=True)
+    # Copier used a local snapshot. Keep the canonical source and Git revision for updates.
+    path = target / ".copier-answers.yml"
+    contents = path.read_text(encoding="utf-8")
+    contents = re.sub(r"^_(?:commit|src_path):.*\r?\n", "", contents, flags=re.M)
+    path.write_text(
+        f"_commit: {manifest['frameworkRevision']}\n_src_path: {json.dumps(source)}\n" + contents,
+        encoding="utf-8",
+    )
+
+
+def web_auth(bundle, manifest, project):
+    auth = manifest["tinyauth"]
+    destination = Path(project) / ".data/web-auth/bin"
+    destination.mkdir(parents=True, exist_ok=True)
+    executable = destination / ("tinyauth.exe" if os.name == "nt" else "tinyauth")
+    shutil.copy2(bundle / auth["executable"], executable)
+    executable.chmod(0o700)
+    (destination / "version").write_text(auth["version"] + "\n", encoding="ascii")
+
+
+if __name__ == "__main__":
+    action, *args = sys.argv[1:]
+    if action == "extract":
+        extract(*args)
+    else:
+        bundle = Path(args.pop(0)).resolve()
+        manifest = json.loads((bundle / "runtime.json").read_text(encoding="utf-8-sig"))
+        {"link": link, "copy": copy, "web-auth": web_auth}[action](bundle, manifest, *args)

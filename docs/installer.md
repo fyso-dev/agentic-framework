@@ -23,6 +23,8 @@ When upgrading Tinyauth, update the template pins on `main`, then manually run [
 
 [Runtime bundles](../.github/workflows/runtime-bundle.yml) use the same layout on Windows, Linux and macOS. Each ZIP contains pinned tools, the prebuilt Tinyauth binary, a template snapshot and the prepared Python/Copier runtime. The build runs on the target platform and architecture. A manual main run with publishing enabled creates a `fyso-runtime-<revision>` release with six ZIPs and a shared `runtime-manifest.json` containing their URLs and SHA-256 hashes. The release track is independent of Desktop releases and is discovered by the `fyso-runtime-` tag prefix.
 
+Packaged Desktop resolves that manifest when creating an environment, downloads the compatible ZIP once, verifies the SHA-256 and extracts it into the user's runtime cache. Creation shows transfer bytes and percentage when the server provides the length, followed by verification and extraction. Prepared tools are linked through mise and the local template is rendered with the bundled Copier; the generated answers record the canonical Git source and exact revision for updates. Development source overrides and WSL continue through their existing installer path.
+
 ## Flow
 
 1. **Form** (swiftDialog, styled like the panel's dark theme: its top bar as banner, `#0e0e12` background): project name, panel **user** (default `admin`) and the person's **own password** (typed twice, never prefilled), coding engine, and **port** (prefilled with the first free block, editable, validated). The folder shows as text with a **Cambiar carpeta…** button that opens macOS's own folder picker (it has New Folder); a typed folder that does not exist is created.
