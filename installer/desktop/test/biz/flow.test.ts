@@ -84,28 +84,28 @@ test("legacy: a Biz without departments lists projects, and the pick binds the p
   }
 });
 
-test("every way out without an environment revokes the grant: cancel, no access, no projects, an install that never connects", async () => {
+test("every way out without an environment revokes both grants (the environment's and the panel session's): cancel, no access, no projects, an install that never connects", async () => {
   const biz = await fakeBiz();
   try {
     biz.tools = { departamentos_framework: { value: DEPARTMENTS } };
     const a = flow(biz);
     await a.f.command({ kind: "sign-in" });
     await a.f.command({ kind: "cancel" });
-    assert.equal(biz.revoked.length, 1);
+    assert.equal(biz.revoked.length, 2);
     assert.equal(a.f.view().kind, "idle");
 
     biz.refuse = "acceso_denegado: la credencial no tiene departamentos vigentes.";
     const b = flow(biz);
     await b.f.command({ kind: "sign-in" });
     assert.deepEqual(b.f.view(), { kind: "no-access", organization: null, message: biz.refuse });
-    assert.equal(biz.revoked.length, 2);
+    assert.equal(biz.revoked.length, 4);
     biz.refuse = null;
 
     biz.tools = { proyectos_framework: { value: { organizacion: "acme", proyectos: [] } } };
     const c = flow(biz);
     await c.f.command({ kind: "sign-in" });
     assert.deepEqual(c.f.view(), { kind: "empty", organization: "acme" });
-    assert.equal(biz.revoked.length, 3);
+    assert.equal(biz.revoked.length, 6);
 
     biz.tools = { departamentos_framework: { value: DEPARTMENTS } };
     const d = flow(biz);
@@ -114,13 +114,13 @@ test("every way out without an environment revokes the grant: cancel, no access,
     const bring = d.f.take()!;
     await bring.release();
     await bring.release();
-    assert.equal(biz.revoked.length, 4, "released once");
+    assert.equal(biz.revoked.length, 8, "released once");
 
     // Signing in again from the organization (another organization) gives the first grant back.
     const e = flow(biz);
     await e.f.command({ kind: "sign-in" });
     await e.f.command({ kind: "sign-in" });
-    assert.equal(biz.revoked.length, 5);
+    assert.equal(biz.revoked.length, 10);
     assert.equal(e.f.view().kind, "organization");
   } finally {
     await biz.close();

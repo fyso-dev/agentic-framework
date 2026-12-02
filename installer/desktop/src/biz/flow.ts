@@ -10,7 +10,7 @@
 // Electron here: the browser and the page text come in as functions.
 import type { BizOrigin } from "../registry/model.ts";
 import type { InstallRun } from "../create/installer.ts";
-import { BizFailure, revoke, signIn, type BizError, type Fetch, type Grant, type Metadata } from "./oauth.ts";
+import { BizFailure, revoke, signIn, type BizError, type Fetch, type Grant, type SignedIn } from "./oauth.ts";
 import type { BizTarget } from "./origin.ts";
 import { readAccess, type BizDepartment, type BizProject, type ReadingError } from "./reading.ts";
 
@@ -65,13 +65,16 @@ export type BizFlowDeps = {
   readonly openBrowser: (url: string) => Promise<void>;
   /** The page the browser shows after the callback, in the person's language. */
   readonly page: (ok: boolean) => string;
-  /** Install the extension in a generated project with this grant (see extension.ts). */
-  readonly connect: (folder: string, log: string, grant: Grant, origin: BizOrigin) => Promise<InstallRun>;
+  /**
+   * Install the extension in a generated project with this grant (see extension.ts). `panel` is the
+   * person's panel session grant from the same browser tab, left for the extension when it arrives.
+   */
+  readonly connect: (folder: string, log: string, grant: Grant, origin: BizOrigin, panel: Promise<Grant | null>) => Promise<InstallRun>;
   readonly onChange: (view: BizView) => void;
   readonly transport?: Fetch;
 };
 
-type Held = { readonly grant: Grant; readonly meta: Metadata };
+type Held = SignedIn;
 
 export class BizFlow {
   readonly #deps: BizFlowDeps;
@@ -137,7 +140,7 @@ export class BizFlow {
     const held = this.#held;
     this.#held = null;
     this.#set({ kind: "idle" });
-    if (held) await revoke(held.meta, held.grant, this.#deps.transport);
+    if (held) await this.#drop(held);
   }
 
   /** The chosen organization's environment, handed to the creator once its form is valid. */
@@ -164,14 +167,23 @@ export class BizFlow {
       origin,
       connect: (folder, log) => {
         handedOver = true;
-        return this.#deps.connect(folder, log, held.grant, origin);
+        return this.#deps.connect(folder, log, held.grant, origin, held.panel);
       },
       release: async () => {
         if (handedOver || released) return;
         released = true;
-        await revoke(held.meta, held.grant, this.#deps.transport);
+        await this.#drop(held);
       },
     };
+  }
+
+  /** Give back both grants of a sign-in nobody will use: the environment's and the panel session's. */
+  async #drop(held: Held): Promise<void> {
+    // Cancelled first, so a panel session the browser never answered settles at once.
+    held.cancelPanel();
+    const transport = this.#deps.transport;
+    const panel = await held.panel.catch(() => null);
+    await Promise.all([revoke(held.meta, held.grant, transport), panel ? revoke(held.meta, panel, transport) : null]);
   }
 
   async #signIn(): Promise<void> {
@@ -186,6 +198,7 @@ export class BizFlow {
         clientName: "Fyso desktop",
         timeoutMs: this.#deps.timeoutMs,
         open: this.#deps.openBrowser,
+        panel: true,
         page: this.#deps.page,
         ...(this.#deps.transport ? { transport: this.#deps.transport } : {}),
         onWaiting: (cancel, url) => {
@@ -195,7 +208,7 @@ export class BizFlow {
       });
       this.#cancelWait = null;
       this.#url = null;
-      if (attempt !== this.#attempt) return void (await revoke(held.meta, held.grant, this.#deps.transport));
+      if (attempt !== this.#attempt) return void (await this.#drop(held));
       this.#held = held;
     } catch (error) {
       if (attempt !== this.#attempt) return;
@@ -223,7 +236,7 @@ export class BizFlow {
         // Nothing to bring with this grant: give it back now.
         this.#held = null;
         this.#set(reading);
-        return void (await revoke(held.meta, held.grant, this.#deps.transport));
+        return void (await this.#drop(held));
       case "error":
         return this.#set({ kind: "failed", reason: reading.reason, message: reading.message });
     }

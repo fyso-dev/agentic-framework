@@ -59,6 +59,7 @@
     "environments": "Environments",
     "switchEnvironment": "Switch environment",
     "newEnvironment": "Create a new environment",
+    "allEnvironments": "All environments",
     "envOpening": "Opening…",
     "envState": {
       "starting": "Starting",

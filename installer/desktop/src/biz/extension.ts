@@ -44,13 +44,16 @@ export function extensionArgs(source: ExtensionSource, binding: Binding, nativeW
 }
 
 export const GRANT_FILE = join(".data", "ext", "biz", "oauth.json");
+/** The person's panel session grant, claimed once by the app's panel window (fyso-ext-biz v0.8.10 and later). */
+export const PANEL_GRANT_FILE = join(".data", "ext", "biz", "panel-grant.json");
 
 /**
  * Write the grant where the extension reads it, before the install (its connection hook needs
- * it): owner-only file in an owner-only folder, written atomically.
+ * it): owner-only file in an owner-only folder, written atomically. `file` is the panel session's
+ * grant file for the person's own grant.
  */
-export async function handOff(folder: string, grant: Grant): Promise<void> {
-  const file = join(folder, GRANT_FILE);
+export async function handOff(folder: string, grant: Grant, name: string = GRANT_FILE): Promise<void> {
+  const file = join(folder, name);
   const dir = join(folder, ".data", "ext", "biz");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.tmp`;

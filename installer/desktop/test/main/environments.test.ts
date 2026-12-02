@@ -35,14 +35,15 @@ async function world() {
   let answer: Access = "connected";
   let confirm = true;
   let clock = 1_000_000;
-  const shell: Shell = { panel: async () => {}, folder: async () => {}, confirmRemove: async () => confirm };
+  const panels: [string, string][] = [];
+  const shell: Shell = { panel: async (environment, _name, _url, signIn) => void panels.push([environment.id, signIn]), folder: async () => {}, confirmRemove: async () => confirm };
   const changes: Snapshot[] = [];
   const envs = new Environments(dir, true, shell, (s) => changes.push(s), {
     check: async (socket) => (asked.push(socket), answer),
     now: () => clock,
   });
   return {
-    dir, tag, local, bizFolder, envs, asked, changes,
+    dir, tag, local, bizFolder, envs, asked, changes, panels,
     set answer(a: Access) { answer = a; },
     set confirm(c: boolean) { confirm = c; },
     tick: (ms: number) => (clock += ms),
@@ -101,6 +102,17 @@ test("the app shows no current environment and leaves the registry's as it was",
   const s = await w.envs.refresh();
   assert.equal((await readRegistry(w.dir)).current, "b1");
   assert.ok(s.environments.every((e) => !("current" in e)), "no environment view carries current");
+});
+
+test("opening a panel says how it signs in, so a Fyso Business panel also opens its Biz session (main.ts)", async () => {
+  const w = await world();
+  await w.envs.act("open-panel", "l1");
+  await mkdir(join(w.bizFolder, "extensions", "biz"), { recursive: true });
+  await writeFile(join(w.bizFolder, "extensions", "biz", "tinyauth.providers.yaml"), "fyso-biz: {}\n");
+  await mkdir(join(w.bizFolder, "project", "auth"), { recursive: true });
+  await writeFile(join(w.bizFolder, "project", "auth", "tinyauth.yaml"), "oauth:\n  autoRedirect: fyso-biz\n");
+  await w.envs.act("open-panel", "b1");
+  assert.deepEqual(w.panels, [["l1", "password"], ["b1", "biz"]]);
 });
 
 test("a folder that vanished is shown missing and kept until the person removes it", async () => {

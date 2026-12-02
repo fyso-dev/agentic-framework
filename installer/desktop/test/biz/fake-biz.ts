@@ -7,6 +7,9 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { BizUrl } from "../../src/biz/origin.ts";
 
+/** How the person's browser answers an authorization: approve, deny (error=access_denied), wrong-state, or ignore. */
+export type Mode = "approve" | "deny" | "wrong-state" | "ignore";
+
 export type Answer = { value?: unknown; result?: unknown; status?: number };
 
 export const ADMIN_INFO = "Sos admin de la organización Acme SA (texto de prueba).";
@@ -23,8 +26,8 @@ export type FakeBiz = {
   tools: Record<string, Answer>;
   /** Biz refuses the grant: every request answers this JSON-RPC error inside a 200. */
   refuse: string | null;
-  /** Plays the browser: approve (default), deny (error=access_denied), wrong-state, or ignore. */
-  browser: (url: string, mode?: "approve" | "deny" | "wrong-state" | "ignore") => Promise<void>;
+  /** Plays the browser (approve by default); `then` answers a second authorization the app chains in the same tab. */
+  browser: (url: string, mode?: Mode, then?: Mode) => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -98,7 +101,7 @@ export async function fakeBiz(): Promise<FakeBiz> {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const browser: FakeBiz["browser"] = async (authorize, mode = "approve") => {
+  const browser: FakeBiz["browser"] = async (authorize, mode = "approve", then = mode) => {
     if (mode === "ignore") return;
     const q = new URL(authorize).searchParams;
     state.scopes.push(q.get("scope") ?? "");
@@ -110,7 +113,11 @@ export async function fakeBiz(): Promise<FakeBiz> {
       codes.set(code, { challenge: q.get("code_challenge")!, clientId: q.get("client_id")! });
       back.search = new URLSearchParams({ code, state: mode === "wrong-state" ? "forged" : q.get("state")! }).toString();
     }
-    await fetch(back).then((r) => r.text());
+    // The app may send the same tab on to a second authorization (the person's panel session).
+    const answer = await fetch(back, { redirect: "manual" });
+    await answer.text();
+    const next = answer.status === 302 ? answer.headers.get("location") : null;
+    if (next?.startsWith(`${origin}/oauth/authorize?`)) await browser(next, then);
   };
   return Object.assign(state, {
     origin: origin as BizUrl,

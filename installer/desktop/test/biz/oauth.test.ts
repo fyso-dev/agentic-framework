@@ -117,6 +117,45 @@ test("sign-in: a new client each time, scope mcp, a grant in the extension's for
   }
 });
 
+test("sign-in: the person's panel session is asked in the same tab, as its own grant", async () => {
+  const biz = await fakeBiz();
+  try {
+    const opened: string[] = [];
+    const signed = await signIn({
+      origin: biz.origin, clientName: "Fyso desktop", timeoutMs: 2000, page, panel: true,
+      open: async (url) => {
+        opened.push(url);
+        void biz.browser(url);
+      },
+    });
+    assert.equal(opened.length, 1, "one trip to the browser");
+    const panel = await signed.panel;
+    assert.deepEqual(biz.scopes, ["mcp", "framework_access"]);
+    assert.ok(panel);
+    assert.equal(panel.clientId, signed.grant.clientId);
+    assert.notEqual(panel.refreshToken, signed.grant.refreshToken, "two grants, one owner each");
+  } finally {
+    await biz.close();
+  }
+});
+
+test("sign-in: a panel session refused or never answered leaves the environment's grant as it was", async () => {
+  const biz = await fakeBiz();
+  try {
+    for (const then of ["deny", "ignore"] as const) {
+      const signed = await signIn({ origin: biz.origin, clientName: "x", timeoutMs: 300, page, panel: true, open: async (url) => void biz.browser(url, "approve", then) });
+      assert.match(signed.grant.accessToken, /./);
+      assert.equal(await signed.panel, null, then);
+    }
+    // Cancelled: no wait left behind.
+    const signed = await signIn({ origin: biz.origin, clientName: "x", timeoutMs: 5000, page, panel: true, open: async (url) => void biz.browser(url, "approve", "ignore") });
+    signed.cancelPanel();
+    assert.equal(await signed.panel, null);
+  } finally {
+    await biz.close();
+  }
+});
+
 test("sign-in: denied, forged state and a browser that never returns are three failures", async () => {
   const biz = await fakeBiz();
   try {

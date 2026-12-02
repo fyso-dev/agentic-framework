@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { loopback } from "../../src/biz/oauth.ts";
+import { bizPanelSession, type BizSessionDeps } from "../../src/environments/panel-biz-session.ts";
+
+const PANEL = "http://panel.demo-8520.localhost:8520/";
+const BIZ = "https://fyso.biz";
+
+type Reply = { status: number; body?: string };
+
+/** The panel's routes as the Biz extension answers them; the browser is a function of the authorize page. */
+function world(routes: { status: Reply; handoff?: Reply | ((redirect: string) => Reply); callback?: Reply }, browser: (page: string, redirect: string) => Promise<void>) {
+  const calls: string[] = [];
+  let redirect = "";
+  const deps: BizSessionDeps = {
+    request: async (url, method) => {
+      const u = new URL(url);
+      calls.push(`${method} ${u.pathname}${u.pathname.endsWith("/callback") ? u.search : ""}`);
+      const reply = (r: Reply | undefined) => ({ status: r?.status ?? 404, body: r?.body ?? "" });
+      if (u.pathname === "/api/ext/biz/profile/status") return reply(routes.status);
+      if (u.pathname === "/api/ext/biz/profile/handoff") {
+        redirect = u.searchParams.get("redirect_uri") ?? "";
+        return reply(typeof routes.handoff === "function" ? routes.handoff(redirect) : routes.handoff);
+      }
+      if (u.pathname === "/extensions/biz/oauth/callback") return reply(routes.callback);
+      return reply(undefined);
+    },
+    loopback: (expected) => loopback({ state: expected, timeoutMs: 2000, page: (ok) => (ok ? "done" : "failed") }),
+    openBrowser: (page) => browser(page, redirect),
+  };
+  return { deps, calls };
+}
+
+const handoff = (state = "s1") => ({ status: 200, body: JSON.stringify({ url: `${BIZ}/oauth/authorize?state=${state}`, state }) });
+/** The person's browser: Biz signs them in and sends the code to the app's loopback. */
+const signsIn = (state: string, code = "c1") => async (page: string, redirect: string) => {
+  assert.ok(page.startsWith(`${BIZ}/oauth/authorize`));
+  void fetch(`${redirect}?state=${state}&code=${code}`);
+};
+
+test("a window that already has the Biz session opens the panel without the browser", async () => {
+  const w = world({ status: { status: 200, body: '{"connected":true}' } }, async () => assert.fail("no browser"));
+  assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "already");
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status"]);
+});
+
+test("a panel without Biz-managed access, or with an extension older than the handoff, is left as it is", async () => {
+  const none = world({ status: { status: 404 } }, async () => assert.fail("no browser"));
+  assert.equal(await bizPanelSession(PANEL, BIZ, none.deps), "unsupported");
+  const old = world({ status: { status: 200, body: '{"connected":false}' }, handoff: { status: 404 } }, async () => assert.fail("no browser"));
+  assert.equal(await bizPanelSession(PANEL, BIZ, old.deps), "unsupported");
+});
+
+test("a new environment's panel claims the grant left at creation, without the browser", async () => {
+  const w = world({ status: { status: 200, body: '{"connected":false}' } }, async () => assert.fail("no browser"));
+  const claim = w.deps.request;
+  const deps: BizSessionDeps = { ...w.deps, request: async (url, method) => (url.endsWith("/handoff/claim") ? (w.calls.push(`${method} claim`), { status: 204, body: "" }) : claim(url, method)) };
+  assert.equal(await bizPanelSession(PANEL, BIZ, deps), "claimed");
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST claim"]);
+});
+
+test("signs in once in the browser and brings the code to the extension's callback from the window", async () => {
+  const w = world(
+    { status: { status: 200, body: '{"connected":false}' }, handoff: (redirect) => (assert.match(redirect, /^http:\/\/127\.0\.0\.1:\d+\/callback$/), handoff("s1")), callback: { status: 200 } },
+    signsIn("s1", "the-code"),
+  );
+  assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "signed-in");
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST /api/ext/biz/profile/handoff/claim", "POST /api/ext/biz/profile/handoff", "GET /extensions/biz/oauth/callback?state=s1&code=the-code"]);
+});
+
+test("a code with another state never reaches the callback", async () => {
+  const w = world({ status: { status: 200, body: "{}" }, handoff: handoff("s1"), callback: { status: 200 } }, signsIn("forged"));
+  assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "cancelled");
+  assert.ok(!w.calls.some((c) => c.includes("callback")));
+});
+
+test("an authorization page outside the environment's Biz is never opened", async () => {
+  for (const url of ["https://evil.test/oauth/authorize?state=s1", `${BIZ}/other?state=s1`, "javascript:alert(1)"]) {
+    const w = world({ status: { status: 200, body: "{}" }, handoff: { status: 200, body: JSON.stringify({ url, state: "s1" }) } }, async () => assert.fail("no browser"));
+    assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "failed", url);
+  }
+  // Without a known Biz origin, only HTTPS.
+  const http = world({ status: { status: 200, body: "{}" }, handoff: { status: 200, body: JSON.stringify({ url: "http://biz.test/oauth/authorize", state: "s1" }) } }, async () => assert.fail("no browser"));
+  assert.equal(await bizPanelSession(PANEL, null, http.deps), "failed");
+});
+
+test("a refused callback and an unreachable panel are told apart", async () => {
+  const refused = world({ status: { status: 200, body: "{}" }, handoff: handoff("s1"), callback: { status: 403 } }, signsIn("s1"));
+  assert.equal(await bizPanelSession(PANEL, BIZ, refused.deps), "failed");
+  const down = world({ status: { status: 0 } }, async () => assert.fail("no browser"));
+  assert.equal(await bizPanelSession(PANEL, BIZ, down.deps), "unreachable");
+});
