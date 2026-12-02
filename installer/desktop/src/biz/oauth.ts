@@ -135,13 +135,21 @@ export function pkce(): Pkce {
 /** The environment's connection is the extension's agent scope, `mcp`, and nothing more. */
 export const SCOPE = "mcp";
 
-export function authorizeUrl(meta: Metadata, clientId: string, redirectUri: string, state: string, challenge: string): string {
+/**
+ * The person's own panel session (fyso-ext-biz's `framework_access`), asked in the same browser
+ * tab right after the environment's connection, so opening the panel in the app later needs no
+ * second trip to the browser. A grant of its own: Biz rotates refresh tokens, so one grant has
+ * one owner (the environment's agent, or the person's panel session).
+ */
+export const PANEL_SCOPE = "framework_access";
+
+export function authorizeUrl(meta: Metadata, clientId: string, redirectUri: string, state: string, challenge: string, scope: string = SCOPE): string {
   const url = new URL(meta.authorization_endpoint);
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope: SCOPE,
+    scope,
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -167,6 +175,11 @@ export function loopback(options: {
   state: string | (() => string | null);
   timeoutMs: number;
   page: (ok: boolean) => string;
+  /**
+   * After a code arrives, where to send the browser next instead of the page (a redirect), or
+   * null for the page. The code is delivered either way; a failure here only shows the page.
+   */
+  next?: () => Promise<string | null>;
 }): Promise<Loopback> {
   return new Promise((resolve, reject) => {
     let settle!: (value: Callback) => void;
@@ -191,9 +204,17 @@ export function loopback(options: {
             : code && code.length < 2000
               ? { kind: "code", code }
               : { kind: "failed", reason: "invalid_callback" };
-      const page = options.page(outcome.kind === "code");
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Connection: "close", "Content-Length": Buffer.byteLength(page) });
-      res.end(page, () => finish(outcome));
+      const answer = async () => {
+        const next = outcome.kind === "code" && options.next ? await options.next().catch(() => null) : null;
+        if (next) {
+          res.writeHead(302, { Location: next, "Cache-Control": "no-store", Connection: "close", "Content-Length": 0 });
+          return res.end(() => finish(outcome));
+        }
+        const page = options.page(outcome.kind === "code");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Connection: "close", "Content-Length": Buffer.byteLength(page) });
+        res.end(page, () => finish(outcome));
+      };
+      void answer();
     });
     const timer = setTimeout(() => finish({ kind: "failed", reason: "timeout" }), options.timeoutMs);
     function finish(outcome: Callback): void {
@@ -279,22 +300,73 @@ export type SignInDeps = {
   readonly transport?: Fetch;
   /** Called once the listener exists, so the caller can cancel the wait. */
   readonly onWaiting?: (cancel: () => void, url: string) => void;
+  /** Also ask for the person's panel session (PANEL_SCOPE) in the same tab, right after. */
+  readonly panel?: boolean;
+};
+
+export type SignedIn = {
+  readonly grant: Grant;
+  readonly meta: Metadata;
+  /**
+   * The person's panel session grant, when it was asked and given (null otherwise). It arrives on
+   * its own: nothing waits for it but the hand-off to the environment, and the sign-in never
+   * fails for it.
+   */
+  readonly panel: Promise<Grant | null>;
+  /** Stops waiting for the panel session's callback. */
+  readonly cancelPanel: () => void;
 };
 
 /** The whole sign-in: metadata, a new client, the browser, the callback, the code exchange. */
-export async function signIn(deps: SignInDeps): Promise<{ grant: Grant; meta: Metadata }> {
+export async function signIn(deps: SignInDeps): Promise<SignedIn> {
   const transport = deps.transport ?? fetch;
   const meta = await metadata(deps.origin, transport);
   const clientId = await register(meta, deps.clientName, transport);
   const state = randomBytes(24).toString("base64url");
   const { verifier, challenge } = pkce();
-  const listener = await loopback({ state, timeoutMs: deps.timeoutMs, page: deps.page });
+  // The panel session's authorization, prepared when the first code arrives: the same tab goes
+  // on to it, so the person answers both in one trip to the browser.
+  let second: { listener: Loopback; state: string; verifier: string } | null = null;
+  const next = deps.panel
+    ? async () => {
+        const panelState = randomBytes(24).toString("base64url");
+        const panelPkce = pkce();
+        const listener = await loopback({ state: panelState, timeoutMs: deps.timeoutMs, page: deps.page });
+        second = { listener, state: panelState, verifier: panelPkce.verifier };
+        return authorizeUrl(meta, clientId, listener.redirectUri, panelState, panelPkce.challenge, PANEL_SCOPE);
+      }
+    : undefined;
+  const listener = await loopback({ state, timeoutMs: deps.timeoutMs, page: deps.page, ...(next ? { next } : {}) });
   const url = authorizeUrl(meta, clientId, listener.redirectUri, state, challenge);
   deps.onWaiting?.(listener.cancel, url);
   // A browser that would not open leaves the wait running: "reopen" and the timeout's message apply.
   await deps.open(url).catch(() => {});
   const callback = await listener.result;
-  if (callback.kind === "failed") throw new BizFailure(callback.reason);
+  if (callback.kind === "failed") {
+    (second as { listener: Loopback } | null)?.listener.cancel();
+    throw new BizFailure(callback.reason);
+  }
   const grant = await exchange(meta, deps.origin, { clientId, code: callback.code, redirectUri: listener.redirectUri, verifier }, transport);
-  return { grant, meta };
+  const pending = second as { listener: Loopback; verifier: string } | null;
+  return {
+    grant,
+    meta,
+    panel: panelGrant(pending, { meta, origin: deps.origin, clientId, transport }),
+    cancelPanel: () => pending?.listener.cancel(),
+  };
+}
+
+/** The panel session's grant from the second callback, or null: refused, cancelled, timed out or not exchanged. */
+async function panelGrant(
+  second: { listener: Loopback; verifier: string } | null,
+  ctx: { meta: Metadata; origin: BizUrl; clientId: string; transport: Fetch },
+): Promise<Grant | null> {
+  if (!second) return null;
+  const callback = await second.listener.result;
+  if (callback.kind !== "code") return null;
+  try {
+    return await exchange(ctx.meta, ctx.origin, { clientId: ctx.clientId, code: callback.code, redirectUri: second.listener.redirectUri, verifier: second.verifier }, ctx.transport);
+  } catch {
+    return null;
+  }
 }

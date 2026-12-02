@@ -1,13 +1,15 @@
-// The panel inside the app: one window that shows an environment's panel, signed in before it
-// loads (../environments/panel-sign-in.ts), and switches to another environment in place
-// (D102). One persistent cookie session serves every environment: each has its own domain
-// (<slug>-<port>.localhost), so their login cookies never mix, and a session the web login gave
-// lasts as the login says (30 days by default) across restarts of the app. The page gets no
-// Node; its preload exposes only the switcher's three calls (panel-preload.cjs). Links and
-// navigations outside the current environment's own site open in the browser. A panel with
-// Fyso Business-managed access also gets the Biz extension's session, signed in once in the
-// person's browser, where their Biz session is (../environments/panel-biz-session.ts).
-import { BrowserWindow, session, shell, type WebContents } from "electron";
+// The panel inside the app: the app's own window shows an environment's panel over its list of
+// environments, signed in before it loads (../environments/panel-sign-in.ts), and switches to
+// another environment in place (D102, D104). There is one window: the panel is a view on top of
+// the app's page, and hiding it shows the list again. One persistent cookie session serves every
+// environment: each has its own domain (<slug>-<port>.localhost), so their login cookies never
+// mix, and a session the web login gave lasts as the login says (30 days by default) across
+// restarts of the app. The page gets no Node; its preload exposes only the switcher's calls
+// (panel-preload.cjs). Links and navigations outside the current environment's own site open in
+// the browser. A panel with Fyso Business-managed access also gets the Biz extension's session:
+// the grant the person gave when it was created, or one sign-in in their browser, where their
+// Biz session is (../environments/panel-biz-session.ts).
+import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
 import { loopback } from "../biz/oauth.ts";
 import { bizPanelSession } from "../environments/panel-biz-session.ts";
 import { inPanelSite, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
@@ -36,41 +38,55 @@ const external = (url: string) => {
   if (/^https?:\/\//.test(url)) void shell.openExternal(url);
 };
 
+/** The size the window grows to, at least, when it shows a panel (the list is smaller). */
+const PANEL_SIZE = { width: 1280, height: 860 };
+
 export class PanelWindows {
-  #window: BrowserWindow | null = null;
+  #view: WebContentsView | null = null;
+  #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
-  readonly #icon: string;
+  #shown = false;
+  readonly #window: () => BrowserWindow;
+  readonly #appTitle: () => string;
   readonly #preload: string;
   readonly #background: () => string;
-
   readonly #loopbackPage: (ok: boolean) => string;
+  readonly #resize = () => this.#fit();
 
-  constructor(options: { icon: string; preload: string; background: () => string; loopbackPage: (ok: boolean) => string }) {
-    this.#loopbackPage = options.loopbackPage;
-    this.#icon = options.icon;
+  constructor(options: {
+    /** The app's window, created when there is none. */
+    window: () => BrowserWindow;
+    appTitle: () => string;
+    preload: string;
+    background: () => string;
+    loopbackPage: (ok: boolean) => string;
+  }) {
+    this.#window = options.window;
+    this.#appTitle = options.appTitle;
     this.#preload = options.preload;
     this.#background = options.background;
+    this.#loopbackPage = options.loopbackPage;
   }
 
-  /** The environment the window shows now, or null without a window. */
+  /** The environment the window shows now, or null while it shows the list. */
   get current(): string | null {
-    return this.#window && !this.#window.isDestroyed() ? (this.#target?.id ?? null) : null;
+    return this.#shown ? (this.#target?.id ?? null) : null;
   }
 
-  /** Whether an IPC call comes from the panel window while it shows its environment's site. */
+  /** Whether an IPC call comes from the panel while it shows its environment's site. */
   isPanel(sender: WebContents, frameUrl: string | undefined): boolean {
-    return !!this.#window && !this.#window.isDestroyed() && sender === this.#window.webContents && !!this.#target && !!frameUrl && inPanelSite(frameUrl, this.#target.panelUrl);
+    const view = this.#view;
+    return !!view && !view.webContents.isDestroyed() && sender === view.webContents && !!this.#target && !!frameUrl && inPanelSite(frameUrl, this.#target.panelUrl);
   }
 
   async open(target: PanelTarget): Promise<PanelSignIn | "shown"> {
-    const window = this.#ensure();
-    if (this.#target?.id === target.id && window.webContents.getURL()) {
-      this.#front(window);
+    const view = this.#ensure();
+    if (this.#target?.id === target.id && view.webContents.getURL()) {
+      this.#show();
       return "shown";
     }
     this.#target = target;
-    window.setTitle(target.name);
-    const ses = window.webContents.session;
+    const ses = view.webContents.session;
     const result = await signInToPanel(target.panelUrl, target.user, {
       check: async (url) => {
         const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
@@ -90,35 +106,94 @@ export class PanelWindows {
         loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
         openBrowser: (url) => shell.openExternal(url),
       });
-      if (biz !== "already" && biz !== "signed-in" && biz !== "unsupported") console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
+      if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
     }
-    // Another switch may have started meanwhile: only the latest one loads.
-    if (window.isDestroyed() || this.#target !== target) return result;
-    await window.loadURL(target.panelUrl).catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
-    this.#front(window);
+    // Another switch may have started meanwhile, or the window closed: only the latest one loads.
+    if (view.webContents.isDestroyed() || this.#target !== target || this.#view !== view) return result;
+    await view.webContents.loadURL(target.panelUrl).catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
+    this.#show();
     return result;
   }
 
+  /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
+  hide(): void {
+    if (!this.#shown) return;
+    this.#shown = false;
+    if (this.#host && !this.#host.isDestroyed() && this.#view) {
+      this.#host.contentView.removeChildView(this.#view);
+      this.#host.setTitle(this.#appTitle());
+      this.#host.webContents.focus();
+    }
+  }
+
   close(): void {
-    if (this.#window && !this.#window.isDestroyed()) this.#window.close();
+    this.hide();
+    if (this.#view && !this.#view.webContents.isDestroyed()) this.#view.webContents.close();
+    this.#view = null;
+    this.#target = null;
   }
 
-  #front(window: BrowserWindow): void {
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+  #show(): void {
+    const view = this.#view;
+    if (!view) return;
+    const host = this.#attach();
+    if (!this.#shown) {
+      this.#shown = true;
+      this.#grow(host);
+      host.contentView.addChildView(view);
+      this.#fit();
+    }
+    this.#title(view.webContents.getTitle());
+    if (host.isMinimized()) host.restore();
+    host.show();
+    host.focus();
+    view.webContents.focus();
   }
 
-  #ensure(): BrowserWindow {
-    if (this.#window && !this.#window.isDestroyed()) return this.#window;
-    const window = new BrowserWindow({
-      width: 1280,
-      height: 860,
-      minWidth: 720,
-      minHeight: 520,
-      icon: this.#icon,
-      backgroundColor: this.#background(),
-      show: false,
+  /** The app's window, following it when it was closed and made again. */
+  #attach(): BrowserWindow {
+    const host = this.#window();
+    if (host === this.#host) return host;
+    this.#host = host;
+    this.#shown = false;
+    host.on("resize", this.#resize);
+    host.once("closed", () => {
+      if (this.#host !== host) return;
+      this.#host = null;
+      this.close();
+    });
+    return host;
+  }
+
+  #fit(): void {
+    const host = this.#host;
+    if (!host || host.isDestroyed() || !this.#view) return;
+    const { width, height } = host.getContentBounds();
+    this.#view.setBounds({ x: 0, y: 0, width, height });
+  }
+
+  /** The list's window is small for a panel: it grows once, within the screen it is on. */
+  #grow(host: BrowserWindow): void {
+    const bounds = host.getBounds();
+    if (bounds.width >= PANEL_SIZE.width && bounds.height >= PANEL_SIZE.height) return;
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const width = Math.min(Math.max(bounds.width, PANEL_SIZE.width), area.width);
+    const height = Math.min(Math.max(bounds.height, PANEL_SIZE.height), area.height);
+    const x = Math.max(area.x, Math.min(bounds.x - Math.round((width - bounds.width) / 2), area.x + area.width - width));
+    const y = Math.max(area.y, Math.min(bounds.y - Math.round((height - bounds.height) / 2), area.y + area.height - height));
+    host.setBounds({ x, y, width, height });
+  }
+
+  /** The page title follows the panel; the environment's name stays in front of it. */
+  #title(title: string): void {
+    if (!this.#shown || !this.#host || this.#host.isDestroyed()) return;
+    const name = this.#target?.name ?? "";
+    this.#host.setTitle(title && title !== name && !title.includes(name) ? `${name} — ${title}` : title || name);
+  }
+
+  #ensure(): WebContentsView {
+    if (this.#view && !this.#view.webContents.isDestroyed()) return this.#view;
+    const view = new WebContentsView({
       webPreferences: {
         session: session.fromPartition(PANEL_PARTITION),
         preload: this.#preload,
@@ -128,29 +203,20 @@ export class PanelWindows {
         webSecurity: true,
       },
     });
-    this.#window = window;
-    window.on("closed", () => {
-      if (this.#window === window) {
-        this.#window = null;
-        this.#target = null;
-      }
-    });
-    // The page title follows the panel; the environment's name stays in front of it.
-    window.on("page-title-updated", (event, title) => {
-      event.preventDefault();
-      const name = this.#target?.name ?? "";
-      window.setTitle(title && title !== name && !title.includes(name) ? `${name} — ${title}` : title || name);
-    });
-    window.webContents.setWindowOpenHandler(({ url }) => {
-      if (this.#target && inPanelSite(url, this.#target.panelUrl)) void window.loadURL(url);
+    view.setBackgroundColor(this.#background());
+    this.#view = view;
+    const contents = view.webContents;
+    contents.on("page-title-updated", (_event, title) => this.#title(title));
+    contents.setWindowOpenHandler(({ url }) => {
+      if (this.#target && inPanelSite(url, this.#target.panelUrl)) void contents.loadURL(url);
       else external(url);
       return { action: "deny" };
     });
-    window.webContents.on("will-navigate", (event, url) => {
+    contents.on("will-navigate", (event, url) => {
       if (this.#target && inPanelSite(url, this.#target.panelUrl)) return;
       event.preventDefault();
       external(url);
     });
-    return window;
+    return view;
   }
 }

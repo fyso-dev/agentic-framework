@@ -86,6 +86,11 @@ export function HostSwitcher({ host, name }: { host: DesktopHost; name?: string 
           );
         })}
       </ul>
+      {host.home && (
+        <button type="button" className="switcher-item" onClick={() => { setOpen(false); void host.home?.().catch(() => undefined); }}>
+          <span className="grow">{t("top.allEnvironments")}</span>
+        </button>
+      )}
       {list.canCreate && (
         <button type="button" className="switcher-item switcher-create" onClick={() => { setOpen(false); void host.create().catch(() => undefined); }}>
           <span aria-hidden="true">+</span>

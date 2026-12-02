@@ -51,13 +51,21 @@ test("a panel without Biz-managed access, or with an extension older than the ha
   assert.equal(await bizPanelSession(PANEL, BIZ, old.deps), "unsupported");
 });
 
+test("a new environment's panel claims the grant left at creation, without the browser", async () => {
+  const w = world({ status: { status: 200, body: '{"connected":false}' } }, async () => assert.fail("no browser"));
+  const claim = w.deps.request;
+  const deps: BizSessionDeps = { ...w.deps, request: async (url, method) => (url.endsWith("/handoff/claim") ? (w.calls.push(`${method} claim`), { status: 204, body: "" }) : claim(url, method)) };
+  assert.equal(await bizPanelSession(PANEL, BIZ, deps), "claimed");
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST claim"]);
+});
+
 test("signs in once in the browser and brings the code to the extension's callback from the window", async () => {
   const w = world(
     { status: { status: 200, body: '{"connected":false}' }, handoff: (redirect) => (assert.match(redirect, /^http:\/\/127\.0\.0\.1:\d+\/callback$/), handoff("s1")), callback: { status: 200 } },
     signsIn("s1", "the-code"),
   );
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "signed-in");
-  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST /api/ext/biz/profile/handoff", "GET /extensions/biz/oauth/callback?state=s1&code=the-code"]);
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST /api/ext/biz/profile/handoff/claim", "POST /api/ext/biz/profile/handoff", "GET /extensions/biz/oauth/callback?state=s1&code=the-code"]);
 });
 
 test("a code with another state never reaches the callback", async () => {

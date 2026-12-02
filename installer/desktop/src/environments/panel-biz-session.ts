@@ -4,12 +4,15 @@
 // extension for the sign-in address with a loopback redirect (RFC 8252), the browser signs in
 // there, the code comes back to the app's one-shot listener and the window brings it to the
 // extension's own callback, which holds the PKCE verifier and checks the binding cookie the
-// window received (fyso-ext-biz docs/integration.md, "Fyso desktop app"). The app never sees a
-// token: it only carries the code from the browser to the window, as the browser itself would.
+// window received (fyso-ext-biz docs/integration.md, "Fyso desktop app"). Before that, the window
+// claims the grant the person gave in the create's browser tab, when the app left one: the first
+// open of a new environment needs no browser at all.
 
 export type BizPanelSession =
   /** The window already had a panel session. */
   | "already"
+  /** Signed in with the grant the person gave when the environment was created. */
+  | "claimed"
   /** Signed in just now through the browser. */
   | "signed-in"
   /** This panel has no Biz-managed access, or its extension predates the handoff. */
@@ -71,6 +74,9 @@ export async function bizPanelSession(panelUrl: string, bizUrl: string | null, d
   // 404: no Biz-managed access here (the extension answers the status route only with it).
   if (!ok(status.status)) return status.status === 404 ? "unsupported" : "failed";
   if (json(status.body)?.connected === true) return "already";
+  // The grant the person gave in the create's browser tab, left for the extension: no browser now.
+  const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);
+  if (claimed && ok(claimed.status)) return "claimed";
 
   let expected: string | null = null;
   const listener = await deps.loopback(() => expected).catch(() => null);

@@ -5,7 +5,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nati
 import { access, readFile, stat } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { extensionArgs, extensionSource, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
+import { PANEL_GRANT_FILE, extensionArgs, extensionSource, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
 import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
 import { bizTarget } from "../biz/origin.ts";
@@ -177,8 +177,12 @@ async function main(): Promise<void> {
   const bizReturnPage = (ok: boolean) =>
     `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? "biz.page_done" : "biz.page_failed"))}</p></body>`;
   const panels = new PanelWindows({
+    window: () => {
+      if (!window) createWindow();
+      return window!;
+    },
+    appTitle: () => t("app.title"),
     loopbackPage: bizReturnPage,
-    icon: join(brandAssets, "brand", "fyso-mark.png"),
     preload: join(root, "src", "preload", "panel-preload.cjs"),
     background: () => (nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6"),
   });
@@ -266,9 +270,12 @@ async function main(): Promise<void> {
     timeoutMs: Number(process.env.FYSO_BIZ_SIGN_IN_TIMEOUT_MS) || 5 * 60_000,
     openBrowser: (url) => shell.openExternal(url),
     page: bizReturnPage,
-    connect: async (folder, log, grant, origin) => {
+    connect: async (folder, log, grant, origin, panel) => {
       const place = { folder };
       await handOff(folder, grant);
+      // The person's panel session, from the same browser tab: left for the extension whenever it
+      // arrives, so the first "Abrir panel" claims it instead of going to the browser again.
+      void panel.then((g) => g && handOff(folder, g, PANEL_GRANT_FILE)).catch((error) => console.warn("panel grant:", (error as Error).message));
       await linkCheckout(folder, extension);
       return spawnMise(place, extensionArgs(extension, { bizUrl: grant.origin, organization: origin.organization, projectId: origin.projectId }, nativeWindows), log);
     },
@@ -331,6 +338,8 @@ async function main(): Promise<void> {
    */
   function showWindow(asked?: View, { steal = false } = {}): void {
     if (!window) createWindow();
+    // Asked for a screen of the app (the list, the create form): it comes out from under the panel.
+    if (asked) panels.hide();
     window!.show();
     window!.focus();
     if (steal && process.platform === "darwin") app.focus({ steal: true });
@@ -452,6 +461,11 @@ async function main(): Promise<void> {
     if (found.state !== "running") await environments.act("start", id);
     if ((await environments.refresh()).environments.find((e) => e.id === id)?.state !== "running") return false;
     await environments.act("open-panel", id);
+    return true;
+  });
+  ipcMain.handle("fyso-panel:home", (event) => {
+    if (!fromPanel(event)) return false;
+    showWindow("list");
     return true;
   });
   ipcMain.handle("fyso-panel:create", (event) => {

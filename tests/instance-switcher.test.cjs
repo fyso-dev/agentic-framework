@@ -33,6 +33,10 @@ test('inside the desktop app the switcher lists the app environments, validated 
   assert.equal(desktopHost({}),null);
   assert.equal(desktopHost({fysoDesktop:{environments:fn,open:fn}}),null);
   assert.ok(desktopHost({fysoDesktop:{environments:fn,open:fn,create:fn}}));
+  // D104: going back to the app's list is optional, so an app before it still gets the switcher.
+  assert.equal(desktopHost({fysoDesktop:{environments:fn,open:fn,create:fn}}).home,undefined);
+  assert.equal(typeof desktopHost({fysoDesktop:{environments:fn,open:fn,create:fn,home:fn}}).home,'function');
+  assert.equal(desktopHost({fysoDesktop:{environments:fn,open:fn,create:fn,home:'x'}}).home,undefined);
   assert.deepEqual(hostList({canCreate:true,items:[
     {id:'a-1',name:' Test1201 ',state:'running',current:true},
     {id:'b-2',name:'Otro',state:'stopped'},
