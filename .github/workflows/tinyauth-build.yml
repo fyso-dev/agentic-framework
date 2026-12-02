@@ -1,0 +1,139 @@
+name: Build Tinyauth binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tinyauth version from the framework pin (without v)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tinyauth-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'fyso-dev/agentic-framework' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.pins.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Read framework pins
+        id: pins
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          pin() { sed -n "s/^$1 = \"\([^\"]*\)\".*/\1/p" template/mise.toml.jinja; }
+          version=$(pin FYSO_TINYAUTH_VERSION)
+          sha256=$(pin FYSO_TINYAUTH_SHA256)
+          go=$(pin FYSO_TINYAUTH_GO)
+          pnpm=$(pin FYSO_TINYAUTH_PNPM)
+          node=$(pin '"core:node"')
+          for value in "$version" "$go" "$pnpm" "$node"; do
+            [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          done
+          [[ "$sha256" =~ ^[a-f0-9]{64}$ ]]
+          if [[ "$REQUESTED_VERSION" != "$version" ]]; then
+            echo "Requested version must match the framework pin ($version)." >&2
+            exit 1
+          fi
+          printf '%s\n' "version=$version" "sha256=$sha256" "go=$go" "pnpm=$pnpm" "node=$node" >> "$GITHUB_OUTPUT"
+      - name: Check for an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.pins.outputs.version }}
+        run: |
+          if gh release view "tinyauth-v$VERSION" --json tagName >/dev/null; then
+            echo "Tinyauth $VERSION already has a release." >&2
+            exit 1
+          fi
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.11.2
+          install: false
+      - name: Verify upstream source and build frontend
+        env:
+          VERSION: ${{ steps.pins.outputs.version }}
+          SOURCE_SHA256: ${{ steps.pins.outputs.sha256 }}
+          NODE_VERSION: ${{ steps.pins.outputs.node }}
+          PNPM_VERSION: ${{ steps.pins.outputs.pnpm }}
+        run: |
+          mkdir source dist
+          archive="dist/tinyauth-v$VERSION-source.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            "https://codeload.github.com/tinyauthapp/tinyauth/tar.gz/refs/tags/v$VERSION" -o "$archive"
+          printf '%s  %s\n' "$SOURCE_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive" -C source --strip-components=1
+          cd source/frontend
+          mise exec "core:node@$NODE_VERSION" "core:pnpm@$PNPM_VERSION" -- pnpm install --frozen-lockfile
+          mise exec "core:node@$NODE_VERSION" "core:pnpm@$PNPM_VERSION" -- pnpm run build
+          cp -R dist ../internal/assets/dist
+      - name: Build and check all six targets
+        env:
+          VERSION: ${{ steps.pins.outputs.version }}
+          GO_VERSION: ${{ steps.pins.outputs.go }}
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          run_go() { mise exec "core:go@$GO_VERSION" -- go "$@"; }
+          cd source
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              binary="../dist/tinyauth-v$VERSION-$os-$arch"
+              if [[ "$os" == windows ]]; then binary+=".exe"; fi
+              GOOS="$os" GOARCH="$arch" run_go build -trimpath -tags nomsgpack \
+                -ldflags "-s -w -X github.com/tinyauthapp/tinyauth/internal/model.Version=$VERSION" \
+                -o "$binary" ./cmd/tinyauth
+              metadata=$(run_go version -m "$binary")
+              grep -Fxq $'\tbuild\tGOOS='"$os" <<< "$metadata"
+              grep -Fxq $'\tbuild\tGOARCH='"$arch" <<< "$metadata"
+            done
+          done
+          "../dist/tinyauth-v$VERSION-linux-amd64" --help
+          cp LICENSE ../dist/
+          cd ..
+          tar -czf "dist/tinyauth-v$VERSION-build-recipe.tar.gz" \
+            .github/workflows/tinyauth-build.yml template/mise.toml.jinja
+          cd dist
+          sha256sum LICENSE tinyauth-* > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tinyauth-v${{ steps.pins.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tinyauth-v${{ needs.build.outputs.version }}
+          path: dist
+      - name: Verify and publish versioned assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS
+          gh release create "tinyauth-v$VERSION" LICENSE SHA256SUMS tinyauth-* \
+            --target "$GITHUB_SHA" --title "Tinyauth $VERSION binaries" --latest=false \
+            --notes "Six Fyso builds from unmodified Tinyauth $VERSION source. Verify the selected binary with SHA256SUMS."
