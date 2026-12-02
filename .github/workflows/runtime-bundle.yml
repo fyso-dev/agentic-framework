@@ -6,6 +6,8 @@ on:
       - .github/workflows/runtime-bundle.yml
       - scripts/build-unix-runtime.py
       - scripts/build-windows-runtime.ps1
+      - installer/qt/runtime/runtime.py
+      - tests/windows-runtime-copy.py
   workflow_dispatch:
     inputs:
       publish:
