@@ -19,6 +19,10 @@ The installer is a bash script (`fyso-installer.sh`, macOS bash 3.2) bundled as 
 
 When upgrading Tinyauth, update the template pins on `main`, then manually run [Build Tinyauth binaries](../.github/workflows/tinyauth-build.yml) with the pinned version. The workflow publishes the six macOS, Linux and Windows binaries (amd64 and arm64), the verified upstream source archive, the build recipe, the license and `SHA256SUMS` as the assets of `tinyauth-v<version>`. Reuse that release for the lifetime of the pin. After verifying the checksum, mark the downloaded macOS or Linux binary executable with `chmod +x`.
 
+### Versioned runtime bundles
+
+[Runtime bundles](../.github/workflows/runtime-bundle.yml) use the same layout on Windows, Linux and macOS. Each ZIP contains pinned tools, the prebuilt Tinyauth binary, a template snapshot and the prepared Python/Copier runtime. The build runs on the target platform and architecture. A manual main run with publishing enabled creates a `fyso-runtime-<revision>` release with six ZIPs and a shared `runtime-manifest.json` containing their URLs and SHA-256 hashes. The release track is independent of Desktop releases and is discovered by the `fyso-runtime-` tag prefix.
+
 ## Flow
 
 1. **Form** (swiftDialog, styled like the panel's dark theme: its top bar as banner, `#0e0e12` background): project name, panel **user** (default `admin`) and the person's **own password** (typed twice, never prefilled), coding engine, and **port** (prefilled with the first free block, editable, validated). The folder shows as text with a **Cambiar carpeta…** button that opens macOS's own folder picker (it has New Folder); a typed folder that does not exist is created.

@@ -112,6 +112,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $payload 'LICENSE')
     $manifest = [ordered]@{
         schemaVersion = 1
+        platform = 'windows'
         architecture = $Architecture
         frameworkRevision = $revision
         tools = $toolIndex
