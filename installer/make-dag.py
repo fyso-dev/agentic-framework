@@ -40,9 +40,6 @@ lines = [
     "  - PASSWORD_FILE: \"\"  # private file with the chosen password (never the password itself)",
     "  - TINYAUTH_BIN: \"\"   # macOS: the web login binary bundled in the app (D87)",
     "  - TINYAUTH_META: \"\"  # its version, source and binary checksums",
-    '  - BUNDLE: ""',
-    '  - BUNDLE_PYTHON: ""',
-    '  - BUNDLE_HELPER: ""',
     "shell: bash",
     "env:",
     "  - MISE_YES: \"1\"",
@@ -51,11 +48,9 @@ lines = [
     "    run: >-",
     # Copier 9.19.1 needs Python >= 3.10; a fresh Mac only has the Command Line Tools' 3.9,
     # so uv uses a newer Python if one is installed and otherwise downloads its own.
-    '      if [ -n "$BUNDLE" ]; then "$BUNDLE_PYTHON" "$BUNDLE_HELPER" copy "$BUNDLE" "$SOURCE" "$DIR"',
-    '      "project_name=$NAME" "project_slug=$SLUG" "port_base=$PORT" "engine=$ENGINE" "admin_user=$ADMIN"; else',
     "      \"$MISE\" exec aqua:astral-sh/uv@0.5.1 -- uvx --python \">=3.10\" --from copier==9.19.1 copier copy --trust --defaults",
     "      --vcs-ref \"$REF\" --data project_name=\"$NAME\" --data project_slug=\"$SLUG\"",
-    "      --data port_base=\"$PORT\" --data engine=\"$ENGINE\" --data admin_user=\"$ADMIN\" \"$SOURCE\" \"$DIR\"; fi",
+    "      --data port_base=\"$PORT\" --data engine=\"$ENGINE\" --data admin_user=\"$ADMIN\" \"$SOURCE\" \"$DIR\"",
     "  - id: trust",
     "    run: cd \"$DIR\" && \"$MISE\" trust",
     "    depends: [generate]",
@@ -73,7 +68,7 @@ for tool, version in tools:
     if tool.startswith("npm:"):
         lines += [
             f"  - id: {sid}",
-            f"    run: test -z \"$BUNDLE\" || exit 0; cd / && MISE_NPM_PACKAGE_MANAGER=npm MISE_NODE_VERSION={node_version} \"$MISE\" install \"{tool}@{version}\"",
+            f"    run: cd / && MISE_NPM_PACKAGE_MANAGER=npm MISE_NODE_VERSION={node_version} \"$MISE\" install \"{tool}@{version}\"",
         ] + ([f"    depends: [{node}]"] if node else [])
     else:
         # A first install sometimes fails one tool on a download that is not the asset (a
@@ -82,7 +77,7 @@ for tool, version in tools:
         # with a short body, kept as the file up to mise 2026.11.16), so try three times.
         lines += [
             f"  - id: {sid}",
-            f"    run: test -z \"$BUNDLE\" || exit 0; cd / && for n in 1 2 3; do \"$MISE\" install \"{tool}@{version}\" && exit 0;"
+            f"    run: cd / && for n in 1 2 3; do \"$MISE\" install \"{tool}@{version}\" && exit 0;"
             " [ $n = 3 ] || echo \"mise install failed (attempt $n of 3); trying again\"; done; exit 1",
         ]
 by_tool = {t: step_id(t) for t, _ in tools}
@@ -94,9 +89,8 @@ web_deps = ["trust"] + [by_tool[t] for t in ["core:node"] if t in by_tool]
 lines += [
     "  - id: web_auth",
     "    run: >-",
-    '      if [ -n "$BUNDLE" ]; then "$BUNDLE_PYTHON" "$BUNDLE_HELPER" web-auth "$BUNDLE" "$DIR"; else',
     "      cd \"$DIR\" && FYSO_TINYAUTH_BUNDLED_BIN=\"$TINYAUTH_BIN\" FYSO_TINYAUTH_BUNDLED_META=\"$TINYAUTH_META\"",
-    "      MISE_TASK_RUN_AUTO_INSTALL=false \"$MISE\" run web-auth:install; fi",
+    "      MISE_TASK_RUN_AUTO_INSTALL=false \"$MISE\" run web-auth:install",
     f"    depends: [{', '.join(web_deps)}]",
     "  - id: setup",
     "    run: cd \"$DIR\" && FYSO_INITIAL_PASSWORD_FILE=\"$PASSWORD_FILE\" MISE_TASK_RUN_AUTO_INSTALL=false \"$MISE\" run setup",

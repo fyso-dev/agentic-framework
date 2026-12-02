@@ -143,7 +143,6 @@ def install(request, events=None):
         print(msg('installing', name=name, folder=target), flush=True)
         env = {**os.environ, 'MISE_YES': '1', 'SHELL': '/bin/bash'}
         source = request.get('source', 'gh:fyso-dev/agentic-framework')
-        dagu = DAGU
         bundle_dir = env.get('FYSO_RUNTIME_BUNDLE')
         if bundle_dir:
             bundle = Path(bundle_dir)
@@ -160,7 +159,6 @@ def install(request, events=None):
             runtime_python = str(bundle / manifest['python']['executable'])
             runtime_helper = str(RES / 'runtime.py')
             run([runtime_python, runtime_helper, 'link', bundle, mise], env=env)
-            dagu = next(spec for spec in manifest['tools'] if spec.startswith('aqua:dagucloud/dagu@'))
         else:
             mise = shutil.which('mise') or str(Path.home() / '.local/bin/mise')
             if not Path(mise).is_file():
@@ -188,17 +186,37 @@ def install(request, events=None):
                 out.write(password + '\n')
             def git_config(key, fallback):
                 return subprocess.run(['git', 'config', key], capture_output=True, text=True).stdout.strip() or fallback
-            params = dict(DIR=target, NAME=name, SLUG=slug, PORT=port, ENGINE=engine, SOURCE=source,
-                          REF=request.get('ref', 'main'), MISE=mise, ADMIN=admin, PASSWORD_FILE=secret,
-                          GIT_NAME=git_config('user.name', getpass.getuser()),
-                          GIT_EMAIL=git_config('user.email', getpass.getuser() + '@localhost.local'))
-            if bundle_dir:
-                params.update(BUNDLE=bundle_dir, BUNDLE_PYTHON=runtime_python, BUNDLE_HELPER=runtime_helper)
             events('phase', phase='workflow')
-            # The app reads Dagu's own step log (JSON on stderr) as progress.
-            run([mise, 'exec', dagu, '--', 'dagu', 'start', *([] if events.on else ['-q']), '--dagu-home', state / 'dagu',
-                 RES / 'fyso-install.yaml', '--', *[f'{k}={v}' for k, v in params.items()]],
-                env={**env, 'DAGU_LOG_FORMAT': 'json'} if events.on else env)
+            if bundle_dir:
+                def step(name):
+                    if events.on:
+                        print(json.dumps({'msg': 'Step started', 'step': name}), flush=True)
+
+                step('generate')
+                prepare = [runtime_python, runtime_helper]
+                run([*prepare, 'copy', bundle, source, target, f'project_name={name}', f'project_slug={slug}',
+                     f'port_base={port}', f'engine={engine}', f'admin_user={admin}'], env=env)
+                run([mise, 'trust'], cwd=target, env=env)
+                step('setup')
+                run([*prepare, 'web-auth', bundle, target], env=env)
+                run([mise, 'run', 'setup'], cwd=target, env={**env, 'FYSO_INITIAL_PASSWORD_FILE': str(secret), 'MISE_TASK_RUN_AUTO_INSTALL': 'false'})
+                run(['git', 'init', '-q', '-b', 'main'], cwd=target, env=env)
+                for key, fallback in [('user.name', getpass.getuser()), ('user.email', getpass.getuser() + '@localhost.local')]:
+                    existing = subprocess.run(['git', 'config', key], cwd=target, env=env, stdout=subprocess.DEVNULL).returncode == 0
+                    if not existing:
+                        run(['git', 'config', key, fallback], cwd=target, env=env)
+                run(['git', 'add', '.'], cwd=target, env=env)
+                run(['git', 'commit', '-q', '-m', 'chore: initialize Fyso project'], cwd=target, env=env)
+                step('start')
+                run([mise, 'run', 'up'], cwd=target, env=env)
+            else:
+                params = dict(DIR=target, NAME=name, SLUG=slug, PORT=port, ENGINE=engine, SOURCE=source,
+                              REF=request.get('ref', 'main'), MISE=mise, ADMIN=admin, PASSWORD_FILE=secret,
+                              GIT_NAME=git_config('user.name', getpass.getuser()),
+                              GIT_EMAIL=git_config('user.email', getpass.getuser() + '@localhost.local'))
+                run([mise, 'exec', DAGU, '--', 'dagu', 'start', *([] if events.on else ['-q']), '--dagu-home', state / 'dagu',
+                     RES / 'fyso-install.yaml', '--', *[f'{k}={v}' for k, v in params.items()]],
+                    env={**env, 'DAGU_LOG_FORMAT': 'json'} if events.on else env)
         # Record even if doctor fails, so a partially configured project retains its identity.
         with registry.open('a') as out:
             out.write(str(target) + '\n')
