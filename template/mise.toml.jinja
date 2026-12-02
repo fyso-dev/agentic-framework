@@ -41,11 +41,7 @@ FYSO_AUTH_UPSTREAM = "{{ auth_upstream }}"
 # sandbox. Set FYSO_CONFINE in a local configuration to override the platform default.
 FYSO_TINYAUTH_VERSION = "5.2.0"
 FYSO_TINYAUTH_SHA256 = "5fec14cb1a7cf43ef5c9dafc9fa9fba6fcbc2d8fd328cd5a78dd42aae4c0efde" # gitleaks:allow public source checksum
-# Upstream release binaries, used on Linux (D87).
-FYSO_TINYAUTH_LINUX_AMD64_SHA256 = "a8c3d9e847e275f105bf74791ad9a733f76dcf890038381aeb7ab78ec50fc474" # gitleaks:allow public binary checksum
-FYSO_TINYAUTH_LINUX_ARM64_SHA256 = "373ff8eb72e437925f9222953767612e13bb5da71173af16ab91c562cc7abd18" # gitleaks:allow public binary checksum
-# Upstream has no macOS binary: the installer app bundles one built from the pinned source.
-# Without it, the first project on a Mac builds it with these tools, installed on demand (D87).
+# Toolchain pins for the manually dispatched Tinyauth release workflow.
 FYSO_TINYAUTH_GO = "1.26.8"
 FYSO_TINYAUTH_PNPM = "11.1.2"
 
@@ -112,7 +108,7 @@ description = "Check and set up the engine logins (Claude, Codex, API keys)"
 run = "framework/scripts/auth.sh"
 
 [tasks."web-auth:install"]
-description = "Install the pinned, unmodified native login service (upstream binary on Linux; bundled or built once per machine on macOS)"
+description = "Install the pinned Tinyauth binary from the installer bundle or the Fyso release"
 run = "framework/scripts/install-web-auth.sh"
 run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/install-web-auth.ps1"
 
