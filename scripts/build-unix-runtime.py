@@ -63,7 +63,7 @@ def build(target, arch, output):
             installed = Path(run(mise, "where", spec, capture=True).strip())
             name = re.sub(r"[^a-zA-Z0-9.-]", "_", spec)
             directory = payload / "tools" / name
-            shutil.copytree(installed, directory, symlinks=True)
+            shutil.copytree(installed, directory, symlinks=True, ignore=shutil.ignore_patterns(".mise-bins"))
             index[spec] = directory.relative_to(payload).as_posix()
 
         uv = run(mise, "which", "uv", capture=True).strip()

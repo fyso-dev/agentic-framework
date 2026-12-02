@@ -88,6 +88,8 @@ win:
       to: installer
       filter:
         - "*Native*.ps1"
+    - from: ../qt/runtime/runtime.py
+      to: installer/runtime.py
   target:
     - nsis
   icon: build/icon.png

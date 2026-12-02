@@ -14,6 +14,11 @@ on:
       - .github/workflows/desktop.yml
       - .github/workflows/desktop-release.yml
   workflow_dispatch:
+    inputs:
+      runtime_bundle:
+        description: Create a test environment through the public runtime bundle
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       version:
@@ -184,18 +189,25 @@ jobs:
         id: live
         if: >-
           ${{ !cancelled() && steps.installed.outputs.app &&
-          ((matrix.name == 'windows-x64' && github.event_name == 'push') ||
+          ((github.event_name == 'workflow_dispatch' && inputs.runtime_bundle) ||
+          (matrix.name == 'windows-x64' && github.event_name == 'push') ||
           ((matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') &&
           (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')))) }}
         timeout-minutes: 55
         env:
           FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
           FYSO_LIVE_PORT: "12000"
+          FYSO_LIVE_RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime_bundle && '1' || '' }}
           FYSO_SOURCE: ${{ github.workspace }}
           FYSO_REF: ${{ github.sha }}
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
-          node driver/live-create.ts
+          if [ "${FYSO_LIVE_RUNTIME:-}" = 1 ]; then unset FYSO_SOURCE FYSO_REF; fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node driver/live-create.ts
+          else
+            node driver/live-create.ts
+          fi
       # An environment brought from Fyso Business (driver/live-biz.ts), on demand like the create
       # above: against driver/fake-biz.ts (no real account can sign in on a runner), through the
       # app's own sign-in, form, install and connection step; then the grant, the access the list

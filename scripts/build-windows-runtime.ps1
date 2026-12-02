@@ -124,6 +124,7 @@ try {
         tinyauth = @{version = $tinyauthVersion; executable = "tinyauth/$asset"; source = "https://github.com/fyso-dev/agentic-framework/releases/tag/tinyauth-v$tinyauthVersion"}
     }
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $payload 'runtime.json')
+    Invoke-Checked $bundledPython @((Join-Path $repo 'tests/windows-runtime-copy.py'), $payload)
 
     $archive = Join-Path $output "fyso-runtime-windows-$Architecture.zip"
     Invoke-Checked $tar @('-caf', $archive, '-C', $payload, '.')

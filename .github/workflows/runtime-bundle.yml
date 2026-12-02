@@ -6,6 +6,8 @@ on:
       - .github/workflows/runtime-bundle.yml
       - scripts/build-unix-runtime.py
       - scripts/build-windows-runtime.ps1
+      - installer/qt/runtime/runtime.py
+      - tests/windows-runtime-copy.py
   workflow_dispatch:
     inputs:
       publish:
@@ -108,3 +110,11 @@ jobs:
           gh release create "$tag" runtime-manifest.json fyso-runtime-*.zip* \
             --target "$GITHUB_SHA" --title "Fyso runtime ${GITHUB_SHA:0:12}" \
             --latest=false --notes "Versioned runtimes for Windows, Linux and macOS, for framework revision $GITHUB_SHA."
+          channel=fyso-runtime-current
+          if gh release view "$channel" --json tagName >/dev/null 2>&1; then
+            gh release upload "$channel" runtime-manifest.json --clobber
+          else
+            gh release create "$channel" runtime-manifest.json --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Current Fyso runtime manifest" \
+              --notes "Points to the verified versioned runtime for Desktop clients."
+          fi

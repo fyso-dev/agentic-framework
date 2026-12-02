@@ -141,27 +141,44 @@ def install(request, events=None):
         url = f'http://panel.{slug}-{port}.localhost:{port}'
         events('target', folder=str(target), slug=slug, port=port, url=url)
         print(msg('installing', name=name, folder=target), flush=True)
-        env = {**os.environ, 'MISE_YES': '1'}
-        mise = shutil.which('mise') or str(Path.home() / '.local/bin/mise')
-        if not Path(mise).is_file():
-            run(['bash', RES / 'mise-bootstrap.sh', '--version'], env={**env, 'MISE_INSTALL_PATH': mise})
-        env['PATH'] = str(Path(mise).parent) + os.pathsep + env.get('PATH', '')
+        env = {**os.environ, 'MISE_YES': '1', 'SHELL': '/bin/bash'}
         source = request.get('source', 'gh:fyso-dev/agentic-framework')
-        # A public source needs only Git; GitHub CLI signs in only when Git cannot read it.
-        public = source.startswith('gh:') and subprocess.run(
-            ['git', 'ls-remote', '--heads', f'https://github.com/{source[3:]}.git'],
-            env={**env, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'},
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        if source.startswith('gh:') and not public:
-            run([mise, 'install', GH], env=env)
-            gh = [mise, 'exec', GH, '--', 'gh']
-            status = subprocess.run([*gh, 'auth', 'status', '-h', 'github.com'], env=env)
-            if status.returncode:
-                # Native gh output contains the device code and URL, visible in Qt's log.
-                run([*gh, 'auth', 'login', '-h', 'github.com', '-p', 'https', '-w'], env=env, stdin=subprocess.DEVNULL)
-            run([*gh, 'auth', 'setup-git', '-h', 'github.com'], env=env)
-            run([*gh, 'repo', 'view', source[3:], '--json', 'name'], env=env)
-        run([mise, 'install', DAGU], env=env)
+        bundle_dir = env.get('FYSO_RUNTIME_BUNDLE')
+        if bundle_dir:
+            bundle = Path(bundle_dir)
+            manifest = json.loads((bundle / 'runtime.json').read_text(encoding='utf-8-sig'))
+            bundled_mise = bundle / manifest['mise']
+            mise = shutil.which('mise') or str(Path.home() / '.local/bin/mise')
+            if not Path(mise).is_file():
+                Path(mise).parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=Path(mise).parent) as staging:
+                    prepared = Path(staging) / 'mise'
+                    shutil.copy2(bundled_mise, prepared)
+                    os.replace(prepared, mise)
+            env['PATH'] = str(Path(mise).parent) + os.pathsep + env.get('PATH', '')
+            runtime_python = str(bundle / manifest['python']['executable'])
+            runtime_helper = str(RES / 'runtime.py')
+            run([runtime_python, runtime_helper, 'link', bundle, mise], env=env)
+        else:
+            mise = shutil.which('mise') or str(Path.home() / '.local/bin/mise')
+            if not Path(mise).is_file():
+                run(['bash', RES / 'mise-bootstrap.sh', '--version'], env={**env, 'MISE_INSTALL_PATH': mise})
+            env['PATH'] = str(Path(mise).parent) + os.pathsep + env.get('PATH', '')
+            # A public source needs only Git; GitHub CLI signs in only when Git cannot read it.
+            public = source.startswith('gh:') and subprocess.run(
+                ['git', 'ls-remote', '--heads', f'https://github.com/{source[3:]}.git'],
+                env={**env, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'},
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            if source.startswith('gh:') and not public:
+                run([mise, 'install', GH], env=env)
+                gh = [mise, 'exec', GH, '--', 'gh']
+                status = subprocess.run([*gh, 'auth', 'status', '-h', 'github.com'], env=env)
+                if status.returncode:
+                    # Native gh output contains the device code and URL, visible in Qt's log.
+                    run([*gh, 'auth', 'login', '-h', 'github.com', '-p', 'https', '-w'], env=env, stdin=subprocess.DEVNULL)
+                run([*gh, 'auth', 'setup-git', '-h', 'github.com'], env=env)
+                run([*gh, 'repo', 'view', source[3:], '--json', 'name'], env=env)
+            run([mise, 'install', DAGU], env=env)
         with tempfile.TemporaryDirectory(prefix='password-', dir=state) as private:
             secret = Path(private) / 'initial-password'
             fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -169,15 +186,37 @@ def install(request, events=None):
                 out.write(password + '\n')
             def git_config(key, fallback):
                 return subprocess.run(['git', 'config', key], capture_output=True, text=True).stdout.strip() or fallback
-            params = dict(DIR=target, NAME=name, SLUG=slug, PORT=port, ENGINE=engine, SOURCE=source,
-                          REF=request.get('ref', 'main'), MISE=mise, ADMIN=admin, PASSWORD_FILE=secret,
-                          GIT_NAME=git_config('user.name', getpass.getuser()),
-                          GIT_EMAIL=git_config('user.email', getpass.getuser() + '@localhost.local'))
             events('phase', phase='workflow')
-            # The app reads Dagu's own step log (JSON on stderr) as progress.
-            run([mise, 'exec', DAGU, '--', 'dagu', 'start', *([] if events.on else ['-q']), '--dagu-home', state / 'dagu',
-                 RES / 'fyso-install.yaml', '--', *[f'{k}={v}' for k, v in params.items()]],
-                env={**env, 'DAGU_LOG_FORMAT': 'json'} if events.on else env)
+            if bundle_dir:
+                def step(name):
+                    if events.on:
+                        print(json.dumps({'msg': 'Step started', 'step': name}), flush=True)
+
+                step('generate')
+                prepare = [runtime_python, runtime_helper]
+                run([*prepare, 'copy', bundle, source, target, f'project_name={name}', f'project_slug={slug}',
+                     f'port_base={port}', f'engine={engine}', f'admin_user={admin}'], env=env)
+                run([mise, 'trust'], cwd=target, env=env)
+                step('setup')
+                run([*prepare, 'web-auth', bundle, target], env=env)
+                run([mise, 'run', 'setup'], cwd=target, env={**env, 'FYSO_INITIAL_PASSWORD_FILE': str(secret), 'MISE_TASK_RUN_AUTO_INSTALL': 'false'})
+                run(['git', 'init', '-q', '-b', 'main'], cwd=target, env=env)
+                for key, fallback in [('user.name', getpass.getuser()), ('user.email', getpass.getuser() + '@localhost.local')]:
+                    existing = subprocess.run(['git', 'config', key], cwd=target, env=env, stdout=subprocess.DEVNULL).returncode == 0
+                    if not existing:
+                        run(['git', 'config', key, fallback], cwd=target, env=env)
+                run(['git', 'add', '.'], cwd=target, env=env)
+                run(['git', 'commit', '-q', '-m', 'chore: initialize Fyso project'], cwd=target, env=env)
+                step('start')
+                run([mise, 'run', 'up'], cwd=target, env=env)
+            else:
+                params = dict(DIR=target, NAME=name, SLUG=slug, PORT=port, ENGINE=engine, SOURCE=source,
+                              REF=request.get('ref', 'main'), MISE=mise, ADMIN=admin, PASSWORD_FILE=secret,
+                              GIT_NAME=git_config('user.name', getpass.getuser()),
+                              GIT_EMAIL=git_config('user.email', getpass.getuser() + '@localhost.local'))
+                run([mise, 'exec', DAGU, '--', 'dagu', 'start', *([] if events.on else ['-q']), '--dagu-home', state / 'dagu',
+                     RES / 'fyso-install.yaml', '--', *[f'{k}={v}' for k, v in params.items()]],
+                    env={**env, 'DAGU_LOG_FORMAT': 'json'} if events.on else env)
         # Record even if doctor fails, so a partially configured project retains its identity.
         with registry.open('a') as out:
             out.write(str(target) + '\n')
