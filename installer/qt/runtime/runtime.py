@@ -1,4 +1,5 @@
 """Prepare a project from a verified Fyso runtime bundle."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import zipfile
 
 
@@ -56,13 +58,31 @@ def link(bundle, manifest, mise):
             subprocess.run([mise, "--no-config", "link", spec, str(tool)], check=True)
 
 
+@contextmanager
+def copier_source(template):
+    if os.name != "nt":
+        yield template
+        return
+
+    # Copier needs an ordinary source path for its Jinja loader. Read the
+    # installed snapshot with extended paths and give Copier a shorter root.
+    path = str(template)
+    if not path.startswith("\\\\?\\"):
+        path = "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
+    with TemporaryDirectory(prefix="fyso-") as staging:
+        staged = Path(staging) / "src"
+        shutil.copytree(path, staged)
+        yield staged
+
+
 def copy(bundle, manifest, source, target, *answers):
     target = Path(target)
-    subprocess.run([
-        sys.executable, "-m", "copier", "copy", "--trust", "--defaults",
-        *[arg for pair in answers for arg in ("--data", pair)],
-        str(bundle / manifest["template"]), str(target),
-    ], env={**os.environ, "PYTHONPATH": str(bundle / manifest["copier"]["modulePath"])}, check=True)
+    with copier_source(bundle / manifest["template"]) as template:
+        subprocess.run([
+            sys.executable, "-m", "copier", "copy", "--trust", "--defaults",
+            *[arg for pair in answers for arg in ("--data", pair)],
+            str(template), str(target),
+        ], env={**os.environ, "PYTHONPATH": str(bundle / manifest["copier"]["modulePath"])}, check=True)
     # Copier used a local snapshot. Keep the canonical source and Git revision for updates.
     path = target / ".copier-answers.yml"
     contents = path.read_text(encoding="utf-8")
