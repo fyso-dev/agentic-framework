@@ -39,7 +39,17 @@ def link(bundle, manifest, mise):
     for spec, path in manifest["tools"].items():
         found = subprocess.run([mise, "--no-config", "where", spec], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if found.returncode:
-            subprocess.run([mise, "--no-config", "link", spec, str(bundle / path)], check=True)
+            tool = bundle / path
+            if spec.startswith("aqua:"):
+                name = spec.rsplit("/", 1)[-1].split("@", 1)[0]
+                name = {"ripgrep": "rg", "cli": "gh"}.get(name, name)
+                executable = name + (".exe" if os.name == "nt" else "")
+                if not (tool / executable).is_file():
+                    matches = [file for file in tool.rglob(executable) if file.is_file()]
+                    if len(matches) != 1:
+                        raise ValueError(f"Could not locate {executable} in bundled {spec}")
+                    tool = matches[0].parent
+            subprocess.run([mise, "--no-config", "link", spec, str(tool)], check=True)
 
 
 def copy(bundle, manifest, source, target, *answers):
