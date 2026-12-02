@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/windows-runtime-bundle.yml
-      - installer/windows/Build-FysoRuntimeBundle.ps1
+      - scripts/build-windows-runtime.ps1
   workflow_dispatch:
     inputs:
       publish:
@@ -35,7 +35,7 @@ jobs:
         shell: pwsh
         env:
           TARGET_ARCH: ${{ matrix.architecture }}
-        run: ./installer/windows/Build-FysoRuntimeBundle.ps1 -Architecture $env:TARGET_ARCH -OutputDirectory dist
+        run: ./scripts/build-windows-runtime.ps1 -Architecture $env:TARGET_ARCH -OutputDirectory dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fyso-runtime-windows-${{ matrix.architecture }}

@@ -8,7 +8,7 @@ if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 
     throw "Run the bundler on Windows $Architecture."
 }
 
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $output = (New-Item -ItemType Directory -Force $OutputDirectory).FullName
 $stage = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP ('fyso-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)))).FullName
 $tar = Join-Path $env:SystemRoot 'System32/tar.exe'
@@ -38,7 +38,7 @@ try {
     $env:npm_config_audit = 'false'
     $env:npm_config_fund = 'false'
 
-    $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDirectory (Join-Path $payload 'bootstrap')
+    $git, $mise = & (Join-Path $repo 'installer/windows/Install-FysoNativeTools.ps1') -ToolsDirectory (Join-Path $payload 'bootstrap')
     $env:PATH = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$env:PATH"
     $pins = Get-Content -LiteralPath (Join-Path $repo 'template/mise.toml.jinja') -Raw
     $tools = [regex]::Match($pins, '(?ms)^\[tools\]\r?\n(.*?)(?=^\[|\z)').Groups[1].Value
@@ -77,10 +77,12 @@ try {
         $env:UV_PYTHON_INSTALL_DIR = Join-Path $stage 'managed-python'
         $env:UV_CACHE_DIR = Join-Path $stage 'uv-cache'
         $pythonVersion = '3.12.7'
+        # The existing Windows pin has no ARM64 build in uv's catalogue.
+        $pythonRequest = "cpython-$pythonVersion-windows-x86_64-none"
         $copierVersion = '9.19.1'
         $uv = (& $mise which uv).Trim()
-        Invoke-Checked $uv @('python', 'install', $pythonVersion)
-        $python = (& $uv python find --python-preference only-managed $pythonVersion).Trim()
+        Invoke-Checked $uv @('python', 'install', $pythonRequest)
+        $python = (& $uv python find --python-preference only-managed $pythonRequest).Trim()
         if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Pinned Python is missing.' }
         $pythonHome = Join-Path $payload 'python'
         Copy-Tree (Split-Path -Parent $python) $pythonHome
@@ -115,7 +117,7 @@ try {
         tools = $toolIndex
         git = Bundle-Path $git
         mise = Bundle-Path $mise
-        python = 'python/python.exe'
+        python = @{executable = 'python/python.exe'; version = $pythonVersion; architecture = 'x64'}
         copier = @{version = $copierVersion; modulePath = 'copier'}
         template = 'template-source'
         tinyauth = @{version = $tinyauthVersion; executable = "tinyauth/$asset"; source = "https://github.com/fyso-dev/agentic-framework/releases/tag/tinyauth-v$tinyauthVersion"}

@@ -24,7 +24,7 @@ The Windows installer uses the pinned SOPS executable for mise's encrypted envir
 
 [Windows runtime bundle](../.github/workflows/windows-runtime-bundle.yml) packages the pinned tools, Windows Tinyauth, the template and panel, and Python with Copier for x64 and ARM64. Builds attach a ZIP and its SHA-256 file per architecture. A manual build on `main` with publication enabled creates a `windows-runtime-<revision>` release with `windows-runtime.json`, a versioned manifest containing both URLs and checksums. A consumer can select the most recent published release with that tag prefix without depending on the repository-wide latest release.
 
-The ZIP's `runtime.json` describes the relative paths, mise tool specs and framework commit. Run the bundled Python with `PYTHONPATH` pointing to its `copier` directory and invoke `python -m copier` to use its preinstalled modules. Tools are staged separately so an installer can link them into mise after extraction without copying runner-specific shims. The bundle is available for Windows testing before switching the regular desktop creation flow to it.
+The ZIP's `runtime.json` describes the relative paths, mise tool specs and framework commit. The pinned Python 3.12.7 tool for Copier is x64 and runs under emulation on Windows ARM64. Run the bundled Python with `PYTHONPATH` pointing to its `copier` directory and invoke `python -m copier` to use its preinstalled modules. Tools are staged separately so an installer can link them into mise after extraction without copying runner-specific shims. The bundle is available for Windows testing before switching the regular desktop creation flow to it.
 
 ## Install from a local checkout
 
