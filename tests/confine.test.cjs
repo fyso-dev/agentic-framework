@@ -152,7 +152,7 @@ test('macOS: Unix sockets are denied except DNS and the project\'s own', () => {
   assert.ok(!rules.includes("'"));
 });
 
-test('lib.sh confined_exec routes through confine.cjs only with FYSO_CONFINE=strict (off by default, D101), with a cleared environment', () => fixture(home => {
+test('lib.sh confined_exec routes through confine.cjs only with FYSO_CONFINE=strict (off by default, D103), with a cleared environment', () => fixture(home => {
   const { spawnSync } = require('node:child_process');
   const lib = path.resolve(__dirname, '../template/framework/scripts/lib.sh');
   const bin = path.join(home, 'bin');
@@ -239,10 +239,11 @@ test('the project\'s Claude token reaches the confined services, decrypted at ea
 test('every framework Copier call runs on a pinned Python',()=>{
   const fs=require('node:fs'),path=require('node:path');
   const dir=path.resolve(__dirname,'../template/framework/scripts');
-  const calls=fs.readdirSync(dir).filter(f=>f.endsWith('.sh')).flatMap(name=>
+  const calls=fs.readdirSync(dir).filter(f=>f.endsWith('.sh')||f==='ext.cjs').flatMap(name=>
     fs.readFileSync(path.join(dir,name),'utf8').split('\n').filter(line=>/uvx\b.*copier==/.test(line)).map(line=>({name,line})));
   assert.ok(calls.length>=3);
-  for (const {name,line} of calls) assert.match(line,/uvx --python \d+\.\d+\.\d+ --from copier==/,name);
+  // ext.cjs spells the same call as an argument list.
+  for (const {name,line} of calls) assert.match(line.replace(/', '/g,' '),/uvx --python \d+\.\d+\.\d+ --from copier==/,name);
 });
 
 // fyso-update clones this repository inside the sandbox (Copier, confined Dagu step).

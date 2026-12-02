@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bizSocket, checkAccess, parseAccess } from "../../src/environments/access.ts";
@@ -37,4 +38,32 @@ test("asked over a real socket: the answer, an older extension's 404, and no soc
     server.close();
   }
   assert.equal(await checkAccess(join(dir, "none.sock")), "unknown");
+});
+
+test("native Windows: asked on the extension's authenticated loopback, read from the running supervisor", async () => {
+  const folder = await scratch();
+  const token = "t".repeat(43);
+  const seen: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    seen.push(req.headers["x-fyso-ext-token"] as string | undefined);
+    const ok = req.headers["x-fyso-ext-token"] === token && req.url === "/access";
+    res.writeHead(ok ? 200 : 401, { "Content-Type": "application/json" }).end(ok ? JSON.stringify({ access: "connected" }) : "");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  try {
+    // Not running: no endpoints file, nothing is asked.
+    assert.equal(await checkAccess(bizSocket(8400), undefined, folder, "win32"), "unknown");
+    await mkdir(join(folder, ".data", "windows-supervisor"), { recursive: true });
+    const endpoints = join(folder, ".data", "windows-supervisor", "endpoints.json");
+    await writeFile(endpoints, JSON.stringify({ control: 1, extensions: { biz: { port, token } } }));
+    assert.equal(await checkAccess(bizSocket(8400), undefined, folder, "win32"), "connected");
+    await writeFile(endpoints, JSON.stringify({ control: 1, extensions: { biz: { port, token: "wrong" } } }));
+    assert.equal(await checkAccess(bizSocket(8400), undefined, folder, "win32"), "unknown");
+    await writeFile(endpoints, JSON.stringify({ control: 1, extensions: {} }));
+    assert.equal(await checkAccess(bizSocket(8400), undefined, folder, "win32"), "unknown");
+    assert.deepEqual(seen, [token, "wrong"]);
+  } finally {
+    server.close();
+  }
 });

@@ -1,4 +1,4 @@
-// Which AI engines this computer can give its environments (D100). Since D101 environments run
+// Which AI engines this computer can give its environments (D100). Since D103 environments run
 // unconfined by default (../create/confinement.ts) and reach the person's own login however it
 // is kept. When confined, they see an
 // engine's login only through its credential file, linked into their private home

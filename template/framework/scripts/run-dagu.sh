@@ -7,7 +7,7 @@ mkdir -p "$FYSO_DATA/dagu"
 claude_env=()
 claude_token=$(claude_token_env)
 [ -z "$claude_token" ] || claude_env+=("$claude_token")
-# Workflow steps and harness.run execute agent code: with FYSO_CONFINE=strict Dagu runs confined (D93, D101). Inside,
+# Workflow steps and harness.run execute agent code: with FYSO_CONFINE=strict Dagu runs confined (D93, D103). Inside,
 # the age key paths below point at the project's own key.
 confined_exec \
   ${claude_env[@]+"${claude_env[@]}"} \

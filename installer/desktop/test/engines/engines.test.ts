@@ -24,7 +24,7 @@ test("confined environments: a credential file, or the token an environment hold
   assert.equal(engineStates(facts({ installed: false, credentialFile: true }), "darwin", true).claude, "missing");
 });
 
-test("unconfined environments (the default, D101): a signed-in Claude is ready however it is kept, and no token is offered", () => {
+test("unconfined environments (the default, D103): a signed-in Claude is ready however it is kept, and no token is offered", () => {
   for (const platform of ["darwin", "linux", "win32"] as const) {
     assert.equal(engineStates(facts({ signedIn: true }), platform).claude, "ready");
     assert.equal(canConnectClaude("keychain", platform), false);

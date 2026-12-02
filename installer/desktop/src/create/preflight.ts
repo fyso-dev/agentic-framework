@@ -1,6 +1,6 @@
 // What this machine lacks before an install can work, checked before anything is created.
 // Every system needs python3 and git (macOS: through Apple's Command Line Tools). When
-// environments run OpenMausBot and Dagu confined (docs/confinement.md; off since D101, see
+// environments run OpenMausBot and Dagu confined (docs/confinement.md; off since D103, see
 // confinement.ts), the sandbox's prerequisites too:
 // - Linux: bubblewrap, socat (sandbox-runtime's own dependency check) and user namespaces,
 //   which stock Ubuntu 24.04 restricts. Without them the install fails late, at `up`, after

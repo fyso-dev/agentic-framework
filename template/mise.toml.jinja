@@ -37,7 +37,7 @@ FYSO_ADMIN_USER = "{{ admin_user }}"
 FYSO_WEB_DOMAIN = "{{ web_domain or (project_slug ~ '-' ~ port_base ~ '.localhost') }}"
 # Empty: this project runs its own web login. Otherwise the shared login it trusts (D61).
 FYSO_AUTH_UPSTREAM = "{{ auth_upstream }}"
-# Confinement of OMB and Dagu to this folder (D93, D101): off by default on every OS.
+# Confinement of OMB and Dagu to this folder (D93, D103): off by default on every OS.
 # "strict" turns it on (macOS and Linux only), here or in mise.local.toml for one machine.
 FYSO_CONFINE = "off"
 FYSO_TINYAUTH_VERSION = "5.2.0"
@@ -174,15 +174,15 @@ run = "node framework/scripts/agent-connect.cjs disconnect"
 
 [tasks."ext:add"]
 description = "Add an extension by catalog id or Copier source: mise run ext:add <id|src>"
-run = "framework/scripts/ext.sh add"
+run = "node framework/scripts/ext.cjs add"
 
 [tasks."ext:update"]
 description = "Update project extensions"
-run = "framework/scripts/ext.sh update"
+run = "node framework/scripts/ext.cjs update"
 
 [tasks."ext:list"]
 description = "List project extensions"
-run = "framework/scripts/ext.sh list"
+run = "node framework/scripts/ext.cjs list"
 
 [tasks."dist:publish"]
 description = "Publish this project's configuration, documents and memory as a new distribution version: mise run dist:publish [--dry-run [--json]] [version]"
@@ -210,7 +210,7 @@ run = "framework/scripts/dist.sh key"
 
 [tasks."ext:search"]
 description = "Search the extension catalogs: mise run ext:search [text]"
-run = "framework/scripts/ext.sh search"
+run = "node framework/scripts/ext.cjs search"
 
 [tasks."skills:search"]
 description = "Search third-party skills in the sources of project/skill-sources.yaml: mise run skills:search [text]"
@@ -246,7 +246,7 @@ run = "node framework/scripts/skills.cjs remove"
 
 [tasks."ext:remove"]
 description = "Remove project extensions"
-run = "framework/scripts/ext.sh remove"
+run = "node framework/scripts/ext.cjs remove"
 
 [tasks."github:check"]
 description = "Check noninteractive GitHub read access for this project (optional repository argument)"

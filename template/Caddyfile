@@ -11,6 +11,10 @@
 	storage file_system "{$FYSO_DATA}/caddy"
 }
 
+# Extension private APIs (D79): `fyso_ext_upstream` and `fyso_ext_forward_auth`, over Unix sockets,
+# or authenticated loopback where FYSO_EXT_NETWORK=tcp (native Windows). Panel API 6.
+import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
+
 # Native session authentication; the snippet is the stable extension boundary.
 (fyso_browser_guard) {
 	@foreignOrigin expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "{$FYSO_WEB_SCHEME:http}://" + {http.request.hostport}`
@@ -279,7 +283,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		respond 404
 	}
 	# Extension APIs (D79): same-origin reads and actions behind the web session, to the
-	# extension's own private socket (mode 0600). The extension receives only the path
+	# extension's own private socket (mode 0600; authenticated loopback on native Windows). The extension receives only the path
 	# after its id; cookies, Authorization and forged identity headers are already gone.
 	# One regexp-matched block (not `handle /api/ext/*`): a path handle here would be re-sorted
 	# by Caddy ahead of the extension page route below.
@@ -288,7 +292,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		@extensionApi path_regexp extensionApi ^/api/ext/([a-z][a-z0-9-]{1,30})/(.*)$
 		handle @extensionApi {
 			rewrite * /{re.extensionApi.2}
-			reverse_proxy unix//tmp/fyso-ext-{re.extensionApi.1}-{$FYSO_HTTP_PORT}.sock
+			import fyso_ext_upstream {re.extensionApi.1}
 		}
 		respond 404
 	}
@@ -305,7 +309,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	}
 	handle @extensionOAuthCallback {
 		rewrite * /profile/callback?{query}
-		reverse_proxy unix//tmp/fyso-ext-{re.extensionOAuthCallback.1}-{$FYSO_HTTP_PORT}.sock
+		import fyso_ext_upstream {re.extensionOAuthCallback.1}
 	}
 	# The same for the sign-in page a policy redirects to: Firefox labels that redirect cross-site.
 	@extensionSignIn {
@@ -314,7 +318,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	}
 	handle @extensionSignIn {
 		rewrite * /profile/sign-in
-		reverse_proxy unix//tmp/fyso-ext-{re.extensionSignIn.1}-{$FYSO_HTTP_PORT}.sock
+		import fyso_ext_upstream {re.extensionSignIn.1}
 	}
 	# Only extension-owned public page assets are exposed, never other slots.
 	@extensionPage path_regexp extensionPage ^/extensions/[a-z][a-z0-9-]{1,30}/panel/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$

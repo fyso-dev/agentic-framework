@@ -36,7 +36,7 @@ for p in $(block_ports); do port_in_use "$p" && busy+=("$p"); done
 
 shared_login || framework/scripts/install-web-auth.sh
 # With FYSO_CONFINE=strict OMB and Dagu run confined (D93): check the sandbox and give the
-# project its own age key. Off by default (D101).
+# project its own age key. Off by default (D103).
 if [ "${FYSO_CONFINE:-off}" != off ]; then
   node framework/scripts/confine.cjs check
   node framework/scripts/project-key.cjs ensure

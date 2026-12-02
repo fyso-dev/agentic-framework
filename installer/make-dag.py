@@ -70,9 +70,14 @@ for tool, version in tools:
             f"    run: cd / && MISE_NPM_PACKAGE_MANAGER=npm MISE_NODE_VERSION={node_version} \"$MISE\" install \"{tool}@{version}\"",
         ] + ([f"    depends: [{node}]"] if node else [])
     else:
+        # A first install sometimes fails one tool on a download that is not the asset (a
+        # checksum file without its entry, an attestation that is not JSON); the same install
+        # passes again at once. This matches jdx/mise#16284 (GitHub's CDN answering status 618
+        # with a short body, kept as the file up to mise 2026.11.16), so try three times.
         lines += [
             f"  - id: {sid}",
-            f"    run: cd / && \"$MISE\" install \"{tool}@{version}\"",
+            f"    run: cd / && for n in 1 2 3; do \"$MISE\" install \"{tool}@{version}\" && exit 0;"
+            " [ $n = 3 ] || echo \"mise install failed (attempt $n of 3); trying again\"; done; exit 1",
         ]
 by_tool = {t: step_id(t) for t, _ in tools}
 # setup: age key, sops file and the first web user (node + yaml glue, bcrypt by caddy).

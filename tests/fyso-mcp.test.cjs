@@ -343,7 +343,7 @@ function scopeProject() {
   const put=(file,text)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),text);};
   put('framework/mcp.json','{"mcpServers":{"dagu":{"type":"http","url":"http://127.0.0.1:1/mcp"}}}');
   fs.mkdirSync(path.join(root,'framework/scripts'),{recursive:true});
-  fs.copyFileSync(path.resolve(__dirname,'../template/framework/scripts/check-paths.sh'),path.join(root,'framework/scripts/check-paths.sh'));fs.chmodSync(path.join(root,'framework/scripts/check-paths.sh'),0o755);
+  fs.copyFileSync(path.resolve(__dirname,'../template/framework/scripts/check-paths.sh'),path.join(root,'framework/scripts/check-paths.sh'));fs.chmodSync(path.join(root,'framework/scripts/check-paths.sh'),0o755);fs.copyFileSync(path.resolve(__dirname,'../template/framework/scripts/check-paths.cjs'),path.join(root,'framework/scripts/check-paths.cjs'));
   put('framework/workflows/snapshot.yaml','description: Save\nlabels:\n  - workspace=ventas\n');   // a label on a system workflow is ignored
   put('project/workflows/orders.yaml','# keep this comment\ndescription: Sync orders\nlabels:\n  - team=sales\nsteps:\n  - command: echo hi\n');
   put('project/workflows/invoices.yaml','description: Invoices\nsteps:\n  - command: echo hi\n');

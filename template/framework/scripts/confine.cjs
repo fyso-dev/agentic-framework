@@ -8,7 +8,7 @@
 //   confine.cjs selftest [options]                   prove the confinement holds here
 // Options: --root <project> --data <.data> --project <slug> --port <http port>
 //          --shared-key <age key file> (repeatable) --allow-read <path> --allow-write <path>
-// Off by default (D101): FYSO_CONFINE=strict turns it on. Then a process does not start without the sandbox.
+// Off by default (D103): FYSO_CONFINE=strict turns it on. Then a process does not start without the sandbox.
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const {execFileSync, spawn} = require('node:child_process');

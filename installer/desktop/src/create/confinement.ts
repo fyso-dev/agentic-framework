@@ -1,5 +1,5 @@
 // Whether new environments run OpenMausBot and Dagu confined to their folder (D93).
-// Off since D101: the template's mise.toml sets FYSO_CONFINE = "off", so an environment's
+// Off since D103: the template's mise.toml sets FYSO_CONFINE = "off", so an environment's
 // agents run with the person's own access and see their own engine logins (the macOS
 // Keychain included). To turn it back on, set CONFINED_BY_DEFAULT and the template's
 // FYSO_CONFINE = "strict" together: the preflight then asks for the sandbox's prerequisites

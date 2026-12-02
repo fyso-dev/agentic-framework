@@ -4,7 +4,7 @@ When confinement is on, a project's agents cannot leave the project folder. Open
 (the bots and their shells) and Dagu (workflow steps, `harness.run`) then run inside an OS
 sandbox: they read and write the project folder, and nothing else of the user's home.
 
-## Default: off (D101)
+## Default: off (D103)
 
 Confinement is an opt-in module. The generated `mise.toml` sets `FYSO_CONFINE = "off"`, and
 a project without the variable is unconfined too: OpenMausBot and Dagu run with the user's

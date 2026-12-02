@@ -14,7 +14,7 @@ test("confined Linux needs python3, git, bubblewrap, socat and user namespaces",
   assert.deepEqual(missingPrerequisites("linux", { tools: new Set(), userNamespaces: null }, true), ["python3", "git", "bwrap", "socat"]);
 });
 
-test("unconfined environments (the default, D101) need no sandbox prerequisites: only python3 and git", () => {
+test("unconfined environments (the default, D103) need no sandbox prerequisites: only python3 and git", () => {
   assert.deepEqual(missingPrerequisites("linux", { tools: new Set(["python3", "git"]), userNamespaces: false }), []);
   assert.deepEqual(missingPrerequisites("linux", { tools: new Set(), userNamespaces: null }), ["python3", "git"]);
   assert.deepEqual(missingPrerequisites("win32", { ...parseInsideWsl("python3\ngit\n"), wsl: true }), []);

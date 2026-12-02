@@ -11,9 +11,10 @@ import { useExtensionVisibility } from "../lib/extensionVisibility";
 import { AppIcon, IconApps, IconBot, IconChecklist, IconExternal, IconMoon, IconPlug, IconSidebar, IconSun, IconUsage } from "./Icons";
 import { External } from "./ui";
 import { SessionMenu } from "./SessionMenu";
+import { desktopHost } from "../lib/desktopHost";
 import markUrl from "../assets/brand/fyso-mark.png";
 import markWhiteUrl from "../assets/brand/fyso-mark-white.png";
-import { InstanceSwitcher } from "./InstanceSwitcher";
+import { HostSwitcher, InstanceSwitcher } from "./InstanceSwitcher";
 
 export type ThemeProps = { theme: Theme; toggleTheme: () => void };
 
@@ -141,6 +142,9 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
   const edition = extensions.data?.some((ext) => ext.id === "biz") ? "pro" : "free";
   const embedded = (id: string) => !!apps.data?.some((app) => app.id === id && app.enabled && app.embed);
   const route = props.route;
+  const host = desktopHost();
+  const brandName = p?.brand?.name ?? p?.name ?? t("top.logo");
+  const edition_ = extensions.data && <span className={`edition-badge edition-${edition}`}>{t(`top.edition.${edition}`)}</span>;
   const openApp = route.name === "app" && props.visible(`app:${route.id}`) ? apps.data?.find((app) => app.id === route.id && app.enabled && app.embed) : undefined;
   return (
     <header className="topbar">
@@ -148,16 +152,17 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
               aria-label={props.navCollapsed ? t("nav.expand") : t("nav.collapse")} title={props.navCollapsed ? t("nav.expand") : t("nav.collapse")}>
         <IconSidebar size={18} />
       </button>
+      {/* Inside the desktop app the project name itself opens the environment menu (D102). */}
       <a className="brand" href={href.setup}>
         {/* The Fyso mark from the design system; the project name sits beside it. */}
         {p?.brand?.icon ? <img className="logo logo-custom" src={p.brand.icon} alt="" width={28} height={28} /> : <>
           <img className="logo logo-on-light" src={markUrl} alt="" width={28} />
           <img className="logo logo-on-dark" src={markWhiteUrl} alt="" width={28} />
         </>}
-        <span className="brand-name">{p?.brand?.name ?? p?.name ?? t("top.logo")}</span>
-        {extensions.data && <span className={`edition-badge edition-${edition}`}>{t(`top.edition.${edition}`)}</span>}
+        {!host && <span className="brand-name">{brandName}</span>}
+        {!host && edition_}
       </a>
-      <InstanceSwitcher />
+      {host ? <><HostSwitcher host={host} name={brandName} />{edition_}</> : <InstanceSwitcher />}
       {openApp && (
         <span className="crumb">
           <span className="crumb-sep" aria-hidden="true">/</span>

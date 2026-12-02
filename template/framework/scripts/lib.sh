@@ -53,7 +53,7 @@ claude_token_env() {
 
 # Like clean_exec, but with FYSO_CONFINE=strict the command runs confined to this project's
 # folder (D93, confine.cjs): it cannot read the home folder, other projects or the shared age
-# key. Off by default (D101): it then runs as clean_exec does. Same arguments: NAME=value…, then the command.
+# key. Off by default (D103): it then runs as clean_exec does. Same arguments: NAME=value…, then the command.
 confined_exec() {
   local vars=()
   while [ $# -gt 0 ] && [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do vars+=("$1"); shift; done

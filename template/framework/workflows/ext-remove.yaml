@@ -14,5 +14,5 @@ steps:
   # mise exec: Dagu steps start from a cleared environment (ports, secrets, tools).
   # ID reaches the script as an env var, never through the shell command line.
   - id: remove
-    command: mise exec -- framework/scripts/ext.sh apply
+    command: mise exec -- node framework/scripts/ext.cjs apply
     output: RESULT
