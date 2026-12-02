@@ -173,7 +173,11 @@ async function main(): Promise<void> {
   let quitting = false;
   let trayModel = "";
   const clipboardClear = new ClipboardClear(clipboard);
+  // The page the browser shows after a Fyso Business sign-in returns to the app.
+  const bizReturnPage = (ok: boolean) =>
+    `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? "biz.page_done" : "biz.page_failed"))}</p></body>`;
   const panels = new PanelWindows({
+    loopbackPage: bizReturnPage,
     icon: join(brandAssets, "brand", "fyso-mark.png"),
     preload: join(root, "src", "preload", "panel-preload.cjs"),
     background: () => (nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6"),
@@ -183,9 +187,13 @@ async function main(): Promise<void> {
     dataDir,
     hasTray,
     {
-      panel: async (environment, name, panelUrl) => {
+      panel: async (environment, name, panelUrl, signIn) => {
         const user = answers((await readOptional(join(localFolder(environment), ".copier-answers.yml"))) ?? "").get("admin_user") || "admin";
-        await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment) });
+        // Fyso Business-managed access: the window signs in with the local password, then opens the
+        // Biz panel session through the person's browser, where their Biz session already is.
+        const fromBiz = environment.origin.kind === "biz" ? environment.origin.bizUrl : null;
+        const biz = signIn === "biz" || fromBiz ? { bizUrl: fromBiz } : undefined;
+        await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment), biz });
       },
       folder: async (folder) => {
         await shell.openPath(folder);
@@ -257,8 +265,7 @@ async function main(): Promise<void> {
     // Development checks may shorten it; five minutes as the Swift app otherwise.
     timeoutMs: Number(process.env.FYSO_BIZ_SIGN_IN_TIMEOUT_MS) || 5 * 60_000,
     openBrowser: (url) => shell.openExternal(url),
-    page: (ok) =>
-      `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? "biz.page_done" : "biz.page_failed"))}</p></body>`,
+    page: bizReturnPage,
     connect: async (folder, log, grant, origin) => {
       const place = { folder };
       await handOff(folder, grant);

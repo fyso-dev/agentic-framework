@@ -1,0 +1,94 @@
+// A panel with Fyso Business-managed access needs a second session besides the web login's: the
+// Biz extension's panel session, which a person opens by signing in to Fyso Business. The app's
+// window has no Biz session; the person's browser has it (and their SSO). So the window asks the
+// extension for the sign-in address with a loopback redirect (RFC 8252), the browser signs in
+// there, the code comes back to the app's one-shot listener and the window brings it to the
+// extension's own callback, which holds the PKCE verifier and checks the binding cookie the
+// window received (fyso-ext-biz docs/integration.md, "Fyso desktop app"). The app never sees a
+// token: it only carries the code from the browser to the window, as the browser itself would.
+
+export type BizPanelSession =
+  /** The window already had a panel session. */
+  | "already"
+  /** Signed in just now through the browser. */
+  | "signed-in"
+  /** This panel has no Biz-managed access, or its extension predates the handoff. */
+  | "unsupported"
+  /** The browser sign-in was refused, cancelled or timed out. */
+  | "cancelled"
+  /** The extension answered something unexpected, or the callback refused the code. */
+  | "failed"
+  /** The panel did not answer. */
+  | "unreachable";
+
+export type LoopbackListener = {
+  readonly redirectUri: string;
+  readonly result: Promise<{ readonly kind: "code"; readonly code: string } | { readonly kind: "failed"; readonly reason: string }>;
+  readonly cancel: () => void;
+};
+
+export type BizSessionDeps = {
+  /** A request in the panel window's session (its cookies kept), redirects followed. */
+  readonly request: (url: string, method: "GET" | "POST") => Promise<{ readonly status: number; readonly body: string }>;
+  /** A one-shot listener on 127.0.0.1 that accepts the callback carrying the state `expected()` returns. */
+  readonly loopback: (expected: () => string | null) => Promise<LoopbackListener>;
+  readonly openBrowser: (url: string) => Promise<void>;
+};
+
+const ok = (status: number) => status >= 200 && status < 300;
+
+function json(text: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The Biz authorization page the extension answered, only on Biz's own origin when the app knows it. */
+function authorizePage(value: unknown, bizUrl: string | null): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.pathname !== "/oauth/authorize") return null;
+    if (bizUrl) return url.origin === new URL(bizUrl).origin ? url.href : null;
+    return url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function bizPanelSession(panelUrl: string, bizUrl: string | null, deps: BizSessionDeps): Promise<BizPanelSession> {
+  let origin: string;
+  try {
+    origin = new URL(panelUrl).origin;
+  } catch {
+    return "unsupported";
+  }
+  const status = await deps.request(`${origin}/api/ext/biz/profile/status`, "GET").catch(() => null);
+  if (!status || status.status === 0) return "unreachable";
+  // 404: no Biz-managed access here (the extension answers the status route only with it).
+  if (!ok(status.status)) return status.status === 404 ? "unsupported" : "failed";
+  if (json(status.body)?.connected === true) return "already";
+
+  let expected: string | null = null;
+  const listener = await deps.loopback(() => expected).catch(() => null);
+  if (!listener) return "failed";
+  const started = await deps.request(`${origin}/api/ext/biz/profile/handoff?redirect_uri=${encodeURIComponent(listener.redirectUri)}`, "POST").catch(() => null);
+  const answer = started && ok(started.status) ? json(started.body) : null;
+  const page = authorizePage(answer?.url, bizUrl);
+  if (!started || !page || typeof answer?.state !== "string" || !answer.state) {
+    listener.cancel();
+    // An extension without the handoff answers its unknown route with 404 or 405.
+    return !started || started.status === 0 ? "unreachable" : [404, 405].includes(started.status) ? "unsupported" : "failed";
+  }
+  expected = answer.state;
+  await deps.openBrowser(page).catch(() => listener.cancel());
+  const result = await listener.result;
+  if (result.kind !== "code") return "cancelled";
+  const query = new URLSearchParams({ state: answer.state, code: result.code }).toString();
+  const finished = await deps.request(`${origin}/extensions/biz/oauth/callback?${query}`, "GET").catch(() => null);
+  if (!finished || finished.status === 0) return "unreachable";
+  return ok(finished.status) ? "signed-in" : "failed";
+}

@@ -162,7 +162,12 @@ export type Loopback = {
  * A listener on 127.0.0.1 at an ephemeral port that accepts exactly one GET /callback, checks
  * its `state`, answers with a short page and closes. Anything else gets 404 and changes nothing.
  */
-export function loopback(options: { state: string; timeoutMs: number; page: (ok: boolean) => string }): Promise<Loopback> {
+export function loopback(options: {
+  /** The state to accept; a function when it is known only after the listener has its address. */
+  state: string | (() => string | null);
+  timeoutMs: number;
+  page: (ok: boolean) => string;
+}): Promise<Loopback> {
   return new Promise((resolve, reject) => {
     let settle!: (value: Callback) => void;
     const result = new Promise<Callback>((r) => (settle = r));
@@ -179,7 +184,7 @@ export function loopback(options: { state: string; timeoutMs: number; page: (ok:
       const q = url.searchParams;
       const code = q.get("code");
       const outcome: Callback =
-        q.get("state") !== options.state
+        q.get("state") !== (typeof options.state === "function" ? options.state() : options.state) || !q.get("state")
           ? { kind: "failed", reason: "invalid_callback" }
           : q.get("error")
             ? { kind: "failed", reason: "denied" }

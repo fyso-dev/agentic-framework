@@ -4,8 +4,12 @@
 // (<slug>-<port>.localhost), so their login cookies never mix, and a session the web login gave
 // lasts as the login says (30 days by default) across restarts of the app. The page gets no
 // Node; its preload exposes only the switcher's three calls (panel-preload.cjs). Links and
-// navigations outside the current environment's own site open in the browser.
+// navigations outside the current environment's own site open in the browser. A panel with
+// Fyso Business-managed access also gets the Biz extension's session, signed in once in the
+// person's browser, where their Biz session is (../environments/panel-biz-session.ts).
 import { BrowserWindow, session, shell, type WebContents } from "electron";
+import { loopback } from "../biz/oauth.ts";
+import { bizPanelSession } from "../environments/panel-biz-session.ts";
 import { inPanelSite, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 
@@ -15,7 +19,16 @@ export type PanelTarget = {
   readonly panelUrl: string;
   readonly user: string;
   readonly password: () => Promise<PasswordRead>;
+  /**
+   * Fyso Business-managed access: the panel also needs the Biz extension's session, signed in
+   * through the person's browser (../environments/panel-biz-session.ts). `bizUrl` is the Biz
+   * origin the environment was brought from, when the app knows it.
+   */
+  readonly biz?: { readonly bizUrl: string | null } | undefined;
 };
+
+/** How long the browser sign-in may take, as the Biz sign-in of the create form. */
+const BIZ_SIGN_IN_TIMEOUT = 5 * 60_000;
 
 export const PANEL_PARTITION = "persist:panels";
 
@@ -30,7 +43,10 @@ export class PanelWindows {
   readonly #preload: string;
   readonly #background: () => string;
 
-  constructor(options: { icon: string; preload: string; background: () => string }) {
+  readonly #loopbackPage: (ok: boolean) => string;
+
+  constructor(options: { icon: string; preload: string; background: () => string; loopbackPage: (ok: boolean) => string }) {
+    this.#loopbackPage = options.loopbackPage;
     this.#icon = options.icon;
     this.#preload = options.preload;
     this.#background = options.background;
@@ -65,6 +81,17 @@ export class PanelWindows {
         (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
     });
     if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
+    else if (target.biz && this.#target === target) {
+      const biz = await bizPanelSession(target.panelUrl, target.biz.bizUrl, {
+        request: async (url, method) => {
+          const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
+          return { status: response.status, body: await response.text() };
+        },
+        loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
+        openBrowser: (url) => shell.openExternal(url),
+      });
+      if (biz !== "already" && biz !== "signed-in" && biz !== "unsupported") console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
+    }
     // Another switch may have started meanwhile: only the latest one loads.
     if (window.isDestroyed() || this.#target !== target) return result;
     await window.loadURL(target.panelUrl).catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
