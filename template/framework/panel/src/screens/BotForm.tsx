@@ -19,7 +19,7 @@ import {
   base64Utf8, byteLength, extensionSkillFile, thirdPartySkillFile, NAME_MAX, parseTeam, readBots, removeBot, serializeTeam,
   SOUL_MAX_BYTES, SOUL_WARN_BYTES, soulFileLabel, teamNames, invalidTeamRemoval, appliedTeamForRemoval, upsertBot, type Approval, type Bot,
 } from "../lib/team";
-import { useStore } from "../store";
+import { embedded, useStore } from "../store";
 import { BotStatePill } from "./Bots";
 
 type Errors = { name?: string; soul?: string; model?: string; team?: string };
@@ -48,6 +48,9 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
   const row = bot ? s.rows.find((r) => r.bot.index === bot.index && r.state !== "deleted") : undefined;
   const firstOk = engines.list.find((e) => e.ok) ?? engines.list[0];
   const omb = s.project.data?.urls.omb;
+  const chat = embedded(s, "omb")
+    ? { href: href.app("omb") }
+    : { href: omb, target: "_blank", rel: "noopener noreferrer" };
 
   const initial = useMemo(() => ({
     name: bot?.name ?? "",
@@ -273,8 +276,8 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
           {(bot?.title || title) && <p className="mute ellipsis">{title || bot?.title}</p>}
         </div>
         <div className="bd-toolbar">
-          {omb && <a href={omb} target="_blank" rel="noopener noreferrer" className="bd-ib" aria-label={t("detail.chat")} data-tip={t("detail.chat")}><IconChat size={18} /></a>}
-          {bot && omb && <span className="bd-sep" aria-hidden="true" />}
+          {chat.href && <a {...chat} className="bd-ib" aria-label={t("detail.chat")} data-tip={t("detail.chat")}><IconChat size={18} /></a>}
+          {bot && chat.href && <span className="bd-sep" aria-hidden="true" />}
           {bot && <button type="button" className="bd-ib danger tip-r" aria-label={t("form.delete")} data-tip={t("form.delete")} disabled={saving} onClick={() => setConfirmDelete(true)}><IconTrash size={18} /></button>}
         </div>
       </div>
@@ -388,7 +391,7 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
                 ))}
                 <span className="grow" />
                 <span className="bd-ib" tabIndex={0} aria-label={t("detail.tip")} data-tip={t("detail.tip")}><IconBulb size={18} /></span>
-                {omb && <a href={omb} target="_blank" rel="noopener noreferrer" className="bd-ib accent tip-r" aria-label={t("detail.try")} data-tip={t("detail.try")}><IconPlay size={16} /></a>}
+                {chat.href && <a {...chat} className="bd-ib accent tip-r" aria-label={t("detail.try")} data-tip={t("detail.try")}><IconPlay size={16} /></a>}
               </div>
               <label htmlFor={`${id}-soul`} className="sr-only">{t("form.instructions")}</label>
               <textarea ref={soulRef} id={`${id}-soul`} value={soul}
