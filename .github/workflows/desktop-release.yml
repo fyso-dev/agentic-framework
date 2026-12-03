@@ -2,7 +2,9 @@ name: Desktop app preview release
 # On every change to the desktop app on main: build all systems with the same jobs as pull
 # requests (desktop.yml), then replace the one rolling prerelease `desktop-preview` with those
 # packages and their update feeds (installer/desktop/scripts/publish-preview.sh). Each build has
-# its own version, 0.1.<this workflow's run number>: the installed apps update to it (D105).
+# its own version, 0.1.<this workflow's run number>: the installed apps update to it (D105). The
+# same packages also stay in a permanent prerelease desktop-v<version>, the address winget's
+# manifests point to (D106).
 on:
   push:
     branches: [main]

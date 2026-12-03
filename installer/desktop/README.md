@@ -15,6 +15,12 @@ Every change to this folder on `main` replaces the prerelease **desktop-preview*
 
 The builds are not signed with a certificate.
 
+Each build also stays in a permanent prerelease **desktop-v\<version>** (for example `desktop-v0.1.11`) with the same packages and no update feeds: `desktop-preview` loses its files at the next build, and package managers need an address that never changes (D106).
+
+### Windows Package Manager
+
+`winget install Fyso.Desktop` installs the Windows installer of a `desktop-v<version>` release. The manifests live in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/f/Fyso/Desktop); each version is a pull request there that points to its permanent release's `Fyso-Setup-<version>-x64.exe` and its SHA-256, and Microsoft's pipeline validates and scans it before merging. A file downloaded by winget carries no browser download mark, so SmartScreen does not stop it, though the installer is still unsigned. After installing, the app updates itself from `desktop-preview` as any other Windows install does; winget shows the version it installed until the manifest for a newer one is merged.
+
 ### Updates
 
 The installed app checks the `desktop-preview` release for a newer build 15 seconds after it starts and every six hours (D105, `src/main/updates.ts`). Each release build has its own version, `0.1.<run number>` of `desktop-release.yml`; local and pull-request packages stay `0.0.0` and never check. The release carries electron-builder's update feeds next to the packages (`latest.yml`, `latest-linux.yml`, `latest-mac.yml` with both macOS architectures, and the `.blockmap` files for differential downloads), and the app reads them with electron-updater from the address in `electron-builder.yml`'s `publish`.
