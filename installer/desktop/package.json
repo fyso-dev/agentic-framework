@@ -17,6 +17,7 @@
     "registry": "node src/registry/cli.ts"
   },
   "dependencies": {
+    "electron-updater": "6.8.12",
     "i18next": "26.5.11"
   },
   "devDependencies": {

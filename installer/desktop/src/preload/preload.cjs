@@ -34,6 +34,11 @@ const api = {
   onEngines: (listener) => {
     ipcRenderer.on("fyso:engines-view", (_event, view) => listener(view));
   },
+  updateView: () => ipcRenderer.invoke("fyso:update-view"),
+  update: (command) => ipcRenderer.invoke("fyso:update", command),
+  onUpdate: (listener) => {
+    ipcRenderer.on("fyso:update-view", (_event, view) => listener(view));
+  },
 };
 
 contextBridge.exposeInMainWorld("fyso", api);

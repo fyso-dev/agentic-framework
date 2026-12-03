@@ -475,6 +475,24 @@ function renderCreate(view) {
   renderPending();
 }
 
+/**
+ * The app's own update (D105): a newer version to download, one downloading, or one waiting for
+ * the restart. Shown on every screen of the window, above the rest.
+ * @param {import("../shared/api.ts").UpdateView} view
+ */
+function renderUpdate(view) {
+  const notice = byId("update");
+  const button = byId("update-action");
+  notice.hidden = view.kind === "none";
+  if (view.kind === "none") return;
+  notice.className = `notice alert ${view.kind === "downloading" ? "is-accent is-running" : "is-accent"}`;
+  byId("update-text").textContent =
+    view.kind === "downloading" ? t("update.downloading", { version: view.version, percent: view.percent }) : t(view.kind === "ready" ? "update.ready" : "update.available", { version: view.version });
+  button.hidden = view.kind === "downloading";
+  button.textContent = t(view.kind === "ready" ? "update.restart" : "update.download");
+  button.dataset.command = view.kind === "ready" ? "restart" : "download";
+}
+
 /** In the list: an install in progress or left unfinished stays one click away. */
 function renderPending() {
   const notice = byId("create-pending");
@@ -706,6 +724,10 @@ byId("back-choice").addEventListener("click", () => {
   renderNew();
 });
 byId("create-pending-open").addEventListener("click", () => show("new"));
+byId("update-action").addEventListener("click", (event) => {
+  const command = /** @type {HTMLElement} */ (event.currentTarget).dataset.command;
+  if (command === "restart" || command === "download") void fyso.update(command);
+});
 
 document.getElementById("new")?.addEventListener("click", () => show("new"));
 document.getElementById("back")?.addEventListener("click", () => {
@@ -719,6 +741,8 @@ fyso.onSnapshot(render);
 fyso.onCreate(renderCreate);
 fyso.onBiz(renderBiz);
 fyso.onEngines(onEngines);
+fyso.onUpdate(renderUpdate);
+renderUpdate(await fyso.updateView());
 onEngines(await fyso.enginesView());
 renderBiz(await fyso.bizView());
 renderCreate(await fyso.createView());

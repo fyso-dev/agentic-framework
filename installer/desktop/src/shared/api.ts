@@ -187,6 +187,20 @@ export type EnginesCommand =
 export const ENGINES_COMMANDS: readonly EnginesCommand["kind"][] = ["check", "connect", "code", "token", "reopen", "cancel", "dismiss"];
 
 /** The preload's `window.fyso`. */
+/**
+ * The app's own update (D105, src/main/updates.ts): a newer version to download by hand, one
+ * downloading by itself, or one installed on the next restart.
+ */
+export type UpdateView =
+  | { readonly kind: "none" }
+  | { readonly kind: "available"; readonly version: string }
+  | { readonly kind: "downloading"; readonly version: string; readonly percent: number }
+  | { readonly kind: "ready"; readonly version: string };
+
+/** "download": the release page in the browser; "restart": install the downloaded version now. */
+export type UpdateCommand = "download" | "restart";
+export const UPDATE_COMMANDS: readonly UpdateCommand[] = ["download", "restart"];
+
 export type FysoApi = {
   snapshot(): Promise<Snapshot>;
   texts(): Promise<Texts>;
@@ -203,6 +217,9 @@ export type FysoApi = {
   enginesView(): Promise<EnginesView>;
   engines(command: EnginesCommand): Promise<void>;
   onEngines(listener: (view: EnginesView) => void): void;
+  updateView(): Promise<UpdateView>;
+  update(command: UpdateCommand): Promise<void>;
+  onUpdate(listener: (view: UpdateView) => void): void;
 };
 
 declare global {

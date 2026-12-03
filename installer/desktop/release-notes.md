@@ -1,4 +1,4 @@
-**Preview build** of the Fyso desktop app, built from commit `@COMMIT@` on @DATE@. It is replaced by every change to the app on `main`. It is not signed with a certificate and does not update itself: download it again for a newer build.
+**Preview build** of the Fyso desktop app, built from commit `@COMMIT@` on @DATE@. It is replaced by every change to the app on `main`. It is not signed with a certificate. The installed app checks this release for a newer build: on Windows and with the AppImage it downloads it and installs it when you restart; on macOS (until the app is signed) and with the `.deb` it says so and opens this page.
 
 The app creates, starts and stops Fyso environments on this computer and brings environments from Fyso Business. How it works: [installer/desktop/README.md](https://github.com/fyso-dev/agentic-framework/blob/main/installer/desktop/README.md).
 

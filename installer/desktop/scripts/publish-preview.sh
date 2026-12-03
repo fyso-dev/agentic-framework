@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Replace the rolling `desktop-preview` prerelease with the packages in <dist> (the release
-# workflow, .github/workflows/desktop-release.yml). With --dry-run it renders the notes, lists
+# workflow, .github/workflows/desktop-release.yml) and their update feeds. With --dry-run it renders the notes, lists
 # what it would upload and reads the current release, and changes nothing.
 #   publish-preview.sh [--dry-run] <dist> <commit>
-# Needs gh with GH_TOKEN and GH_REPO set.
+# Needs gh with GH_TOKEN and GH_REPO set, and Node 24 (the feed merge).
 set -euo pipefail
 dry=0
 if [ "${1:-}" = --dry-run ]; then dry=1; shift; fi
@@ -13,12 +13,17 @@ tag=desktop-preview
 here=$(cd "$(dirname "$0")" && pwd)
 
 shopt -s nullglob
-files=("$dist"/*.AppImage "$dist"/*.deb "$dist"/*.dmg "$dist"/*.zip "$dist"/*.exe)
-# One package per system and architecture: an incomplete build never replaces the release.
-for pattern in '*.AppImage' '*.deb' '*-arm64.dmg' '*-x64.dmg' '*-mac-arm64.zip' '*-mac-x64.zip' 'Fyso-Setup-*.exe'; do
+# One package and one update feed per system and architecture: an incomplete build never
+# replaces the release (the installed apps read the feeds, D105).
+for pattern in '*.AppImage' '*.deb' '*-arm64.dmg' '*-x64.dmg' '*-mac-arm64.zip' '*-mac-x64.zip' 'Fyso-Setup-*.exe' \
+  latest.yml latest-linux.yml latest-mac-arm64.yml latest-mac-x64.yml; do
   matches=("$dist"/$pattern)
   [ "${#matches[@]}" -eq 1 ] || { echo "expected one $pattern in $dist, found ${#matches[@]}" >&2; exit 1; }
 done
+# macOS' two architectures were built apart: one latest-mac.yml lists both.
+node "$here/merge-mac-feed.ts" "$dist/latest-mac.yml" "$dist/latest-mac-arm64.yml" "$dist/latest-mac-x64.yml"
+files=("$dist"/*.AppImage "$dist"/*.deb "$dist"/*.dmg "$dist"/*.zip "$dist"/*.exe "$dist"/*.blockmap \
+  "$dist"/latest.yml "$dist"/latest-linux.yml "$dist"/latest-mac.yml)
 
 date=$(date -u +%Y-%m-%d)
 notes=$(mktemp)
