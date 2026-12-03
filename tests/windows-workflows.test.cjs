@@ -5,6 +5,27 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+test('Windows restores setup-check when Copier omitted the workflow symlink', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-windows-missing-workflow-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const project = path.join(root, 'project', 'workflows');
+  const framework = path.join(root, 'framework', 'workflows');
+  for (const folder of [project, framework]) fs.mkdirSync(folder, {recursive: true});
+  const source = path.join(__dirname, '../template/framework/workflows/setup-check.yaml');
+  fs.copyFileSync(source, path.join(framework, 'setup-check.yaml'));
+  const workflow = path.join(project, 'fyso-setup-check.yaml');
+  const refresh = () => execFileSync(process.execPath,
+    [path.join(__dirname, '../template/framework/scripts/windows-workflows.cjs')],
+    {env: {...process.env, FYSO_ROOT: root}});
+
+  refresh();
+  const copy = fs.readFileSync(workflow, 'utf8');
+  assert.match(copy, /\nname: fyso-setup-check\r?\n/);
+  assert.match(copy, /\nworking_dir: \.\.\/\.\.\r?\n/);
+  refresh();
+  assert.equal(fs.readFileSync(workflow, 'utf8'), copy);
+});
+
 test('Windows refreshes framework workflow copies and preserves project edits', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-windows-workflows-'));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
