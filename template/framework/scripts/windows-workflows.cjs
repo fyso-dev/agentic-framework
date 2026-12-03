@@ -18,17 +18,24 @@ const root = process.env.FYSO_ROOT || process.cwd();
 const project = path.join(root, 'project', 'workflows');
 const framework = path.join(root, 'framework', 'workflows');
 
-for (const file of fs.readdirSync(project, {withFileTypes: true})) {
-  if ((!file.isFile() && !file.isSymbolicLink()) || !/\.ya?ml$/i.test(file.name)) continue;
-  const destination = path.join(project, file.name);
-  const current = file.isSymbolicLink()
+const files = new Map(fs.readdirSync(project, {withFileTypes: true}).map(file => [file.name.toLowerCase(), file]));
+// Copier can omit workflow symlinks on Windows. Restore the missing framework entries.
+const defaults = new Map(fs.readdirSync(framework, {withFileTypes: true})
+  .filter(file => file.isFile() && /^[a-z0-9][a-z0-9-]*\.ya?ml$/.test(file.name))
+  .map(file => [`fyso-${file.name}`, file.name]));
+
+for (const key of new Set([...files.keys(), ...defaults.keys()])) {
+  const file = files.get(key);
+  if (file && ((!file.isFile() && !file.isSymbolicLink()) || !/\.ya?ml$/i.test(file.name))) continue;
+  const destination = path.join(project, file?.name ?? key);
+  const current = file?.isSymbolicLink()
     ? fs.readlinkSync(destination).replaceAll('\\', '/')
-    : fs.readFileSync(destination, 'utf8');
+    : file ? fs.readFileSync(destination, 'utf8') : '';
   const link = reference.exec(current);
   const marker = generated.exec(current);
-  if (!link && (!marker || digest(current.slice(marker[0].length)) !== marker[2])) continue;
+  if (file && !link && (!marker || digest(current.slice(marker[0].length)) !== marker[2])) continue;
 
-  const name = link?.[1] || marker[1];
+  const name = link?.[1] ?? marker?.[1] ?? defaults.get(key);
   const source = path.join(framework, name);
   if (marker && !fs.existsSync(source)) continue;
   const contents = forWindows(fs.readFileSync(source, 'utf8'));
@@ -36,8 +43,9 @@ for (const file of fs.readdirSync(project, {withFileTypes: true})) {
   const temporary = path.join(project, `.${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temporary, `# Fyso Windows workflow: ${name} ${digest(contents)}\n${contents}`, {flag: 'wx'});
-    if (file.isSymbolicLink()) fs.rmSync(destination);
-    fs.renameSync(temporary, destination);
+    if (file?.isSymbolicLink()) fs.rmSync(destination);
+    if (file) fs.renameSync(temporary, destination);
+    else fs.linkSync(temporary, destination);
   } finally {
     fs.rmSync(temporary, {force: true});
   }
