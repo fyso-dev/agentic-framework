@@ -70,6 +70,10 @@ if [[ $src != "$origin" ]]; then
   git commit -q -m "tmp: template source for this update" -- "$answers" >&2
 fi
 node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier update --trust --defaults --skip-answered ${ref:+--vcs-ref "$ref"} >&2
+if [[ -f framework-pin.json ]]; then
+  [[ $(answer framework_dist "$answers") == archive && ! -e framework ]] \
+    || fail "the target template does not preserve archive mode"
+fi
 if [[ $src != "$origin" ]]; then
   answer _src_path "$answers" "$origin"
 fi

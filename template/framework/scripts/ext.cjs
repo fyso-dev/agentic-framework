@@ -251,9 +251,21 @@ function apply(argv, env = process.env) {
   git(['worktree', 'add', '-q', '--detach', wt, 'HEAD'], {out: 2});
   let changed = false, version = '';
   try {
+    const pin = 'framework-pin.json';
+    if (fs.existsSync(path.join(wt, pin))) {
+      const {version, sha256} = JSON.parse(fs.readFileSync(path.join(wt, pin), 'utf8'));
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(version) || !/^[a-f0-9]{64}$/.test(sha256)) {
+        fail('Invalid committed framework pin.');
+      }
+      const cache = path.resolve('.data', 'framework-archives', sha256, `fyso-framework-${version}.tar.gz`);
+      const env = {...process.env};
+      delete env.FYSO_FRAMEWORK_ARCHIVE;
+      if (fs.existsSync(cache)) env.FYSO_FRAMEWORK_ARCHIVE = cache;
+      run('uv', ['run', '--no-project', '--python', '3.12.7', 'bootstrap/framework.py', 'install'], {out: 2, cwd: wt, env});
+    }
     const src = read(answers)._src_path;
     // A source inside the project (`.data/src/…`) is relative to it: absolute for Copier in the worktree.
-    const local = typeof src === 'string' && src.startsWith('.') && fs.existsSync(src) && fs.statSync(src).isDirectory();
+    const local = typeof src === 'string' && !path.isAbsolute(src) && fs.existsSync(src) && fs.statSync(src).isDirectory();
     if (local) {
       setSource(path.join(wt, answers), path.resolve(src));
       git(['-C', wt, 'commit', '-q', '-m', 'tmp: absolute extension source', '--', answers], {out: 2});

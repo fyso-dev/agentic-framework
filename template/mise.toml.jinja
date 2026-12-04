@@ -26,6 +26,8 @@ min_version = "2026.10.6"
 package_manager = "npm"
 
 [env]
+FYSO_FRAMEWORK_DIST = "{{ framework_dist }}"
+FYSO_FRAMEWORK_ENGINE = "{{ engine }}"
 # Encrypted secrets (sops + age, PLAN D20). Created by `mise run setup`.
 _.file = { path = "secrets.enc.yaml", redact = true }
 
@@ -67,7 +69,34 @@ DAGU_MCP_AUTH = "{% raw %}{% if env.FYSO_ADMIN_PASSWORD | default(value='') != '
 OPENMAUSBOT_URL = "http://127.0.0.1:{{ port_base + 4 }}"
 ALLOW_INSECURE_HTTP = "true"
 
+[tasks."framework:install"]
+description = "Install the pinned framework archive if archive mode is enabled"
+run = '''
+if [ "${FYSO_FRAMEWORK_DIST:-source}" = source ] && [ ! -f framework-pin.json ]; then exit 0; fi
+if [ -n "${FYSO_FRAMEWORK_PYTHON:-}" ]; then
+  exec "$FYSO_FRAMEWORK_PYTHON" bootstrap/framework.py install
+fi
+exec uv run --no-project --python 3.12.7 bootstrap/framework.py install
+'''
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 install"
+
+[tasks."framework:update"]
+description = "Activate a framework archive version and SHA-256"
+run = "uv run --no-project --python 3.12.7 bootstrap/framework.py update"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 update"
+
+[tasks."framework:rollback"]
+description = "Switch back to the previous framework archive"
+run = "uv run --no-project --python 3.12.7 bootstrap/framework.py rollback"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 rollback"
+
+[tasks."framework:migrate"]
+description = "Switch framework distribution between source and archive"
+run = "uv run --no-project --with copier==9.19.1 --python 3.12.7 bootstrap/framework.py migrate"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 migrate"
+
 [tasks.setup]
+depends = ["framework:install"]
 description = "Create the age key (if missing), .sops.yaml and secrets.enc.yaml"
 run = "framework/scripts/setup.sh"
 run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/setup.ps1"
