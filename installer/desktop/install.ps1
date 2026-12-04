@@ -1,3 +1,7 @@
+# Usable as `irm <url> | iex`, as `& ([scriptblock]::Create((irm <url>))) -Tag <tag>`, or as a file.
+# Everything lives in one function: Invoke-Expression runs text without a script's parameter
+# binding, so the script only defines the function and calls it with what it was given.
+function Install-FysoPreview {
 [CmdletBinding()]
 param(
     [ValidatePattern('^preview-[a-z0-9][a-z0-9-]{0,62}$')][string]$Tag = 'preview-desktop',
@@ -148,3 +152,6 @@ try {
         $lock.Dispose()
     }
 }
+}
+
+Install-FysoPreview @args

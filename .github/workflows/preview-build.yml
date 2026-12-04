@@ -192,6 +192,12 @@ jobs:
         shell: powershell
         run: |
           $base = "https://github.com/${{ github.repository }}/releases/download/$env:FYSO_LIVE_PREVIEW_TAG"
+          # The documented one-liner first (it installs the default tag), then the form with
+          # parameters, which also exercises a reinstall over a script installation.
+          if ($env:FYSO_LIVE_PREVIEW_TAG -eq 'preview-desktop') {
+            irm "$base/install.ps1" | iex
+            if (!(Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs/Fyso/Fyso.exe'))) { throw 'irm | iex did not install Fyso.exe.' }
+          }
           $installer = [scriptblock]::Create((Invoke-RestMethod -UseBasicParsing "$base/install.ps1"))
           & $installer -Tag $env:FYSO_LIVE_PREVIEW_TAG
           $exe = Join-Path $env:LOCALAPPDATA 'Programs/Fyso/Fyso.exe'
