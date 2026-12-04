@@ -2,13 +2,14 @@
 // events) and a recorded `mise`: what gets registered, what is left pending, what runs.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Creator, type CreatorDeps } from "../../src/create/creator.ts";
 import { readPending } from "../../src/create/pending.ts";
 import type { CreateForm } from "../../src/create/request.ts";
 import type { Bring } from "../../src/biz/flow.ts";
+import { findOnPath } from "../../src/engines/engines.ts";
 import { legacySources, reconcile } from "../../src/registry/legacy.ts";
 import { readRegistry, updateRegistry } from "../../src/registry/store.ts";
 import type { EnvironmentId } from "../../src/registry/model.ts";
@@ -484,6 +485,9 @@ const fixOf = (view: CreateView) => (view.kind === "partial" || view.kind === "f
 async function fixHarness(mode: string, roles: readonly string[], overrides: Partial<CreatorDeps> = {}) {
   const root = await realpath(await scratch());
   const bin = await fakeBin(root, roles);
+  const python = await findOnPath("python3", process.env.PATH ?? "");
+  assert.ok(python, "the installer fixture requires Python 3");
+  await symlink(python, join(bin, "python3"));
   const record = join(root, "calls");
   process.env.FAKE_CLI_RECORD = record;
   delete process.env.FAKE_CLI_REPORT;
@@ -491,8 +495,7 @@ async function fixHarness(mode: string, roles: readonly string[], overrides: Par
   const opened: string[] = [];
   const copied: string[] = [];
   const h = await harness(mode, {
-    // Only the fakes and the system's own folders (python3 for install.py): never a real gh or engine.
-    path: async () => `${bin}:/usr/bin:/bin`,
+    path: async () => bin,
     engineState: async () => "ready",
     appVersion: "9.9.9",
     redactFacts: { home: root, user: "nobody-in-particular" },
