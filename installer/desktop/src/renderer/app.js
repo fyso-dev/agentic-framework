@@ -487,8 +487,8 @@ function renderUpdate(view) {
   if (view.kind === "none") return;
   notice.className = `notice alert ${view.kind === "downloading" ? "is-accent is-running" : "is-accent"}`;
   byId("update-text").textContent =
-    view.kind === "downloading" ? t("update.downloading", { version: view.version, percent: view.percent }) : t(view.kind === "ready" ? "update.ready" : "update.available", { version: view.version });
-  button.hidden = view.kind === "downloading";
+    view.kind === "script" ? t("update.script") : view.kind === "downloading" ? t("update.downloading", { version: view.version, percent: view.percent }) : t(view.kind === "ready" ? "update.ready" : "update.available", { version: view.version });
+  button.hidden = view.kind === "downloading" || view.kind === "script";
   button.textContent = t(view.kind === "ready" ? "update.restart" : "update.download");
   button.dataset.command = view.kind === "ready" ? "restart" : "download";
 }

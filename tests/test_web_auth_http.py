@@ -80,6 +80,7 @@ class WebAuthFixture(unittest.TestCase):
             '}\n'
         )
         shutil.copy(Path(os.environ.get('FYSO_TEST_GATEWAY_CONFIG', ROOT / 'template/Caddyfile')), cls.root / 'Caddyfile')
+        shutil.copytree(ROOT / 'template/framework/caddy', cls.root / 'framework/caddy')
         config = (ROOT / 'template/project/auth/tinyauth.yaml.jinja').read_text().replace('{{ admin_user }}', 'admin')
         # A second local identity has access only to OMB; panel and Dagu remain denied.
         config = config.replace('  omb:\n    users:\n      allow: "admin"', '  omb:\n    users:\n      allow: "admin,viewer"')

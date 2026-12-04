@@ -29,6 +29,12 @@ The framework adapts to the AI subscriptions the customer actually has:
 
 The template can generate bots using the pinned Pi engine and its `openai-codex` ChatGPT login. OpenMausBot starts Pi through a project-owned wrapper that disables Pi's independent MCP and extension discovery, while OpenMausBot continues to mount the selected project MCP tools. The setup check and doctor inspect Pi's authentication without printing credentials. The model-repair path refuses to replace a retired Pi model with a default from another provider.
 
+Projects generated with `engine=pi` activate `mise.pi.toml` through the tracked
+`.miserc.toml`. Copier updates render the same file from the saved Pi answer.
+To add Pi to another project, run `mise run engine:pi`, track the updated
+`.miserc.toml`, run `mise exec -- pi auth login openai-codex` if needed, and
+restart the stack before applying Pi bots.
+
 The Builder and the bundled SilverBullet import still use Dagu's existing Claude/Codex coding harness. A project generated with Pi therefore defaults those separate workflows to Codex; a working Codex login is needed for that work. Pi bot acceptance on a complete generated stack and `mise run doctor` remain pending.
 
 When a running project's declared team uses Pi, doctor checks that its OpenMausBot has the enabled project-owned `dagu` definition, with the expected script and no server-level environment overrides, and that the native MCP test exposes `dagu_read` and `dagu_execute`. The Pi Dagu-only server does not advertise cached tools when Dagu is down. This checks the registered connection; it does not prove that a particular bot's tool scope or model turn can use it.

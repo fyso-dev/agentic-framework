@@ -49,6 +49,7 @@ Multiple extensions sharing a need justifies evaluating a shared primitive; it d
 - Each extension's `copier.yml` sets `_answers_file: .copier-answers.ext-<ext>.yml`. The answers files **are** the list of installed extensions, versioned in git. There is no registry.
 - `src` is anything Copier accepts: `gh:org/fyso-ext-foo`, a git URL, or a local path. Pin with `--vcs-ref <tag>`. Copier saves it in the answers file, which `check-paths` scans before every snapshot: a path inside the project is stored relative, and an absolute path outside it is refused by the panel and warned about by `ext:add` (publish the extension to git instead).
 - Copier needs a clean git tree for `update`. The tasks fail with Copier's own message; they do not stash.
+- Bundled extension templates use Copier recopy from the selected framework version. The panel's detached update worktree installs the archive pinned by its HEAD before rendering the extension. Commit archive pin changes before starting panel updates.
 
 ## 2. Slots
 

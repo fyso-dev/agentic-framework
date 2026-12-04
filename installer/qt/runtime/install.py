@@ -198,8 +198,9 @@ def install(request, events=None):
                      f'port_base={port}', f'engine={engine}', f'admin_user={admin}'], env=env)
                 run([mise, 'trust'], cwd=target, env=env)
                 step('setup')
-                run([*prepare, 'web-auth', bundle, target], env=env)
-                run([mise, 'run', 'setup'], cwd=target, env={**env, 'FYSO_INITIAL_PASSWORD_FILE': str(secret), 'MISE_TASK_RUN_AUTO_INSTALL': 'false'})
+                run([*prepare, 'web-auth', bundle, target, mise], env=env)
+                run([mise, 'run', 'setup'], cwd=target, env={**env, 'FYSO_INITIAL_PASSWORD_FILE': str(secret), 'MISE_TASK_RUN_AUTO_INSTALL': 'false',
+                                                                      'FYSO_FRAMEWORK_PYTHON': runtime_python})
                 run(['git', 'init', '-q', '-b', 'main'], cwd=target, env=env)
                 for key, fallback in [('user.name', getpass.getuser()), ('user.email', getpass.getuser() + '@localhost.local')]:
                     existing = subprocess.run(['git', 'config', key], cwd=target, env=env, stdout=subprocess.DEVNULL).returncode == 0
@@ -208,6 +209,8 @@ def install(request, events=None):
                 run(['git', 'add', '.'], cwd=target, env=env)
                 run(['git', 'commit', '-q', '-m', 'chore: initialize Fyso project'], cwd=target, env=env)
                 step('start')
+                if engine == 'pi':
+                    run([mise, 'install'], cwd=target, env=env)
                 run([mise, 'run', 'up'], cwd=target, env=env)
             else:
                 params = dict(DIR=target, NAME=name, SLUG=slug, PORT=port, ENGINE=engine, SOURCE=source,
@@ -222,15 +225,16 @@ def install(request, events=None):
             out.write(str(target) + '\n')
         events('phase', phase='registered')
         if engine == 'pi':
-            status = subprocess.run([mise, '-C', target, 'exec', '--', 'pi', 'auth', 'check', '--provider', 'openai-codex', '--no-refresh'],
-                                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            status = subprocess.run([mise, 'exec', '--', 'pi', 'auth', 'check', '--provider', 'openai-codex', '--no-refresh'],
+                                    cwd=target, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if status.returncode:
-                command = shlex.join(['mise', '-C', str(target), 'exec', '--', 'pi', 'auth', 'login', 'openai-codex'])
-                doctor_command = shlex.join(['mise', '-C', str(target), 'run', 'doctor'])
+                project_shell = f'cd {shlex.quote(str(target))} && '
+                command = project_shell + 'mise exec -- pi auth login openai-codex'
+                doctor_command = project_shell + 'mise run doctor'
                 print(msg('pi_login_help', command=command, doctor_command=doctor_command), flush=True)
         events('phase', phase='doctor')
         print(msg('checking'), flush=True)
-        run([mise, '-C', target, 'run', 'doctor'], env=env)
+        run([mise, 'run', 'doctor'], cwd=target, env=env)
         print(msg('done', folder=target, url=url, admin=admin), flush=True)
 
 

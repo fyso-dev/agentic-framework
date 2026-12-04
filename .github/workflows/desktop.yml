@@ -15,6 +15,10 @@ on:
       - .github/workflows/desktop-release.yml
   workflow_dispatch:
     inputs:
+      tag:
+        description: Build and smoke-test a dedicated Windows ZIP preview prerelease
+        type: string
+        default: ""
       runtime_bundle:
         description: Create a test environment through the public runtime bundle
         type: boolean
@@ -30,7 +34,17 @@ on:
 permissions:
   contents: read
 jobs:
+  windows-preview:
+    # This workflow already exists on the default branch. Dispatch it with tag
+    # while preview-build.yml is available only on the review branch.
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    uses: ./.github/workflows/preview-build.yml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ inputs.tag }}
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
     strategy:
       fail-fast: false
       matrix:

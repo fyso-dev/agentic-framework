@@ -18,6 +18,7 @@ const tagPattern = /^fyso-runtime-[a-f0-9]{12}$/;
 const exec = promisify(execFile);
 
 type Asset = { platform: string; architecture: string; url: string; sha256: string };
+export type RuntimePreview = { tag: string; revision: string };
 type Manifest = { schemaVersion: number; version: string; frameworkRevision: string; assets: Asset[] };
 
 async function cachedBundle(directory: string, suffix: string): Promise<string | null> {
@@ -34,11 +35,11 @@ async function cachedBundle(directory: string, suffix: string): Promise<string |
   return candidates.filter(candidate => candidate !== null).sort((a, b) => b.time - a.time)[0]?.folder ?? null;
 }
 
-async function readManifest(tag: string, signal: AbortSignal): Promise<Manifest> {
+async function readManifest(tag: string, signal: AbortSignal, revision?: string): Promise<Manifest> {
   const metadata = await fetch(`${downloadBase}/${tag}/runtime-manifest.json`, { signal });
   if (!metadata.ok) throw new Error(`Runtime manifest HTTP ${metadata.status}`);
   const manifest = await metadata.json() as Manifest;
-  if (manifest.schemaVersion !== 1 || !tagPattern.test(manifest.version) ||
+  if (manifest.schemaVersion !== 1 || (revision ? manifest.frameworkRevision !== revision : !tagPattern.test(manifest.version)) ||
     (tag !== channel && manifest.version !== tag) ||
     !/^[a-f0-9]{40}$/.test(manifest.frameworkRevision) || !Array.isArray(manifest.assets)) {
     throw new Error("Unsupported Fyso runtime manifest");
@@ -47,20 +48,28 @@ async function readManifest(tag: string, signal: AbortSignal): Promise<Manifest>
 }
 
 export async function prepareRuntime(
-  dataDir: string, helper: string, signal: AbortSignal, progress: (event: RuntimeProgress) => void,
+  dataDir: string, helper: string, signal: AbortSignal, progress: (event: RuntimeProgress) => void, preview?: RuntimePreview,
 ): Promise<string | null> {
   const platform = ({ darwin: "macos", linux: "linux", win32: "windows" } as Record<string, string>)[process.platform];
   const native = process.env.PROCESSOR_ARCHITEW6432 ?? machine();
   const arch = ({ x64: "x64", amd64: "x64", x86_64: "x64", aarch64: "arm64", arm64: "arm64" } as Record<string, string>)[native.toLowerCase()];
-  if (!platform || !arch) return null;
+  if (!platform || !arch) {
+    if (preview) throw new Error("Unsupported preview runtime target");
+    return null;
+  }
 
   const directory = join(dataDir, "runtimes");
   const suffix = `-${platform}-${arch}`;
   await mkdir(directory, { recursive: true });
-  const cached = await cachedBundle(directory, suffix);
+  const cached = preview ? null : await cachedBundle(directory, suffix);
   progress({ kind: "checking" });
   let manifest: Manifest | null = null;
-  try {
+  if (preview) {
+    if (!/^preview-[a-z0-9][a-z0-9-]{0,62}$/.test(preview.tag) || !/^[a-f0-9]{40}$/.test(preview.revision)) {
+      throw new Error("Invalid packaged preview metadata");
+    }
+    manifest = await readManifest(preview.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), preview.revision);
+  } else try {
     manifest = await readManifest(channel, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
   } catch (error) {
     signal.throwIfAborted();
@@ -74,12 +83,16 @@ export async function prepareRuntime(
 
   const name = `fyso-runtime-${platform}-${arch}.zip`;
   const asset = manifest.assets.find(item => item.platform === platform && item.architecture === arch);
-  if (!asset) return cached;
+  if (!asset) {
+    if (preview) throw new Error("This preview release has no runtime for this architecture");
+    return cached;
+  }
   if (!/^[a-f0-9]{64}$/.test(asset.sha256) || asset.url !== `${downloadBase}/${manifest.version}/${name}`) {
     throw new Error("Invalid Fyso runtime asset");
   }
-  const destination = join(directory, manifest.version + suffix);
-  if (await stat(join(destination, "runtime.json")).then(file => file.isFile(), () => false)) {
+  const destination = join(directory, manifest.version + (preview ? `-${preview.revision.slice(0, 12)}-${asset.sha256.slice(0, 12)}` : "") + suffix);
+  const runtimeExists = () => stat(join(destination, "runtime.json")).then(file => file.isFile(), () => false);
+  if (await runtimeExists()) {
     progress({ kind: "cached" });
     return destination;
   }
@@ -123,9 +136,12 @@ export async function prepareRuntime(
     }
     const runtime = JSON.parse((await readFile(join(payload, "runtime.json"), "utf8")).replace(/^\uFEFF/, ""));
     if (runtime.schemaVersion !== 1 || runtime.platform !== platform || runtime.architecture !== arch ||
-        runtime.frameworkRevision !== manifest.frameworkRevision) throw new Error("Fyso runtime metadata mismatch");
+        runtime.frameworkRevision !== manifest.frameworkRevision ||
+        (preview && runtime.framework?.version !== preview.revision)) throw new Error("Fyso runtime metadata mismatch");
     signal.throwIfAborted();
-    await rename(payload, destination);
+    await rename(payload, destination).catch(async (error: unknown) => {
+      if (!(await runtimeExists())) throw error;
+    });
     return destination;
   } finally {
     await rm(stage, { recursive: true, force: true, maxRetries: 3 });

@@ -25,6 +25,47 @@ When upgrading Tinyauth, update the template pins on `main`, then manually run [
 
 Packaged Desktop resolves that manifest when creating an environment, downloads the compatible ZIP once, verifies the SHA-256 and extracts it into the user's runtime cache. Creation shows transfer bytes and percentage when the server provides the length, followed by verification and extraction. Prepared tools are linked through mise and the local template is rendered with the bundled Copier; the generated answers record the canonical Git source and exact revision for updates. Development source overrides and WSL continue through their existing installer path.
 
+### Framework archive beta
+
+Each new runtime ZIP carries one portable framework archive. Set
+`FYSO_FRAMEWORK_DIST=archive` in the launcher environment to opt in when
+creating with a verified Desktop or Qt runtime bundle. The native Windows
+creator uses the same environment variable. The bundle manifest supplies the
+revision and digest, and creation installs from the local ZIP contents.
+
+For direct Copier creation, pass `-d framework_dist=archive`,
+`-d framework_version=<revision>`, and `-d framework_sha256=<digest>`. Set
+`FYSO_FRAMEWORK_ARCHIVE` to the local tarball or the directory containing it
+when running `mise run setup`. A pinned GitHub release also works without a
+local path. To build an artifact locally:
+
+```sh
+uv run --no-project --with copier==9.19.1 --python 3.12.7 \
+  scripts/build-framework.py HEAD "$output"
+```
+
+Use `SHA256SUMS` from that build. The manual
+[framework archive workflow](../.github/workflows/framework-archive.yml)
+prepares the same format and can publish a versioned release.
+
+Stop the project before switching versions or distribution mode. Run
+`mise run up` and `mise run doctor` after each change. Commit the pin and
+scaffolding changes in the generated project's Git repository.
+
+| Operation | Command |
+| --- | --- |
+| Activate a release | `mise run framework:update <version>` |
+| Activate a local build | `mise run framework:update <version> --sha256 <digest> --archive <file>` |
+| Restore the previous local archive | `mise run framework:rollback` |
+| Convert a source project | `mise run framework:migrate archive <version> --sha256 <digest> --archive <file>` |
+| Restore source mode | `mise run framework:migrate source` |
+
+Before migrating, use an archive-aware Copier revision and commit local
+scaffold and framework edits. Migration preserves `project/` and `state/`.
+Source restoration uses the recorded Copier source and scaffold revision.
+Run plain `copier update` for scaffold changes and `framework:update` for
+archive changes. Keep the archive and scaffold on compatible revisions.
+
 ## Flow
 
 1. **Form** (swiftDialog, styled like the panel's dark theme: its top bar as banner, `#0e0e12` background): project name, panel **user** (default `admin`) and the person's **own password** (typed twice, never prefilled), coding engine, and **port** (prefilled with the first free block, editable, validated). The folder shows as text with a **Cambiar carpeta…** button that opens macOS's own folder picker (it has New Folder); a typed folder that does not exist is created.
@@ -82,7 +123,7 @@ Measured 2026-11-16 on macOS 26 (arm64), one cold run (its logs were not kept): 
 
 The downloads share one connection: each tool fetched at ~450 kB/s while all ran, so sops (50 MB) and pnpm (48 MB) took as long as Go. The Tinyauth build also downloads: on a fresh home its Go modules took ~630 MB on disk and its frontend ~200 MB of npm packages.
 
-**The web login is compiled only when the manual Tinyauth release workflow runs.** On Linux, macOS and native Windows, `web-auth:install` selects the binary for the host architecture and verifies it against the versioned release's `SHA256SUMS`. The macOS app can also supply its universal bundle when the version and source checksum match. Its binary checksum is recorded again after signing. Existing projects with the pinned version installed can reuse it. Publish the Tinyauth release before running a Fyso packaging job or a fresh installation that needs its assets.
+**The web login is compiled only when the manual Tinyauth release workflow runs.** On Linux, macOS and native Windows, `web-auth:install` selects the binary for the host architecture and verifies it against the versioned release's `SHA256SUMS`. The macOS app can also supply its universal bundle when the version and source checksum match. Its binary checksum is recorded again after signing. D107 shares verified cache binaries across projects. Unix projects link to the cache and Windows copies from it. Desktop runtime bundles include the common mise tools, and project creation installs the Pi profile only for Pi projects. Publish the Tinyauth release before running a Fyso packaging job or a fresh installation that needs its assets.
 
 Before and after on this Mac (macOS 26, arm64), unattended through the generated workflow with a fresh home folder (no mise, tools, Go or npm caches), the template from this branch, the project's own port block; "second" is another project in the same home folder. Seconds of the workflow (from *generate* to the panel answering); downloads vary between runs on the same connection (an earlier after-run took 114 s, another 165 s while the generate step's downloads were slow), so each row is one run:
 

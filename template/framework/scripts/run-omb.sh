@@ -39,8 +39,8 @@ if [ -f secrets.enc.yaml ] && grep -q '^OMB_LICENSE_KEY:' secrets.enc.yaml; then
     sops decrypt --extract '["OMB_LICENSE_KEY"]' secrets.enc.yaml)")
 fi
 # Resolve Pi before inserting the project wrapper; keep the resolved binary private
-# to this OMB instance and do not alter the caller's PATH.
-pi_exec=$(command -v pi || true)
+# to this OMB instance. If absent, the wrapper directs callers to mise run engine:pi.
+pi_exec=$(pi_path || true)
 # Bots have a shell: with FYSO_CONFINE=strict OMB runs confined to the project folder (D93, D103).
 confined_exec \
   FYSO_PI_EXEC="$pi_exec" \

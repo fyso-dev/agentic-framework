@@ -118,7 +118,21 @@ try {
   if (log) result.logTail = (await readFile(log, "utf8").catch(() => "")).split("\n").slice(-60);
   if (process.env.FYSO_LIVE_RUNTIME === "1") {
     const installed = await readdir(join(home, "runtimes")).catch(() => []);
-    assert.ok(installed.some(entry => entry.startsWith("fyso-runtime-")), "no runtime ZIP was activated");
+    const previewTag = process.env.FYSO_LIVE_PREVIEW_TAG;
+    const cache = installed.find(entry => entry.startsWith(`${previewTag ?? "fyso-runtime"}-`));
+    assert.ok(cache, "no runtime ZIP was activated");
+    if (previewTag) {
+      const revision = required("FYSO_LIVE_PREVIEW_REVISION");
+      const runtime = JSON.parse((await readFile(join(home, "runtimes", cache, "runtime.json"), "utf8")).replace(/^\uFEFF/, ""));
+      assert.equal(runtime.frameworkRevision, revision);
+      assert.equal(runtime.framework.version, revision);
+      const folder = pending?.folder ?? (await readRegistry(home)).environments[0]?.folder;
+      assert.ok(folder, "no preview project was created");
+      const pin = JSON.parse(await readFile(join(folder, "framework-pin.json"), "utf8"));
+      assert.equal(pin.version, revision);
+      assert.equal(pin.sha256, runtime.framework.sha256);
+      assert.match(await readFile(join(folder, ".copier-answers.yml"), "utf8"), /^framework_dist: archive$/m);
+    }
     assert.ok(seenRuntimeDownload, "the installed app did not show the ZIP download");
   }
   if (process.platform === "win32") {

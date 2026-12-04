@@ -47,6 +47,7 @@ try {
         $bundle = $env:FYSO_RUNTIME_BUNDLE
         $manifest = Get-Content -LiteralPath (Join-Path $bundle 'runtime.json') -Raw | ConvertFrom-Json
         $python = Join-Path $bundle $manifest.python.executable
+        # The runtime helper takes the pinned local archive from runtime.json for archive mode.
         & $python $env:FYSO_RUNTIME_HELPER copy $bundle $TemplateSource $copyDestination `
             "project_name=$ProjectName" "project_slug=$ProjectSlug" "port_base=$PortBase" "engine=$Engine" "admin_user=$AdminUser"
     } else {

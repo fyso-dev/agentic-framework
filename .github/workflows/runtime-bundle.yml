@@ -5,6 +5,9 @@ on:
     paths:
       - .github/workflows/runtime-bundle.yml
       - scripts/build-unix-runtime.py
+      - scripts/build-framework.py
+      - template/bootstrap/**
+      - copier.yml
       - scripts/build-windows-runtime.ps1
       - installer/qt/runtime/runtime.py
       - tests/windows-runtime-copy.py
@@ -15,6 +18,12 @@ on:
         type: boolean
         default: false
 
+  workflow_call:
+    inputs:
+      windows_preview:
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -22,26 +31,16 @@ jobs:
   bundle:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2025
-            platform: windows
-            architecture: x64
-          - runner: windows-11-arm
-            platform: windows
-            architecture: arm64
-          - runner: ubuntu-24.04
-            platform: linux
-            architecture: x64
-          - runner: ubuntu-24.04-arm
-            platform: linux
-            architecture: arm64
-          - runner: macos-15-intel
-            platform: macos
-            architecture: x64
-          - runner: macos-15
-            platform: macos
-            architecture: arm64
+      matrix: >-
+        ${{ fromJSON(inputs.windows_preview && '{"include":[{"runner":"windows-2025","platform":"windows","architecture":"x64"},{"runner":"windows-11-arm","platform":"windows","architecture":"arm64"},{"runner":"macos-15","platform":"macos","architecture":"arm64"}]}' || '{
+        "include": [
+          {"runner":"windows-2025","platform":"windows","architecture":"x64"},
+          {"runner":"windows-11-arm","platform":"windows","architecture":"arm64"},
+          {"runner":"ubuntu-24.04","platform":"linux","architecture":"x64"},
+          {"runner":"ubuntu-24.04-arm","platform":"linux","architecture":"arm64"},
+          {"runner":"macos-15-intel","platform":"macos","architecture":"x64"},
+          {"runner":"macos-15","platform":"macos","architecture":"arm64"}
+        ]}') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -59,7 +58,11 @@ jobs:
       - name: Assemble the pinned Windows runtime
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/build-windows-runtime.ps1 -Architecture $env:TARGET_ARCH -OutputDirectory dist
+        env:
+          WINDOWS_PREVIEW: ${{ inputs.windows_preview }}
+        run: |
+          ./scripts/build-windows-runtime.ps1 -Architecture $env:TARGET_ARCH -OutputDirectory dist `
+            -IncludePreviewAssets:($env:WINDOWS_PREVIEW -eq 'true')
       - name: Assemble the pinned Unix runtime
         if: runner.os != 'Windows'
         shell: bash
@@ -73,7 +76,7 @@ jobs:
 
   publish:
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.windows_preview &&
       github.repository == 'fyso-dev/agentic-framework' && github.ref == 'refs/heads/main'
     needs: bundle
     runs-on: ubuntu-24.04

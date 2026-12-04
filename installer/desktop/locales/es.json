@@ -35,6 +35,7 @@
   "tray.environment_lost": "{{name}} · {{state}} · Sin acceso",
   "tray.show": "Abrir Fyso",
   "tray.quit": "Salir de Fyso",
+  "update.script": "Para actualizar esta versión preliminar, cerrá Fyso y volvé a ejecutar el script de instalación.",
   "update.available": "Hay una versión nueva de Fyso ({{version}}).",
   "update.download": "Descargar",
   "update.downloading": "Descargando la versión nueva de Fyso ({{version}})… {{percent}} %",

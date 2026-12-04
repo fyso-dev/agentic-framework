@@ -63,7 +63,11 @@ login() { # <engine> <status command...>
   if command -v "$engine" >/dev/null && "$@" >/dev/null 2>&1; then
     ok "$engine signed in"; signed=$((signed + 1))
   elif [[ $used == *" $engine "* ]]; then
-    bad "$engine is not signed in but project/bots/team.yaml uses it: sign in, or move those bots to a signed-in engine"
+    if [ "$engine" = pi ] && ! pi_path >/dev/null; then
+      bad "Pi is missing but project/bots/team.yaml uses it: run 'mise run engine:pi', then restart the stack"
+    else
+      bad "$engine is not signed in but project/bots/team.yaml uses it: sign in, or move those bots to a signed-in engine"
+    fi
   else
     warn "$engine is not signed in (optional: no bot uses it)"
   fi
@@ -71,7 +75,7 @@ login() { # <engine> <status command...>
 login claude claude auth status
 login codex codex login status
 login pi pi auth check --provider openai-codex --no-refresh
-[ "$signed" -gt 0 ] || bad "no coding engine is signed in: run 'claude' and /login, 'codex login --device-auth', or 'pi auth login openai-codex'"
+[ "$signed" -gt 0 ] || bad "no coding engine is signed in: run 'claude' and /login, 'codex login --device-auth', or 'mise run engine:pi' followed by 'pi auth login openai-codex'"
 
 echo "Isolation"
 [ "${OPENMAUSBOT_URL:-}" = "http://127.0.0.1:$FYSO_OMB_PORT" ] \

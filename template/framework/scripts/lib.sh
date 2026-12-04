@@ -61,10 +61,22 @@ confined_exec() {
   [ "${FYSO_CONFINE:-off}" != off ] || clean_exec ${vars[@]+"${vars[@]}"} "$@"
   local keys=(--shared-key "$(admin_age_key)" --shared-key "$HOME/.config/mise/age.txt")
   clean_exec ${vars[@]+"${vars[@]}"} FYSO_CONFINE="${FYSO_CONFINE:-off}" \
+    FYSO_SANDBOX_RUNTIME="${FYSO_SANDBOX_RUNTIME:-}" \
     node "$FYSO_ROOT/framework/scripts/confine.cjs" run \
     --root "$FYSO_ROOT" --data "$FYSO_DATA" --project "${FYSO_PROJECT:-}" --port "${FYSO_HTTP_PORT:-}" \
     "${keys[@]}" --allow-read "${FYSO_CONFINE_ALLOW_READ:-}" --allow-write "${FYSO_CONFINE_ALLOW_WRITE:-}" \
     -- "$@"
+}
+
+# A host-wide mise shim is not an installed Pi executable for this project.
+pi_path() {
+  local pi mise_path
+  pi=$(command -v pi) || return 1
+  mise_path=$(command -v mise || true)
+  if [ -n "$mise_path" ] && [ "$pi" -ef "$mise_path" ]; then
+    pi=$(mise which pi 2>/dev/null) || return 1
+  fi
+  printf '%s\n' "$pi"
 }
 
 port_in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }

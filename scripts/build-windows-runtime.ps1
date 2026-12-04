@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string]$Architecture,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$IncludePreviewAssets
 )
 $ErrorActionPreference = 'Stop'
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $Architecture) {
@@ -123,6 +124,21 @@ try {
         template = 'template-source'
         tinyauth = @{version = $tinyauthVersion; executable = "tinyauth/$asset"; source = "https://github.com/fyso-dev/agentic-framework/releases/tag/tinyauth-v$tinyauthVersion"}
     }
+    $frameworkOutput = Join-Path $payload 'archives'
+    $oldPythonPath = $env:PYTHONPATH
+    try {
+        $env:PYTHONPATH = $copierPackages
+        Invoke-Checked $bundledPython @((Join-Path $repo 'scripts/build-framework.py'), $revision, $frameworkOutput)
+    } finally {
+        $env:PYTHONPATH = $oldPythonPath
+    }
+    $frameworkHash, $frameworkAsset = (Get-Content -LiteralPath (Join-Path $frameworkOutput 'SHA256SUMS') -Raw).Trim() -split '\s+'
+    if ($IncludePreviewAssets) {
+        Copy-Item -LiteralPath (Join-Path $frameworkOutput $frameworkAsset) -Destination $output
+        Copy-Item -LiteralPath (Join-Path $auth $asset) -Destination $output
+        Copy-Item -LiteralPath (Join-Path $auth 'LICENSE') -Destination (Join-Path $output 'Tinyauth-LICENSE')
+    }
+    $manifest.framework = @{version = $revision; sha256 = $frameworkHash; path = "archives/$frameworkAsset"}
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $payload 'runtime.json')
     Invoke-Checked $bundledPython @((Join-Path $repo 'tests/windows-runtime-copy.py'), $payload)
 

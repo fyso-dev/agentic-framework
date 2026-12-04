@@ -24,18 +24,28 @@ async function download(version, directory, ...assets) {
   await save(await request('SHA256SUMS'), 'SHA256SUMS');
   await Promise.all(assets.map(async asset => save(await request(asset), asset)));
 
-  const checksums = fs.readFileSync(path.join(directory, 'SHA256SUMS'), 'utf8').split(/\r?\n/);
   for (const asset of assets) {
-    const entries = checksums.filter(line => line.slice(64) === `  ${asset}`);
-    const expected = entries.length === 1 ? entries[0].slice(0, 64) : '';
-    if (!/^[a-f0-9]{64}$/.test(expected)) throw Error(`Missing or invalid checksum for ${asset}.`);
-    const hash = createHash('sha256');
-    for await (const chunk of fs.createReadStream(path.join(directory, asset))) hash.update(chunk);
-    if (hash.digest('hex') !== expected) throw Error(`Tinyauth checksum mismatch: ${asset}.`);
+    const expected = releaseChecksum(path.join(directory, 'SHA256SUMS'), asset);
+    if (await sha256(path.join(directory, asset)) !== expected) throw Error(`Tinyauth checksum mismatch: ${asset}.`);
   }
 }
 
-download(...process.argv.slice(2)).catch(error => {
+function releaseChecksum(file, asset) {
+  const entries = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(line => line.slice(64) === `  ${asset}`);
+  const expected = entries.length === 1 ? entries[0].slice(0, 64) : '';
+  if (!/^[a-f0-9]{64}$/.test(expected)) throw Error(`Missing or invalid checksum for ${asset}.`);
+  return expected;
+}
+
+async function sha256(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+module.exports = {releaseChecksum, sha256};
+
+if (require.main === module) download(...process.argv.slice(2)).catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });

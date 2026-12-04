@@ -2,6 +2,33 @@
 
 One window and one tray icon over the person's Fyso environments ([ADR 0005](../../docs/adr/0005-desktop-app-electron.md), [plan](../../docs/desktop-app-plan.md)). It creates an environment with `installer/qt/runtime/install.py` (the same Dagu workflow the Qt wizard and the macOS installer run), starts and stops it with the project's own `mise run up|down`, and reads its state from the project's process-compose socket.
 
+## Try the desktop preview (Windows)
+
+**Windows 11 (x64 or Arm).** Open a terminal (Command Prompt, Windows PowerShell or PowerShell 7) and paste:
+
+```
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1 | iex"
+```
+
+Start the command with `powershell` as shown: it then works from any terminal and runs in Windows PowerShell with the right settings, whatever the terminal is. No administrator rights are needed. The script picks the build for the PC (x64 or Arm), shows an ASCII progress bar, verifies the download's SHA-256 and installs the app in `%LOCALAPPDATA%\Programs\Fyso`. Then open **Fyso Preview** from Start or the Desktop.
+
+**Mac:** use the `.dmg` from [Download](#download). The preview also publishes `install.sh` and a macOS ZIP, but that app does not carry the installer files, so it cannot create an environment yet.
+
+**Update.** Quit Fyso (tray icon, then Quit) and run the same command again.
+
+**Uninstall**, keeping environments and their data:
+
+```
+powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1))) -Uninstall"
+```
+
+**Good to know**
+
+- Creating the first environment downloads the runtime for the PC from the same preview, about 360–390 MB, once.
+- If the command still runs a previous version of the installer right after an update, add `?v=2` (any number) to the end of the URL to skip a cached copy.
+- An existing installation in `%LOCALAPPDATA%\Programs\Fyso` made by another installer must be removed first.
+- For another `preview-*` tag, replace `preview-desktop` in the URL and add `-Tag <tag>`.
+
 ## Download
 
 Every change to this folder on `main` replaces the prerelease **desktop-preview** on the repository's Releases page (`.github/workflows/desktop-release.yml`). There is one file per system:

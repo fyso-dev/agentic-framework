@@ -108,6 +108,11 @@ def build(target, arch, output):
                 "source": f"https://github.com/fyso-dev/agentic-framework/releases/tag/tinyauth-v{version}",
             },
         }
+        framework_output = payload / "archives"
+        run(bundled_python, ROOT / "scripts/build-framework.py", revision, framework_output,
+            extra_env={"PYTHONPATH": str(packages)})
+        digest, asset_name = (framework_output / "SHA256SUMS").read_text().split()
+        manifest["framework"] = {"version": revision, "sha256": digest, "path": f"archives/{asset_name}"}
         (payload / "runtime.json").write_text(json.dumps(manifest, indent=2) + "\n")
         zip_path = output / f"fyso-runtime-{target}-{arch}.zip"
         zip_path.unlink(missing_ok=True)

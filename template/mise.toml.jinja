@@ -5,7 +5,6 @@ min_version = "2026.10.6"
 [tools]
 "aqua:dagucloud/dagu" = "2.24.0"
 "npm:openmausbot" = "0.1.141"
-"npm:@earendil-works/pi-coding-agent" = "1.5.2"
 "aqua:F1bonacc1/process-compose" = "1.124.0"
 "aqua:caddyserver/caddy" = "2.11.9"
 "aqua:getsops/sops" = "3.13.3"
@@ -13,8 +12,6 @@ min_version = "2026.10.6"
 "aqua:gitleaks/gitleaks" = "8.30.1"
 "core:node" = "24.15.0"
 "npm:yaml" = "2.8.1"
-# OS sandbox for OMB and Dagu (D93): Seatbelt on macOS, bubblewrap on Linux.
-"npm:@anthropic-ai/sandbox-runtime" = "0.0.83"
 "aqua:BurntSushi/ripgrep" = "14.1.1"
 "aqua:cli/cli" = "2.95.0"
 # uvx runs the pinned Copier for framework updates, extensions and distributions, on a
@@ -26,6 +23,12 @@ min_version = "2026.10.6"
 package_manager = "npm"
 
 [env]
+# Windows tasks run Windows PowerShell 5.1 (powershell.exe). Started from PowerShell 7, they
+# would inherit its module path and fail to load built-in modules such as Set-Acl; without the
+# variable, Windows PowerShell builds its own default. No effect on macOS or Linux.
+PSModulePath = false
+FYSO_FRAMEWORK_DIST = "{{ framework_dist }}"
+FYSO_FRAMEWORK_ENGINE = "{{ engine }}"
 # Encrypted secrets (sops + age, PLAN D20). Created by `mise run setup`.
 _.file = { path = "secrets.enc.yaml", redact = true }
 
@@ -40,6 +43,7 @@ FYSO_AUTH_UPSTREAM = "{{ auth_upstream }}"
 # Confinement of OMB and Dagu to this folder (D93, D103): off by default on every OS.
 # "strict" turns it on (macOS and Linux only), here or in mise.local.toml for one machine.
 FYSO_CONFINE = "off"
+FYSO_SANDBOX_RUNTIME = "0.0.83"
 FYSO_TINYAUTH_VERSION = "5.2.0"
 FYSO_TINYAUTH_SHA256 = "5fec14cb1a7cf43ef5c9dafc9fa9fba6fcbc2d8fd328cd5a78dd42aae4c0efde" # gitleaks:allow public source checksum
 # Toolchain pins for the manually dispatched Tinyauth release workflow.
@@ -67,7 +71,34 @@ DAGU_MCP_AUTH = "{% raw %}{% if env.FYSO_ADMIN_PASSWORD | default(value='') != '
 OPENMAUSBOT_URL = "http://127.0.0.1:{{ port_base + 4 }}"
 ALLOW_INSECURE_HTTP = "true"
 
+[tasks."framework:install"]
+description = "Install the pinned framework archive if archive mode is enabled"
+run = '''
+if [ "${FYSO_FRAMEWORK_DIST:-source}" = source ] && [ ! -f framework-pin.json ]; then exit 0; fi
+if [ -n "${FYSO_FRAMEWORK_PYTHON:-}" ]; then
+  exec "$FYSO_FRAMEWORK_PYTHON" bootstrap/framework.py install
+fi
+exec uv run --no-project --python 3.12.7 bootstrap/framework.py install
+'''
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 install"
+
+[tasks."framework:update"]
+description = "Activate a framework archive version and SHA-256"
+run = "uv run --no-project --python 3.12.7 bootstrap/framework.py update"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 update"
+
+[tasks."framework:rollback"]
+description = "Switch back to the previous framework archive"
+run = "uv run --no-project --python 3.12.7 bootstrap/framework.py rollback"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 rollback"
+
+[tasks."framework:migrate"]
+description = "Switch framework distribution between source and archive"
+run = "uv run --no-project --with copier==9.19.1 --python 3.12.7 bootstrap/framework.py migrate"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 migrate"
+
 [tasks.setup]
+depends = ["framework:install"]
 description = "Create the age key (if missing), .sops.yaml and secrets.enc.yaml"
 run = "framework/scripts/setup.sh"
 run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/setup.ps1"
@@ -103,6 +134,11 @@ run = "framework/scripts/bots.sh apply"
 [tasks."bots:check"]
 description = "Fail if the running bots differ from project/bots/team.yaml"
 run = "framework/scripts/bots.sh check"
+
+[tasks."engine:pi"]
+description = "Enable and install the project's Pi profile"
+run = "uv run --no-project --python 3.12.7 --with tomlkit==0.13.3 framework/scripts/enable-pi.py"
+run_windows = "uv.exe run --no-project --python 3.12.7 --with tomlkit==0.13.3 framework/scripts/enable-pi.py"
 
 [tasks.auth]
 description = "Check and set up the engine logins (Claude, Codex, API keys)"
