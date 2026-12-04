@@ -1,0 +1,150 @@
+[CmdletBinding()]
+param(
+    [ValidatePattern('^preview-[a-z0-9][a-z0-9-]{0,62}$')][string]$Tag = 'preview-windows',
+    [switch]$Uninstall
+)
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') { throw 'Run this installer on Windows.' }
+$root = Join-Path $env:LOCALAPPDATA 'Programs'
+$target = Join-Path $root 'Fyso'
+$backup = Join-Path $root '.fyso-preview-backup'
+$exe = Join-Path $target 'Fyso.exe'
+$marker = '.fyso-script-install'
+$shortcuts = @(
+    (Join-Path ([Environment]::GetFolderPath('Programs')) 'Fyso Preview.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Fyso Preview.lnk')
+)
+
+# WScript creates the link. The shell link property store sets the same ID as Electron.
+function Set-FysoShortcutId([string]$Path) {
+    if (!('FysoPreviewShortcut' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+public static class FysoPreviewShortcut
+{
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PropertyKey { public Guid Format; public uint Id; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PropertyValue
+    {
+        public ushort Type, Reserved1, Reserved2, Reserved3;
+        public IntPtr Text, Padding;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface PropertyStore
+    {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropertyValue value);
+        void SetValue(ref PropertyKey key, ref PropertyValue value);
+        void Commit();
+    }
+
+    public static void SetAppId(string path)
+    {
+        var link = Activator.CreateInstance(Type.GetTypeFromCLSID(
+            new Guid("00021401-0000-0000-C000-000000000046")));
+        var value = new PropertyValue { Type = 31, Text = Marshal.StringToCoTaskMemUni("dev.fyso.desktop") };
+        try
+        {
+            var file = (IPersistFile)link;
+            file.Load(path, 2);
+            var store = (PropertyStore)link;
+            var key = new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+            store.SetValue(ref key, ref value);
+            store.Commit();
+            file.Save(path, true);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(value.Text);
+            Marshal.FinalReleaseComObject(link);
+        }
+    }
+}
+'@
+    }
+    [FysoPreviewShortcut]::SetAppId($Path)
+}
+
+$null = New-Item -Path $root -ItemType Directory -Force
+$lock = [IO.File]::Open((Join-Path $root '.fyso-preview.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+$stage = $null
+$protocol = [Net.ServicePointManager]::SecurityProtocol
+try {
+    if (Test-Path -LiteralPath $backup) {
+        if (!(Test-Path -LiteralPath $target)) { [IO.Directory]::Move($backup, $target) }
+        elseif (Test-Path -LiteralPath (Join-Path $target $marker)) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    }
+    if ((Test-Path -LiteralPath $target) -and !(Test-Path -LiteralPath (Join-Path $target $marker))) {
+        throw "The folder $target belongs to an existing installation. Choose a Windows profile without that installation."
+    }
+    if (Get-Process -Name Fyso -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
+        throw 'Quit Fyso from its tray menu, then rerun the installer.'
+    }
+    if ($Uninstall) {
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+        foreach ($shortcut in $shortcuts) {
+            if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut -Force }
+        }
+        Write-Host 'Fyso Preview removed. Environment data was kept.'
+        return
+    }
+
+    $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    if ($architecture -notin @('x64', 'arm64')) { throw "Unsupported architecture: $architecture" }
+    $asset = "Fyso-windows-$architecture.zip"
+    $base = "https://github.com/fyso-dev/agentic-framework/releases/download/$Tag"
+    $stage = (New-Item -Path (Join-Path $root ('.fyso-preview-' + [Guid]::NewGuid().ToString('N'))) -ItemType Directory).FullName
+    $sums = Join-Path $stage 'SHA256SUMS'
+    $zip = Join-Path $stage $asset
+    [Net.ServicePointManager]::SecurityProtocol = $protocol -bor [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
+    $pattern = '^([a-fA-F0-9]{64}) [ *]' + [regex]::Escape($asset) + '$'
+    $entries = @(Get-Content -LiteralPath $sums | Select-String -Pattern $pattern -CaseSensitive)
+    if ($entries.Count -ne 1) { throw "Expected exactly one checksum for $asset in $Tag." }
+    Write-Host "Downloading $asset from $Tag..."
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $zip
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $entries[0].Matches[0].Groups[1].Value) {
+        throw "SHA-256 mismatch for $asset."
+    }
+    Unblock-File -LiteralPath $zip
+    $payload = Join-Path $stage 'app'
+    Expand-Archive -LiteralPath $zip -DestinationPath $payload
+    if (!(Test-Path -LiteralPath (Join-Path $payload 'Fyso.exe') -PathType Leaf)) {
+        throw 'The ZIP does not contain Fyso.exe.'
+    }
+    Set-Content -LiteralPath (Join-Path $payload $marker) -Value $Tag -Encoding ascii
+    if (Test-Path -LiteralPath $target) { [IO.Directory]::Move($target, $backup) }
+    try {
+        [IO.Directory]::Move($payload, $target)
+    } catch {
+        if (Test-Path -LiteralPath $backup) { [IO.Directory]::Move($backup, $target) }
+        throw
+    }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
+
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($path in $shortcuts) {
+        $shortcut = $shell.CreateShortcut($path)
+        $shortcut.TargetPath = $exe
+        $shortcut.WorkingDirectory = $target
+        $shortcut.IconLocation = "$exe,0"
+        $shortcut.Save()
+        Set-FysoShortcutId $path
+    }
+    Write-Host "Fyso Preview installed at $exe. Open Fyso Preview from Start or Desktop."
+} finally {
+    [Net.ServicePointManager]::SecurityProtocol = $protocol
+    try {
+        if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    } finally {
+        $lock.Dispose()
+    }
+}

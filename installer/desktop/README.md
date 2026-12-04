@@ -2,6 +2,39 @@
 
 One window and one tray icon over the person's Fyso environments ([ADR 0005](../../docs/adr/0005-desktop-app-electron.md), [plan](../../docs/desktop-app-plan.md)). It creates an environment with `installer/qt/runtime/install.py` (the same Dagu workflow the Qt wizard and the macOS installer run), starts and stops it with the project's own `mise run up|down`, and reads its state from the project's process-compose socket.
 
+## Try the Windows preview
+
+Once the `preview-windows` prerelease is published, run this in PowerShell on
+Windows 11 x64:
+
+```powershell
+irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-windows/install.ps1 | iex
+```
+
+Open **Fyso Preview** from Start or Desktop. The script verifies the Desktop
+ZIP's SHA-256 and installs it in `%LOCALAPPDATA%\Programs\Fyso` without
+administrator rights or a browser download. An existing installation in that
+folder must be removed through its own installer first or used from another
+Windows profile. Creating a local environment downloads the runtime ZIP
+from the same preview release and uses its pinned template and prebuilt
+framework archive. Tools from the optional Pi profile install when selected.
+
+To update, quit Fyso from its tray menu and run the same command again. If a
+preview build's release has been replaced, update the app before creating a
+new environment. To remove the app and shortcuts, keeping environments and
+their data:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-windows/install.ps1))) -Uninstall
+```
+
+For a custom `preview-*` tag, use its release URL and invoke the script block
+with `-Tag <tag>`. To smoke-test the same script-based distribution on a Mac,
+stage the installer, run `node scripts/package.ts --dir`, then run
+`./install.sh --zip .data/preview/Fyso-darwin-arm64.zip` on Apple silicon.
+The Mac script installs under `~/Applications` by default and also accepts
+`--uninstall`.
+
 ## Download
 
 Every change to this folder on `main` replaces the prerelease **desktop-preview** on the repository's Releases page (`.github/workflows/desktop-release.yml`). There is one file per system:

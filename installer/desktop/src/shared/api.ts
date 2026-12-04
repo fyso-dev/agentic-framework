@@ -192,6 +192,7 @@ export const ENGINES_COMMANDS: readonly EnginesCommand["kind"][] = ["check", "co
  * downloading by itself, or one installed on the next restart.
  */
 export type UpdateView =
+  | { readonly kind: "script" }
   | { readonly kind: "none" }
   | { readonly kind: "available"; readonly version: string }
   | { readonly kind: "downloading"; readonly version: string; readonly percent: number }

@@ -21,8 +21,9 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 
 | Topic | Where |
 |---|---|
-| Decisions log (D1–D107; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
+| Decisions log (D1–D108; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
 | Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) |
+| Windows test preview by PowerShell (D108) | [Try the Windows preview](../installer/desktop/README.md#try-the-windows-preview) |
 | Prebuilt framework archive (opt-in beta) | [ADR 0006](adr/0006-compiled-framework.md) |
 
 ## Layer 2 — Architecture
@@ -117,6 +118,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-03: **Script-installed Desktop preview (D108).** The release runtime ZIP supplies both the template and its framework archive. The preview checks the manifest revision against its own build, so replacing the prerelease cannot silently change what an older app creates. The unpacked macOS arm64 package started and quit cleanly after local checksum verification and extraction. Windows packaging, project doctor and panel sign-in are checked by the prerelease workflow on a fresh Windows runner.
 
 2026-12-03: **Lighter generated projects (D107).** Mise 2026.10.6 loads `mise.pi.toml` when selected in `.miserc.toml`. The common toolset excludes Pi and sandbox-runtime. Tinyauth installation reuses a verified per-user cache.
 

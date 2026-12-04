@@ -1,0 +1,184 @@
+name: Windows ZIP preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Prerelease tag (preview-* only)
+        type: string
+        required: true
+        default: preview-windows
+
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-zip-preview-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'fyso-dev/agentic-framework'
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Require a dedicated preview tag
+        run: |
+          if [[ ! "$TAG" =~ ^preview-[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+            echo "Use a dedicated preview-* tag such as preview-windows." >&2
+            exit 1
+          fi
+
+  runtime:
+    needs: validate
+    uses: ./.github/workflows/runtime-bundle.yml
+    with:
+      windows_preview: true
+
+  desktop:
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: installer/desktop
+    env:
+      FYSO_PREVIEW_TAG: ${{ inputs.tag }}
+      FYSO_DESKTOP_VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
+          cache: npm
+          cache-dependency-path: installer/desktop/package-lock.json
+      - name: Build the unpacked Desktop ZIP
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/package.ts --dir
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-preview-desktop
+          path: |
+            installer/desktop/.data/preview/Fyso-windows-x64.zip
+            installer/desktop/.data/preview/SHA256SUMS
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [runtime, desktop]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-preview-desktop
+          path: desktop
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fyso-runtime-windows-x64
+          path: runtime
+      - name: Verify assets and replace the dedicated prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          (cd desktop && sha256sum -c SHA256SUMS)
+          (cd runtime && sha256sum -c fyso-runtime-windows-x64.zip.sha256)
+          mkdir release
+          cp desktop/Fyso-windows-x64.zip runtime/* installer/desktop/install.ps1 release/
+          cd release
+          base="https://github.com/$GH_REPO/releases/download/$TAG"
+          zip=fyso-runtime-windows-x64.zip
+          jq -n --arg tag "$TAG" --arg revision "$GITHUB_SHA" --arg url "$base/$zip"             --arg sha256 "$(cut -d' ' -f1 "$zip.sha256")"             '{schemaVersion:1,version:$tag,frameworkRevision:$revision,assets:[{platform:"windows",architecture:"x64",url:$url,sha256:$sha256}]}'             > runtime-manifest.json
+          sha256sum -- * > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          {
+            echo '<!-- fyso-windows-zip-preview -->'
+            printf 'Windows 11 x64 ZIP preview from revision %s.\n' "$GITHUB_SHA"
+            echo
+            echo 'Close Fyso before updating. Run the following command in PowerShell.'
+            echo
+            echo '```powershell'
+            printf "& ([scriptblock]::Create((Invoke-RestMethod '%s/install.ps1'))) -Tag '%s'\n" "$base" "$TAG"
+            echo '```'
+            echo
+            echo "Tinyauth binary, corresponding source and build recipe: https://github.com/$GH_REPO/releases/tag/tinyauth-v5.2.0"
+          } > ../notes.md
+          if gh release view "$TAG" --json isPrerelease,isDraft,body,assets > ../previous.json; then
+            jq -e '.isPrerelease and (.isDraft | not) and (.body | startswith("<!-- fyso-windows-zip-preview -->"))' ../previous.json
+            # Replace the runtime manifest last so it never advertises a ZIP still being uploaded.
+            gh release upload "$TAG" ./*.zip ./*.sha256 ./*.tar.gz ./*.exe Tinyauth-LICENSE install.ps1 SHA256SUMS --clobber
+            gh release upload "$TAG" runtime-manifest.json --clobber
+            jq -r '.assets[].name' ../previous.json | while IFS= read -r name; do
+              if [[ ! -f "$name" ]]; then gh release delete-asset "$TAG" "$name" --yes; fi
+            done
+            gh release edit "$TAG" --notes-file ../notes.md --prerelease --latest=false
+          else
+            gh release create "$TAG" ./* --target "$GITHUB_SHA" --title "Fyso Windows ZIP preview ($TAG)"               --notes-file ../notes.md --prerelease --latest=false
+          fi
+
+  live-create:
+    needs: publish
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: installer/desktop
+    env:
+      FYSO_LIVE_PORT: "12000"
+      FYSO_LIVE_RUNTIME: "1"
+      FYSO_LIVE_PREVIEW_TAG: ${{ inputs.tag }}
+      FYSO_LIVE_PREVIEW_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
+      - name: Install from the published prerelease with Windows PowerShell
+        shell: powershell
+        run: |
+          $base = "https://github.com/${{ github.repository }}/releases/download/$env:FYSO_LIVE_PREVIEW_TAG"
+          $installer = [scriptblock]::Create((Invoke-RestMethod -UseBasicParsing "$base/install.ps1"))
+          & $installer -Tag $env:FYSO_LIVE_PREVIEW_TAG
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs/Fyso/Fyso.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'Fyso.exe was not installed.' }
+          if (Get-Item -LiteralPath $exe -Stream Zone.Identifier -ErrorAction SilentlyContinue) {
+            throw 'Fyso.exe has Mark of the Web.'
+          }
+          "FYSO_LIVE_APP=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Create a local environment and sign in to the panel
+        timeout-minutes: 55
+        env:
+          FYSO_SMOKE_DIR: ${{ runner.temp }}/smoke
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node driver/live-create.ts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: windows-preview-live-create
+          path: |
+            ${{ runner.temp }}/smoke/evidence
+            ${{ runner.temp }}/smoke/create-home/environments/ci-create/.data/windows-supervisor/*.log

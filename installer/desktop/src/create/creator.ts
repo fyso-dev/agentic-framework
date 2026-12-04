@@ -65,6 +65,7 @@ export type CreatorDeps = {
   /** Where the form starts; ~/Fyso on this machine (inside the distribution on Windows). */
   readonly defaultFolder?: string;
   readonly spawn?: Spawn;
+  readonly frameworkDist?: "archive";
   readonly prepareRuntime?: (signal: AbortSignal, progress: (event: RuntimeProgress) => void) => Promise<string | null>;
   readonly onRegistered: (id: EnvironmentId) => Promise<void>;
   /** The Fyso Business environment the person chose, taken once the form is valid. */
@@ -334,11 +335,13 @@ export class Creator {
         });
         if (running.cancelling) return await this.#finish(running, 130);
       }
+      const frameworkDist = this.#deps.frameworkDist
+        ?? (process.env.FYSO_FRAMEWORK_DIST === "archive" ? "archive" : "source");
       running.run = await runInstall({
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
         request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
-        env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py"), FYSO_FRAMEWORK_DIST: process.env.FYSO_FRAMEWORK_DIST === "archive" ? "archive" : "source" } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
+        env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py"), FYSO_FRAMEWORK_DIST: frameworkDist } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
         log,
         onEvent: (event) => this.#onEvent(running, event),
         onLine: (line) => {

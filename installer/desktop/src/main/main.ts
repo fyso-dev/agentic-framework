@@ -23,7 +23,7 @@ import { localFolder } from "../environments/wsl.ts";
 import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
 import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
-import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type UpdateCommand, type View, UPDATE_COMMANDS } from "../shared/api.ts";
+import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type UpdateCommand, type UpdateView, type View, UPDATE_COMMANDS } from "../shared/api.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import electronUpdater from "electron-updater";
 import { DOWNLOAD_PAGE, macSigned, Updates, updateMode } from "./updates.ts";
@@ -37,11 +37,17 @@ import { signInReturned, viewOnShow } from "./window-view.ts";
 import { PanelWindows } from "./panel-windows.ts";
 
 const root = join(import.meta.dirname, "..", "..");
+const packaging = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
+  scriptInstall?: boolean; previewTag?: string; previewRevision?: string;
+};
+const preview = packaging.previewTag && packaging.previewRevision
+  ? { tag: packaging.previewTag, revision: packaging.previewRevision } : undefined;
 const rendererDir = join(root, "src", "renderer");
 const ORIGIN = "app://fyso";
 const dataDir = appDataDir();
 const traits = desktopTraits(process.platform);
 const nativeWindows = process.platform === "win32";
+if (nativeWindows) app.setAppUserModelId("dev.fyso.desktop");
 /**
  * install.py with its locales and workflow, staged by `mise run stage-installer`
  * (installer/qt/build.py); a package carries the same folder as plain files (electron-builder.yml).
@@ -176,7 +182,7 @@ async function main(): Promise<void> {
   let quitting = false;
   // The app's own updates (D105): only an installed package has a version and a feed to read.
   const signed = process.platform === "darwin" && app.isPackaged ? await macSigned(process.execPath) : false;
-  const updates = new Updates(electronUpdater.autoUpdater, updateMode(process.platform, process.env, signed), (view) => {
+  const updates = packaging.scriptInstall ? null : new Updates(electronUpdater.autoUpdater, updateMode(process.platform, process.env, signed), (view) => {
     window?.webContents.send("fyso:update-view", view);
     renderTray(environments.snapshot);
   });
@@ -301,8 +307,9 @@ async function main(): Promise<void> {
     dataDir,
     resources: installerResources,
     lang: lng,
-    source: installSource(process.env),
-    ...(app.isPackaged ? { prepareRuntime: (signal, progress) => prepareRuntime(dataDir, join(installerResources, "runtime.py"), signal, progress) } : {}),
+    source: installSource(preview ? {} : process.env),
+    ...(preview ? { frameworkDist: "archive" as const } : {}),
+    ...(app.isPackaged ? { prepareRuntime: (signal, progress) => prepareRuntime(dataDir, join(installerResources, "runtime.py"), signal, progress, preview) } : {}),
     platform: process.platform,
     nativeWindows,
     path: () => personPath(),
@@ -343,8 +350,12 @@ async function main(): Promise<void> {
   await creator.init().catch((error) => console.error("pending create:", error));
 
   // A release build has its own version; a local or pull-request package (0.0.0) never updates.
-  if (app.isPackaged && app.getVersion() !== "0.0.0") updates.start();
+  if (app.isPackaged && app.getVersion() !== "0.0.0") updates?.start();
+  function updateView(): UpdateView {
+    return updates?.view ?? { kind: "script" };
+  }
   function update(command: UpdateCommand): void {
+    if (!updates) return;
     if (command === "restart") updates.restart();
     else void shell.openExternal(DOWNLOAD_PAGE);
   }
@@ -416,7 +427,7 @@ async function main(): Promise<void> {
 
   function renderTray(snapshot: Snapshot): void {
     if (!tray) return;
-    const items = trayMenuModel(snapshot, t, updates.view);
+    const items = trayMenuModel(snapshot, t, updateView());
     const serialized = JSON.stringify(items);
     if (serialized === trayModel) return;
     trayModel = serialized;
@@ -499,7 +510,7 @@ async function main(): Promise<void> {
     if (!fromApp(event) || !ACTION_KINDS.includes(kind as ActionKind) || typeof id !== "string") return;
     act(kind as ActionKind, id);
   });
-  ipcMain.handle("fyso:update-view", (event) => (fromApp(event) ? updates.view : null));
+  ipcMain.handle("fyso:update-view", (event) => (fromApp(event) ? updateView() : null));
   ipcMain.handle("fyso:update", (event, command: unknown) => {
     if (fromApp(event) && UPDATE_COMMANDS.includes(command as UpdateCommand)) update(command as UpdateCommand);
   });

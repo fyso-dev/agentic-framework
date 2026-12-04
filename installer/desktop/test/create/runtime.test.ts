@@ -29,3 +29,19 @@ test("reports ZIP download bytes and rejects a corrupt archive before extraction
   assert.equal(progress.at(-1)?.kind, "verifying");
   assert.deepEqual(await readdir(join(directory, "runtimes")), []);
 });
+
+test("a preview rejects a replaced release without contacting the current runtime channel", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "fyso-runtime-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const tag = "preview-windows";
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requests.push(url);
+    return Response.json({ schemaVersion: 1, version: tag, frameworkRevision: "b".repeat(40), assets: [] });
+  });
+  await assert.rejects(prepareRuntime(directory, "unused", new AbortController().signal, () => {}, {
+    tag, revision: "a".repeat(40),
+  }), /Unsupported Fyso runtime manifest/);
+  assert.deepEqual(requests, [`https://github.com/fyso-dev/agentic-framework/releases/download/${tag}/runtime-manifest.json`]);
+  assert.deepEqual(await readdir(join(directory, "runtimes")), []);
+});
