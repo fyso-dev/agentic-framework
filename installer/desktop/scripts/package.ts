@@ -44,7 +44,7 @@ if (unpacked) {
   mkdirSync(output, { recursive: true });
   rmSync(zip, { force: true });
   const packed = windows
-    ? spawnSync("tar.exe", ["-caf", zip, "-C", payload, "."], { stdio: "inherit" })
+    ? spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-caf", zip, "-C", payload, "."], { stdio: "inherit" })
     : spawnSync("ditto", ["-c", "-k", "--keepParent", join(payload, "fyso.app"), zip], { stdio: "inherit" });
   if (packed.status !== 0) process.exit(packed.status ?? 1);
   const hash = createHash("sha256");
