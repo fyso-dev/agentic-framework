@@ -63,7 +63,15 @@ class RelativeExtensionSource(unittest.TestCase):
                 yaml_path = shutil.which('yaml')
                 self.assertIsNotNone(yaml_path, 'yaml CLI must be on PATH')
                 if name == 'archive':
-                    # The v2 Copier hook executes in HEAD's worktree and requires the pinned tree.
+                    # Check the real Copier invocation's working directory. Copier itself
+                    # uses additional scratch directories to render its merge inputs.
+                    env['FIXTURE_REAL_UVX'] = shutil.which('uvx')
+                    launcher = toolbin / 'uvx'
+                    launcher.write_text('#!/usr/bin/env bash\nset -eu\n'
+                                        'case " $* " in *" copier update "*) '
+                                        'test -f framework/.fyso-archive.json;; esac\n'
+                                        'exec "$FIXTURE_REAL_UVX" "$@"\n')
+                    launcher.chmod(0o755)
                     bootstrap = project / 'bootstrap'
                     bootstrap.mkdir()
                     shutil.copy2(ROOT / 'template/bootstrap/framework.py', bootstrap)
@@ -88,11 +96,6 @@ class RelativeExtensionSource(unittest.TestCase):
                 initial = run(['git', 'rev-parse', 'HEAD']).strip()
                 (project / 'unrelated.txt').write_text('work in progress\n')
                 payload.write_text('v2\n')
-                if name == 'archive':
-                    with (source / 'copier.yml').open('a') as config:
-                        config.write('''_tasks:
-  - ["node", "-e", "require('node:fs').accessSync('framework/.fyso-archive.json')"]
-''')
                 commit(source)
                 run(['git', 'tag', 'v2.0.0'], source)
                 result = json.loads(run(['bash', 'framework/scripts/ext.sh', 'apply', 'update', 'foo']))
