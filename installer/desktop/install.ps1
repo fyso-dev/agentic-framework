@@ -7,6 +7,7 @@ param(
     [ValidatePattern('^preview-[a-z0-9][a-z0-9-]{0,62}$')][string]$Tag = 'preview-desktop',
     [switch]$Uninstall
 )
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Run this installer on Windows.' }
 $root = Join-Path $env:LOCALAPPDATA 'Programs'
@@ -103,6 +104,44 @@ try {
 
     # The machine's native architecture from the registry: RuntimeInformation can be null in
     # Windows PowerShell 5.1, and PROCESSOR_ARCHITECTURE reports an emulated process's own.
+    # Windows PowerShell 5.1 draws Invoke-WebRequest's progress so often that it slows the
+    # download several times over: stream it here with a one-line ASCII bar instead.
+    function Get-FysoFile([string]$Uri, [string]$Path, [string]$Label) {
+        $request = [Net.HttpWebRequest]::Create($Uri)
+        $request.UserAgent = 'fyso-preview-installer'
+        $response = $request.GetResponse()
+        try {
+            $total = $response.ContentLength
+            $in = $response.GetResponseStream()
+            $out = [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+            try {
+                $buffer = New-Object byte[] 1048576
+                $done = [long]0
+                $shown = -1
+                while (($read = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    $out.Write($buffer, 0, $read)
+                    $done += $read
+                    if ($total -gt 0) {
+                        $percent = [int][Math]::Floor($done * 100 / $total)
+                        if ($percent -ne $shown) {
+                            $shown = $percent
+                            $filled = [int][Math]::Floor($percent * 30 / 100)
+                            $bar = ('#' * $filled) + ('-' * (30 - $filled))
+                            $line = '{0} [{1}] {2,3}%  {3:N1} / {4:N1} MB' -f $Label, $bar, $percent, ($done / 1MB), ($total / 1MB)
+                            Write-Host -NoNewline ("`r" + $line)
+                        }
+                    }
+                }
+                if ($total -gt 0) { Write-Host '' } else { Write-Host ('{0} {1:N1} MB' -f $Label, ($done / 1MB)) }
+            } finally {
+                $out.Dispose()
+                $in.Dispose()
+            }
+        } finally {
+            $response.Dispose()
+        }
+    }
+
     $native = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE).PROCESSOR_ARCHITECTURE
     $architecture = switch ($native) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { "$native".ToLowerInvariant() } }
     if ($architecture -notin @('x64', 'arm64')) { throw "Unsupported architecture: $architecture" }
@@ -112,7 +151,7 @@ try {
     $sums = Join-Path $stage 'SHA256SUMS'
     $zip = Join-Path $stage $asset
     [Net.ServicePointManager]::SecurityProtocol = $protocol -bor [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
+    Get-FysoFile "$base/SHA256SUMS" $sums 'Checksums'
     $pattern = '^([a-fA-F0-9]{64}) [ *]' + [regex]::Escape($asset) + '$'
     $entries = @(Get-Content -LiteralPath $sums | Select-String -Pattern $pattern -CaseSensitive)
     if ($entries.Count -eq 0 -and $architecture -eq 'arm64') {
@@ -125,7 +164,7 @@ try {
     }
     if ($entries.Count -ne 1) { throw "Expected exactly one checksum for $asset in $Tag." }
     Write-Host "Downloading $asset from $Tag..."
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $zip
+    Get-FysoFile "$base/$asset" $zip 'Fyso     '
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $entries[0].Matches[0].Groups[1].Value) {
         throw "SHA-256 mismatch for $asset."
     }
