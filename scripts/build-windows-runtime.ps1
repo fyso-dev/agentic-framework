@@ -25,6 +25,27 @@ function Copy-Tree($source, $destination) {
     if ($LASTEXITCODE -ge 8) { throw "Could not stage $source (robocopy $LASTEXITCODE)." }
 }
 
+function Copy-Template($destination) {
+    Copy-Tree (Join-Path $repo 'template') $destination
+    # Git symlinks (the project's framework workflows) ship as their target text, which Windows
+    # startup turns into workflows (windows-workflows.cjs). A runner checkout with real links
+    # loses them in the copy, so write each one from Git itself.
+    $index = [string](& $git -C $repo ls-files -s -z -- template)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot list the template in Git.' }
+    $links = @($index -split "`0" | Where-Object { $_ -like '120000 *' })
+    if (!$links) { throw 'The template has no Git symlinks; expected the framework workflow links.' }
+    foreach ($entry in $links) {
+        $meta, $path = $entry -split "`t", 2
+        $target = [string](& $git -C $repo cat-file blob ($meta -split ' ')[1])
+        if ($LASTEXITCODE -ne 0 -or !$target) { throw "Cannot read the Git link $path." }
+        $file = Join-Path $destination $path.Substring('template/'.Length)
+        # Delete removes a copied link itself (never its target) and ignores a missing file.
+        [IO.File]::Delete($file)
+        [IO.File]::WriteAllText($file, $target)
+    }
+    Write-Host "Template links written as text: $($links.Count)"
+}
+
 function Bundle-Path($path) {
     return [IO.Path]::GetRelativePath($payload, $path).Replace('\', '/')
 }
@@ -107,8 +128,7 @@ try {
     $revision = (& $git -C $repo rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[a-f0-9]{40}$') { throw 'Cannot resolve the framework revision.' }
     $source = (New-Item -ItemType Directory (Join-Path $payload 'template-source')).FullName
-    # The Windows checkout materializes Git symlinks as workflow target text.
-    Copy-Tree (Join-Path $repo 'template') (Join-Path $source 'template')
+    Copy-Template (Join-Path $source 'template')
     Copy-Item -LiteralPath (Join-Path $repo 'copier.yml') -Destination $source
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $payload 'LICENSE')
     $manifest = [ordered]@{

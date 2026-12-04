@@ -119,6 +119,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+2026-12-04: **The Windows runtime bundle shipped without the framework workflow links.** `fyso-runtime-ff890e684136` held 2 of the 19 files in `template-source/template/project/workflows`: the 17 Git symlinks were lost between the runner checkout and the ZIP. Projects the desktop app created from it had no `fyso-bot-architect`, and the Fyso Business connection failed with a 404 from Dagu. That bundle also predates the startup restore above, so republishing from `main` already covers new projects. The Windows bundle build now writes every template symlink as its target text from Git, which Windows startup turns into workflows.
+
 2026-12-03: **Script-installed Desktop preview (D108).** The release runtime ZIP supplies both the template and its framework archive. The preview checks the manifest revision against its own build, so replacing the prerelease cannot silently change what an older app creates. The unpacked macOS arm64 package started and quit cleanly after local checksum verification and extraction. Windows packaging, project doctor and panel sign-in are checked by the prerelease workflow on a fresh Windows runner.
 
 2026-12-03: **Lighter generated projects (D107).** Mise 2026.10.6 loads `mise.pi.toml` when selected in `.miserc.toml`. The common toolset excludes Pi and sandbox-runtime. Tinyauth installation reuses a verified per-user cache.
