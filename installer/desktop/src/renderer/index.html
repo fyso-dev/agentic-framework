@@ -244,6 +244,30 @@
           </div>
         </div>
 
+        <section id="create-fix" class="fix" data-fix="idle" hidden>
+          <p id="fix-lead" class="lead"></p>
+          <p id="fix-hint" class="hint is-warn" hidden></p>
+          <div class="actions" id="fix-actions">
+            <button type="button" class="primary" id="fix-start"></button>
+            <button type="button" id="fix-cancel" hidden></button>
+          </div>
+          <p id="fix-status" role="status" hidden></p>
+          <pre id="fix-lines" class="fix-lines" aria-live="polite" hidden></pre>
+          <div id="fix-report" hidden>
+            <p class="help" id="fix-report-help"></p>
+            <h4 id="fix-report-title"></h4>
+            <pre id="fix-report-body" class="fix-report"></pre>
+            <p id="report-reason" class="hint is-warn" hidden></p>
+            <div class="actions">
+              <button type="button" class="primary" id="report-publish" hidden></button>
+              <button type="button" id="report-open" hidden></button>
+              <button type="button" id="report-copy"></button>
+            </div>
+            <p id="report-result" role="status" hidden></p>
+            <p id="report-issue" hidden><button type="button" class="link mono" id="report-view-issue"></button></p>
+          </div>
+        </section>
+
         <details id="create-details" hidden>
           <summary data-i18n="create.details"></summary>
           <pre id="create-tail"></pre>

@@ -10,7 +10,7 @@ All URLs are relative to `http://panel.<slug>-<port>.localhost:<port>`. Caddy au
 
 | URL | Source | Content |
 |---|---|---|
-| `GET /config/project.json` | written by `up.sh` into `.data/panel/` | `{ "name": "Foo project", "slug": "foo-project", "env": "local" \| "server", "urls": { "dagu": "...", "omb": "..." }, "framework": { "commit": "58f57cf", "src": "https://…" } }` (`framework` from `.copier-answers.yml`) |
+| `GET /config/project.json` | written by `up.sh` into `.data/panel/` | `{ "name": "Foo project", "slug": "foo-project", "env": "local" \| "server", "engine": "claude" \| "codex" \| "pi" \| null, "urls": { "dagu": "...", "omb": "..." }, "framework": { "commit": "58f57cf", "src": "https://…" } }` (`framework` from `.copier-answers.yml`; `engine` is `FYSO_FRAMEWORK_ENGINE`, null when unset) |
 | `GET /config/team.yaml` | `project/bots/team.yaml` | The OMB team file, as text |
 | `GET /config/apps.json` | written by `up.sh` from built-ins + `project/apps/*/app.yaml` | `App[]`, see below |
 
@@ -51,6 +51,8 @@ Caddy proxies `/api/dagu/*` on the panel origin to Dagu (`/api/v1/*`), so there 
 | `GET /api/dagu/dag-runs/{name}/{dagRunId}` | Poll the status: `.dagRunDetails.statusLabel` |
 | `GET /api/dagu/dag-runs/{name}/{dagRunId}/outputs` | Results: `.outputs.<key>` (keys are lowercase) |
 | `GET /api/dagu/dags/{name}/dag-runs?limit=1` | Last run of an action (e.g. the last snapshot) |
+| `GET /api/dagu/dag-runs/{name}/{dagRunId}/steps/{step}/log?tail=200` | `.content`: the last lines of one step's stdout while it runs (`fyso-setup-fix`, D109) |
+| `POST /api/dagu/dag-runs/{name}/{dagRunId}/stop` | Stop a run (`fyso-setup-fix`'s "Detener"); it ends `aborted` |
 
 Status mapping (the action component's 5 states, panel-spec.md):
 
@@ -131,6 +133,12 @@ Output `apply`: `{ created, changed, deleted, commit: string }`. On failure the 
 ### `fyso-ext-catalog`, `fyso-ext-install` and `fyso-ext-remove` — marketplace (D31, D83)
 
 Read the extension catalogs (output `catalog`), install or upgrade one extension (params `ID`, `MODE`; output `result`) and uninstall one after an in-page confirmation (param `ID`; output `result`). Shapes and behavior: [extensions-contract.md §8](extensions-contract.md#8-marketplace-d31).
+
+### `fyso-setup-fix` and `fyso-setup-fix-publish` — "Que lo arregle {engine}" (D109)
+
+`fyso-setup-fix` (params `STEP`: `engines` · `bots` · `dagu` · `git` · `ext:<id>`; `ENGINE`: `claude` · `codex` · `pi`; `CONTEXT_B64`: base64 JSON `{title, detail, check}`; `max_active_runs: 1`, so it is enqueued). Step `fix` (`framework/scripts/setup-fix.cjs run`) writes `.data/setup-fix/<run>/context.md` with the step, its check output and the tails of the step's logs (`.data/logs/omb.log`, `dagu.log`), runs the engine headless in the project with the same flags as the desktop app (Claude: `-p … --output-format stream-json --permission-mode acceptEdits` with `gh`, `curl`, `wget` and web tools denied; Codex: `exec --json --sandbox workspace-write`; Pi: `-p --mode json --no-session`) and prints one short line per message or tool call; the raw stream goes to `agent.log` (0600). It continues on failure, so step `report` always prints output `report`: `{ "report": { "title", "body" } | null, "url", "truncated", "publishable", "reason": "no-gh" | "unauthenticated" | null }`, the report redacted, GitHub's new-issue URL as the fallback, and whether `gh` (pinned in `mise.toml`, `gh auth status --hostname github.com`) can publish.
+
+`fyso-setup-fix-publish` (param `RUN`: the fix run id) redacts the report again and runs `gh issue create --repo fyso-dev/agentic-framework --label setup` (again without the label if it is refused). Output `result`: `{ "kind": "published", "url" }` or `{ "kind": "failed", "message", "url" }`. The panel starts it only on the person's click.
 
 ### `fyso-snapshot` — save now (exists)
 

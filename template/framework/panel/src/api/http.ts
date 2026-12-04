@@ -115,6 +115,15 @@ export const httpBackend: Backend = {
     }
   },
 
+  async stepLog(dag, runId, step, tail) {
+    const res = await json<{ content?: string }>(dagu(`dag-runs/${enc(dag)}/${enc(runId)}/steps/${enc(step)}/log?tail=${tail}`));
+    return res.content ?? "";
+  },
+
+  async stop(dag, runId) {
+    await request(dagu(`dag-runs/${enc(dag)}/${enc(runId)}/stop`), { method: "POST" });
+  },
+
   async probe(url) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 6000);

@@ -2,6 +2,8 @@
 
 The app creates, starts and stops Fyso environments on this computer and brings environments from Fyso Business. How it works: [installer/desktop/README.md](https://github.com/fyso-dev/agentic-framework/blob/main/installer/desktop/README.md).
 
+When creating an environment fails, "Que lo arregle {engine}" lets the AI engine you chose look at the error, fix what it can inside the project and write a report. The report has your home folder, user name and keys taken out, and it is published on GitHub only if you click "Publicar en GitHub".
+
 ### macOS (Apple silicon: `Fyso-*-arm64.dmg`; Intel: `Fyso-*-x64.dmg`)
 
 1. Open the `.dmg` and drag Fyso to Applications. Open Fyso.

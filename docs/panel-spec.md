@@ -66,6 +66,14 @@ A vertical list of steps. Each step shows:
 | Bots conectados a Dagu | "Los 3 bots pueden usar workflows" | "Verificar" |
 | Guardado en git | "Último guardado: hace 12 min" | "Guardar ahora" · "Ver en Dagu" |
 
+**"Que lo arregle {engine}" (D109).** Every step in the **failed** state also offers this action when the project's engine (`project.json` `engine`: Claude, Codex or Pi) is signed in according to the last check. A failed engines step whose failing engine is the project's own offers nothing. The action:
+- runs `fyso-setup-fix` with the step id, title, detail and check output; the engine runs headless in the project;
+- shows the engine's lines while it runs (the run's step log, read every 1.5 s) and a "Detener" button that stops the run in Dagu;
+- shows the redacted report (`report.md`): home folder, user name and anything that looks like a key are taken out;
+- publishes it as a GitHub issue only on the person's click ("Publicar en GitHub"); when `gh` is missing, signed out or refused, "Abrir en GitHub" opens the prefilled form, and "Copiar informe" is always there.
+
+The agent fixes only inside the project. A framework bug (`framework/` is template-owned) is written in the report as a proposed patch, never applied. The run and report stay visible while the step is checked again.
+
 **States to design:**
 - all steps done (a calm "Proyecto listo" state, with "Abrir OpenMausBot" prominent),
 - one step failed,

@@ -31,6 +31,22 @@ export type InstallOptions = {
   readonly nativeWindows?: boolean;
 };
 
+/** Call `line` with every non-blank line of `stream` (LF or CRLF), the last one at its end too. */
+export function readLines(stream: NodeJS.ReadableStream | null | undefined, line: (text: string) => void): void {
+  let buffer = "";
+  stream?.setEncoding("utf8");
+  stream?.on("data", (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const l of lines) if (l.trim()) line(l);
+  });
+  stream?.on("end", () => {
+    if (buffer.trim()) line(buffer);
+    buffer = "";
+  });
+}
+
 export async function runInstall(options: InstallOptions): Promise<InstallRun> {
   await mkdir(dirname(options.log), { recursive: true, mode: 0o700 });
   const log = await open(options.log, "a", 0o600);
@@ -57,20 +73,7 @@ export async function runInstall(options: InstallOptions): Promise<InstallRun> {
       checkNativeExit();
     }
   };
-  for (const stream of [child.stdout, child.stderr]) {
-    let buffer = "";
-    stream?.setEncoding("utf8");
-    stream?.on("data", (chunk: string) => {
-      buffer += chunk;
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const l of lines) if (l.trim()) line(l);
-    });
-    stream?.on("end", () => {
-      if (buffer.trim()) line(buffer);
-      buffer = "";
-    });
-  }
+  for (const stream of [child.stdout, child.stderr]) readLines(stream, line);
   // EPIPE when install.py has already exited: nothing left to cancel.
   child.stdin?.on("error", () => {});
   if (flag) child.stdin?.end(options.request);

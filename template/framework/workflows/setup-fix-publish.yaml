@@ -1,0 +1,17 @@
+name: fyso-setup-fix-publish
+# Publish one fyso-setup-fix report as a GitHub issue (D109), only when the person clicks.
+# The report is redacted again here; gh failures return GitHub's new-issue page as the fallback.
+description: Publish a setup-fix report as a GitHub issue
+labels:
+  - fyso=system
+type: graph
+max_active_runs: 1
+params:
+  - RUN: ""           # the fyso-setup-fix run id
+env:
+  - ROOT: ${FYSO_ROOT}
+working_dir: ${ROOT}
+steps:
+  - id: publish
+    command: node framework/scripts/setup-fix.cjs publish
+    output: RESULT
