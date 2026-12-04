@@ -58,6 +58,15 @@ class FrameworkArchive(unittest.TestCase):
         self.run_bootstrap("install", "--archive", archive)
         return archive, digest
 
+    def test_rejected_first_install_leaves_only_the_original_pin(self):
+        archive, _ = self.archive("first")
+        original = json.dumps({"version": "first", "sha256": "0" * 64})
+        self.pin.write_text(original)
+        result = self.run_bootstrap("install", "--archive", archive, ok=False)
+        self.assertIn("checksum mismatch", result.stderr)
+        self.assertEqual(self.pin.read_text(), original)
+        self.assertEqual(list(self.project.iterdir()), [self.pin])
+
     def test_checksum_failure_and_invalid_tree_leave_pin_and_runtime_intact(self):
         self.install("first")
         original = self.pin.read_bytes()

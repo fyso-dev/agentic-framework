@@ -1,6 +1,6 @@
 """Install or switch the project-local framework using a tracked SHA-256 pin."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import hashlib
 import json
 import os
@@ -41,14 +41,24 @@ def write_json(path, values):
 
 @contextmanager
 def transaction():
-    DATA.mkdir(exist_ok=True)
-    lock = DATA / "framework-lock"
-    lock.mkdir()
     try:
-        with TemporaryDirectory(prefix="framework-stage-", dir=DATA) as stage:
-            yield Path(stage)
+        DATA.mkdir()
+        created_data = True
+    except FileExistsError:
+        created_data = False
+    lock = DATA / "framework-lock"
+    try:
+        lock.mkdir()
+        try:
+            with TemporaryDirectory(prefix="framework-stage-", dir=DATA) as stage:
+                yield Path(stage)
+        finally:
+            lock.rmdir()
     finally:
-        lock.rmdir()
+        if created_data:
+            # A rejected first install leaves no cache or empty runtime directory.
+            with suppress(OSError):
+                DATA.rmdir()
 
 
 def name(values):
