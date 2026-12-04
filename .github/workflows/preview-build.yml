@@ -39,6 +39,10 @@ jobs:
   runtime:
     needs: validate
     uses: ./.github/workflows/runtime-bundle.yml
+    # runtime-bundle.yml's publish job asks for contents: write; it is skipped here,
+    # but GitHub refuses to start a call that grants less than a nested job requests.
+    permissions:
+      contents: write
     with:
       windows_preview: true
 
