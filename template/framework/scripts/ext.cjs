@@ -172,6 +172,8 @@ function slots(id) {
   return [`.copier-answers.ext-${id}.yml`, `.config/mise/conf.d/ext-${id}.toml`, `extensions/${id}`, ...require('./extensions.cjs').workflows(id)];
 }
 
+const bundledSource = source => typeof source === 'string' &&
+  /^(?:\.\/)?framework\/extensions\/[a-z][a-z0-9-]{1,30}$/.test(source);
 const readVersion = file => require('./extensions.cjs').read(file)._commit || '';
 const shortHead = () => git(['rev-parse', '--short', 'HEAD'], {capture: true}).trim();
 
@@ -186,7 +188,8 @@ function update(argv) {
   }
   if (args[0] === '--') args.shift();
   for (const [i, file] of files.entries()) {
-    copier(['update', '--trust', '--answers-file', file, ...args]);
+    const mode = bundledSource(require('./extensions.cjs').read(file)._src_path) ? 'recopy' : 'update';
+    copier([mode, '--trust', '--answers-file', file, ...args]);
     if (i < files.length - 1 && git(['status', '--porcelain'], {capture: true}).trim()) {
       refresh();
       fail(`updated ${file.slice('.copier-answers.ext-'.length, -4)}; commit the changes, then run 'mise run ext:update' again for the rest`);
@@ -267,7 +270,7 @@ function apply(argv, env = process.env) {
     // A source inside the project (`.data/src/…`) is relative to it: absolute for Copier in the worktree.
     const local = typeof src === 'string' && !path.isAbsolute(src) && fs.existsSync(src) && fs.statSync(src).isDirectory();
     if (local) {
-      setSource(path.join(wt, answers), path.resolve(src));
+      setSource(path.join(wt, answers), path.resolve(bundledSource(src) ? wt : '.', src));
       git(['-C', wt, 'commit', '-q', '-m', 'tmp: absolute extension source', '--', answers], {out: 2});
     }
     let ref = '';
@@ -275,7 +278,8 @@ function apply(argv, env = process.env) {
     const line = resolved.status === 0 ? resolved.stdout.replace(/\r?\n$/, '') : '';
     // The catalog's pinned release, only when the extension came from that catalog source.
     if (line.includes('\t') && line.slice(0, line.indexOf('\t')) === src) ref = line.slice(line.indexOf('\t') + 1);
-    copier(['update', '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
+    const operation = bundledSource(src) ? 'recopy' : 'update';
+    copier([operation, '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
     version = readVersion(path.join(wt, answers));
     if (local) {
       setSource(path.join(wt, answers), src);

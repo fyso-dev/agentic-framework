@@ -338,7 +338,7 @@ export class Creator {
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
         request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
-        env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py") } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
+        env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py"), FYSO_FRAMEWORK_DIST: process.env.FYSO_FRAMEWORK_DIST === "archive" ? "archive" : "source" } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
         log,
         onEvent: (event) => this.#onEvent(running, event),
         onLine: (line) => {

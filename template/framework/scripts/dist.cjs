@@ -84,7 +84,10 @@ function decrypt(file) {
 }
 
 function frameworkVersion() {
-  try {return String(readYaml('.copier-answers.yml')?._commit||'')||null;} catch {return null;}
+  try {
+    if (fs.existsSync('framework-pin.json')) return JSON.parse(fs.readFileSync('framework-pin.json','utf8')).version;
+    return String(readYaml('.copier-answers.yml')?._commit||'')||null;
+  } catch {return null;}
 }
 
 /**
@@ -579,7 +582,7 @@ function prune(base) {
   }
   const framework=JSON.parse(fs.readFileSync(MANIFEST,'utf8')).framework,mine=frameworkVersion();
   if(framework&&mine&&framework!==mine)
-    console.error(`note: published with framework ${framework}, this project has ${mine}; update the framework (copier update) if something is missing`);
+    console.error(`note: published with framework ${framework}, this project has ${mine}; update the framework if something is missing`);
 }
 
 /**

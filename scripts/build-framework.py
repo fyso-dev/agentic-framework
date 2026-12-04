@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Build the portable Fyso framework archive from an immutable Git revision."""
 import argparse
+import gzip
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
@@ -20,6 +20,14 @@ def build(revision, output):
     revision = subprocess.check_output(
         ["git", "-C", ROOT, "rev-parse", "--verify", f"{revision}^{{commit}}"], text=True
     ).strip()
+    entries = subprocess.check_output(
+        ["git", "-C", ROOT, "ls-tree", "-r", "-z", revision, "--", "template/framework"]
+    ).split(b"\0")
+    executable = {
+        name.decode().removeprefix("template/").removesuffix(".jinja")
+        for entry in entries if entry.startswith(b"100755 ")
+        for _, name in [entry.split(b"\t", 1)]
+    }
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     name = f"fyso-framework-{revision}.tar.gz"
@@ -51,8 +59,15 @@ def build(revision, output):
         (panel / "src/assets").mkdir(parents=True)
         shutil.move(fonts, panel / "src/assets/fonts")
         artifact = stage / name
-        with tarfile.open(artifact, "w:gz") as archive:
-            archive.add(framework, arcname="framework")
+        def portable(entry):
+            entry.uid = entry.gid = entry.mtime = 0
+            entry.uname = entry.gname = ""
+            entry.mode = 0o755 if entry.isdir() or entry.name in executable else 0o644
+            return entry
+
+        with artifact.open("wb") as stream, gzip.GzipFile(fileobj=stream, filename="", mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w") as archive:
+                archive.add(framework, arcname="framework", filter=portable)
         with artifact.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         os.link(artifact, output / name)

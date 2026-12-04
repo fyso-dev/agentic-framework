@@ -199,7 +199,8 @@ def install(request, events=None):
                 run([mise, 'trust'], cwd=target, env=env)
                 step('setup')
                 run([*prepare, 'web-auth', bundle, target], env=env)
-                run([mise, 'run', 'setup'], cwd=target, env={**env, 'FYSO_INITIAL_PASSWORD_FILE': str(secret), 'MISE_TASK_RUN_AUTO_INSTALL': 'false'})
+                run([mise, 'run', 'setup'], cwd=target, env={**env, 'FYSO_INITIAL_PASSWORD_FILE': str(secret), 'MISE_TASK_RUN_AUTO_INSTALL': 'false',
+                                                                      'FYSO_FRAMEWORK_PYTHON': runtime_python})
                 run(['git', 'init', '-q', '-b', 'main'], cwd=target, env=env)
                 for key, fallback in [('user.name', getpass.getuser()), ('user.email', getpass.getuser() + '@localhost.local')]:
                     existing = subprocess.run(['git', 'config', key], cwd=target, env=env, stdout=subprocess.DEVNULL).returncode == 0
