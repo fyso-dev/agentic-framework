@@ -7,6 +7,7 @@ import { request } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+
 import type { ElectronApplication, Page } from "playwright-core";
 import { answers } from "../src/registry/legacy.ts";
 import { PORT_BLOCK_SIZE, type Environment } from "../src/registry/model.ts";
@@ -23,7 +24,8 @@ export const repo = join(appRoot, "..", "..");
 export const packagedApp = process.env.FYSO_LIVE_APP || null;
 export const evidence = join(repo, "artifacts", "delivery-evidence", "desktop-app", ...(packagedApp ? ["packaged"] : []));
 /** This checkout's Electron; also the bare screen capturer of the tray check, never the app under test. */
-export const devElectron = join(appRoot, "node_modules", "electron", "dist", "electron");
+const electronBinary = process.platform === "darwin" ? join("Electron.app", "Contents", "MacOS", "Electron") : process.platform === "win32" ? "electron.exe" : "electron";
+export const devElectron = join(appRoot, "node_modules", "electron", "dist", electronBinary);
 export const executablePath = packagedApp ?? devElectron;
 /**
  * How Playwright opens the app. A package knows its own sources and runs from wherever a person
