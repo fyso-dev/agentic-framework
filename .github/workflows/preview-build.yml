@@ -73,15 +73,6 @@ jobs:
           node-version: 24.15.0
           cache: npm
           cache-dependency-path: installer/desktop/package-lock.json
-      # mise for `mise generate install-script`, which installer/qt/build.py runs when staging.
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
-        if: runner.os != 'Windows'
-        with:
-          version: 2026.11.2
-          install: false
-      - name: Stage the installer files the macOS app bundles (mise run stage-installer)
-        if: runner.os != 'Windows'
-        run: python3 ../qt/build.py --target linux --prepare-only --output .data/installer
       - name: Build the unpacked Desktop ZIP
         run: |
           set -euo pipefail
