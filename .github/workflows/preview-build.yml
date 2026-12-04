@@ -166,10 +166,10 @@ jobs:
             echo '<!-- fyso-windows-zip-preview -->'
             printf 'Desktop ZIP preview (Windows 11 x64 and arm64, macOS arm64) from revision %s.\n' "$GITHUB_SHA"
             echo
-            echo 'Close Fyso before updating. Run the following command in PowerShell.'
+            echo 'Windows 11 (x64 or Arm): paste this in any terminal (Command Prompt or PowerShell). Quit Fyso first when updating.'
             echo
-            echo '```powershell'
-            printf "& ([scriptblock]::Create((Invoke-RestMethod '%s/install.ps1'))) -Tag '%s'\n" "$base" "$TAG"
+            echo '```'
+            printf 'powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm %s/install.ps1))) -Tag %s"\n' "$base" "$TAG"
             echo '```'
             echo
             echo 'On macOS (Apple silicon), run in Terminal:'

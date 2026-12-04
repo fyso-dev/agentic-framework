@@ -4,42 +4,41 @@ One window and one tray icon over the person's Fyso environments ([ADR 0005](../
 
 ## Try the desktop preview (Windows and macOS)
 
-Once the `preview-desktop` prerelease is published, run this in PowerShell on
-Windows 11 x64:
+**Windows 11 (x64 or Arm).** Open a terminal (Command Prompt, Windows PowerShell or PowerShell 7) and paste:
 
-```powershell
-irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1 | iex
+```
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1 | iex"
 ```
 
-On a Mac with Apple silicon, run this in Terminal. The app is installed to `~/Applications/Fyso.app`; `curl` sets no quarantine attribute, so Gatekeeper does not block the ad hoc signed app:
+Start the command with `powershell` as shown: it then works from any terminal and runs in Windows PowerShell with the right settings, whatever the terminal is. No administrator rights are needed. The script picks the build for the PC (x64 or Arm), shows an ASCII progress bar, verifies the download's SHA-256 and installs the app in `%LOCALAPPDATA%\Programs\Fyso`. Then open **Fyso Preview** from Start or the Desktop.
+
+**Mac with Apple silicon.** Open Terminal and paste:
 
 ```sh
 curl -fsSL https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.sh | bash
 ```
 
-Open **Fyso Preview** from Start or Desktop. The script verifies the Desktop
-ZIP's SHA-256 and installs it in `%LOCALAPPDATA%\Programs\Fyso` without
-administrator rights or a browser download. An existing installation in that
-folder must be removed through its own installer first or used from another
-Windows profile. Creating a local environment downloads the runtime ZIP
-from the same preview release and uses its pinned template and prebuilt
-framework archive. Tools from the optional Pi profile install when selected.
+The app is installed in `~/Applications/Fyso.app`. Open it from there: an older Fyso app in `/Applications` is a different copy. `curl` sets no quarantine attribute, so Gatekeeper does not block the ad hoc signed app.
 
-To update, quit Fyso from its tray menu and run the same command again. If a
-preview build's release has been replaced, update the app before creating a
-new environment. To remove the app and shortcuts, keeping environments and
-their data:
+**Update.** Quit Fyso (tray or menu bar icon, then Quit) and run the same command again.
 
-```powershell
-& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1))) -Uninstall
+**Uninstall**, keeping environments and their data:
+
+```
+powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1))) -Uninstall"
 ```
 
-For a custom `preview-*` tag, use its release URL and invoke the script block
-with `-Tag <tag>`. To smoke-test the same script-based distribution on a Mac,
-stage the installer, run `node scripts/package.ts --dir`, then run
-`./install.sh --zip .data/preview/Fyso-darwin-arm64.zip` on Apple silicon.
-The Mac script installs under `~/Applications` by default and also accepts
-`--uninstall`.
+```sh
+curl -fsSL https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.sh | bash -s -- --uninstall
+```
+
+**Good to know**
+
+- Creating the first environment downloads the runtime for the PC or Mac from the same preview, about 350–390 MB, once.
+- If the command still runs a previous version of the installer right after an update, add `?v=2` (any number) to the end of the URL to skip a cached copy.
+- An existing installation in `%LOCALAPPDATA%\Programs\Fyso` made by another installer must be removed first.
+- For another `preview-*` tag, replace `preview-desktop` in the URL and add `-Tag <tag>` (Windows) or `--tag <tag>` (Mac).
+- Developers: to smoke-test the Mac script, stage the installer, run `node scripts/package.ts --dir`, then `./install.sh --zip .data/preview/Fyso-darwin-arm64.zip`.
 
 ## Download
 
