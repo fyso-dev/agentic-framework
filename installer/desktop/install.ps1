@@ -101,7 +101,10 @@ try {
         return
     }
 
-    $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    # The machine's native architecture from the registry: RuntimeInformation can be null in
+    # Windows PowerShell 5.1, and PROCESSOR_ARCHITECTURE reports an emulated process's own.
+    $native = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE).PROCESSOR_ARCHITECTURE
+    $architecture = switch ($native) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { "$native".ToLowerInvariant() } }
     if ($architecture -notin @('x64', 'arm64')) { throw "Unsupported architecture: $architecture" }
     $asset = "Fyso-windows-$architecture.zip"
     $base = "https://github.com/fyso-dev/agentic-framework/releases/download/$Tag"
