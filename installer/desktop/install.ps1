@@ -112,6 +112,14 @@ try {
     Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
     $pattern = '^([a-fA-F0-9]{64}) [ *]' + [regex]::Escape($asset) + '$'
     $entries = @(Get-Content -LiteralPath $sums | Select-String -Pattern $pattern -CaseSensitive)
+    if ($entries.Count -eq 0 -and $architecture -eq 'arm64') {
+        # Windows 11 on Arm runs x64 apps under emulation: use that build when no arm64 one is published.
+        Write-Host 'No arm64 build in this preview; installing the x64 build, which Windows runs under emulation.'
+        $asset = 'Fyso-windows-x64.zip'
+        $zip = Join-Path $stage $asset
+        $pattern = '^([a-fA-F0-9]{64}) [ *]' + [regex]::Escape($asset) + '$'
+        $entries = @(Get-Content -LiteralPath $sums | Select-String -Pattern $pattern -CaseSensitive)
+    }
     if ($entries.Count -ne 1) { throw "Expected exactly one checksum for $asset in $Tag." }
     Write-Host "Downloading $asset from $Tag..."
     Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $zip
