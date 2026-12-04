@@ -48,6 +48,10 @@ const dataDir = appDataDir();
 const traits = desktopTraits(process.platform);
 const nativeWindows = process.platform === "win32";
 if (nativeWindows) app.setAppUserModelId("dev.fyso.desktop");
+// Started from PowerShell 7, the app inherits its module path, and the Windows PowerShell 5.1
+// that environments run (powershell.exe) then fails to load built-in modules such as Set-Acl.
+// Without the variable, Windows PowerShell builds its own default.
+if (nativeWindows) delete process.env.PSModulePath;
 /**
  * install.py with its locales and workflow, staged by `mise run stage-installer`
  * (installer/qt/build.py); a package carries the same folder as plain files (electron-builder.yml).

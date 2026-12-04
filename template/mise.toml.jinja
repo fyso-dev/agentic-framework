@@ -23,6 +23,10 @@ min_version = "2026.10.6"
 package_manager = "npm"
 
 [env]
+# Windows tasks run Windows PowerShell 5.1 (powershell.exe). Started from PowerShell 7, they
+# would inherit its module path and fail to load built-in modules such as Set-Acl; without the
+# variable, Windows PowerShell builds its own default. No effect on macOS or Linux.
+PSModulePath = false
 FYSO_FRAMEWORK_DIST = "{{ framework_dist }}"
 FYSO_FRAMEWORK_ENGINE = "{{ engine }}"
 # Encrypted secrets (sops + age, PLAN D20). Created by `mise run setup`.
