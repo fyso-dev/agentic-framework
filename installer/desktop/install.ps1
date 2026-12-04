@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^preview-[a-z0-9][a-z0-9-]{0,62}$')][string]$Tag = 'preview-windows',
+    [ValidatePattern('^preview-[a-z0-9][a-z0-9-]{0,62}$')][string]$Tag = 'preview-desktop',
     [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'

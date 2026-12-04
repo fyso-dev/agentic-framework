@@ -2,7 +2,7 @@
 # Install the unpacked macOS ZIP from a release or a local ZIP with adjacent SHA256SUMS.
 set -euo pipefail
 
-tag=preview-windows
+tag=preview-desktop
 directory="$HOME/Applications"
 zip=
 uninstall=false

@@ -2,13 +2,19 @@
 
 One window and one tray icon over the person's Fyso environments ([ADR 0005](../../docs/adr/0005-desktop-app-electron.md), [plan](../../docs/desktop-app-plan.md)). It creates an environment with `installer/qt/runtime/install.py` (the same Dagu workflow the Qt wizard and the macOS installer run), starts and stops it with the project's own `mise run up|down`, and reads its state from the project's process-compose socket.
 
-## Try the Windows preview
+## Try the desktop preview (Windows and macOS)
 
-Once the `preview-windows` prerelease is published, run this in PowerShell on
+Once the `preview-desktop` prerelease is published, run this in PowerShell on
 Windows 11 x64:
 
 ```powershell
-irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-windows/install.ps1 | iex
+irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1 | iex
+```
+
+On a Mac with Apple silicon, run this in Terminal. The app is installed to `~/Applications/Fyso.app`; `curl` sets no quarantine attribute, so Gatekeeper does not block the ad hoc signed app:
+
+```sh
+curl -fsSL https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.sh | bash
 ```
 
 Open **Fyso Preview** from Start or Desktop. The script verifies the Desktop
@@ -25,7 +31,7 @@ new environment. To remove the app and shortcuts, keeping environments and
 their data:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-windows/install.ps1))) -Uninstall
+& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1))) -Uninstall
 ```
 
 For a custom `preview-*` tag, use its release URL and invoke the script block

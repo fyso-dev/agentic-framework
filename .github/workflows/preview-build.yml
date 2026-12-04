@@ -1,4 +1,4 @@
-name: Windows ZIP preview
+name: Desktop ZIP preview (Windows and macOS)
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
         description: Prerelease tag (preview-* only)
         type: string
         required: true
-        default: preview-windows
+        default: preview-desktop
 
   workflow_call:
     inputs:
@@ -32,7 +32,7 @@ jobs:
       - name: Require a dedicated preview tag
         run: |
           if [[ ! "$TAG" =~ ^preview-[a-z0-9][a-z0-9-]{0,62}$ ]]; then
-            echo "Use a dedicated preview-* tag such as preview-windows." >&2
+            echo "Use a dedicated preview-* tag such as preview-desktop." >&2
             exit 1
           fi
 
@@ -44,10 +44,17 @@ jobs:
 
   desktop:
     needs: validate
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, name: windows-x64}
+          - {runner: macos-15, name: darwin-arm64}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     defaults:
       run:
+        shell: bash
         working-directory: installer/desktop
     env:
       FYSO_PREVIEW_TAG: ${{ inputs.tag }}
@@ -63,16 +70,15 @@ jobs:
           cache-dependency-path: installer/desktop/package-lock.json
       - name: Build the unpacked Desktop ZIP
         run: |
+          set -euo pipefail
           npm ci --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node node_modules/electron/install.js
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/package.ts --dir
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: windows-preview-desktop
+          name: preview-desktop-${{ matrix.name }}
           path: |
-            installer/desktop/.data/preview/Fyso-windows-x64.zip
+            installer/desktop/.data/preview/Fyso-${{ matrix.name }}.zip
             installer/desktop/.data/preview/SHA256SUMS
           include-hidden-files: true
           if-no-files-found: error
@@ -89,31 +95,48 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: windows-preview-desktop
-          path: desktop
+          name: preview-desktop-windows-x64
+          path: desktop-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: preview-desktop-darwin-arm64
+          path: desktop-macos
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fyso-runtime-windows-x64
           path: runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fyso-runtime-macos-arm64
+          path: runtime-macos
       - name: Verify assets and replace the dedicated prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
         run: |
-          (cd desktop && sha256sum -c SHA256SUMS)
+          (cd desktop-windows && sha256sum -c SHA256SUMS)
+          (cd desktop-macos && sha256sum -c SHA256SUMS)
           (cd runtime && sha256sum -c fyso-runtime-windows-x64.zip.sha256)
+          (cd runtime-macos && sha256sum -c fyso-runtime-macos-arm64.zip.sha256)
           mkdir release
-          cp desktop/Fyso-windows-x64.zip runtime/* installer/desktop/install.ps1 release/
+          cp desktop-windows/Fyso-windows-x64.zip desktop-macos/Fyso-darwin-arm64.zip runtime/* \
+            runtime-macos/fyso-runtime-macos-arm64.zip runtime-macos/fyso-runtime-macos-arm64.zip.sha256 \
+            installer/desktop/install.ps1 installer/desktop/install.sh release/
           cd release
           base="https://github.com/$GH_REPO/releases/download/$TAG"
-          zip=fyso-runtime-windows-x64.zip
-          jq -n --arg tag "$TAG" --arg revision "$GITHUB_SHA" --arg url "$base/$zip"             --arg sha256 "$(cut -d' ' -f1 "$zip.sha256")"             '{schemaVersion:1,version:$tag,frameworkRevision:$revision,assets:[{platform:"windows",architecture:"x64",url:$url,sha256:$sha256}]}'             > runtime-manifest.json
+          win=fyso-runtime-windows-x64.zip mac=fyso-runtime-macos-arm64.zip
+          jq -n --arg tag "$TAG" --arg revision "$GITHUB_SHA" \
+            --arg wurl "$base/$win" --arg wsha "$(cut -d' ' -f1 "$win.sha256")" \
+            --arg murl "$base/$mac" --arg msha "$(cut -d' ' -f1 "$mac.sha256")" \
+            '{schemaVersion:1,version:$tag,frameworkRevision:$revision,assets:[
+              {platform:"windows",architecture:"x64",url:$wurl,sha256:$wsha},
+              {platform:"macos",architecture:"arm64",url:$murl,sha256:$msha}]}' > runtime-manifest.json
           sha256sum -- * > SHA256SUMS
           sha256sum -c SHA256SUMS
           {
             echo '<!-- fyso-windows-zip-preview -->'
-            printf 'Windows 11 x64 ZIP preview from revision %s.\n' "$GITHUB_SHA"
+            printf 'Desktop ZIP preview (Windows 11 x64, macOS arm64) from revision %s.\n' "$GITHUB_SHA"
             echo
             echo 'Close Fyso before updating. Run the following command in PowerShell.'
             echo
@@ -121,19 +144,25 @@ jobs:
             printf "& ([scriptblock]::Create((Invoke-RestMethod '%s/install.ps1'))) -Tag '%s'\n" "$base" "$TAG"
             echo '```'
             echo
+            echo 'On macOS (Apple silicon), run in Terminal:'
+            echo
+            echo '```sh'
+            printf "curl -fsSL '%s/install.sh' | bash -s -- --tag '%s'\n" "$base" "$TAG"
+            echo '```'
+            echo
             echo "Tinyauth binary, corresponding source and build recipe: https://github.com/$GH_REPO/releases/tag/tinyauth-v5.2.0"
           } > ../notes.md
           if gh release view "$TAG" --json isPrerelease,isDraft,body,assets > ../previous.json; then
             jq -e '.isPrerelease and (.isDraft | not) and (.body | startswith("<!-- fyso-windows-zip-preview -->"))' ../previous.json
             # Replace the runtime manifest last so it never advertises a ZIP still being uploaded.
-            gh release upload "$TAG" ./*.zip ./*.sha256 ./*.tar.gz ./*.exe Tinyauth-LICENSE install.ps1 SHA256SUMS --clobber
+            gh release upload "$TAG" ./*.zip ./*.sha256 ./*.tar.gz ./*.exe Tinyauth-LICENSE install.ps1 install.sh SHA256SUMS --clobber
             gh release upload "$TAG" runtime-manifest.json --clobber
             jq -r '.assets[].name' ../previous.json | while IFS= read -r name; do
               if [[ ! -f "$name" ]]; then gh release delete-asset "$TAG" "$name" --yes; fi
             done
             gh release edit "$TAG" --notes-file ../notes.md --prerelease --latest=false
           else
-            gh release create "$TAG" ./* --target "$GITHUB_SHA" --title "Fyso Windows ZIP preview ($TAG)"               --notes-file ../notes.md --prerelease --latest=false
+            gh release create "$TAG" ./* --target "$GITHUB_SHA" --title "Fyso desktop ZIP preview ($TAG)"               --notes-file ../notes.md --prerelease --latest=false
           fi
 
   live-create:
