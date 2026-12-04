@@ -83,8 +83,7 @@ for tool, version in tools:
 by_tool = {t: step_id(t) for t, _ in tools}
 # setup: age key, sops file and the first web user (node + yaml glue, bcrypt by caddy).
 setup_deps = ["trust"] + [by_tool[t] for t in ["aqua:FiloSottile/age", "aqua:getsops/sops", "core:node", "npm:yaml", "aqua:caddyserver/caddy"] if t in by_tool]
-# The web login (Tinyauth): Linux downloads the upstream binary; macOS copies the one bundled
-# in the app (and builds it only without one). It runs alongside the other tools and setup.
+# The web login uses the bundled or downloaded Fyso binary alongside tools and setup.
 web_deps = ["trust"] + [by_tool[t] for t in ["core:node"] if t in by_tool]
 lines += [
     "  - id: web_auth",
@@ -104,7 +103,8 @@ lines += [
     "      git add . && git commit -q -m \"chore: initialize Fyso project\"",
     "    depends: [setup]",
     "  - id: start",
-    "    run: cd \"$DIR\" && \"$MISE\" run up",
+    "    run: >-",
+    "      cd \"$DIR\" && { [ \"$ENGINE\" != pi ] || \"$MISE\" install; } && \"$MISE\" run up",
     f"    depends: [{', '.join(['git'] + ids + ['web_auth'])}]",
 ]
 ids.append("web_auth")

@@ -93,7 +93,14 @@ def copy(bundle, manifest, source, target, *answers):
     )
 
 
-def web_auth(bundle, manifest, project):
+def web_auth(bundle, manifest, project, mise):
+    if (Path(project) / "framework/scripts/cache-tinyauth.cjs").is_file():
+        packaged = (bundle / manifest["tinyauth"]["executable"]).parent
+        subprocess.run([mise, "run", "web-auth:install"], cwd=project, check=True,
+                       env={**os.environ, "FYSO_TINYAUTH_PACKAGED_DIR": str(packaged),
+                            "MISE_TASK_RUN_AUTO_INSTALL": "false"})
+        return
+    # Older framework snapshots still use a project-local copy.
     auth = manifest["tinyauth"]
     destination = Path(project) / ".data/web-auth/bin"
     destination.mkdir(parents=True, exist_ok=True)

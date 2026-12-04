@@ -36,8 +36,12 @@ try {
         $python = Join-Path $bundle $manifest.python.executable
         & $python $env:FYSO_RUNTIME_HELPER link $bundle $mise
         if ($LASTEXITCODE -ne 0) { throw 'Could not link the bundled Windows runtime tools.' }
-        & $python $env:FYSO_RUNTIME_HELPER web-auth $bundle $project
+        & $python $env:FYSO_RUNTIME_HELPER web-auth $bundle $project $mise
         if ($LASTEXITCODE -ne 0) { throw 'Could not install the bundled Windows web login.' }
+        if (Test-Path -LiteralPath (Join-Path $project '.miserc.toml') -PathType Leaf) {
+            & $mise install
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install the generated project profiles.' }
+        }
     } else {
         & $mise exec core:node@24.15.0 -- node $bootstrap
         if ($LASTEXITCODE -ne 0) { throw 'Could not provision the verified Windows release binaries.' }

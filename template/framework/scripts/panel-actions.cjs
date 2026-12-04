@@ -48,10 +48,12 @@ function signedIn(command) {
  * extension's setup step: pending while a required secret is empty, then its check's verdict.
  */
 async function check(tmp, team, env) {
+  const piReady = signedIn('pi auth check --provider openai-codex --no-refresh');
   const engines = {
     FYSO_CLAUDE_OK: signedIn('claude auth status'),
     FYSO_CODEX_OK: signedIn('codex login status'),
-    FYSO_PI_OK: signedIn('pi auth check --provider openai-codex --no-refresh'),
+    FYSO_PI_INSTALLED: piReady || signedIn('pi --version'),
+    FYSO_PI_OK: piReady,
     FYSO_DAGU_OK: await require('./health-windows.cjs').check('dagu', env).then(() => true, () => false),
   };
   omb(['models', '--json'], {out: path.join(tmp, 'models.json')});

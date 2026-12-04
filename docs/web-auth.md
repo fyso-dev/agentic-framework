@@ -244,18 +244,20 @@ requires supported upstream identity integration and separate acceptance.
 
 ## Native installation and verification
 
-`mise run web-auth:install` installs the unmodified pinned Tinyauth (D87). On Linux it
-downloads the upstream release binary (`tinyauth-amd64`/`tinyauth-arm64`) and checks the
-SHA-256 pinned in `mise.toml`. Upstream publishes no macOS binary: the installer app
-bundles a universal one built from the pinned source tag (archive checked against
-`FYSO_TINYAUTH_SHA256`), and the task copies it into
-`${XDG_CACHE_HOME:-~/.cache}/fyso/web-auth/<version>-<source sha256>-darwin/` only when the
-bundle's version, source checksum and binary checksum match the project's pins. Without a
-matching bundle it builds that source once per machine into the same cache, with the
-pinned Go and pnpm (`FYSO_TINYAUTH_GO`, `FYSO_TINYAUTH_PNPM`, installed on demand) and the
-upstream lockfiles. Each project copies the cached binary after checking its SHA-256; a
-different pin never reuses it. No Docker, custom auth server or Caddy plugin is added.
-`mise run up` ensures the binary exists before starting services.
+`mise run web-auth:install` prepares the pinned Tinyauth and `mise run up` checks it again
+before starting services (D107). The installer verifies Fyso release assets against the
+versioned `SHA256SUMS`, including assets shipped in runtime bundles. The macOS installer
+can also supply its signed universal binary with matching version, source checksum
+(`FYSO_TINYAUTH_SHA256`) and recorded binary checksum. Windows also checks the PE
+machine type against the host.
+
+The cache lives at `${XDG_CACHE_HOME:-$HOME/.cache}/fyso/tinyauth/<version>/<os>-<arch>/`
+on Unix and `%LOCALAPPDATA%\Fyso\tinyauth\<version>\windows-<arch>\` on Windows.
+The installer verifies the cached bytes against the recorded checksum on reuse and
+stages replacements before publishing them atomically. Unix projects use a symlink
+at `.data/web-auth/bin/tinyauth`. Windows uses a copy at `.data/web-auth/bin/tinyauth.exe`
+so executable launch works without link privileges or a requirement to share a volume
+with the cache. Existing project copies are migrated at the next install or startup.
 
 `mise run doctor` checks the native authority and verifies unauthenticated page/API
 boundaries, including rejection of technical Basic credentials at the browser

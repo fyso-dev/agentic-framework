@@ -3,12 +3,40 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir, selftestProbes, sandboxedCommands } = require('../template/framework/scripts/confine.cjs');
+const { resolveRuntime, policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir, selftestProbes, sandboxedCommands } = require('../template/framework/scripts/confine.cjs');
 
 function fixture(fn) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'confine-')));
   try { return fn(home); } finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
+
+test('strict confinement resolves srt on PATH or installs the pinned package once', () => fixture(home => {
+  const tools = path.join(home, 'tools');
+  const install = path.join(home, 'install');
+  const srt = path.join(install, 'bin', 'srt');
+  const log = path.join(home, 'mise.log');
+  fs.mkdirSync(tools);
+  fs.writeFileSync(path.join(tools, 'mise'), `#!/bin/sh
+[ "$PWD" = / ] || exit 2
+echo "$*" >> "$LOG"
+case "$1" in
+  where) [ -f "$SRT" ] && echo "$INSTALL" ;;
+  install) mkdir -p "$INSTALL/bin" && touch "$SRT" ;;
+esac
+`, {mode: 0o755});
+  const env = {PATH: `${tools}:/usr/bin:/bin`, LOG: log, SRT: srt, INSTALL: install, FYSO_SANDBOX_RUNTIME: '0.0.83'};
+  fs.symlinkSync('mise', path.join(tools, 'srt'));
+  assert.equal(resolveRuntime(env), srt);
+  assert.equal(resolveRuntime(env), srt);
+  fs.unlinkSync(path.join(tools, 'srt'));
+  const spec = 'npm:@anthropic-ai/sandbox-runtime@0.0.83';
+  assert.equal(fs.readFileSync(log, 'utf8'), `where ${spec}\ninstall ${spec}\nwhere ${spec}\nwhere ${spec}\n`);
+  fs.symlinkSync(srt, path.join(tools, 'srt'));
+  fs.chmodSync(srt, 0o700);
+  fs.unlinkSync(log);
+  assert.equal(resolveRuntime(env), srt);
+  assert.equal(fs.existsSync(log), false);
+}));
 
 test('a project reads and writes its folder; home, siblings and shared keys are denied', () => fixture(home => {
   const root = path.join(home, 'projects/demo');

@@ -27,6 +27,9 @@ class InstallerDag(unittest.TestCase):
         # The web login is never built at install time: no Go or pnpm step (D87).
         self.assertNotIn('core:go', text)
         self.assertNotIn('core:pnpm', text)
+        self.assertNotIn('npm:@earendil-works/pi-coding-agent', text)
+        self.assertNotIn('npm:@anthropic-ai/sandbox-runtime', text)
+        self.assertIn('[ "$ENGINE" != pi ] || "$MISE" install', text)
         self.assertIn('shell: bash', text)
         # Tools never wait for the project; npm packages wait only for Node (D87).
         self.assertRegex(text, r'id: tool_openmausbot\n    run: cd / && MISE_NPM_PACKAGE_MANAGER=npm MISE_NODE_VERSION=[0-9.]+ "\$MISE" install "npm:openmausbot@.*"\n    depends: \[tool_node\]')

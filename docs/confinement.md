@@ -38,7 +38,7 @@ through Dagu, which is confined.
 ## How
 
 - `framework/scripts/confine.cjs` wraps a command with [Anthropic's sandbox-runtime](https://github.com/anthropics/sandbox-runtime)
-  (`srt`, pinned in `mise.toml`) used as a library: Seatbelt on macOS, bubblewrap on Linux.
+  (`srt`) used as a library: Seatbelt on macOS, bubblewrap on Linux. In strict mode, the launcher uses `srt` from PATH or asks mise to install the version pinned by `FYSO_SANDBOX_RUNTIME` on first use (D107).
   Only the file system and local IPC are restricted (no `allowedDomains`, so no proxy and
   no network namespace).
 - `lib.sh` `confined_exec` is `clean_exec` through `confine.cjs`; `run-omb.sh` and

@@ -123,10 +123,37 @@ function toolchain(env, home, denyRead, platform) {
   return [...dirs].filter(dir => inside(dir, home) && !denied.some(d => inside(dir, d) || inside(d, dir)));
 }
 
+function resolveRuntime(env = process.env) {
+  try {
+    const cli = require('./which.cjs').which('srt', env);
+    // A host-wide mise shim can exist without an active srt.
+    if (path.basename(cli) !== 'mise') return cli;
+  }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+
+  const version = env.FYSO_SANDBOX_RUNTIME;
+  if (!/^\d+\.\d+\.\d+$/.test(version || '')) fail('FYSO_SANDBOX_RUNTIME must pin a sandbox-runtime version');
+  const spec = `npm:@anthropic-ai/sandbox-runtime@${version}`;
+  // This is a machine-level lookup of an explicit pin. The service launcher
+  // clears the project's secrets environment, so do not load its mise config.
+  const cwd = path.parse(process.cwd()).root;
+  const where = () => execFileSync('mise', ['where', spec], {
+    cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+  let directory;
+  try { directory = where(); }
+  catch {
+    execFileSync('mise', ['install', spec], {
+      cwd, env: {...env, MISE_NPM_PACKAGE_MANAGER: 'npm', MISE_NODE_VERSION: process.versions.node}, stdio: 'inherit',
+    });
+    directory = where();
+  }
+  return fs.realpathSync(path.join(directory, 'bin', 'srt'));
+}
+
 async function runtime() {
-  let cli;
-  try { cli = require('./which.cjs').which('srt'); }
-  catch { fail("sandbox-runtime is missing; run 'mise install'"); }
+  if (!['darwin', 'linux'].includes(process.platform)) fail(`no OS sandbox for ${process.platform}; set FYSO_CONFINE=off to run unconfined`);
+  const cli = resolveRuntime();
   const {SandboxManager} = await import(pathToFileURL(path.join(path.dirname(cli), 'index.js')).href);
   if (!SandboxManager.isSupportedPlatform()) fail(`no OS sandbox for ${process.platform}; set FYSO_CONFINE=off to run unconfined`);
   const deps = SandboxManager.checkDependencies();
@@ -366,7 +393,7 @@ async function selftest(argv) {
   });
 }
 
-module.exports = {policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir, selftestProbes, sandboxedCommands, ENGINES};
+module.exports = {resolveRuntime, policy, parseArgs, macosSocketRules, sandboxConfig, gitIdentity, scratchDir, selftestProbes, sandboxedCommands, ENGINES};
 
 if (require.main === module) {
   const [mode, ...rest] = process.argv.slice(2);

@@ -63,6 +63,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Project preparation failed at $file." }
     }
     if (!$env:FYSO_AUTH_UPSTREAM) {
+        & (Join-Path $PSScriptRoot 'install-web-auth.ps1')
         & (Join-Path $PSScriptRoot 'prepare-web-auth.ps1')
     }
     $control = & node.exe (Join-Path $PSScriptRoot 'windows-stack.cjs')
