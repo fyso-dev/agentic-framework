@@ -213,13 +213,13 @@ jobs:
       # app's own sign-in, form, install and connection step; then the grant, the access the list
       # shows, the panel's Fyso Business sign-in, the panel's extension update, the extension's two
       # scheduled workflows through Dagu, the setup and extension checks, Stop and Start. Windows
-      # natively (the installed app, no visible window); Linux with the development Electron and an
-      # unconfined project (FYSO_LIVE_CONFINE=off: the runner lacks the confinement prerequisites).
+      # natively (the installed app, no visible window); macOS with development Electron; Linux with
+      # development Electron and an unconfined project (the runner lacks confinement prerequisites).
       # The template is this checkout and the extension the commit above.
       - name: Check out fyso-ext-biz for the Fyso Business create
         id: extension
         if: >-
-          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'linux-x64' || matrix.name == 'windows-x64') &&
+          ${{ !cancelled() && steps.installed.outputs.app && (matrix.name == 'linux-x64' || matrix.name == 'windows-x64' || runner.os == 'macOS') &&
           (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'desktop-live-create')) }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -245,8 +245,10 @@ jobs:
           [ -n "$FYSO_LIVE_APP" ] || unset FYSO_LIVE_APP
           if [ "$RUNNER_OS" = Windows ]; then
             FYSO_EXT_BIZ_SOURCE="$(cygpath -w "$FYSO_EXT_BIZ_SOURCE")" FYSO_SOURCE="$(cygpath -w "$FYSO_SOURCE")" node driver/live-biz.ts
-          else
+          elif [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a node driver/live-biz.ts
+          else
+            node driver/live-biz.ts
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}

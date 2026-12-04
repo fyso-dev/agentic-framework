@@ -106,6 +106,83 @@ mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG
 
 `.github/workflows/desktop.yml` runs unit tests, type checking, packaging, an installed smoke test and a publication dry run. The `desktop-live-create` pull request label or a manual run adds the packaged create and lifecycle check on macOS and native Windows: it creates a local environment from the installed app, starts it from the list, signs in to its panel with the password "Copiar contraseña" copied, and stops it (`driver/live-create.ts`; on Windows it also fails if any window of the environment shows, `driver/windows-watch.ts`). On Linux and Windows the same label brings an environment from a fake Fyso Business (`driver/live-biz.ts` against `driver/fake-biz.ts`, which also answers the extension's own server calls, unlike the app-only `test/biz/fake-biz.ts`): sign-in, organization, create, grant, access, the panel's Fyso Business sign-in, the panel's extension update, the extension's scheduled workflows, the setup and extension checks, Stop and Start. A push that rebuilds the preview also runs this check on Windows before publication. `driver/return.ts` checks locally that a Dock click or a second launch during a Fyso Business sign-in keeps the sign-in on screen and that the browser coming back brings the window to the front on the organization (against `test/biz/fake-biz.ts`).
 
+## Workbench
+
+Run from the repository root with the Node version pinned in [mise.toml](mise.toml) and the
+[desktop prerequisites](#what-each-system-needs). The launcher installs the pinned npm dependencies
+if needed. In source mode it also fetches the pinned Electron binary and, on macOS and Linux,
+stages the installer using Python 3 and mise.
+
+| Host | Playwright UI | Headless test runner |
+| --- | --- | --- |
+| macOS or Linux | `bash installer/desktop/scripts/workbench.sh --workbench` | `bash installer/desktop/scripts/workbench.sh` |
+| Linux without a display | `xvfb-run -a bash installer/desktop/scripts/workbench.sh --workbench` (with a way to view that display) | `xvfb-run -a bash installer/desktop/scripts/workbench.sh` |
+| Windows PowerShell 5.1 | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1 --workbench` | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1` |
+
+In UI mode, select **@local** or **@biz** in the tag filter, or run a single case. The first UI run downloads Playwright's pinned
+Chromium for the workbench itself. The Electron app still requires a display in headless runner
+mode. On Linux, an unpackaged Electron without a root-owned `4755` `chrome-sandbox` uses the
+development fallback described in [electron.sh](scripts/electron.sh). Packaged runs retain their
+Chromium sandbox.
+
+- **First-run smoke** opens the real app on an empty registry and checks the Local and Fyso
+  Business choices.
+- **Create a local environment** takes the Local path, selects Claude, submits the form and
+  records the observed installer stages and times. On macOS and Linux the installer must reach
+  `done` or return a `partial` at doctor whose only failed checks are for engine sign-in. Native
+  Windows must reach `done` and register a native environment.
+- **Lifecycle from the list** provisions its own environment so the case can also run by itself.
+  A sign-in-only partial is registered in the disposable test registry to exercise the list.
+  The case checks Start, the gateway's response to an anonymous request, sign-in with the copied
+  password, absence of that password from the desktop page, and Stop. Windows also watches for
+  stray environment windows and verifies the copied credential across the gateway services.
+
+- **Create an environment from Fyso Business** signs in, selects the organization, creates the
+  environment, verifies its grant and access, signs in to the panel, updates the Biz extension,
+  runs its scheduled workflows and checks, then exercises Stop and Start.
+
+The Biz case starts its own fake Biz on a free loopback port by default. It needs no Docker or
+Biz account. It uses a Pi test credential inside the disposable fixture and makes no model calls.
+The extension is cloned into the case directory at the same test revision as desktop CI.
+The panel update moves it to a second pinned revision. Set `FYSO_EXT_BIZ_SOURCE` to a local
+fyso-ext-biz Git checkout to use it as the clone source.
+
+| Host | Fake Biz only | Local Biz stack |
+| --- | --- | --- |
+| macOS or Linux | `bash installer/desktop/scripts/workbench.sh --grep @biz` | `bash installer/desktop/scripts/workbench.sh --biz-local --biz-root /path/to/fyso-business --grep @biz` |
+| Linux without a display | Prefix the commands with `xvfb-run -a` | Prefix the commands with `xvfb-run -a` |
+| Windows PowerShell 5.1 | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1 --grep '@biz'` | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1 --biz-local --biz-root C:\path\to\fyso-business --grep '@biz'` |
+
+Add `--workbench` to open the Playwright UI with either Biz mode. For local Biz, start
+`npm run local:full:up` from the fyso-business checkout first. Use `--biz-root` or set
+`FYSO_BUSINESS_ROOT` to that checkout. The launcher checks Biz and fake-fyso health and
+validates `.data/local/credentials.env` against `infra/local/seed/organizacion.json`. The main
+case signs in as the seeded owner. The local-only access case checks that Biz refuses an MCP
+grant to the seeded `sinacceso` person. The cases keep seed credentials in memory and omit
+screenshots, traces and application log attachments in local Biz mode. They attempt to revoke
+the environment's own grants at teardown. The shared fake-fyso dataset is left intact, so the
+workbench never calls its global reset endpoint. The stack can retain OAuth client registrations
+and web sessions until they expire or the stack is reset.
+
+Use `--app <path>` or set `FYSO_LIVE_APP` to drive a packaged executable. For a macOS bundle, point
+to its executable inside `Contents/MacOS`. Source mode generates the test project from this
+checkout's Git `HEAD` unless you set `FYSO_SOURCE` and/or `FYSO_REF`.
+`--port 47720` or `FYSO_LIVE_PORT` changes the starting point for the free 20-port block search.
+Each environment receives a fresh block, including when a case is rerun in UI mode.
+`--grep "create a local environment"` selects just the create case.
+
+The pinned tools come from this machine's mise installs (only installed tool versions are
+shared; mise's config, state and cache stay in the run folder). `--clean-mise` installs them
+from scratch, as a new machine does. On macOS that needs mise 2026.12.2 or later: earlier
+native-tls builds, such as Homebrew's, cannot reach Sigstore's CDN and the tool install fails
+(jdx/mise#16409). The launcher warns about it.
+
+Each case has a temporary registry, Chromium profile, XDG folders and project directory. The
+headless runner prints the HTML report location. Successful runs retain the report and remove
+the case directories by default. Use `--keep` to retain the whole run folder. Failed headless
+runs retain the whole folder for diagnosis. **Keep the UI timeline, traces, screenshots, logs and
+HTML report local. They may contain the generated password of the disposable panel.**
+
 ## Signing
 
 Nothing is signed with a certificate today. The workflows are ready for it: when these repository secrets exist, electron-builder uses them, and when they do not, the build stays unsigned (macOS: ad hoc). A macOS build signed with a Developer ID updates itself ([Updates](#updates)); the app tells from its own signature at start.

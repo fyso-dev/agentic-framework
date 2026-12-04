@@ -54,6 +54,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Engine and model selection: Pi beta integration in progress (D77), switching, mixed providers and recommendations (open issue) | [engine-selection.md](engine-selection.md) |
 | Local web users, shared sessions, application ACLs and future identity providers (D40) | [web-auth.md](web-auth.md) |
 | Desktop app: one Electron app for every OS, first-run choice between a local and a Fyso Business environment, switching (plan and status: F1 registry, F2 window and tray, F3 create a local environment, F4 first-run choice and Fyso Business import by organization and department, F5 switching and persistence across both origins, F6 packages for Linux, macOS and Windows built and smoke-run in CI, environments inside WSL2 on Windows, a rolling `desktop-preview` prerelease on merge that the installed app updates from (D105), a permanent `desktop-v<version>` release per build and the winget package `Fyso.Desktop` (D106); proposed, not merged) | [desktop-app-plan.md](desktop-app-plan.md) · [installer/desktop/README.md](../installer/desktop/README.md) |
+| Desktop local and Fyso Business environment creation and lifecycle checks (Playwright UI and headless runner) | [Workbench](../installer/desktop/README.md#workbench) |
 | Biz-managed access: delivery scope, identity proof and [access by department](biz-access-delivery.md#access-by-department-replaces-project-binding) | [Delivery brief](biz-access-delivery.md) · [proposed policy capability slot](extensions-contract.md#proposed-policy-capability-slot) |
 | Private HTTPS with Cloudflare DNS-01 (D78; implementation in progress) | [cloudflare-extension.md](cloudflare-extension.md) |
 | Shared-access people directory, a page of the human-requests extension, without login accounts (D76) | [people-directory.md](people-directory.md) |
@@ -118,6 +119,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-04: **Desktop environment creation workbench.** Playwright UI and the headless reporter drive the shared local and Fyso Business CI flows. The Biz workbench puts the age key in the disposable Unix home so scheduled Dagu workflows can find it after the service clears custom environment variables. The default Biz target is a per-case fake. The local stack target checks health and the seed before login. Each create gets a fresh port block because the Unix installer can reject a recently stopped block with connections in TIME_WAIT. [Workbench](../installer/desktop/README.md#workbench)
 
 2026-12-04: **The Windows runtime bundle shipped without the framework workflow links.** `fyso-runtime-ff890e684136` held 2 of the 19 files in `template-source/template/project/workflows`: the 17 Git symlinks were lost between the runner checkout and the ZIP. Projects the desktop app created from it had no `fyso-bot-architect`, and the Fyso Business connection failed with a 404 from Dagu. That bundle also predates the startup restore above, so republishing from `main` already covers new projects. The Windows bundle build now writes every template symlink as its target text from Git, which Windows startup turns into workflows.
 

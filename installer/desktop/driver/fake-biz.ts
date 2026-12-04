@@ -10,6 +10,8 @@
 //   const biz = await startFakeBiz({ organization: "acme" });   // biz.url, biz.requests, biz.close()
 //
 // Run alone (`node driver/fake-biz.ts`), it listens on FAKE_BIZ_PORT (default 0) and prints its URL.
+import assert from "node:assert/strict";
+import type { BizTarget } from "./biz-flow.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -290,4 +292,26 @@ if (import.meta.main) {
   console.log(biz.url);
   process.on("SIGINT", () => void biz.close().then(() => process.exit(0)));
   process.on("SIGTERM", () => void biz.close().then(() => process.exit(0)));
+}
+
+/** The fake exercises the same browser handoff in CI and in the workbench. */
+export async function fakeBizTarget(pi: boolean): Promise<BizTarget & Pick<FakeBiz, "close">> {
+  const biz = await startFakeBiz({
+    organization: "acme", organizationName: "Acme",
+    teamModel: pi ? "pi/openai-codex/gpt-6-luna" : "claude/claude-sonnet-5",
+  });
+  return {
+    url: biz.url,
+    expectedTeam: FAKE_TEAM,
+    land: async (url) => (await fetch(url)).status,
+    authorize: async (url) => {
+      const response = await fetch(url, { redirect: "manual" });
+      return { status: response.status, location: response.headers.get("location") ?? "" };
+    },
+    evidence: () => ({
+      bizRequests: biz.requests, bizUnknown: biz.unknown, bizGranted: biz.granted, bizRevoked: biz.revoked,
+    }),
+    verify: () => assert.deepEqual(biz.unknown, [], "the fake Biz got requests it does not know"),
+    close: biz.close,
+  };
 }
