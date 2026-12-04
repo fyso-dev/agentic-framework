@@ -21,9 +21,10 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 
 | Topic | Where |
 |---|---|
-| Decisions log (D1–D108; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
+| Decisions log (D1–D109; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
 | Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) |
 | Windows test preview by PowerShell (D108) | [Try the Windows preview](../installer/desktop/README.md#try-the-windows-preview) |
+| "Que lo arregle {engine}": the AI engine fixes a failed environment creation (desktop) or a failed Setup step (panel) inside the project and writes a redacted report, published only on click (D109) | [Desktop](../installer/desktop/README.md#let-the-engine-fix-it) · [panel spec](panel-spec.md#2-puesta-a-punto-home-setup-checklist) · [panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109) |
 | Prebuilt framework archive (opt-in beta) | [ADR 0006](adr/0006-compiled-framework.md) |
 
 ## Layer 2 — Architecture
@@ -119,6 +120,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-04: **"Que lo arregle {engine}" in the panel (D109).** Every failed Setup step offers the project's engine when it is signed in. Dagu 2.24.0 already serves what the panel needs: a step's stdout through `GET /dag-runs/{name}/{id}/steps/{step}/log?tail=N` (stderr is a separate file, so the glue keeps the engine's raw stream in `agent.log` and prints only short lines) and `POST …/stop`. `continue_on: failure` on the engine step lets the report step run after the engine exits with an error (the run ends `partially_succeeded`), checked with the pinned Dagu in an isolated `DAGU_HOME`. The glue (`setup-fix.cjs`) is tested with a fake `claude` on `PATH`. Not verified yet: a real engine run from a live project's panel, the stop on Windows, `gh issue create` from a project. [Panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109)
 
 2026-12-04: **Desktop environment creation workbench.** Playwright UI and the headless reporter drive the shared local and Fyso Business CI flows. The Biz workbench puts the age key in the disposable Unix home so scheduled Dagu workflows can find it after the service clears custom environment variables. The default Biz target is a per-case fake. The local stack target checks health and the seed before login. Each create gets a fresh port block because the Unix installer can reject a recently stopped block with connections in TIME_WAIT. [Workbench](../installer/desktop/README.md#workbench)
 

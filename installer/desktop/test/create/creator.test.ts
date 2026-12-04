@@ -455,3 +455,198 @@ test("Biz: removing a partial install revokes the grant it holds before the tras
   const folder = join(h.projects, "fake-project");
   assert.deepEqual([forgotten, h.trashed], [[folder], [folder]]);
 });
+
+// --- D109: "Que lo arregle <engine>" on a failed create ---
+
+const unixOnly = { skip: process.platform === "win32" && "install.py and sh wrappers on this machine; the fix commands are unit-tested in fix.test.ts" };
+
+/** sh wrappers around fake-cli.mjs named like the real commands, in a folder of their own. */
+async function fakeBin(root: string, roles: readonly string[]): Promise<string> {
+  const bin = join(root, "bin");
+  await mkdir(bin, { recursive: true });
+  const cli = join(import.meta.dirname, "fake-cli.mjs");
+  for (const role of roles) await writeFile(join(bin, role), `#!/bin/sh\nexec "${process.execPath}" "${cli}" ${role} "$@"\n`, { mode: 0o755 });
+  return bin;
+}
+
+async function until(h: Harness, what: string, ok: (view: CreateView) => boolean): Promise<CreateView> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const view = h.creator.view();
+    if (ok(view)) return view;
+    if (Date.now() > deadline) throw new Error(`no ${what}; last ${JSON.stringify(view)}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+const fixOf = (view: CreateView) => (view.kind === "partial" || view.kind === "form" ? view.fix : undefined);
+
+async function fixHarness(mode: string, roles: readonly string[], overrides: Partial<CreatorDeps> = {}) {
+  const root = await realpath(await scratch());
+  const bin = await fakeBin(root, roles);
+  const record = join(root, "calls");
+  process.env.FAKE_CLI_RECORD = record;
+  delete process.env.FAKE_CLI_REPORT;
+  const gh: string[][] = [];
+  const opened: string[] = [];
+  const copied: string[] = [];
+  const h = await harness(mode, {
+    // Only the fakes and the system's own folders (python3 for install.py): never a real gh or engine.
+    path: async () => `${bin}:/usr/bin:/bin`,
+    engineState: async () => "ready",
+    appVersion: "9.9.9",
+    redactFacts: { home: root, user: "nobody-in-particular" },
+    exec: async (command, args) => {
+      gh.push([command, ...args]);
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      return { code: 0, stdout: "https://github.com/fyso-dev/agentic-framework/issues/4242\n", stderr: "" };
+    },
+    openUrl: async (url) => void opened.push(url),
+    copyText: (text) => void copied.push(text),
+    ...overrides,
+  });
+  const calls = async () => (await readFile(join(record, "calls.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { role: string; args: string[]; cwd: string });
+  return { ...h, bin, gh, opened, copied, calls };
+}
+
+test("a failed create offers its engine; the run streams, the report comes back redacted, and only a click publishes it", unixOnly, async () => {
+  const h = await fixHarness("fail-workflow", ["claude", "gh"]);
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await h.waitFor("partial");
+  const offered = await until(h, "an offered fix", (v) => fixOf(v)?.unavailable === null);
+  assert.deepEqual(fixOf(offered), { engine: "claude", unavailable: null, run: { kind: "idle" }, publish: { kind: "idle" }, copied: false });
+  assert.equal((await readPending(h.data))?.engine, "claude", "the engine is on the pending record");
+  assert.equal(h.gh.length, 0, "nothing published or asked before a click");
+
+  await Promise.all([
+    h.creator.command({ kind: "fix-start" }),
+    h.creator.command({ kind: "fix-start" }),
+  ]);
+  const done = await until(h, "a report", (v) => fixOf(v)?.run.kind === "done");
+  const run = fixOf(done)!.run;
+  assert.ok(run.kind === "done");
+  assert.equal(run.title, "mise could not install node on a fresh machine");
+  assert.equal(run.report.includes("sk-ant-oat01-"), false, "the token is redacted");
+  assert.ok(run.report.includes("Token seen: [redacted]"));
+  assert.deepEqual([run.publishable, run.reason], [true, null]);
+  assert.deepEqual(run.lines, ["Reading the install log.", `→ Read: ${run.lines[1]!.slice("→ Read: ".length)}`, "→ Bash: mise run doctor"]);
+  assert.ok(run.lines[1]!.endsWith("context.md"));
+
+  const calls = await h.calls();
+  assert.equal(calls.length, 1, "overlapping clicks only launch one engine");
+  const [call] = calls;
+  assert.equal(call!.role, "claude");
+  assert.equal(call!.cwd, join(h.projects, "fake-project"), "the agent works in the project folder");
+  assert.equal(call!.args[0], "-p");
+  const context = /^Read the file (.+?) and follow/.exec(call!.args[1]!)![1]!;
+  const text = await readFile(context, "utf8");
+  assert.ok(text.includes("tool_node") && text.includes("9.9.9") && text.includes(join(h.projects, "fake-project")));
+  // The run's log keeps every line, the hidden ones too.
+  assert.match(await readFile(join(context, "..", "run.log"), "utf8"), /"subtype":"init"[\s\S]*some diagnostics on stderr/);
+
+  assert.deepEqual(h.gh.map((c) => c.slice(1, 3)), [["auth", "status"]], "gh only asked whether it is signed in");
+  await h.creator.command({ kind: "report-publish" });
+  const published = await until(h, "published", (v) => fixOf(v)?.publish.kind === "published");
+  assert.deepEqual(fixOf(published)!.publish, { kind: "published", url: "https://github.com/fyso-dev/agentic-framework/issues/4242" });
+  const create = h.gh[1]!;
+  assert.deepEqual(create.slice(1, 9), ["issue", "create", "--repo", "fyso-dev/agentic-framework", "--title", "mise could not install node on a fresh machine", "--body-file", create[8]!]);
+  assert.deepEqual(create.slice(9), ["--label", "installer"]);
+  assert.equal((await readFile(create[8]!, "utf8")).includes("sk-ant-oat01-"), false, "gh gets the redacted body");
+  await h.creator.command({ kind: "report-publish" });
+  assert.equal(h.gh.length, 2, "published once");
+  await h.creator.command({ kind: "report-view-issue" });
+  await h.creator.command({ kind: "report-copy" });
+  assert.deepEqual(h.opened, ["https://github.com/fyso-dev/agentic-framework/issues/4242"]);
+  assert.ok(h.copied[0]!.startsWith("# mise could not install node"));
+  assert.equal(fixOf(h.creator.view())!.copied, true);
+
+  // Removing the partial install drops the fix with it.
+  await h.creator.command({ kind: "remove" });
+  const form0 = await h.waitFor("form");
+  assert.equal(fixOf(form0), undefined);
+});
+
+test("gh missing or signed out: the report opens GitHub's new-issue page instead", unixOnly, async () => {
+  const h = await fixHarness("fail-workflow", ["claude"]);
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await until(h, "an offered fix", (v) => fixOf(v)?.unavailable === null);
+  await h.creator.command({ kind: "fix-start" });
+  const done = await until(h, "a report", (v) => fixOf(v)?.run.kind === "done");
+  const run = fixOf(done)!.run;
+  assert.ok(run.kind === "done" && !run.publishable && run.reason === "no-gh");
+  await h.creator.command({ kind: "report-publish" });
+  assert.equal(h.gh.length, 0, "never gh without one");
+  await h.creator.command({ kind: "report-open" });
+  assert.equal(h.opened.length, 1);
+  assert.ok(h.opened[0]!.startsWith("https://github.com/fyso-dev/agentic-framework/issues/new?title=mise%20could%20not"));
+  assert.deepEqual(fixOf(h.creator.view())!.publish, { kind: "opened", truncated: false });
+
+  const out = await fixHarness("fail-workflow", ["claude", "gh"], { exec: async () => ({ code: 1, stdout: "", stderr: "not logged in" }) });
+  await out.creator.command({ kind: "start", origin: "local", form });
+  await until(out, "an offered fix", (v) => fixOf(v)?.unavailable === null);
+  await out.creator.command({ kind: "fix-start" });
+  const unauth = fixOf(await until(out, "a report", (v) => fixOf(v)?.run.kind === "done"))!.run;
+  assert.ok(unauth.kind === "done" && unauth.reason === "unauthenticated" && !unauth.publishable);
+});
+
+test("nothing created: the agent works in its own run folder and only reports", unixOnly, async () => {
+  const h = await fixHarness("refuse", ["codex"]);
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, engine: "codex" } });
+  const failed = await until(h, "an offered fix", (v) => v.kind === "form" && v.error?.kind === "failed" && fixOf(v)?.unavailable === null);
+  assert.equal(fixOf(failed)!.engine, "codex");
+  await h.creator.command({ kind: "fix-start" });
+  const done = await until(h, "a report", (v) => fixOf(v)?.run.kind === "done");
+  const [call] = await h.calls();
+  assert.equal(call!.role, "codex");
+  assert.ok(call!.cwd.startsWith(join(h.data, "fix")), call!.cwd);
+  assert.deepEqual(call!.args.slice(0, 7), ["exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-C", call!.cwd]);
+  const context = await readFile(join(call!.cwd, "context.md"), "utf8");
+  assert.ok(context.includes("Only diagnose and report"));
+  const finished = fixOf(done)!.run;
+  assert.deepEqual(finished.kind === "done" ? finished.lines : null, ["Reading the install log.", "→ shell: mise run doctor"]);
+  // A new attempt drops the old failure and its fix.
+  process.env.FAKE_MODE = "done";
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await h.waitFor("done");
+});
+
+test("the button only when the engine is ready here and its command is found", unixOnly, async () => {
+  const signedOut = await fixHarness("fail-workflow", ["claude"], { engineState: async () => "signed-out" });
+  await signedOut.creator.command({ kind: "start", origin: "local", form });
+  const v1 = await until(signedOut, "unavailable", (v) => fixOf(v) !== undefined && fixOf(v)!.unavailable !== "checking");
+  assert.equal(fixOf(v1)!.unavailable, "signed-out");
+  await signedOut.creator.command({ kind: "fix-start" });
+  assert.deepEqual(await signedOut.calls(), [], "never run when not offered");
+  assert.equal(fixOf(signedOut.creator.view())!.run.kind, "idle");
+
+  const missing = await fixHarness("fail-workflow", [], { engineState: async () => "missing" });
+  await missing.creator.command({ kind: "start", origin: "local", form });
+  assert.equal(fixOf(await until(missing, "unavailable", (v) => fixOf(v)?.unavailable === "missing"))!.unavailable, "missing");
+
+  // Ready, but its command is not on the PATH (Pi without the project's mise).
+  const notFound = await fixHarness("fail-workflow", [], { path: async () => "/usr/bin:/bin", miseWhich: async () => null });
+  await notFound.creator.command({ kind: "start", origin: "local", form: { ...form, engine: "pi" } });
+  assert.equal(fixOf(await until(notFound, "not found", (v) => fixOf(v)?.unavailable === "not-found"))!.engine, "pi");
+  // Pi from the project's own mise counts as found.
+  const viaMise = await fixHarness("fail-workflow", [], { path: async () => "/usr/bin:/bin", miseWhich: async (folder, tool) => join(folder, tool) });
+  await viaMise.creator.command({ kind: "start", origin: "local", form: { ...form, engine: "pi" } });
+  assert.equal(fixOf(await until(viaMise, "offered", (v) => fixOf(v)?.unavailable !== "checking"))!.unavailable, null);
+});
+
+test("a run without a report, or stopped, ends as failed with its reason; the agent can run again", unixOnly, async () => {
+  const h = await fixHarness("fail-doctor", ["pi"]);
+  process.env.FAKE_CLI_REPORT = "none";
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, engine: "pi" } });
+  await until(h, "an offered fix", (v) => fixOf(v)?.unavailable === null);
+  await h.creator.command({ kind: "fix-start" });
+  const failed = fixOf(await until(h, "failed", (v) => fixOf(v)?.run.kind === "failed"))!.run;
+  assert.deepEqual(failed, { kind: "failed", reason: "no-report", lines: ["Reading the install log.", "→ bash: mise run doctor"] });
+  const view = h.creator.view();
+  assert.ok(view.kind === "partial" && view.canResume, "Reanudar stays offered after the agent");
+  delete process.env.FAKE_CLI_REPORT;
+  await h.creator.command({ kind: "fix-start" });
+  assert.equal(fixOf(await until(h, "a report", (v) => fixOf(v)?.run.kind === "done"))!.run.kind, "done");
+  // Resume drops the fix: it belongs to the failure it looked at.
+  await h.creator.command({ kind: "resume" });
+  assert.equal(fixOf(await h.waitFor("done")), undefined);
+});

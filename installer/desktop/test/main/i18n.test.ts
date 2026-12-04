@@ -51,6 +51,10 @@ test("both locales have the same keys, and every key the app uses exists", async
   for (const k of ["page_done", "page_failed"]) used.add(`biz.${k}`);
   for (const k of ["missing_claude", "missing_codex", "signed_out_claude", "signed_out_claude_terminal", "signed_out_codex", "signed_out_pi"]) used.add(`engines.${k}`);
   for (const r of ["missing", "exited", "timeout", "invalid", "write"]) used.add(`claude.failed_${r}`);
+  // D109: why the agent is not offered, how its run failed, and why gh cannot publish.
+  for (const u of ["checking", "missing", "signed_out", "keychain", "not_found", "wsl"]) used.add(`fix.unavailable_${u}`);
+  for (const r of ["no_report", "spawn", "cancelled"]) used.add(`fix.failed_${r}`);
+  for (const r of ["no_gh", "unauthenticated"]) used.add(`report.reason_${r}`);
   const missing = [...used].filter((key) => !(key in es));
   assert.deepEqual(missing, []);
 });

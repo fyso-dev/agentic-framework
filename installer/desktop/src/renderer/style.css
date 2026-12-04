@@ -349,3 +349,12 @@ input[name="chosen-password"] { max-width: 360px; }
 .claude-connect details[open] { display: flex; flex-direction: column; gap: 8px; }
 #create-engine-name { font-size: 14px; font-weight: 700; }
 .environment > .claude-note { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+
+/* "Que lo arregle <engine>" (D109): the agent's lines and its report. */
+.fix { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--fy-border, rgba(127,127,127,.25)); }
+.fix-lines, .fix-report {
+  margin: 8px 0 0; padding: 10px 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 12px; border-radius: var(--fy-radius-md); background: var(--fy-surface-2, rgba(127,127,127,.08));
+}
+.fix-report { max-height: 320px; }
+button.link { background: none; border: none; padding: 0; text-decoration: underline; cursor: pointer; color: inherit; }

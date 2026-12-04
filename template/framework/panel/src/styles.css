@@ -445,6 +445,14 @@ dialog.modal:focus { outline: none; }
 }
 .step.is-failed .chip { background: var(--fy-surface); }
 .chip.ok { color: var(--fy-ok); } .chip.bad { color: var(--fy-down); }
+/* "Que lo arregle <engine>" under a failed step (D109): the engine's lines, then its report. */
+.fix { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; max-width: 640px; }
+.fix h4 { font-size: 14px; font-weight: 700; }
+.fix-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.fix-log, .fix-report { width: 100%; margin: 0; padding: 10px 12px; border-radius: var(--fy-radius-box); background: var(--fy-surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+.fix-log { max-height: 220px; }
+.fix-report { max-height: 360px; }
+.fix-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .help { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 10px 12px; border-radius: var(--fy-radius-box); background: var(--fy-surface); max-width: 572px; }
 .help p { font-size: 12px; color: var(--fy-mute); }
 .step-mobile-actions { display: none; }

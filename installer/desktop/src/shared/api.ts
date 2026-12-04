@@ -4,7 +4,7 @@
 import type { Resource } from "i18next";
 import type { Phase, Stage } from "../create/events.ts";
 import type { Missing, PrerequisitesFix } from "../create/preflight.ts";
-import type { CreateForm, FormField } from "../create/request.ts";
+import type { CreateForm, Engine, FormField } from "../create/request.ts";
 import type { Access } from "../environments/access.ts";
 import type { SignIn } from "../environments/project.ts";
 import type { RunState } from "../environments/state.ts";
@@ -13,7 +13,7 @@ import type { BizDepartment, BizProject } from "../biz/reading.ts";
 import type { EngineState, EngineStates } from "../engines/engines.ts";
 
 export type { SignIn };
-export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, EngineState, EngineStates, FormField, Missing, Phase, RunState, Stage };
+export type { Access, BizCommand, BizDepartment, BizFailureReason, BizProject, BizView, CreateForm, Engine, EngineState, EngineStates, FormField, Missing, Phase, RunState, Stage };
 
 export type ActionKind = "start" | "stop" | "open-panel" | "open-folder" | "copy-password" | "remove";
 export const ACTION_KINDS: readonly ActionKind[] = ["start", "stop", "open-panel", "open-folder", "copy-password", "remove"];
@@ -90,6 +90,48 @@ export type CreateError =
   | { readonly kind: "biz-expired" }
   | { readonly kind: "failed"; readonly message: string | null; readonly log: string };
 
+/**
+ * Why "Que lo arregle <engine>" (D109) is not offered: still looking, the engine's own state
+ * (EngineState other than ready), its command not found, or a project inside a WSL distribution.
+ */
+export type FixUnavailable = "checking" | "missing" | "signed-out" | "keychain" | "not-found" | "wsl";
+
+/** The agent's run on a failed create. Its report is already redacted by the app. */
+export type FixRunView =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running"; readonly lines: readonly string[]; readonly cancelling: boolean }
+  | {
+      readonly kind: "done";
+      readonly title: string;
+      readonly report: string;
+      /** gh is found and signed in: "Publicar en GitHub" creates the issue itself. */
+      readonly publishable: boolean;
+      /** Why not: then "Abrir en GitHub" opens GitHub's new-issue page instead. */
+      readonly reason: "no-gh" | "unauthenticated" | null;
+      readonly lines: readonly string[];
+    }
+  | { readonly kind: "failed"; readonly reason: "no-report" | "spawn" | "cancelled"; readonly lines: readonly string[] };
+
+export type PublishView =
+  | { readonly kind: "idle" }
+  | { readonly kind: "publishing" }
+  | { readonly kind: "published"; readonly url: string }
+  /** gh refused; `message` is its own (redacted) words. */
+  | { readonly kind: "failed"; readonly message: string }
+  /** GitHub's new-issue page was opened; `truncated`: the body did not fit the URL whole. */
+  | { readonly kind: "opened"; readonly truncated: boolean };
+
+export type FixView = {
+  /** The engine the person chose for this environment. */
+  readonly engine: Engine;
+  /** Null: offered. */
+  readonly unavailable: FixUnavailable | null;
+  readonly run: FixRunView;
+  readonly publish: PublishView;
+  /** "Copiar informe" put the report in the clipboard. */
+  readonly copied: boolean;
+};
+
 export type RuntimeProgress =
   | { readonly kind: "checking" | "cached" | "verifying" | "extracting" }
   | { readonly kind: "downloading"; readonly received: number; readonly total: number | null };
@@ -99,7 +141,14 @@ export type RuntimeProgress =
  * process owns the folder (native dialog) and the partial install it may remove.
  */
 export type CreateView =
-  | { readonly kind: "form"; readonly folder: string; readonly devSource: string | null; readonly error: CreateError | null }
+  | {
+      readonly kind: "form";
+      readonly folder: string;
+      readonly devSource: string | null;
+      readonly error: CreateError | null;
+      /** With a `failed` error: the agent that can look at it (D109). */
+      readonly fix?: FixView;
+    }
   | {
       readonly kind: "running";
       readonly name: string;
@@ -128,6 +177,8 @@ export type CreateView =
       readonly canResume: boolean;
       readonly busy: "resuming" | "removing" | null;
       readonly tail: readonly string[];
+      /** With reason `failed`: the agent that can look at it (D109). */
+      readonly fix?: FixView;
     };
 
 export type CreateCommand =
@@ -138,9 +189,22 @@ export type CreateCommand =
   | { readonly kind: "remove" }
   | { readonly kind: "reset" }
   /** macOS: open Apple's installer of the Command Line Tools the preflight found missing. */
-  | { readonly kind: "install-clt" };
+  | { readonly kind: "install-clt" }
+  /** D109: run the environment's engine on the failure, stop it, and what to do with its report. */
+  | { readonly kind: "fix-start" }
+  | { readonly kind: "fix-cancel" }
+  /** `gh issue create` (only when publishable). */
+  | { readonly kind: "report-publish" }
+  /** GitHub's new-issue page in the browser, filled in. */
+  | { readonly kind: "report-open" }
+  | { readonly kind: "report-copy" }
+  /** The published issue in the browser. */
+  | { readonly kind: "report-view-issue" };
 
-export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = ["choose-folder", "start", "cancel", "resume", "remove", "reset", "install-clt"];
+export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = [
+  "choose-folder", "start", "cancel", "resume", "remove", "reset", "install-clt",
+  "fix-start", "fix-cancel", "report-publish", "report-open", "report-copy", "report-view-issue",
+];
 
 /**
  * "Conectar Claude" (D100): a long-lived Claude Code token for every environment. The token never

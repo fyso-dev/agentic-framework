@@ -8,6 +8,7 @@ import { open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Origin } from "../registry/model.ts";
 import type { Phase, Target } from "./events.ts";
+import type { Engine } from "./request.ts";
 
 export const PENDING_FILE = "pending-create.json";
 
@@ -28,6 +29,8 @@ export type PendingCreate = Target & {
   readonly startedAt: string;
   /** Where the environment comes from; absent in records written before F4 (local). */
   readonly origin?: Origin;
+  /** The AI engine chosen in the form (D109: the one offered to fix a failure); absent before it. */
+  readonly engine?: Engine;
 };
 
 /**

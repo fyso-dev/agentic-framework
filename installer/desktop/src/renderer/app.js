@@ -15,6 +15,7 @@ import i18nextModule from "./vendor/i18next.js";
 /** @typedef {import("../shared/api.ts").EnginesView} EnginesView */
 /** @typedef {import("../shared/api.ts").EngineState} EngineState */
 /** @typedef {import("../shared/api.ts").CreateForm["engine"]} Engine */
+/** @typedef {import("../shared/api.ts").FixView} FixView */
 
 /** @type {import("i18next").i18n} */
 const i18next = i18nextModule;
@@ -470,9 +471,83 @@ function renderCreate(view) {
     remove.toggleAttribute("data-busy", view.busy === "removing");
     renderTail(view.tail);
   }
+  renderFix(view.kind === "form" || view.kind === "partial" ? (view.fix ?? null) : null, view.kind === "partial" && view.canResume);
   renderBizError();
   renderNew();
   renderPending();
+}
+
+/**
+ * "Que lo arregle <engine>" (D109) under a failed create: the button (or why it is not offered),
+ * the agent's lines while it works, then its report (redacted by the app) and how to publish it.
+ * @param {FixView | null} fix
+ * @param {boolean} canResume
+ */
+function renderFix(fix, canResume) {
+  const box = byId("create-fix");
+  /** @type {HTMLButtonElement} */ (byId("create-submit")).disabled = fix?.run.kind === "running";
+  box.hidden = fix === null;
+  if (!fix) return;
+  const engine = t(`engine.${fix.engine}`);
+  const run = fix.run;
+  box.setAttribute("data-fix", run.kind);
+  const partial = createView?.kind === "partial";
+  byId("fix-lead").textContent = t(partial ? "fix.lead" : "fix.lead_no_folder", { engine });
+  byId("fix-lead").hidden = run.kind !== "idle" || fix.unavailable !== null;
+  const hint = byId("fix-hint");
+  hint.hidden = fix.unavailable === null;
+  hint.setAttribute("data-unavailable", fix.unavailable ?? "");
+  hint.textContent = fix.unavailable ? t(`fix.unavailable_${fix.unavailable.replace(/-/g, "_")}`, { engine }) : "";
+  const start = /** @type {HTMLButtonElement} */ (byId("fix-start"));
+  start.hidden = fix.unavailable !== null || run.kind === "running";
+  start.textContent = t(run.kind === "idle" ? "fix.start" : "fix.again", { engine });
+  start.className = run.kind === "done" ? "ghost" : "primary";
+  const cancel = /** @type {HTMLButtonElement} */ (byId("fix-cancel"));
+  cancel.hidden = run.kind !== "running";
+  cancel.disabled = run.kind === "running" && run.cancelling;
+  cancel.textContent = t(run.kind === "running" && run.cancelling ? "fix.cancelling" : "fix.cancel");
+  // While the agent works on the folder, the install's own choices wait.
+  for (const id of ["create-resume", "create-remove"]) {
+    if (run.kind === "running") /** @type {HTMLButtonElement} */ (byId(id)).disabled = true;
+  }
+  const status = byId("fix-status");
+  const statusText = run.kind === "running" ? t("fix.running", { engine }) : run.kind === "failed" ? t(`fix.failed_${run.reason.replace(/-/g, "_")}`, { engine }) : run.kind === "done" && canResume ? t("fix.resume_hint", { engine }) : "";
+  status.hidden = statusText === "";
+  status.textContent = statusText;
+  status.className = run.kind === "failed" ? "error" : "";
+  const lines = byId("fix-lines");
+  const shown = run.kind === "idle" ? [] : run.lines;
+  lines.hidden = shown.length === 0;
+  const atBottom = lines.scrollTop + lines.clientHeight >= lines.scrollHeight - 4;
+  lines.textContent = shown.join("\n");
+  if (atBottom) lines.scrollTop = lines.scrollHeight;
+  const report = byId("fix-report");
+  report.hidden = run.kind !== "done";
+  if (run.kind !== "done") return;
+  byId("fix-report-help").textContent = t("fix.done_help");
+  byId("fix-report-title").textContent = `${t("fix.done", { engine })}: ${run.title}`;
+  byId("fix-report-body").textContent = run.report;
+  const reason = byId("report-reason");
+  reason.hidden = run.reason === null;
+  reason.textContent = run.reason ? t(`report.reason_${run.reason.replace(/-/g, "_")}`) : "";
+  const publish = /** @type {HTMLButtonElement} */ (byId("report-publish"));
+  const p = fix.publish;
+  publish.hidden = !run.publishable || p.kind === "published";
+  publish.disabled = p.kind === "publishing";
+  publish.toggleAttribute("data-busy", p.kind === "publishing");
+  publish.textContent = t(p.kind === "publishing" ? "report.publishing" : "report.publish");
+  const open = byId("report-open");
+  open.hidden = run.publishable;
+  open.textContent = t("report.open");
+  open.className = run.publishable ? "" : "primary";
+  byId("report-copy").textContent = t(fix.copied ? "report.copied" : "report.copy");
+  const result = byId("report-result");
+  const resultText = p.kind === "published" ? t("report.published") : p.kind === "failed" ? t("report.publish_failed", { message: p.message }) : p.kind === "opened" ? t(p.truncated ? "report.opened_truncated" : "report.opened") : "";
+  result.hidden = resultText === "";
+  result.textContent = resultText;
+  result.className = p.kind === "failed" ? "error" : "";
+  byId("report-issue").hidden = p.kind !== "published";
+  byId("report-view-issue").textContent = p.kind === "published" ? p.url : "";
 }
 
 /**
@@ -521,6 +596,12 @@ form.addEventListener("submit", (event) => {
 byId("create-choose").addEventListener("click", () => void fyso.create({ kind: "choose-folder" }));
 byId("create-cancel").addEventListener("click", () => void fyso.create({ kind: "cancel" }));
 byId("create-resume").addEventListener("click", () => void fyso.create({ kind: "resume" }));
+byId("fix-start").addEventListener("click", () => void fyso.create({ kind: "fix-start" }));
+byId("fix-cancel").addEventListener("click", () => void fyso.create({ kind: "fix-cancel" }));
+byId("report-publish").addEventListener("click", () => void fyso.create({ kind: "report-publish" }));
+byId("report-open").addEventListener("click", () => void fyso.create({ kind: "report-open" }));
+byId("report-copy").addEventListener("click", () => void fyso.create({ kind: "report-copy" }));
+byId("report-view-issue").addEventListener("click", () => void fyso.create({ kind: "report-view-issue" }));
 byId("create-remove").addEventListener("click", () => void fyso.create({ kind: "remove" }));
 byId("create-open-panel").addEventListener("click", () => {
   if (createView?.kind === "done") void fyso.act("open-panel", createView.id);

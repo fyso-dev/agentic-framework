@@ -3,7 +3,7 @@
 // one stays installer/qt/runtime/install.py; bringing one from Fyso Business adds fyso-ext-biz.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { access, readFile, stat } from "node:fs/promises";
-import { join, relative, isAbsolute } from "node:path";
+import { delimiter, join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PANEL_GRANT_FILE, extensionArgs, extensionSource, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
 import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
@@ -56,9 +56,11 @@ if (nativeWindows) delete process.env.PSModulePath;
  * install.py with its locales and workflow, staged by `mise run stage-installer`
  * (installer/qt/build.py); a package carries the same folder as plain files (electron-builder.yml).
  */
+// Development only: a workbench case stands a failing install.py in (workbench/fix.spec.ts).
+const installerOverride = !app.isPackaged ? process.env.FYSO_DESKTOP_INSTALLER_RESOURCES : undefined;
 const installerResources = app.isPackaged
   ? join(process.resourcesPath, "installer")
-  : nativeWindows ? join(root, "..", "windows") : join(root, ".data", "installer", "package", "packages", "dev.fyso.setup", "data");
+  : installerOverride || (nativeWindows ? join(root, "..", "windows") : join(root, ".data", "installer", "package", "packages", "dev.fyso.setup", "data"));
 if (nativeWindows) configureNativeMise(join(installerResources, "Invoke-FysoNativeMise.ps1"));
 
 // A test or live check that sets FYSO_HOME keeps Chromium's own files there too, so it never
@@ -245,6 +247,12 @@ async function main(): Promise<void> {
     },
   );
 
+  // Development only: a folder put first on the person's PATH, where a workbench case keeps fake
+  // engine and gh commands (workbench/fix.spec.ts). Never in a package.
+  const extraPath = !app.isPackaged ? process.env.FYSO_DESKTOP_EXTRA_PATH : undefined;
+  if (extraPath) console.warn("fyso: FYSO_DESKTOP_EXTRA_PATH puts a folder first on the PATH (development only)");
+  const appPath = async () => (extraPath ? `${extraPath}${delimiter}${await personPath()}` : personPath());
+
   // "Conectar Claude" (D100): the environments of this machine, never a WSL distribution's.
   const claudeTargets = async (): Promise<ConnectTarget[]> => {
     if (!environmentsConfined(process.platform)) return [];
@@ -255,7 +263,7 @@ async function main(): Promise<void> {
   };
   const claude = new ClaudeConnect({
     platform: process.platform,
-    path: () => personPath(),
+    path: appPath,
     // Development only: a live check stands a stub in for `claude setup-token` (driver/claude-connect.ts).
     findClaude: (path) => (!app.isPackaged && process.env.FYSO_DESKTOP_CLAUDE ? Promise.resolve(process.env.FYSO_DESKTOP_CLAUDE) : findOnPath("claude", path)),
     hostFacts: (path, shared) => hostEngineFacts(path, shared),
@@ -316,7 +324,7 @@ async function main(): Promise<void> {
     ...(app.isPackaged ? { prepareRuntime: (signal, progress) => prepareRuntime(dataDir, join(installerResources, "runtime.py"), signal, progress, preview) } : {}),
     platform: process.platform,
     nativeWindows,
-    path: () => personPath(),
+    path: appPath,
     hostFacts: skipPreflight ? null : hostFactsFor(process.platform),
     ...(process.platform === "darwin" ? { installCommandLineTools: () => openCommandLineToolsInstaller() } : {}),
     ...(process.env.FYSO_HOME && nativeWindows ? { defaultFolder: join(dataDir, "environments") } : {}),
@@ -350,6 +358,16 @@ async function main(): Promise<void> {
     claudeToken: () => claude.tokenForNew(),
     writeClaudeToken: (folder, token) => writeToken(folder, token),
     claudeShared: () => claude.forgetPending(),
+    // "Que lo arregle <engine>" (D109): the engine's state as the engine step sees it.
+    appVersion: app.getVersion(),
+    engineState: async (engine) => {
+      await claude.check();
+      return claude.view().states?.[engine] ?? null;
+    },
+    copyText: (text) => clipboard.writeText(text),
+    openUrl: async (url) => {
+      if (url.startsWith("https://github.com/")) await shell.openExternal(url);
+    },
   });
   await creator.init().catch((error) => console.error("pending create:", error));
 

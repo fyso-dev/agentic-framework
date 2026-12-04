@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { bizSocket, type Access } from "../../src/environments/access.ts";
 import { Environments, ACCESS_TTL_MS, type Shell } from "../../src/main/environments.ts";
@@ -50,7 +51,13 @@ async function world() {
   };
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 20));
+async function waitForAccess(envs: Environments, expected: Access): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (envs.snapshot.environments[1]?.access !== expected && Date.now() < deadline) {
+    await delay(20);
+  }
+  assert.equal(envs.snapshot.environments[1]?.access, expected);
+}
 
 test("after a relaunch both origins are listed in registry order, stopped ones without an access answer", async () => {
   const w = await world();
@@ -68,26 +75,21 @@ test("a running Biz environment is asked in the background; revoked and unreacha
   try {
     const first = await w.envs.refresh();
     assert.equal(first.environments[1]!.access, "checking", "the list does not wait for Biz");
-    await settle();
+    await waitForAccess(w.envs, "connected");
     assert.deepEqual(w.asked, [bizSocket(10580)]);
-    assert.equal(w.envs.snapshot.environments[1]!.access, "connected");
     w.answer = "revoked";
     await w.envs.refresh();
-    await settle();
     assert.equal(w.asked.length, 1, "not asked again before the answer gets old");
     w.tick(ACCESS_TTL_MS);
     await w.envs.refresh();
-    await settle();
-    assert.equal(w.envs.snapshot.environments[1]!.access, "revoked");
+    await waitForAccess(w.envs, "revoked");
     w.answer = "unreachable";
     await w.envs.act("open-panel", "b1");
-    await settle();
     assert.equal(w.asked.length, 2, "no action asks again before the answer gets old");
     w.tick(ACCESS_TTL_MS);
     await w.envs.refresh();
-    await settle();
+    await waitForAccess(w.envs, "unreachable");
     assert.equal(w.asked.length, 3);
-    assert.equal(w.envs.snapshot.environments[1]!.access, "unreachable");
   } finally {
     stack.close();
   }
