@@ -23,7 +23,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 |---|---|
 | Decisions log (D1–D89; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
 | Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) |
-| Prebuilt framework archive (macOS arm64 prototype) | [ADR 0006](adr/0006-compiled-framework.md) |
+| Prebuilt framework archive (opt-in beta) | [ADR 0006](adr/0006-compiled-framework.md) |
 
 ## Layer 2 — Architecture
 *How the pieces fit together.*
@@ -554,3 +554,5 @@ stays in Auditor by explicit request. See [Cloudflare evidence](cloudflare-exten
 | 2026-11-19 | **One project identity: apps inside the panel (D92).** Dagu and OpenMausBot open inside the panel frame at `#/apps/<id>`; the gateway allows only the panel to frame them (`frame-ancestors`), replacing their `DENY`. Opened directly they show the project's name (Dagu title, Tinyauth login title and dark violet background) and the Fyso mark on every favicon path; one glue script resolves the identity, with an optional `project/brand.json` override. Finding: OpenMausBot applies its `brand.json` only with a `whitelabel` licence (`OMB_LICENSE_KEY`), so without one it still reads "MausBot". Verified on a generated project: real Caddy, Tinyauth 5.2.0, Dagu and OMB; login with the project title, both apps working inside the panel with the shared session, favicon routes, `frame-ancestors` headers and `mise run doctor` green. [Decision](PLAN.md) · [contract](panel-contract.md) |
 | 2026-11-16 | **Workflow usage artifacts.** Any Dagu workflow can report model consumption as `usage/<step>.jsonl` in its artifacts directory; the collector scans every workflow, groups it under the workflow name (`Builder` stays for `fyso-dev-task`) and fetches runs with usage that fall outside the 100-run list (bounded). [Contract](observability.md#workflow-usage-artifacts) |
 | 2026-11-28 | **Custom age key files in extension processes.** The extension environment filter dropped `SOPS_AGE_KEY_FILE`, preventing distribution tasks launched by extensions from reaching a configured key outside the default location. The wrapper now allowlists that path. [Extension process environment](extensions-contract.md#3-processes-and-secrets) |
+
+Archive delivery contract and historical macOS sizing baseline are recorded in [ADR 0006](adr/0006-compiled-framework.md).

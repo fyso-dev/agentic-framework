@@ -1,9 +1,12 @@
 """Real Copier upgrade with local paths, preserving answers and unrelated changes."""
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -13,7 +16,7 @@ COPIER = ['uvx', '--from', 'copier==9.19.1', 'copier']
 
 class RelativeExtensionSource(unittest.TestCase):
     def test_upgrade_paths_with_replacement_metacharacters(self):
-        for name in ['plain', 'R&D', 'release#1', 'R&D #1', 'quoted: path']:
+        for name in ['plain', 'R&D', 'release#1', 'R&D #1', 'quoted: path', 'archive']:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp) / name
                 base.mkdir()
@@ -59,11 +62,37 @@ class RelativeExtensionSource(unittest.TestCase):
                 (toolbin / 'mise').chmod(0o755)
                 yaml_path = shutil.which('yaml')
                 self.assertIsNotNone(yaml_path, 'yaml CLI must be on PATH')
+                if name == 'archive':
+                    # The v2 Copier hook executes in HEAD's worktree and requires the pinned tree.
+                    bootstrap = project / 'bootstrap'
+                    bootstrap.mkdir()
+                    shutil.copy2(ROOT / 'template/bootstrap/framework.py', bootstrap)
+                    (project / '.gitignore').write_text('framework/\n.data/\n')
+                    artifact = base / 'fyso-framework-first.tar.gz'
+                    with tarfile.open(artifact, 'w:gz') as archive:
+                        for entry in (
+                            'scripts/doctor.sh', 'panel/dist/index.html', 'bots/souls/builder.md',
+                            'workflows/dev-task.yaml', '.engines/codex/bots/souls/builder.md',
+                            '.engines/codex/workflows/dev-task.yaml',
+                        ):
+                            info = tarfile.TarInfo('framework/' + entry)
+                            info.size = 2
+                            archive.addfile(info, io.BytesIO(b'ok'))
+                    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+                    cache = project / '.data/framework-archives' / digest
+                    cache.mkdir(parents=True)
+                    shutil.move(artifact, cache)
+                    (project / 'framework-pin.json').write_text(json.dumps({'version': 'first', 'sha256': digest}))
                 run(['git', 'init', '-q'])
                 commit(project)
                 initial = run(['git', 'rev-parse', 'HEAD']).strip()
                 (project / 'unrelated.txt').write_text('work in progress\n')
                 payload.write_text('v2\n')
+                if name == 'archive':
+                    with (source / 'copier.yml').open('a') as config:
+                        config.write('''_tasks:
+  - ["node", "-e", "require('node:fs').accessSync('framework/.fyso-archive.json')"]
+''')
                 commit(source)
                 run(['git', 'tag', 'v2.0.0'], source)
                 result = json.loads(run(['bash', 'framework/scripts/ext.sh', 'apply', 'update', 'foo']))

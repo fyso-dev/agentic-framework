@@ -65,7 +65,7 @@ def build(revision, output):
             entry.mode = 0o755 if entry.isdir() or entry.name in executable else 0o644
             return entry
 
-        with artifact.open("wb") as stream, gzip.GzipFile(fileobj=stream, filename="", mtime=0) as compressed:
+        with artifact.open("wb") as stream, gzip.GzipFile(mode="wb", fileobj=stream, filename="", mtime=0) as compressed:
             with tarfile.open(fileobj=compressed, mode="w") as archive:
                 archive.add(framework, arcname="framework", filter=portable)
         with artifact.open("rb") as stream:

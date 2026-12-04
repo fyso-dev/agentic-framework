@@ -55,6 +55,17 @@ def name(values):
     return f"fyso-framework-{values['version']}.tar.gz"
 
 
+def release_checksum(version):
+    values = pin(version, "0" * 64)
+    with urlopen(f"{RELEASE}/framework-v{version}/SHA256SUMS", timeout=30) as response:
+        lines = response.read(65536).decode("ascii").splitlines()
+    suffix = f"  {name(values)}"
+    matches = [line[:-len(suffix)] for line in lines if line.endswith(suffix)]
+    if len(matches) != 1:
+        raise ValueError(f"Missing or ambiguous release checksum for {name(values)}.")
+    return matches[0]
+
+
 def asset(values, stage, source=None):
     filename = name(values)
     local = source or os.environ.get("FYSO_FRAMEWORK_ARCHIVE")
@@ -223,7 +234,7 @@ def main():
         if args.task == "rollback" and not (PREVIOUS / MARKER).is_file():
             raise ValueError("There is no previous framework archive to restore.")
         values = (
-            pin(args.version, args.sha256 or "") if args.task == "update"
+            pin(args.version, args.sha256 or release_checksum(args.version)) if args.task == "update"
             else read_pin(PREVIOUS / MARKER if args.task == "rollback" else PIN)
         )
         if args.task != "rollback" and installed(values):

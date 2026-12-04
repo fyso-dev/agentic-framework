@@ -25,6 +25,47 @@ When upgrading Tinyauth, update the template pins on `main`, then manually run [
 
 Packaged Desktop resolves that manifest when creating an environment, downloads the compatible ZIP once, verifies the SHA-256 and extracts it into the user's runtime cache. Creation shows transfer bytes and percentage when the server provides the length, followed by verification and extraction. Prepared tools are linked through mise and the local template is rendered with the bundled Copier; the generated answers record the canonical Git source and exact revision for updates. Development source overrides and WSL continue through their existing installer path.
 
+### Framework archive beta
+
+Each new runtime ZIP carries one portable framework archive. Set
+`FYSO_FRAMEWORK_DIST=archive` in the launcher environment to opt in when
+creating with a verified Desktop or Qt runtime bundle. The native Windows
+creator uses the same environment variable. The bundle manifest supplies the
+revision and digest, and creation installs from the local ZIP contents.
+
+For direct Copier creation, pass `-d framework_dist=archive`,
+`-d framework_version=<revision>`, and `-d framework_sha256=<digest>`. Set
+`FYSO_FRAMEWORK_ARCHIVE` to the local tarball or the directory containing it
+when running `mise run setup`. A pinned GitHub release also works without a
+local path. To build an artifact locally:
+
+```sh
+uv run --no-project --with copier==9.19.1 --python 3.12.7 \
+  scripts/build-framework.py HEAD "$output"
+```
+
+Use `SHA256SUMS` from that build. The manual
+[framework archive workflow](../.github/workflows/framework-archive.yml)
+prepares the same format and can publish a versioned release.
+
+Stop the project before switching versions or distribution mode. Run
+`mise run up` and `mise run doctor` after each change. Commit the pin and
+scaffolding changes in the generated project's Git repository.
+
+| Operation | Command |
+| --- | --- |
+| Activate a release | `mise run framework:update <version>` |
+| Activate a local build | `mise run framework:update <version> --sha256 <digest> --archive <file>` |
+| Restore the previous local archive | `mise run framework:rollback` |
+| Convert a source project | `mise run framework:migrate archive <version> --sha256 <digest> --archive <file>` |
+| Restore source mode | `mise run framework:migrate source` |
+
+Before migrating, use an archive-aware Copier revision and commit local
+scaffold and framework edits. Migration preserves `project/` and `state/`.
+Source restoration uses the recorded Copier source and scaffold revision.
+Run plain `copier update` for scaffold changes and `framework:update` for
+archive changes. Keep the archive and scaffold on compatible revisions.
+
 ## Flow
 
 1. **Form** (swiftDialog, styled like the panel's dark theme: its top bar as banner, `#0e0e12` background): project name, panel **user** (default `admin`) and the person's **own password** (typed twice, never prefilled), coding engine, and **port** (prefilled with the first free block, editable, validated). The folder shows as text with a **Cambiar carpeta…** button that opens macOS's own folder picker (it has New Folder); a typed folder that does not exist is created.

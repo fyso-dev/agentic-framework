@@ -15,3 +15,13 @@ A project generated from the Fyso Agentic Framework template. Read README.md and
 - **Verify** with `mise run doctor` before calling something done.
 
 For Composio connectors in Dagu, read `framework/skills/composio-workflows/SKILL.md` and `framework/docs/composio.md` before authoring or running a connector step.
+
+## Framework distribution
+
+Source mode tracks the Copier-rendered framework in Git. Archive mode tracks
+`framework-pin.json` and keeps the installed `framework/` tree ignored.
+`mise run setup` installs the pinned archive when needed. Stop the project
+before running `mise run framework:update <version>`,
+`mise run framework:rollback`, or `mise run framework:migrate`. Commit pin
+and scaffold changes before running panel extension updates. Copier updates
+the project scaffold separately from the pinned runtime.

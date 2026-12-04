@@ -1,15 +1,40 @@
 # ADR 0006 — Prebuilt framework distribution
 
-Status: prototype on macOS arm64, based on `15bed71`. The existing Copier
-source mode remains the supported path.
+Status: Accepted for opt-in beta. Copier source mode is the default.
 
-## Outcome and scope
+## Distribution contract
 
-Deliver one versioned, checksum-verified framework archive to a Copier-generated
-project without copying `framework/` from the template. Prove normal tasks on
-the archive-backed project, including a green `doctor`. Preserve the panel and
-extension contracts. This spike excludes publishing, the six-platform CI build,
-Desktop changes and removal of bundled extensions.
+Copier renders the project scaffold and records `framework_dist` in its
+answers. In archive mode it excludes `framework/` and ignores the installed
+tree in Git. The tracked `framework-pin.json` holds the archive version and
+SHA-256. The initial Copier answers seed that file. Subsequent archive
+updates write the pin directly. Copier preserves the pin during scaffold
+updates. Use archive-aware template revisions for those updates.
+
+One gzip tar contains portable files for all six runtime targets. It keeps the
+built panel, legacy font paths, API markers, bundled extensions, scripts and
+native workflow files. It carries three rendered variants of the two
+engine-dependent files. The bootstrap selects the project engine during
+extraction. The ordinary runtime paths and extension slots still apply.
+
+`mise run setup` depends on an idempotent framework install task. A local
+archive may come from a runtime bundle, an explicit path or the project's
+verified cache. The installer verifies the whole digest before extracting
+regular files and directories into private staging. It serializes lifecycle
+operations, activates by directory rename, and retains one prior tree under
+`.data/` for offline rollback. Restart project processes around archive
+changes so all long-lived processes load the selected runtime. Git records
+the pin and Copier answers. Commit those changes before using a lifecycle
+operation that stages updates from HEAD.
+
+Extensions keep their own Copier answers. Bundle-internal extension sources
+have the framework revision as their release boundary and use Copier recopy.
+The panel extension updater provisions the committed pin in its temporary
+worktree before running Copier. The framework panel update advances Copier
+scaffolding, and the archive lifecycle advances the runtime separately.
+Project distributions report the archive version when a pin is present.
+
+See [installation and migration](../installer.md#framework-archive-beta).
 
 ## Measurements and decision
 
@@ -62,142 +87,3 @@ sandbox runtime before strict confinement starts. Validate the selected mode
 before touching a running stack. If a dependency changes, restart the affected
 long-lived services with the new mise PATH. This follow-up is independent of
 archive delivery and is outside this spike (D77, D87, D103).
-
-## Native files and compatibility
-
-Keep Dagu workflow YAML, Caddyfiles and imports, native process-compose YAML,
-bot definitions, bundled Copier extensions, public panel assets and license
-files as files. Keep shell, PowerShell and CommonJS entry points because native
-tasks and external extensions invoke them by path. A compressed artifact must
-be materialized before running. The spike installs an ignored derived
-`framework/` at the existing path so shell and Node root discovery retain their
-semantics. This leaves a runtime directory of native text and scripts on disk
-and keeps framework files out of the generated project's Git history. A true
-single executable at rest with no extracted tree does not satisfy the existing
-native contracts.
-
-Copier still creates project/state files and the top-level project wiring
-(`mise.toml`, `Caddyfile` and `process-compose.yaml`). Two framework templates
-depend on the selected engine (`fyso-dev-task` and the Builder soul). The spike
-publishes neither a templating API nor a new format and uses one rendered
-engine, Codex. A future release can make these defaults project-owned inputs
-read by native tasks while keeping the common artifact independent of engine.
-
-## Extension compatibility
-
-The [official catalog](https://github.com/fyso-dev/fyso-extensions/blob/main/marketplace.yaml)
-listed eight extensions at inspection. The table records the inspected default
-branch revisions and runtime or install-time path uses. This was a static audit.
-
-| Extension | Revision | Relevant paths |
-| --- | --- | --- |
-| Biz | `ad1120c52ced` | Copier loads both panel API markers. Runtime uses framework entry points including the extension launcher and the brand command. |
-| Langfuse | `805f5c1aa179` | Lifecycle tasks and Dagu workflow invoke framework helpers. |
-| SilverBullet | `31c59b82e88e` | Process launcher and gateway use framework paths. Caddy serves the legacy `framework/panel/src/assets/fonts` directory. |
-| Human requests | `ebeeab78400c` | Its README directs consumers to the scoped framework MCP entry point. |
-| NetBird | `d2e689285400` | Lifecycle tasks and sync workflow use framework paths. |
-| Hub | `344175498cf1` | Copier reads `framework/panel/extension-api.json`. |
-| Discord | `7a52d8d3b1c6` | Service and actions invoke the framework launcher and helpers. |
-| Slack | `e208a9b531ed` | Service and actions invoke the framework launcher and helpers. |
-
-This is why the prototype preserves the font files and API markers in place.
-The same rule covers all bundled Copier extensions. The extension updater's Git
-worktree starts from HEAD and would not see an ignored runtime tree. An
-archive-aware update must provision the same pinned runtime there before
-invoking Copier. Extension update compatibility is a promotion gate.
-
-## Upgrade and release sketch
-
-Reuse the existing [versioned runtime ZIP pipeline](../installer.md#versioned-runtime-bundles)
-and the Tinyauth release checksum convention. Build six native targets
-(darwin, linux and windows, each x64 and arm64) from one immutable revision.
-Publish URLs and SHA-256 digests in the existing pinned release manifest.
-Verify the trusted digest before safe extraction, including rejection of
-out-of-tree paths and links, and use a private staging directory. For the
-current archive the panel and runtime files are portable; the target name
-marks the tested platform. Native executables can stay in the existing
-tool runtime bundle.
-
-A packaged project should persist its selected manifest revision and checksum.
-Stop its processes, install the verified new tree off-path, and switch the
-runtime only once the archive and project configuration are compatible.
-Retain the previous version for rollback and restart with normal project tasks.
-Copier can still update project scaffolding when its contract changes, with
-`framework/` excluded for packaged projects. The prototype has a create-only
-entry point. Running an ordinary framework `copier update` on this fixture
-would use the existing source contract and can restore the framework source.
-
-On native Windows, reuse the existing ZIP and PowerShell paths, repair or
-materialize workflow symlinks against the extracted tree as native startup
-already does, and test extension reload with the existing Windows supervisor.
-WSL uses the Linux target inside the distro's filesystem and Linux tools.
-This Linux/Windows behavior was not exercised here. For a macOS executable,
-the SEA injection or final binary build must finish before signing. Local
-experiments can use ad hoc signing; distribution needs the existing Developer
-ID signing and notarization path for applicable executables and packages.
-Record final SHA-256 after signing. The archive adds no Mach-O executables
-and needs no separate code-signing step.
-
-## Reproduction
-
-Use a fresh temporary location and a free project port block. The test used
-mise 2026.11.2 with preinstalled pinned tools, a newly created age key for
-the fixture and an existing Codex login for the doctor check.
-
-```sh
-scratch=$(mktemp -d)
-revision=15bed71
-spikes/compiled-framework/archive.sh build "$revision" "$scratch"
-# Copy the SHA-256 reported by the build into the next command.
-spikes/compiled-framework/archive.sh create "$revision" "$scratch" "$sha256" \
-  "$scratch/project" archive-spike 54320
-cd "$scratch/project"
-git init -b main
-git add .
-git commit -m "Initialize disposable project"
-export MISE_SOPS_AGE_KEY_FILE="$scratch/age.txt"
-export SOPS_AGE_KEY_FILE="$MISE_SOPS_AGE_KEY_FILE"
-mise trust
-mise run setup
-mise run up
-mise run doctor
-mise run ext:list
-mise run status
-mise run down
-mise run ext:add framework/extensions/human-requests -- --defaults
-mise run ext:list
-```
-
-## Observed results
-
-The source-generated control ran `mise run ext:list`. The packaged fixture
-used the same rendered mise config and byte-identical panel dist and bundled
-extensions. `git ls-files framework` was empty. A deliberately wrong digest
-failed before the project was created. The archive verified at SHA-256
-`00f8beff873d668194da54b5e40ec440bc51c4a0065f626b4074b72963d36bdf`.
-A rebuild can have different archive bytes; use the digest for the actual
-artifact.
-
-On ports 54320–54329, the normal `mise run up` restored five bots and
-`mise run doctor` returned `All checks passed.` It confirmed that OMB
-listened on the fixture's designated port and matched the fixture's
-environment ID. The Dagu run started by `up` for `fyso-setup-check` reached
-status 4 (succeeded). The generated `.mcp.json` command accepted
-`initialize` and `tools/list` over stdio. The installed bundled
-`human-requests` extension appeared in `ext:list`; with it installed, doctor
-was green again. The local HTTP smoke signed in through Tinyauth and fetched
-the panel HTML, built JavaScript, the extension page and the Dagu API with
-the session cookie. The test stopped the stack through `mise run down`.
-
-The managed execution sandbox denies macOS `uv_uptime`, which OMB uses
-during data-directory lease acquisition. Running the real fixture outside
-that sandbox allowed startup using the same local ports and data. Browser
-interaction, model responses, remote MCP, strict confinement, other engines,
-external extension lifecycles, archive upgrades and other architectures
-remain outside the demonstrated paths.
-
-Before promotion, implement a revision/checksum lock and an archive-aware
-activation path that can provision the runtime in an extension update
-worktree. Prove one upgrade and rollback on macOS first. To reduce cold
-install size independently, move the two opt-in npm packages behind their
-existing feature activation paths and measure again on an empty mise cache.
