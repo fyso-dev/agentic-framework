@@ -77,12 +77,25 @@ def copier_source(template):
 
 def copy(bundle, manifest, source, target, *answers):
     target = Path(target)
+    framework = manifest.get("framework")
+    use_archive = os.environ.get("FYSO_FRAMEWORK_DIST") == "archive"
+    if use_archive:
+        if not framework:
+            raise ValueError("The runtime bundle does not contain a framework archive.")
+        answers += ("framework_dist=archive", f"framework_version={framework['version']}",
+                    f"framework_sha256={framework['sha256']}")
     with copier_source(bundle / manifest["template"]) as template:
         subprocess.run([
             sys.executable, "-m", "copier", "copy", "--trust", "--defaults",
             *[arg for pair in answers for arg in ("--data", pair)],
             str(template), str(target),
         ], env={**os.environ, "PYTHONPATH": str(bundle / manifest["copier"]["modulePath"])}, check=True)
+    if use_archive:
+        subprocess.run([sys.executable, str(target / "bootstrap/framework.py"), "install",
+                        "--archive", str(bundle / framework["path"])],
+                       cwd=target, env={**os.environ, "FYSO_FRAMEWORK_ENGINE": next(
+                           pair.partition("=")[2] for pair in answers if pair.startswith("engine=")
+                       )}, check=True)
     # Copier used a local snapshot. Keep the canonical source and Git revision for updates.
     path = target / ".copier-answers.yml"
     contents = path.read_text(encoding="utf-8")

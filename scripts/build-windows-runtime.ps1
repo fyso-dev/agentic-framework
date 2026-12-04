@@ -123,6 +123,16 @@ try {
         template = 'template-source'
         tinyauth = @{version = $tinyauthVersion; executable = "tinyauth/$asset"; source = "https://github.com/fyso-dev/agentic-framework/releases/tag/tinyauth-v$tinyauthVersion"}
     }
+    $frameworkOutput = Join-Path $payload 'archives'
+    $oldPythonPath = $env:PYTHONPATH
+    try {
+        $env:PYTHONPATH = $copierPackages
+        Invoke-Checked $bundledPython @((Join-Path $repo 'scripts/build-framework.py'), $revision, $frameworkOutput)
+    } finally {
+        $env:PYTHONPATH = $oldPythonPath
+    }
+    $frameworkHash, $frameworkAsset = (Get-Content -LiteralPath (Join-Path $frameworkOutput 'SHA256SUMS') -Raw).Trim() -split '\s+'
+    $manifest.framework = @{version = $revision; sha256 = $frameworkHash; path = "archives/$frameworkAsset"}
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $payload 'runtime.json')
     Invoke-Checked $bundledPython @((Join-Path $repo 'tests/windows-runtime-copy.py'), $payload)
 

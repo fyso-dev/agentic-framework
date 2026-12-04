@@ -150,3 +150,13 @@ team paths resolve relative to the source file, and instruction placeholders are
 preserved. Known home/project paths are normalized in the versioned memory copy.
 
 The bot list distinguishes definitions committed in the project, profiles saved only in a native snapshot, and bots found only in OpenMausBot. Use **Import and version** to bring a native-only or snapshot-only bot into project configuration without changing its running profile. Apply or discard panel drafts first; the project team file must also be clean in Git.
+
+## Framework distribution
+
+Source mode tracks the Copier-rendered framework in Git. Archive mode tracks
+`framework-pin.json` and keeps the installed `framework/` tree ignored.
+`mise run setup` installs the pinned archive when needed. Stop the project
+before running `mise run framework:update <version>`,
+`mise run framework:rollback`, or `mise run framework:migrate`. Commit pin
+and scaffold changes before running panel extension updates. Copier updates
+the project scaffold separately from the pinned runtime.

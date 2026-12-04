@@ -17,6 +17,7 @@ $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDi
 $oldPath = $env:Path
 $oldSopsRops = $env:MISE_SOPS_ROPS
 $oldAgeKey = $env:SOPS_AGE_KEY_FILE
+$oldFrameworkPython = $env:FYSO_FRAMEWORK_PYTHON
 $oldInitialPassword = $env:FYSO_INITIAL_PASSWORD
 Push-Location $project
 try {
@@ -34,6 +35,7 @@ try {
         $bundle = $env:FYSO_RUNTIME_BUNDLE
         $manifest = Get-Content -LiteralPath (Join-Path $bundle 'runtime.json') -Raw | ConvertFrom-Json
         $python = Join-Path $bundle $manifest.python.executable
+        $env:FYSO_FRAMEWORK_PYTHON = $python
         & $python $env:FYSO_RUNTIME_HELPER link $bundle $mise
         if ($LASTEXITCODE -ne 0) { throw 'Could not link the bundled Windows runtime tools.' }
         & $python $env:FYSO_RUNTIME_HELPER web-auth $bundle $project $mise
@@ -76,6 +78,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows web login service.' }
 } finally {
     $env:Path = $oldPath
+    $env:FYSO_FRAMEWORK_PYTHON = $oldFrameworkPython
     $env:MISE_SOPS_ROPS = $oldSopsRops
     $env:SOPS_AGE_KEY_FILE = $oldAgeKey
     Pop-Location
