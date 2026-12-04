@@ -23,6 +23,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 |---|---|
 | Decisions log (D1–D89; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
 | Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) |
+| Prebuilt framework archive (macOS arm64 prototype) | [ADR 0006](adr/0006-compiled-framework.md) |
 
 ## Layer 2 — Architecture
 *How the pieces fit together.*
@@ -116,6 +117,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-03: **Prebuilt framework archive prototype.** The generated framework is under 4 MiB. Pi and the sandbox runtime account for about 172 MiB in the pinned shared installs. A checksum-verified archive preserves native paths with a prebuilt panel. [ADR 0006](adr/0006-compiled-framework.md)
 
 2026-12-02: **Missing framework workflows on native Windows.** A generated project contained the framework workflow sources but omitted their symlinks in `project/workflows`. Setup received a 404 for `fyso-setup-check`. Windows startup now creates missing framework workflow copies and preserves existing project edits.
 
