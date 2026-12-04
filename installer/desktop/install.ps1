@@ -154,4 +154,13 @@ try {
 }
 }
 
-Install-FysoPreview @args
+try {
+    Install-FysoPreview @args
+} catch {
+    # Run as `irm | iex`, PowerShell reports only the caller's line: show where it failed.
+    Write-Host "Fyso Preview installation failed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host ($_.InvocationInfo.PositionMessage)
+    Write-Host ($_.ScriptStackTrace)
+    Write-Host "PowerShell $($PSVersionTable.PSVersion), $env:PROCESSOR_ARCHITECTURE"
+    throw
+}
