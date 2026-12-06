@@ -2,7 +2,8 @@
 // plus one step per installed extension that declares setup.yaml (D51).
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { Engine, Extension } from "../api/types";
+import { DAGS, type Engine, type Extension } from "../api/types";
+import { useCapability, usePageAccess } from "../lib/access";
 import { ActionButton, ActionError, ActionStatus, useLogsUrl } from "../components/Action";
 import { ExtensionSetup } from "../components/ExtensionSetup";
 import { SetupFix } from "../components/SetupFix";
@@ -134,6 +135,8 @@ function EnginesStep() {
 
 function BotsStep() {
   const { t } = useTranslation();
+  const mayReview = useCapability(`workflow:${DAGS.botsPlan}:run`);
+  const mayApply = useCapability(`workflow:${DAGS.botsApply}:run`);
   const { steps, checkData, draftChanges, workingBots } = useStore();
   const state = steps.bots;
   let detail: string;
@@ -144,8 +147,8 @@ function BotsStep() {
     : t("setup.bots.changes", { count: checkData.bots.pending });
   else detail = state === "loading" ? t("common.loading") : t("setup.bots.never", { count: workingBots.length });
   const pending = state === "pending";
-  const link = pending
-    ? <a href={href.review} className="btn btn-sm btn-pri">{t("setup.bots.review")} <span aria-hidden="true">→</span></a>
+  const link = pending && mayReview
+    ? <a href={href.review} className="btn btn-sm btn-pri">{t(mayApply ? "setup.bots.review" : "bots.reviewOnly")} <span aria-hidden="true">→</span></a>
     : <a href={href.bots} className="btn btn-sm btn-soft">{state === "never" ? t("setup.bots.reviewPlain") : t("setup.bots.view")}</a>;
   return (
     <Step state={state} title={t("setup.bots.title")} side={link} mobile={pending ? link : undefined}>
@@ -280,6 +283,7 @@ function McpCard() {
 
 export function Setup() {
   const { t } = useTranslation();
+  const canOpen = usePageAccess();
   const s = useStore();
   const p = s.project.data;
   const done = s.stepsDone;
@@ -304,12 +308,12 @@ export function Setup() {
             <h1 id="ready-t" className="h1">{t("setup.readyTitle")}</h1>
             <p className="mute" style={{ marginTop: 2 }}>{t("setup.readyBody", { count: TOTAL })}</p>
           </div>
-          {p && (
+          {p && (canOpen("app:dagu") || canOpen("app:omb")) && (
             <div className="hero-actions">
-              {embedded(s, "dagu") ? <a href={href.app("dagu")} className="btn btn-lg btn-soft">{t("setup.openDagu")}</a>
-                : <External href={p.urls.dagu} className="btn btn-lg btn-soft">{t("setup.openDagu")} </External>}
-              {embedded(s, "omb") ? <a href={href.app("omb")} className="btn btn-lg btn-pri">{t("top.openOmb")}</a>
-                : <External href={p.urls.omb} className="btn btn-lg btn-pri">{t("top.openOmb")} </External>}
+              {canOpen("app:dagu") && (embedded(s, "dagu") ? <a href={href.app("dagu")} className="btn btn-lg btn-soft">{t("setup.openDagu")}</a>
+                : <External href={p.urls.dagu} className="btn btn-lg btn-soft">{t("setup.openDagu")} </External>)}
+              {canOpen("app:omb") && (embedded(s, "omb") ? <a href={href.app("omb")} className="btn btn-lg btn-pri">{t("top.openOmb")}</a>
+                : <External href={p.urls.omb} className="btn btn-lg btn-pri">{t("top.openOmb")} </External>)}
             </div>
           )}
         </section>
@@ -319,7 +323,7 @@ export function Setup() {
           </h2>
           {steps}
         </section>
-        <McpCard />
+        {canOpen("mcp") && <McpCard />}
       </main>
     );
 
@@ -352,7 +356,7 @@ export function Setup() {
         </section>
       )}
       {steps}
-      <McpCard />
+      {canOpen("mcp") && <McpCard />}
     </main>
   );
 }

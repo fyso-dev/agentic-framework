@@ -4,6 +4,7 @@
 // stays the person's reviewed bots plan/apply.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
+const {appearanceOf, nativeRoster, validateAppearance} = require('./bot-appearance.cjs');
 
 const FORMAT = 'omb-team/1', MAX_BYTES = 512 * 1024, MAX_SKILLS = 64;
 const ROOT_VAR = '${FYSO_ROOT}', MARKER = '__FYSO_PATH_ROOT__';
@@ -167,6 +168,9 @@ function check(pkg) {
     if (bot.team !== name) fail('invalid_package', `${bot.name}: department`);
     for (const key of DROPPED) if (bot[key] !== undefined) fail('invalid_package', `${bot.name}: ${key}`);
     if (bot.soul !== undefined && typeof bot.soul !== 'string') fail('unsafe_path', `${bot.name}: soul`);
+    if (bot.appearance !== undefined) {
+      try { validateAppearance(bot.appearance); } catch { fail('invalid_package', `${bot.name}: appearance`); }
+    }
     if (typeof bot.model !== 'string' || !/^[\w.-]+\/[\w./:_-]+$/.test(bot.model)) fail('invalid_package', `${bot.name}: model`);
     for (const entry of skillFiles(bot)) if (!files.has(entry.file)) fail('unsafe_path', entry.file);
   }
@@ -283,7 +287,7 @@ function departments(root = process.cwd()) {
 }
 
 /** Export one department from this project's OMB, always on its explicit port. Resolves to `{package, digest}`. */
-async function exportDepartment(name, {root = process.env.FYSO_ROOT || process.cwd(), port = process.env.FYSO_OMB_PORT, tmp = process.env.FYSO_DATA || path.join(root, '.data'), run} = {}) {
+async function exportDepartment(name, {root = process.env.FYSO_ROOT || process.cwd(), port = process.env.FYSO_OMB_PORT, tmp = process.env.FYSO_DATA || path.join(root, '.data'), run, request} = {}) {
   if (!/^[0-9]+$/.test(String(port || ''))) fail('omb_port_required');
   if (typeof name !== 'string' || !/^[^\r\n]{1,60}$/u.test(name.trim())) fail('invalid_department');
   const base = path.join(tmp || require('node:os').tmpdir(), 'team-template');
@@ -298,8 +302,19 @@ async function exportDepartment(name, {root = process.env.FYSO_ROOT || process.c
       try { detail = JSON.parse(String(error.stdout)).error || detail; } catch { /* plain text */ }
       fail('omb_export_failed', detail.slice(0, 300) || undefined);
     }
-    const pkg = normalize(fs.readFileSync(file, 'utf8'), name.trim(), {dir});
-    return {package: pkg, digest: digest(pkg)};
+    const yaml = yamlModule();
+    const native = fs.readFileSync(file, 'utf8');
+    const legacy = normalize(native, name.trim(), {dir});
+    const team = yaml.parse(native.replaceAll(ROOT_VAR, MARKER));
+    const roster = await nativeRoster(String(port), request);
+    for (const bot of list(team.bots).filter(bot => same(bot.team, name))) {
+      const matches = roster.filter(item => item.name === bot.name && same(item.section, bot.team));
+      if (matches.length !== 1) fail('omb_export_failed', `bot identity: ${bot.name}`);
+      const appearance = appearanceOf(matches[0]);
+      if (appearance.color) bot.appearance = appearance;
+    }
+    const pkg = normalize(yaml.stringify(team).replaceAll(MARKER, ROOT_VAR), name.trim(), {dir});
+    return {package: pkg, digest: digest(pkg), legacyDigest: digest(legacy)};
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
 

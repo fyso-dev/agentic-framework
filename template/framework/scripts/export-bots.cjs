@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 const yaml=require('./which.cjs').yaml();
 const {portable}=require('./portable-state.cjs');
+const {appearanceFile,capture}=require('./bot-appearance.cjs');
 async function run() {
   const env=process.env;
   fs.mkdirSync(env.FYSO_DATA,{recursive:true});
@@ -10,7 +11,9 @@ async function run() {
   try {
     cli(['team','export','--out',path.join(tmp,'team.yaml')]);
     const team=yaml.parse(fs.readFileSync(path.join(tmp,'team.yaml'),'utf8'));
-    const live=JSON.parse(cli(['bots','--json'])).bots;
+    const roster=await fetch(`http://127.0.0.1:${env.FYSO_OMB_PORT}/api/bots?messages=0`,{signal:AbortSignal.timeout(10000)});
+    if(!roster.ok)throw new Error('native bot roster unavailable');
+    const {bots:live}=await roster.json();
     for(const entry of team.bots||[]) {
       const bot=live.find(b=>b.name===entry.name && (!entry.team || b.section===entry.team));
       if(!bot)throw new Error('exported bot identity unavailable');
@@ -34,6 +37,7 @@ async function run() {
     fs.rmSync(path.join(target,'skills'),{recursive:true,force:true});
     fs.cpSync(selected,path.join(target,'skills'),{recursive:true});
     fs.writeFileSync(path.join(target,'team.yaml'),portable(JSON.stringify(team,null,2)+'\n',env.FYSO_ROOT,env.HOME));
+    fs.writeFileSync(path.join(target,appearanceFile),JSON.stringify(capture(live),null,2)+'\n');
     execFileSync(process.execPath,['framework/scripts/portable-state.cjs',target],{windowsHide:true});
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 }

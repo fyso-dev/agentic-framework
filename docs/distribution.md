@@ -73,7 +73,7 @@ Live, on generated projects with a running client stack: `dist:add`, then `fyso-
 
 ## 6. Biz transport
 
-`repo: biz` in `project/distribution.yaml` publishes to Fyso Biz instead of a git repository (Biz stores one setup per organization and only displays it). Git repositories keep working unchanged. The framework knows only HTTP, not Biz's OAuth: the caller (the Biz extension) provides two environment variables.
+`repo: biz` in `project/distribution.yaml` publishes to Fyso Biz instead of a git repository (Biz stores one setup per organization and only displays it). Git repositories keep working unchanged. The Biz setup manifest excludes department declarations, department bots and rooms, and their agent memory. Publish department agents through the department team workflow. The framework knows only HTTP, not Biz's OAuth: the caller (the Biz extension) provides two environment variables.
 
 | Variable | Meaning |
 |---|---|
@@ -131,6 +131,10 @@ Exit codes of `dist.sh`: 0 ok, 1 error, 3 `stale_base`, 4 `merge_conflict`, 5 pu
 ## 9. Publish dry run
 
 `mise run dist:publish --dry-run [--json] [version]` builds exactly what publish would build (committed files, the same exclusions such as `memory/log/**`, the same gitleaks and machine-path checks, the same manifest and recipients) and stops there. Nothing is uploaded, pushed, committed or tagged, and the project and its tracked files are untouched: everything happens in temporary directories. With Biz, the current setup is downloaded into a temporary clone, so even `.data/dist/biz-mirror` is not modified. It works for `repo: biz` and for git repositories.
+
+The JSON preview also reports `uncommitted_changes` when distributable files
+have local edits. Those edits do not enter the preview inputs or the published
+setup until committed.
 
 `--json` reports names and a fingerprint. It never prints secret values.
 

@@ -87,6 +87,11 @@ async function main([operation, currentFile, candidateFile, planFile, removalsFi
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   const removed = removedDeclarations(before, after);
   const removals = removed.length ? resolveRemovals(before, after, await runtimeBots(), removed) : [];
+  const appearance = require('./bot-appearance.cjs');
+  const appearances = appearance.teamAppearance(appearance.parseTeam(declarationFile));
+  const appearanceUpdates = appearances.length
+    ? appearance.appearanceChanges(appearances, await runtimeBots()).map(({bot}) => bot.name)
+    : [];
   const removalRevision = removals.length
     ? createHash('sha256').update(JSON.stringify([current, candidate, removals])).digest('hex')
     : '';
@@ -97,7 +102,8 @@ async function main([operation, currentFile, candidateFile, planFile, removalsFi
   fs.writeFileSync(removalsFile, JSON.stringify(removals));
   console.log(JSON.stringify({
     ...plan,
-    plan: [...plan.plan, ...removals.map(({ name, id }) =>
+    changed: plan.changed + appearanceUpdates.length,
+    plan: [...plan.plan, ...appearanceUpdates.map(name => `bot ${JSON.stringify(name)}: update appearance`), ...removals.map(({ name, id }) =>
       id ? `bot ${JSON.stringify(name)}: delete (${id})` : `bot ${JSON.stringify(name)}: remove declaration (already absent)`)],
     deleted: plan.deleted + removals.length,
     removalRevision,

@@ -56,6 +56,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Local web users, shared sessions, application ACLs and future identity providers (D40) | [web-auth.md](web-auth.md) |
 | Desktop app: one Electron app for every OS, first-run choice between a local and a Fyso Business environment, switching (plan and status: F1 registry, F2 window and tray, F3 create a local environment, F4 first-run choice and Fyso Business import by organization and department, F5 switching and persistence across both origins, F6 packages for Linux, macOS and Windows built and smoke-run in CI, environments inside WSL2 on Windows, a rolling `desktop-preview` prerelease on merge that the installed app updates from (D105), a permanent `desktop-v<version>` release per build and the winget package `Fyso.Desktop` (D106); proposed, not merged) | [desktop-app-plan.md](desktop-app-plan.md) · [installer/desktop/README.md](../installer/desktop/README.md) |
 | Desktop local and Fyso Business environment creation and lifecycle checks (Playwright UI and headless runner) | [Workbench](../installer/desktop/README.md#workbench) |
+| Published Biz setup and team smoke from the framework workflows app | [Opt-in dev smoke](../scripts/dev-smoke/README.md) |
 | Biz-managed access: delivery scope, identity proof and [access by department](biz-access-delivery.md#access-by-department-replaces-project-binding) | [Delivery brief](biz-access-delivery.md) · [proposed policy capability slot](extensions-contract.md#proposed-policy-capability-slot) |
 | Private HTTPS with Cloudflare DNS-01 (D78; implementation in progress) | [cloudflare-extension.md](cloudflare-extension.md) |
 | Shared-access people directory, a page of the human-requests extension, without login accounts (D76) | [people-directory.md](people-directory.md) |
@@ -87,7 +88,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Business-owner opt-in extensions: office documents, deliverables, knowledge skills, operations, owner loop and accounting sample (D66–D72) | [owner-extensions.md](owner-extensions.md) |
 | Project distributions: publish a prepared project (configuration, documents, memory, chosen secrets) and install/update it in client projects (D56) | [distribution.md](distribution.md) · step-by-step: [guide-share-project.md](guide-share-project.md) |
 | Fyso Biz integration (independent Copier repository; D39) | [fyso-dev/fyso-ext-biz](https://github.com/fyso-dev/fyso-ext-biz) |
-| Native teams and Biz work delivery: beta scope, acceptance and checkpoint | [teams-biz-delivery.md](teams-biz-delivery.md) |
+| Native teams and Biz work delivery: beta scope, acceptance, native chat access boundary and checkpoint | [teams-biz-delivery.md](teams-biz-delivery.md) |
 | Department templates: `omb-team/1` packages, core import/export, extension `teams/` slot (D82); one-way Biz sync: publish once, then change proposals decided on fyso.biz, Biz name always wins (D89) | [team-templates.md](team-templates.md) |
 | Langfuse integration: OMB traces exported over OTLP (independent Copier repository; D48) | [fyso-dev/fyso-ext-langfuse](https://github.com/fyso-dev/fyso-ext-langfuse) · [evidence](../artifacts/delivery-evidence/langfuse/README.md) |
 | Agent surface: the `fyso` platform MCP (project map and file reads, typed tools over the panel workflows, forwarded Dagu tools for desktop agents, workflow scopes for bot groups) and Dagu's MCP + skill for coding agents (D33, D57, D60) | [agent-surface.md](agent-surface.md) |
@@ -120,6 +121,10 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+Bot snapshots record the built-in OpenMausBot icon style (color, body and expression) in `state/bots/appearance.json`. A fresh restore and distribution apply match entries by exact name and department. Department packages also carry the built-in appearance through team export and apply. Custom avatar files are outside this snapshot.
+
+2026-12-06: **Opt-in published Biz smoke from Workflows.** An isolated Dagu workflow uses real panel sessions against the dedicated smoke tenant and checks the live member roster. Full acceptance depends on authenticated QA projects. [Setup and execution](../scripts/dev-smoke/README.md)
 
 2026-12-04: **"Que lo arregle {engine}" in the panel (D109).** Every failed Setup step offers the project's engine when it is signed in. Dagu 2.24.0 already serves what the panel needs: a step's stdout through `GET /dag-runs/{name}/{id}/steps/{step}/log?tail=N` (stderr is a separate file, so the glue keeps the engine's raw stream in `agent.log` and prints only short lines) and `POST …/stop`. `continue_on: failure` on the engine step lets the report step run after the engine exits with an error (the run ends `partially_succeeded`), checked with the pinned Dagu in an isolated `DAGU_HOME`. The glue (`setup-fix.cjs`) is tested with a fake `claude` on `PATH`. Not verified yet: a real engine run from a live project's panel, the stop on Windows, `gh issue create` from a project. [Panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109)
 

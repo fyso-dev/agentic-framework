@@ -19,7 +19,7 @@ export { useDaguAction } from './lib/useDaguAction';
 export { useStore } from './store';
 export { botRoster } from './lib/botRoster';
 export { ActionButton, ActionStatus } from './components/Action';
-export { External, RelTime } from './components/ui';
+export { Avatar, External, RelTime } from './components/ui';
 export { refreshBadges } from './lib/extensionBadges';
 export { FONTS, DEFAULT_ACCENT, type Font, type Radius, type Look } from './lib/brand';
 export type { Brand } from './api/types';

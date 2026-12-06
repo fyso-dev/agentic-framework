@@ -13,6 +13,7 @@ let signature = "";
 let state: Record<string, boolean> = {};
 let timer: ReturnType<typeof setInterval> | undefined;
 let running = false;
+let queued = false;
 const listeners = new Set<() => void>();
 
 export const pageKey = (extensionId: string, pageId: string) => `extension:${extensionId}:${pageId}`;
@@ -25,7 +26,8 @@ async function read({ url, field }: ExtensionPageVisibility): Promise<boolean> {
 }
 
 async function refresh() {
-  if (running || declared.length === 0 || document.hidden) return;
+  if (declared.length === 0 || document.hidden) return;
+  if (running) { queued = true; return; }
   running = true;
   try {
     const entries = await Promise.all(declared.map(async ({ key, visible }) => {
@@ -33,7 +35,10 @@ async function refresh() {
     }));
     const next = Object.fromEntries(entries);
     if (JSON.stringify(next) !== JSON.stringify(state)) { state = next; listeners.forEach((notify) => notify()); }
-  } finally { running = false; }
+  } finally {
+    running = false;
+    if (queued) { queued = false; void refresh(); }
+  }
 }
 
 function watch(extensions: Extension[], enabled: boolean) {

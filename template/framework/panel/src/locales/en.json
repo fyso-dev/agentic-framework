@@ -149,6 +149,7 @@
       "never_one": "{{count}} agent defined, not checked yet",
       "never_other": "{{count}} agents defined, not checked yet",
       "review": "Review and apply",
+    "reviewOnly": "Review changes",
       "reviewPlain": "Review and apply",
       "view": "View agents",
       "invalid": "Agents rejects the team: {{error}}"
@@ -320,6 +321,8 @@
     "deleteHistoryWarning": "Deleting a bot from Agents permanently removes its conversation history. The configuration snapshot does not contain that history.",
     "title": "Preview of changes",
     "planning": "Computing the plan…",
+    "reviewPermission": "Your account cannot review agent changes in this project.",
+    "protectedRemoval": "The draft includes protected agents that cannot be deleted: {{names}}. Return to Agents and discard the draft to continue.",
     "planFailed": "Could not compute the plan",
     "emptyTitle": "No changes",
     "emptyBody": "What the panel has already matches Agents.",
@@ -899,6 +902,8 @@
     "checkFailed": "Could not check the connection yet. Select I authorized my account · check to retry."
   },
   "detail": {
+    "saveModel": "Save model",
+    "modelSaveFailed": "Could not save the model for this agent.",
     "tabs": "Agent sections",
     "tab": {
       "perfil": "Profile",

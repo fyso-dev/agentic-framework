@@ -18,6 +18,10 @@ resolveFiles(team);
 // confirmed (D64); entries that are off and whose file is gone are left out as well.
 const {gate}=require('./skills.cjs');
 for(const bot of [team.defaults,...(Array.isArray(team.bots)?team.bots:[])]) {
+  if(bot?.appearance!==undefined) {
+    require('./bot-appearance.cjs').validateAppearance(bot.appearance);
+    delete bot.appearance;
+  }
   if(!Array.isArray(bot?.skills))continue;
   bot.skills=bot.skills.filter(entry=>entry?.enabled !== false || !entry.file || fs.existsSync(entry.file)).map(entry=>gate(entry,bot.name) ? entry : {...entry,enabled:false});
 }

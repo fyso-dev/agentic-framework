@@ -5,6 +5,7 @@ import type { LoadedBackend } from "./api";
 import { DAGS, type App, type Backend, type Extension, type ThirdPartySkill, type Health, type Project, type RuntimeBot, type BotVersioning, type SetupCheck } from "./api/types";
 import { changedTeams, diffBots, listedBots, parseTeam, readBots, readTeams, type Bot, type BotRow, type Team } from "./lib/team";
 import { useDaguAction, type Action } from "./lib/useDaguAction";
+import { REFRESH_EVENT } from "./lib/extensionBadges";
 
 type Loadable<T> = { status: "loading" | "ok" | "error"; data?: T; error?: string };
 
@@ -37,6 +38,8 @@ export type Store = {
   workingBots: Bot[];
   rows: BotRow[];
   draftChanges: number;
+  unappliedBots: number;
+  recordBotPlan(count: number): void;
   check: Action<SetupCheck>;
   snapshot: Action<string>;
   /** Latest known check output (from the running/last run). */
@@ -230,6 +233,18 @@ export function StoreProvider({ loaded, children }: { loaded: LoadedBackend; chi
   const draftChanges = draft ? rows.filter((r) => r.state !== "applied").length + teamChanges : 0;
 
   const checkData = check.output;
+  // The reviewed plan is more precise than a draft diff or the last setup check.
+  // Keep it while the inputs are the same, including across closing the preview.
+  const planInput = useMemo(() => JSON.stringify([
+    workingText, draftBase, team.data, runtimeBots.data, checkData?.checkedAt,
+  ]), [workingText, draftBase, team.data, runtimeBots.data, checkData?.checkedAt]);
+  const [reviewedPlan, setReviewedPlan] = useState<{input: string; count: number}>();
+  const recordBotPlan = useCallback((count: number) => {
+    setReviewedPlan({input: planInput, count});
+  }, [planInput]);
+  const unappliedBots = reviewedPlan?.input === planInput
+    ? reviewedPlan.count
+    : draftChanges || (checkData?.bots.ok === false ? checkData.bots.pending : 0);
   const steps = useMemo((): Record<StepId, StepState> => {
     const fromCheck = (ok: (c: SetupCheck) => StepState): StepState => {
       if (check.phase === "loading") return "loading";
@@ -268,6 +283,7 @@ export function StoreProvider({ loaded, children }: { loaded: LoadedBackend; chi
 
   const afterApply = useCallback(async (clearDraft = true) => {
     if (clearDraft) setDraft(null);
+    window.dispatchEvent(new Event(REFRESH_EVENT));
     await rosterRefresh.current;
     const freshRoster = refreshRoster();
     void snapshot.reload();
@@ -279,7 +295,7 @@ export function StoreProvider({ loaded, children }: { loaded: LoadedBackend; chi
   const store: Store = {
     backend, mock, project, team, runtimeBots, botVersioning, apps, extensions, skills, health, reload: load,
     draft, draftBase, draftConflict, draftReady, setDraft, workingText,
- baseBots, workingBots, rows, draftChanges,
+    baseBots, workingBots, rows, draftChanges, unappliedBots, recordBotPlan,
     check, snapshot, checkData, steps, extSteps, stepsDone, stepsTotal, anyFailed, noData, afterApply,
   };
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
