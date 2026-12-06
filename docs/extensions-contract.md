@@ -347,6 +347,10 @@ url: /extensions/biz/panel/identity.html
 visible: {api: status, field: connected}   # GET /api/ext/biz/status → {"connected": true}
 ```
 
+A conditional page can set `topbar: true` to appear as a top bar button while its
+visibility endpoint returns true. This placement replaces the page's navigation
+entry. Use it for a pending action that opens a page for review.
+
 | Field | Meaning |
 |---|---|
 | `visible.api` | A path of the extension's own same-origin API (D79), `/api/ext/<ext>/<api>`; nothing else can be named |

@@ -17,7 +17,18 @@ The critical path is a real Biz request routed through the scheduled workflow to
 - [ ] Relevant regression checks and generated-project `mise run doctor` pass.
 - [ ] Evidence, limitations and publication state are recorded.
 
+## Member access to the native chat
+
+The smoke member uses a dedicated OpenMausBot instance. Keep MausBot installed and provision only the agents delivered to that member by Biz. In that dedicated instance the member can use the native chat with the existing gateway login.
+
+For a new smoke member, seed the native declaration with MausBot before the first team apply. The seed refuses an existing native data directory or an unexpected roster. The current gateway grants access to the whole native instance. Enable member chat only after the live roster is verified, including retirement after a department change, and keep shared instances outside this contract.
+
 ## Checkpoint
+
+### Organization setup and department delivery
+
+The smoke member received the MKT declaration through the organization setup even when its native runtime did not create the MKT agent. The Biz publisher now filters team declarations, attributed bots, dependent rooms, and known package, ownership and memory paths out of the active setup tree. Git distributions keep their existing behavior. The 55 scoped setup fixtures and the FakeBiz publication/install test cover the active version. The extension delivery and access suites passed 194 checks. Existing installed copies and old commits in the Biz Git bundle still require cleanup. A retirement probe confirmed that a move between disjoint team IDs retains the old team. A disposable Git fixture confirmed that upgrading an older manifest can prune local Biz ownership even when it records a current Sales assignment. The migration needs to verify current assignment independently of the old bundle. The deletion also needs a verification of the project declaration, native runtime and retry state when a removal fails.
+
 
 2026-11-15 (work panel candidate): authenticated gateway creation returned request `171a71c3-1fc0-4800-b9c9-3eb7252af9b7` for the fixture's project identity. The panel-equivalent Dagu configuration workflow committed the selected native bot, and the dispatch workflow delivered it to thread `407af3f4-a449-4f07-8eaa-3ea6e0437e29`. In that thread native approvals were granted only for this test request; the bot took it, reported progress and closed it. Biz `ver_solicitud` independently returned `done` and the progress record. Evidence upload failed because fixture storage is not configured. The earlier pending thread was not approved. The creation was exercised via the authenticated gateway API, not the browser form; browser acceptance and selection of KR/lever on a real request remain open. Fixture doctor passed before this run; framework CI regression suite passed (110 tests).
 

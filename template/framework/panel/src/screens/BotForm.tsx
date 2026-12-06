@@ -13,10 +13,11 @@ import {
 import { Avatar, Modal, Switch } from "../components/ui";
 import { botActivity } from "../lib/bot-activity";
 import { accessFor, ensurePiHumanRequestOrigin, piHumanRequestOriginBlocked, selectServer, type ToolScope } from "../lib/connector-access";
+import { useCapability, usePageAccess } from "../lib/access";
 import { useDaguAction } from "../lib/useDaguAction";
 import { go, href, type BotTab } from "../lib/router";
 import {
-  base64Utf8, byteLength, extensionSkillFile, thirdPartySkillFile, NAME_MAX, parseTeam, readBots, removeBot, serializeTeam,
+  base64Utf8, byteLength, extensionSkillFile, thirdPartySkillFile, NAME_MAX, parseTeam, readBots, isProtectedRemoval, removeBot, serializeTeam,
   SOUL_MAX_BYTES, SOUL_WARN_BYTES, soulFileLabel, teamNames, invalidTeamRemoval, appliedTeamForRemoval, upsertBot, type Approval, type Bot,
 } from "../lib/team";
 import { embedded, useStore } from "../store";
@@ -47,10 +48,11 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
   const engines = useEngines(s.workingBots);
   const row = bot ? s.rows.find((r) => r.bot.index === bot.index && r.state !== "deleted") : undefined;
   const firstOk = engines.list.find((e) => e.ok) ?? engines.list[0];
+  const canOpen = usePageAccess();
   const omb = s.project.data?.urls.omb;
-  const chat = embedded(s, "omb")
-    ? { href: href.app("omb") }
-    : { href: omb, target: "_blank", rel: "noopener noreferrer" };
+  const chat = canOpen("app:omb")
+    ? embedded(s, "omb") ? { href: href.app("omb") } : { href: omb, target: "_blank", rel: "noopener noreferrer" }
+    : {};
 
   const initial = useMemo(() => ({
     name: bot?.name ?? "",
@@ -84,6 +86,29 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
   }, [s.workingText, s.runtimeBots.data]);
   const [engine, setEngine] = useState(initial.engine);
   const [model, setModel] = useState(initial.model);
+  const mayPlan = useCapability(`workflow:${DAGS.botsPlan}:run`);
+  const mayApply = useCapability(`workflow:${DAGS.botsApply}:run`);
+  const readOnly = !mayPlan || !mayApply;
+  const modelEndpoint = runtime?.id ? `/api/ext/biz/profile/bot-model?bot=${encodeURIComponent(runtime.id)}` : undefined;
+  const [modelAllowed, setModelAllowed] = useState(false);
+  useEffect(() => {
+    setModelAllowed(false);
+    if (!readOnly || !modelEndpoint) return;
+    const controller = new AbortController();
+    void fetch(modelEndpoint, { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        if (response.ok && (await response.json()).allowed === true && !controller.signal.aborted) setModelAllowed(true);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [readOnly, modelEndpoint]);
+  const liveEngine = runtime?.modelSelection?.instanceId ?? initial.engine;
+  const liveModel = runtime?.modelSelection?.model ?? initial.model;
+  const [savedModel, setSavedModel] = useState({engine: liveEngine, model: liveModel});
+  useEffect(() => {
+    if (!readOnly) return;
+    setEngine(liveEngine); setModel(liveModel);
+    setSavedModel({engine: liveEngine, model: liveModel});
+  }, [readOnly, liveEngine, liveModel]);
   const [approval, setApproval] = useState<Approval>(initial.approval);
   const [soul, setSoul] = useState(initial.soul);
   const [uses, setUses] = useState(initial.uses);
@@ -128,7 +153,7 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
 
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState<"team" | "apps" | null>(null);
+  const [saveFailed, setSaveFailed] = useState<"team" | "apps" | "model" | null>(null);
   const savingRef = useRef(false);
   const plan = useDaguAction<Plan>(s.backend, DAGS.botsPlan, "plan");
   const apply = useDaguAction<ApplyResult>(s.backend, DAGS.botsApply, "apply");
@@ -149,9 +174,9 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
   const teamDirty = !bot || name !== initial.name || title !== initial.title || team.trim() !== initial.team || engine !== initial.engine || model !== initial.model
     || approval !== initial.approval || soul !== initial.soul || uses !== initial.uses || scopeChanged || skillsChanged;
   const appsDirty = Object.keys(appChanges).length > 0;
-  const dirty = teamDirty || appsDirty;
+  const dirty = readOnly ? modelAllowed && (engine !== savedModel.engine || model !== savedModel.model) : teamDirty || appsDirty;
   const draftBlocksSave = teamDirty && s.draft !== null;
-  const canSave = !draftBlocksSave && s.draftReady && s.team.status === "ok";
+  const canSave = readOnly ? modelAllowed && !!engine && !!model : !draftBlocksSave && s.draftReady && s.team.status === "ok";
 
   const nameError = (v: string): string | undefined => {
     const n = v.trim();
@@ -164,13 +189,14 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
 
   const pickEngine = (e: Engine) => {
     setEngine(e.id);
-    if (e.id === "pi" && piHumanRequestSelected) {
+    if (!readOnly && e.id === "pi" && piHumanRequestSelected) {
       const next = ensurePiHumanRequestOrigin(scope); if (next !== scope) { setScope(next); setScopeChanged(true); }
     }
     if (!e.models.includes(model)) setModel(e.models[0] ?? "");
   };
 
   const discard = () => {
+    if (readOnly) { setEngine(savedModel.engine); setModel(savedModel.model); setSaveFailed(null); return; }
     setName(initial.name); setTitle(initial.title); setTeam(initial.team); setEngine(initial.engine); setModel(initial.model);
     setApproval(initial.approval); setSoul(initial.soul); setUses(initial.uses);
     setScope(runtime ? runtime.toolScope : bot?.tools); setScopeChanged(false); setAppChanges({}); setSkillsOn({});
@@ -179,7 +205,24 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
   };
 
   const save = async () => {
-    if (savingRef.current || !canSave || s.team.data === undefined) return;
+    if (savingRef.current || !canSave) return;
+    if (readOnly) {
+      if (!modelEndpoint || !dirty) return;
+      savingRef.current = true;
+      setSaving(true); setSaveFailed(null);
+      try {
+        const response = await fetch(modelEndpoint, {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({instanceId: engine, model}),
+        });
+        if (!response.ok) throw Error();
+        setSavedModel({engine, model});
+        s.reload();
+      } catch { setSaveFailed("model"); }
+      finally { savingRef.current = false; setSaving(false); }
+      return;
+    }
+    if (s.team.data === undefined) return;
     const next: Errors = { name: nameError(name), soul: soulError(bytes), model: model ? undefined : t("form.errModel"), team: invalidTeamRemoval(appliedTeam, team) ? t("form.teamLeave") : undefined };
     setErrors(next);
     if (next.name || next.model || next.team) { pickTab("perfil"); return; }
@@ -231,8 +274,9 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
     }
   };
 
+  const protectedRemoval = bot ? isProtectedRemoval(bot, runtime) : false;
   const remove = () => {
-    if (!bot) return;
+    if (!bot || protectedRemoval) return;
     const doc = parseTeam(s.workingText!);
     removeBot(doc, bot.index);
     s.setDraft(serializeTeam(doc));
@@ -278,7 +322,7 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
         <div className="bd-toolbar">
           {chat.href && <a {...chat} className="bd-ib" aria-label={t("detail.chat")} data-tip={t("detail.chat")}><IconChat size={18} /></a>}
           {bot && chat.href && <span className="bd-sep" aria-hidden="true" />}
-          {bot && <button type="button" className="bd-ib danger tip-r" aria-label={t("form.delete")} data-tip={t("form.delete")} disabled={saving} onClick={() => setConfirmDelete(true)}><IconTrash size={18} /></button>}
+          {bot && !readOnly && !protectedRemoval && <button type="button" className="bd-ib danger tip-r" aria-label={t("form.delete")} data-tip={t("form.delete")} disabled={saving} onClick={() => setConfirmDelete(true)}><IconTrash size={18} /></button>}
         </div>
       </div>
 
@@ -299,7 +343,7 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
             <div className="bd-ident">
               <div className="field">
                 <label className="label" htmlFor={`${id}-name`}>{t("form.name")}</label>
-                <input id={`${id}-name`} className="input" value={name} maxLength={NAME_MAX + 20} autoComplete="off"
+                <input id={`${id}-name`} className="input" readOnly={readOnly} value={name} maxLength={NAME_MAX + 20} autoComplete="off"
                   aria-invalid={!!errors.name} aria-describedby={errors.name ? `${id}-name-err` : undefined}
                   onChange={(e) => { setName(e.target.value); if (errors.name) setErrors({ ...errors, name: nameError(e.target.value) }); }}
                   onBlur={() => setErrors({ ...errors, name: nameError(name) })} />
@@ -307,14 +351,14 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
               </div>
               <div className="field">
                 <label className="label" htmlFor={`${id}-role`}>{t("form.role")}</label>
-                <input id={`${id}-role`} className="input" value={title} autoComplete="off" onChange={(e) => setTitle(e.target.value.replace(/\n/g, " "))} />
+                <input id={`${id}-role`} className="input" readOnly={readOnly} value={title} autoComplete="off" onChange={(e) => setTitle(e.target.value.replace(/\n/g, " "))} />
               </div>
               <div className="field">
                 <label className="label" htmlFor={`${id}-team`}>{t("form.team")}</label>
-                <input id={`${id}-team`} className="input" value={team} maxLength={60} autoComplete="off" list={`${id}-teams`}
-                  placeholder={t("bots.team.none")} aria-invalid={!!errors.team} aria-describedby={`${id}-team-hint`} onChange={(e) => { setTeam(e.target.value.replace(/\n/g, " ")); setErrors((current) => ({ ...current, team: undefined })); }} />
+                <input id={`${id}-team`} className="input" readOnly={readOnly} value={team} maxLength={60} autoComplete="off" list={`${id}-teams`}
+                  placeholder={t("bots.team.none")} aria-invalid={!!errors.team} aria-describedby={readOnly ? undefined : `${id}-team-hint`} onChange={(e) => { setTeam(e.target.value.replace(/\n/g, " ")); setErrors((current) => ({ ...current, team: undefined })); }} />
                 <datalist id={`${id}-teams`}>{teams.map((n) => <option key={n} value={n} />)}</datalist>
-                <p id={`${id}-team-hint`} className={errors.team ? "field-err" : "hint"}>{t(invalidTeamRemoval(appliedTeam, team) ? "form.teamLeave" : bot?.chief ? "form.teamChief" : "form.teamHint")}</p>
+                {!readOnly && <p id={`${id}-team-hint`} className={errors.team ? "field-err" : "hint"}>{t(invalidTeamRemoval(appliedTeam, team) ? "form.teamLeave" : bot?.chief ? "form.teamChief" : "form.teamHint")}</p>}
               </div>
             </div>
 
@@ -336,10 +380,10 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
             <div className="bd-settings">
               <div className="bd-set">
                 <span className="bd-chip" data-tip={t("detail.thinksWith")} tabIndex={0} aria-label={t("detail.thinksWith")}><IconSparkle size={16} /></span>
-                <select className="bd-sel" aria-label={t("form.engine")} value={engine} onChange={(e) => { const next = engines.list.find((x) => x.id === e.target.value); if (next) pickEngine(next); }}>
+                <select className="bd-sel" aria-label={t("form.engine")} disabled={readOnly && !modelAllowed} value={engine} onChange={(e) => { const next = engines.list.find((x) => x.id === e.target.value); if (next) pickEngine(next); }}>
                   {engines.list.map((e) => <option key={e.id} value={e.id} disabled={!e.ok && e.id !== engine}>{e.label}{e.ok ? "" : ` · ${t("form.unauth")}`}</option>)}
                 </select>
-                <select className="bd-sel mono" aria-label={t("form.model")} value={model} aria-invalid={!!errors.model} onChange={(e) => setModel(e.target.value)} style={{ flex: "1 1 auto" }}>
+                <select className="bd-sel mono" aria-label={t("form.model")} disabled={readOnly && !modelAllowed} value={model} aria-invalid={!!errors.model} onChange={(e) => setModel(e.target.value)} style={{ flex: "1 1 auto" }}>
                   {models.map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
                 {!engines.checked && <a href={href.setup} className="bd-ib warn" aria-label={t("form.verifyEngines")} data-tip={t("form.enginesUnchecked")}><IconAlert size={16} /></a>}
@@ -347,8 +391,8 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
               <div className="bd-set">
                 <span className="bd-chip" data-tip={t("detail.autonomy")} tabIndex={0} aria-label={t("detail.autonomy")}><IconShield size={16} /></span>
                 <div className="bd-seg" role="group" aria-label={t("detail.autonomy")}>
-                  <button type="button" aria-pressed={approval === "ask"} onClick={() => setApproval("ask")} data-tip={t("detail.approval.askTip")}><IconHand size={16} />{t("detail.approval.ask")}</button>
-                  <button type="button" className="tip-r" aria-pressed={approval === "full"} onClick={() => setApproval("full")} data-tip={t("detail.approval.fullTip")}><IconBolt size={16} />{t("detail.approval.full")}</button>
+                  <button type="button" disabled={readOnly} aria-pressed={approval === "ask"} onClick={() => setApproval("ask")} data-tip={t("detail.approval.askTip")}><IconHand size={16} />{t("detail.approval.ask")}</button>
+                  <button type="button" className="tip-r" disabled={readOnly} aria-pressed={approval === "full"} onClick={() => setApproval("full")} data-tip={t("detail.approval.fullTip")}><IconBolt size={16} />{t("detail.approval.full")}</button>
                 </div>
               </div>
             </div>
@@ -364,7 +408,7 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
                     </p>
                     {/* A skill waiting for review cannot be switched on, only off. */}
                     <Switch checked={(uses || !k.needsRoot) && skillOn(k.file)} onChange={(v) => toggleSkill(k, v)}
-                      label={k.name} disabled={(k.needsRoot && !uses) || (!k.ready && !skillOn(k.file))} describedBy={`${id}-skills-ext`} />
+                      label={k.name} disabled={readOnly || (k.needsRoot && !uses) || (!k.ready && !skillOn(k.file))} describedBy={`${id}-skills-ext`} />
                   </div>
                 ))}
                 <p id={`${id}-skills-ext`} className="hint" style={{ paddingTop: 6 }}>{t(uses || extSkills.every((k) => !k.needsRoot) ? "form.skillsExt" : "form.skillsNeedRoot")}</p>
@@ -387,14 +431,14 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
             <div className={`bd-editor${soulOver ? " is-over" : ""}`}>
               <div className="bd-editor-bar">
                 {SECTIONS.map((key) => (
-                  <button key={key} type="button" className="bd-sec" data-tip={t("detail.addSection")} onClick={() => insertSection(key)}>+ {t(`detail.section.${key}`)}</button>
+                  <button key={key} type="button" className="bd-sec" disabled={readOnly} data-tip={t("detail.addSection")} onClick={() => insertSection(key)}>+ {t(`detail.section.${key}`)}</button>
                 ))}
                 <span className="grow" />
                 <span className="bd-ib" tabIndex={0} aria-label={t("detail.tip")} data-tip={t("detail.tip")}><IconBulb size={18} /></span>
                 {chat.href && <a {...chat} className="bd-ib accent tip-r" aria-label={t("detail.try")} data-tip={t("detail.try")}><IconPlay size={16} /></a>}
               </div>
               <label htmlFor={`${id}-soul`} className="sr-only">{t("form.instructions")}</label>
-              <textarea ref={soulRef} id={`${id}-soul`} value={soul}
+              <textarea readOnly={readOnly} ref={soulRef} id={`${id}-soul`} value={soul}
                 placeholder={bot?.soul.kind === "file" ? t("form.soulFilePlaceholder") : t("detail.soulPlaceholder")}
                 aria-invalid={!!errors.soul || soulOver} aria-describedby={`${id}-count${errors.soul ? ` ${id}-soul-err` : ""}`}
                 onChange={(e) => { setSoul(e.target.value); setErrors((x) => ({ ...x, soul: soulError(byteLength(e.target.value)) })); }} />
@@ -409,7 +453,7 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
         )}
 
         {current === "conectores" && (
-          <BotAccess
+          <fieldset disabled={readOnly} className="bd-readonly-fields"><BotAccess
             scope={scope} onScope={(next) => { setScope(next); setScopeChanged(true); }}
             uses={uses} onUses={pickUses} usesLocked={!!bot?.usesWorkflows}
             runtime={runtime} botExists={!!bot} mcp={mcp} apps={apps}
@@ -419,7 +463,7 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
               if (level === apps.level(slug)) delete next[slug]; else next[slug] = level;
               return next;
             })}
-          />
+          /></fieldset>
         )}
       </div>
 
@@ -432,10 +476,10 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
       {(dirty || saving || saveFailed) && (
         <div role="status" className="bd-savebar">
           {saveFailed ? <IconAlert size={16} className="bd-savebar-err" /> : <span className="bd-dot" aria-hidden="true" />}
-          <p>{t(saveFailed === "apps" ? "detail.saveFailed" : saveFailed ? "detail.applyFailed" : saving ? "preview.applying" : draftBlocksSave ? "detail.resolveDraft" : "detail.unsaved")}</p>
+          <p>{t(saveFailed === "model" ? "detail.modelSaveFailed" : saveFailed === "apps" ? "detail.saveFailed" : saveFailed ? "detail.applyFailed" : saving ? "preview.applying" : draftBlocksSave ? "detail.resolveDraft" : "detail.unsaved")}</p>
           {bot && <button type="button" className="bd-ib" aria-label={t("detail.discard")} data-tip={t("detail.discard")} onClick={discard} disabled={saving}><IconUndo size={18} /></button>}
           <button type="button" className="btn btn-pri bd-save" onClick={() => void save()} disabled={saving || !canSave} aria-busy={saving}>
-            {saving && <Spinner />}{t("form.accept")}
+            {saving && <Spinner />}{t(readOnly ? "detail.saveModel" : "form.accept")}
           </button>
         </div>
       )}

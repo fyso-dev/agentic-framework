@@ -126,6 +126,7 @@ async function panelActions(op, env = process.env) {
       fail(`OpenMausBot did not apply the change; open a fresh preview: ${detail}`);
     }
     unchanged();
+    node(['framework/scripts/bot-appearance.cjs', 'team', team]);
     node(['framework/scripts/panel-bot-removal.cjs', 'delete', path.join(tmp, 'removals.json')]);
     unchanged();
     fs.copyFileSync(team, declared);

@@ -149,6 +149,7 @@
       "never_one": "{{count}} agente definido, todavía sin verificar",
       "never_other": "{{count}} agentes definidos, todavía sin verificar",
       "review": "Revisar y aplicar",
+    "reviewOnly": "Revisar cambios",
       "reviewPlain": "Revisar y aplicar",
       "view": "Ver agentes",
       "invalid": "Agentes rechaza el equipo: {{error}}"
@@ -320,6 +321,8 @@
     "deleteHistoryWarning": "Eliminar un bot de Agentes borra definitivamente su historial de conversaciones. La copia de la configuración no incluye ese historial.",
     "title": "Vista previa de cambios",
     "planning": "Calculando el plan…",
+    "reviewPermission": "Tu cuenta no tiene permiso para revisar cambios de agentes en este proyecto.",
+    "protectedRemoval": "El borrador incluye agentes protegidos que no se pueden eliminar: {{names}}. Volvé a Agentes y descartá el borrador para continuar.",
     "planFailed": "No se pudo calcular el plan",
     "emptyTitle": "No hay cambios",
     "emptyBody": "Lo que está en el panel ya coincide con Agentes.",
@@ -899,6 +902,8 @@
     "checkFailed": "Todavía no se pudo comprobar la conexión. Puedes pulsar Ya autoricé mi cuenta · comprobar para reintentar."
   },
   "detail": {
+    "saveModel": "Guardar modelo",
+    "modelSaveFailed": "No se pudo guardar el modelo para este agente.",
     "tabs": "Secciones del agente",
     "tab": {
       "perfil": "Perfil",

@@ -53,7 +53,7 @@ export type ExtensionSecret = {
 export type ExtensionPageBadge = { dagu_runs: { status: "waiting"; labels: string[] }; warn_labels?: string[]; attention?: boolean };
 /** Listed only while GET `url` (the extension's own API) answers `{[field]: true}` (D95). */
 export type ExtensionPageVisibility = { url: string; field: string };
-export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; visible?:ExtensionPageVisibility};
+export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; topbar?:true; visible?:ExtensionPageVisibility};
 
 export type Extension = {
   id: string;
@@ -239,7 +239,7 @@ export type BotAppearance = {
   avatarUrl?: string | null; color?: string; mascotBody?: string | null; mascotFaceColor?: string | null;
   avatarCrop?: string | null; avatarZoom?: number; avatarFocusX?: number; avatarFocusY?: number;
 };
-export type RuntimeBot = BotAppearance & { id: string; name: string; title?: string; section?: string; modelSelection?: { instanceId?: string; model?: string };toolScope?:import('../lib/connector-access').ToolScope;mcpServers?:string[]|null };
+export type RuntimeBot = BotAppearance & { id: string; name: string; chiefOfStaff?: boolean; defaultBot?: boolean; title?: string; section?: string; modelSelection?: { instanceId?: string; model?: string };toolScope?:import('../lib/connector-access').ToolScope;mcpServers?:string[]|null };
 
 export type BotVersioning = { collectedAt: string; commit: string | null; projectDirty?: boolean; bots: {name: string; team: string; project: boolean; snapshot: boolean}[] };
 

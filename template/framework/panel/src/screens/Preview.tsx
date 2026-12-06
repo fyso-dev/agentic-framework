@@ -5,10 +5,11 @@ import { DAGS, type ApplyResult, type Plan } from "../api/types";
 import { useLogsUrl } from "../components/Action";
 import { IconCommit, Spinner } from "../components/Icons";
 import { External, Modal } from "../components/ui";
-import { base64Utf8 } from "../lib/team";
+import { base64Utf8, isProtectedRemoval } from "../lib/team";
 import { useDaguAction } from "../lib/useDaguAction";
 import { embedded, useStore } from "../store";
 import { href } from "../lib/router";
+import { useCapability } from "../lib/access";
 
 /** Visual marker only, from OMB's verb; the line itself is shown as received. */
 function marker(line: string): [string, string] {
@@ -24,6 +25,8 @@ const warningText = (w: unknown) =>
 export function Preview({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const s = useStore();
+  const mayReview = useCapability(`workflow:${DAGS.botsPlan}:run`);
+  const mayApply = useCapability(`workflow:${DAGS.botsApply}:run`);
   const plan = useDaguAction<Plan>(s.backend, DAGS.botsPlan, "plan");
   const apply = useDaguAction<ApplyResult>(s.backend, DAGS.botsApply, "apply");
   const planLogs = useLogsUrl(plan.dag);
@@ -32,16 +35,25 @@ export function Preview({ open, onClose }: { open: boolean; onClose: () => void 
   const teamB64 = useMemo(() => (s.draft ? base64Utf8(s.draft) : ""), [s.draft]);
   const baseB64 = useMemo(() => s.draftBase === null ? "" : base64Utf8(s.draftBase), [s.draftBase]);
   const currentBase = !s.draftConflict && s.team.status === "ok";
+  const protectedRemovals = s.rows.filter(row => row.state === "deleted" &&
+    isProtectedRemoval(row.bot, s.runtimeBots.data?.find(bot => bot.name === row.bot.name)));
+  const blockedByRemoval = protectedRemovals.length > 0;
+
   const applied = useRef(false);
 
-  const runPlan = () => void plan.start({ TEAM_B64: teamB64, TEAM_BASE_B64: baseB64 });
+  const runPlan = () => {
+    if (!mayReview || blockedByRemoval) return;
+    void plan.start({ TEAM_B64: teamB64, TEAM_BASE_B64: baseB64 }).then(result => {
+      if (result) s.recordBotPlan(result.created + result.changed + result.deleted);
+    });
+  };
   useEffect(() => {
-    if (!open || !s.draftReady || !currentBase) return;
+    if (!open || !mayReview || !s.draftReady || !currentBase || blockedByRemoval) return;
     applied.current = false;
     apply.reset();
     runPlan();
     // Re-plan each time the dialog opens (only `open` matters here).
-  }, [open, s.draftReady, currentBase]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, mayReview, s.draftReady, currentBase, blockedByRemoval]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
 
@@ -90,7 +102,12 @@ export function Preview({ open, onClose }: { open: boolean; onClose: () => void 
   }
 
   let body;
-  if (s.draftConflict) body = <p role="alert" className="banner banner-warn">{t("bots.draftConflict")}</p>;
+  if (!mayReview || /^403\b/.test(plan.error ?? "")) body = <p role="status" className="banner banner-warn">{t("preview.reviewPermission")}</p>;
+  else if (s.draftConflict) body = <p role="alert" className="banner banner-warn">{t("bots.draftConflict")}</p>;
+  else if (blockedByRemoval)
+    body = <p role="alert" className="action-error">{t("preview.protectedRemoval", {
+      names: protectedRemovals.map(({bot}) => bot.name).join(", "),
+    })}</p>;
   else if (!currentBase || plan.phase === "running" || plan.phase === "never")
     body = (
       <p role="status" className="center-block mute" style={{ flexDirection: "row", justifyContent: "center", padding: "28px 0" }}>
@@ -148,7 +165,8 @@ export function Preview({ open, onClose }: { open: boolean; onClose: () => void 
       </>
     );
 
-  const canApply = currentBase && plan.phase === "ok" && total > 0 && !applying;
+  const noChanges = currentBase && plan.phase === "ok" && p && total === 0;
+  const canApply = mayReview && mayApply && !blockedByRemoval && currentBase && plan.phase === "ok" && total > 0 && !applying;
   return (
     <Modal open={open} onClose={close} labelledBy="pv-t">
       <div className="modal-head">
@@ -168,16 +186,15 @@ export function Preview({ open, onClose }: { open: boolean; onClose: () => void 
       <div className="modal-foot">
         {applying ? (
           <span role="status" className="grow mute" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-            <Spinner size={14} />
             {t("preview.runningNote")}
           </span>
         ) : (
           <span className="grow" />
         )}
-        <button type="button" className="btn btn-soft" onClick={close} disabled={applying}>{t("common.cancel")}</button>
-        {currentBase && plan.phase === "failed" ? (
+        <button type="button" className="btn btn-soft" onClick={close} disabled={applying}>{t(blockedByRemoval || noChanges || !mayApply ? "common.close" : "common.cancel")}</button>
+        {!blockedByRemoval && mayReview && currentBase && plan.phase === "failed" && !/^403\b/.test(plan.error ?? "") ? (
           <button type="button" className="btn btn-pri" onClick={runPlan}>{t("common.retry")}</button>
-        ) : (
+        ) : !blockedByRemoval && mayReview && mayApply && !noChanges && plan.phase !== "failed" && (
           <button
             type="button"
             className="btn btn-pri"
@@ -185,6 +202,7 @@ export function Preview({ open, onClose }: { open: boolean; onClose: () => void 
             aria-busy={applying}
             onClick={() => void apply.start({ TEAM_B64: teamB64, TEAM_BASE_B64: baseB64, REMOVAL_REVISION: p?.removalRevision ?? "" })}
           >
+            {applying && <Spinner size={14} />}
             {applying ? t("preview.applying") : apply.phase === "failed" ? t("common.retry") : t("preview.apply")}
           </button>
         )}

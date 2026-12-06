@@ -232,6 +232,11 @@ test('a page may be listed only while its own extension API says so; anything el
   page('visible: {api: status, field: connected}\n');
   let result=invoke();assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout)[0].pages[0].visible,{url:'/api/ext/biz/status',field:'connected'});
+  page('topbar: true\nvisible: {api: status, field: connected}\n');
+  result=invoke();assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout)[0].pages[0].topbar,true);
+  page('topbar: true\n');result=invoke();assert.equal(result.status,1);
+  assert.match(result.stderr,/a topbar page requires visibility/);
   page('');result=invoke();assert.equal(result.status,0);assert.equal('visible' in JSON.parse(result.stdout)[0].pages[0],false);
   for (const invalid of [
     'visible: {api: /etc/passwd, field: x}\n','visible: {api: ../other/status, field: x}\n','visible: {api: "https://evil.test/x", field: x}\n',

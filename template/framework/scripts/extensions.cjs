@@ -61,7 +61,8 @@ function pages(id) {
     if(icon.includes('/') && (!icon.startsWith(`/extensions/${id}/panel/`) || !/^\/extensions\/[a-z][a-z0-9-]{1,30}\/panel\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:png|webp)$/.test(icon) || !fs.existsSync('.'+icon))) {
       throw new Error(`${file}: invalid page icon asset`);
     }
-    return {id:pageId,...name,url:data.url,icon,...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
+    if(data.topbar!==undefined && (data.topbar!==true || !data.visible))throw new Error(`${file}: a topbar page requires visibility`);
+    return {id:pageId,...name,url:data.url,icon,...(data.topbar===true&&{topbar:true}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
   });
 }
 /** Optional Setup step an extension adds (D51): `extensions/<ext>/setup.yaml` with a title and description. */
