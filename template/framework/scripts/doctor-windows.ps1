@@ -43,5 +43,10 @@ foreach ($line in @(& node.exe (Join-Path $PSScriptRoot 'extensions.cjs') doctor
     if ($state -eq 'ok') { Write-Host "$check ok" } else { Write-Host "$check failed"; $failed++ }
 }
 
+if ($env:FYSO_WEB_SCHEME -eq 'https') {
+    & node.exe (Join-Path $PSScriptRoot 'gateway-probe.cjs')
+    if ($LASTEXITCODE -ne 0) { $failed++ }
+}
+
 Write-Host 'Windows runtime checks cover service readiness and the web login boundary.'
 exit ([int]($failed -gt 0))

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +13,23 @@ COPIER = ['uvx', '--from', 'copier==9.19.1', 'copier']
 
 
 class FrameworkUpdate(unittest.TestCase):
+    def test_mise_update_task_forwards_ref(self):
+        with tempfile.TemporaryDirectory(prefix="fyso-update-task-") as tmp:
+            root = Path(tmp)
+            template = (ROOT / "template/mise.toml.jinja").read_text()
+            section = "[tasks.update]" + template.split("[tasks.update]", 1)[1].split("\n[", 1)[0]
+            task = tomllib.loads(section)["tasks"]["update"]
+            (root / "mise.toml").write_text(section)
+            script = root / task["run"]
+            script.parent.mkdir(parents=True)
+            script.write_text('#!/bin/bash\nprintf "%s\\n" "$1"\n')
+            script.chmod(0o755)
+            response = subprocess.run(["mise", "run", "-q", "update", "v2.0.0"], cwd=root,
+                                      env={**os.environ, "MISE_TRUSTED_CONFIG_PATHS": str(root)},
+                                      text=True, capture_output=True, timeout=30)
+            self.assertEqual(response.returncode, 0, response.stderr)
+            self.assertEqual(response.stdout.strip(), "v2.0.0")
+
     def test_retry_after_activation_failure_and_noop(self):
         cases = [('install', False, False), ('mcp', False, False), ('panel', False, False),
                  ('', True, False), ('', False, True)]
@@ -157,6 +175,11 @@ class FrameworkUpdate(unittest.TestCase):
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn('conflicts with local changes', failed.stderr)
             self.assertIn('payload.txt', failed.stderr)
+            conflict = json.loads(failed.stdout)
+            self.assertEqual(conflict["error"], "conflict")
+            self.assertEqual(conflict["files"], ["payload.txt"])
+            self.assertTrue(conflict["branch"].startswith("fyso-update/conflict-"))
+            self.assertIn("<<<<<<<", run(["git", "show", f"{conflict['branch']}:payload.txt"]).stdout)
             self.assertEqual((project / 'payload.txt').read_text(), 'local\n')
 
 

@@ -82,6 +82,11 @@ exec uv run --no-project --python 3.12.7 bootstrap/framework.py install
 '''
 run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 install"
 
+[tasks.update]
+description = "Update a Copier-managed framework: mise run update [ref]"
+run = "framework/scripts/update.sh"
+run_windows = "powershell.exe -NoProfile -Command \"throw 'Copier updates require Bash. Use framework:update for an archive-managed project.'\""
+
 [tasks."framework:update"]
 description = "Activate a framework archive version and SHA-256"
 run = "uv run --no-project --python 3.12.7 bootstrap/framework.py update"
@@ -176,7 +181,7 @@ run = "framework/scripts/tray-install.sh"
 
 [tasks.secrets]
 description = "Edit the encrypted secrets file"
-run = 'SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-${MISE_SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}}" sops edit secrets.enc.yaml'
+run = "framework/scripts/edit-secrets.sh"
 run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/edit-secrets-windows.ps1"
 
 [tasks."bots:architect"]

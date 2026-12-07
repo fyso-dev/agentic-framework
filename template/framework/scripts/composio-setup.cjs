@@ -60,12 +60,31 @@ function runUpdate(ref,env=process.env,command=require('node:child_process').exe
     command('mise',['exec','--','framework/scripts/update.sh'],{cwd:env.FYSO_ROOT,encoding:'utf8',maxBuffer:16*1024*1024,timeout:20*60*1000,
       env:{...env,REF:ref,SRC:''}},(error,stdout,stderr)=>{
       const last=String(stdout||'').trim().split('\n').pop()||'';
-      if(error)return reject(Object.assign(new SetupError('updateFailed',500),{detail:String(stderr||error.message).slice(-4000)}));
+      if(error){
+        const detail=String(stderr||error.message).slice(-4000);
+        let conflict;
+        try{conflict=JSON.parse(last);}catch{}
+        if(conflict?.error==='conflict')return reject(Object.assign(new SetupError('conflict',409),{conflict,detail}));
+        return reject(Object.assign(new SetupError('updateFailed',500),{detail}));
+      }
       try{resolve(JSON.parse(last));}catch{reject(Object.assign(new SetupError('updateFailed',500),{detail:String(stderr||'').slice(-4000)}));}
     });
   });
 }
-function createServer(env=process.env,save=configure,manage=require('./managed-mcp.cjs').operate,saveExtension=(...args)=>require('./extension-secrets.cjs').configure(...args),describeRemote=(...args)=>require('./agent-remote.cjs').describe(...args),update=runUpdate) {
+function runExtension({mode,id},env=process.env) {
+  return new Promise((resolve,reject)=>{
+    const childEnv={...env};
+    delete childEnv.FYSO_CONFINED;
+    require('node:child_process').execFile('mise',['exec','--','node','framework/scripts/ext.cjs','apply',mode,id],{
+      cwd:env.FYSO_ROOT,env:childEnv,encoding:'utf8',timeout:20*60*1000,maxBuffer:16*1024*1024,
+    },(error,stdout)=>{
+      if(error)return reject(new SetupError('extensionApplyFailed',500));
+      try{resolve(JSON.parse(String(stdout).trim().split('\n').pop()));}
+      catch{reject(new SetupError('extensionApplyFailed',500));}
+    });
+  });
+}
+function createServer(env=process.env,save=configure,manage=require('./managed-mcp.cjs').operate,saveExtension=(...args)=>require('./extension-secrets.cjs').configure(...args),describeRemote=(...args)=>require('./agent-remote.cjs').describe(...args),update=runUpdate,applyExtension=runExtension) {
   const expected=Buffer.from('Basic '+Buffer.from(`${env.FYSO_ADMIN_USER}:${env.FYSO_ADMIN_PASSWORD}`).toString('base64'));
   const origin=require('./web-origin.cjs').origin('panel',env,env.FYSO_WEB_DOMAIN||'localhost');
   return http.createServer(async(req,res)=>{
@@ -73,7 +92,8 @@ function createServer(env=process.env,save=configure,manage=require('./managed-m
     if(req.url==='/health'&&req.method==='GET')return reply(200,{ok:true});
     const supplied=Buffer.from(req.headers.authorization||'');
     if(supplied.length!==expected.length||!timingSafeEqual(supplied,expected))return reply(401,{error:'unauthorized'});
-    if(req.url==='/internal/framework-update'){
+    const extensionApply=req.url==='/internal/extension-apply';
+    if(extensionApply||req.url==='/internal/framework-update'){
       if(req.method!=='POST')return reply(405,{error:'methodNotAllowed'});
       // Internal only: a browser request carries an Origin and is refused.
       if(req.headers.origin||req.headers['sec-fetch-site'])return reply(403,{error:'origin'});
@@ -82,11 +102,15 @@ function createServer(env=process.env,save=configure,manage=require('./managed-m
       let input;try{input=JSON.parse(body||'{}');}catch{return reply(400,{error:'invalidInput'});}
       const keys=input&&typeof input==='object'&&!Array.isArray(input)?Object.keys(input):['?'];
       const ref=typeof input?.ref==='string'?input.ref:'';
-      if(keys.some(k=>k!=='ref')||!UPDATE_REF.test(ref))return reply(400,{error:'invalidInput'});
+      if(extensionApply){
+        if(keys.length!==2||keys.some(k=>k!=='mode'&&k!=='id')||
+          !['add','update','remove','recover'].includes(input?.mode)||
+          typeof input?.id!=='string'||!/^[a-z][a-z0-9-]{1,30}$/.test(input.id))return reply(400,{error:'invalidInput'});
+      }else if(keys.some(k=>k!=='ref')||!UPDATE_REF.test(ref))return reply(400,{error:'invalidInput'});
       if(updating)return reply(409,{error:'busy'});
       updating=true;
-      try{return reply(200,await update(ref,env));}
-      catch(error){if(error.detail)console.error(error.detail);return reply(error.status||500,{error:error.code||'updateFailed',...(error.detail&&{detail:error.detail})});}
+      try{return reply(200,await (extensionApply?applyExtension(input,env):update(ref,env)));}
+      catch(error){if(error.detail)console.error(error.detail);return reply(error.status||500,{error:error.code||'updateFailed',...error.conflict,...(error.detail&&{detail:error.detail})});}
       finally{updating=false;}
     }
     const mcp=/^\/api\/connectors\/mcp(?:\/([a-z][a-z0-9_-]{0,31}))?$/.exec(req.url||'');

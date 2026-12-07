@@ -162,3 +162,25 @@ test('framework updates run outside the sandbox only for the internal admin call
   assert.deepEqual(refs,['v2','','slow']);
  }finally{await new Promise(resolve=>server.close(resolve));}
 }));
+
+test('extension lifecycle delegation requires internal admin authentication and a catalog ID',()=>fixture(async f=>{
+ const calls=[];
+ const server=createServer(f.env,undefined,undefined,undefined,undefined,undefined,async input=>{calls.push(input);return {...input,changed:true};});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const url=`http://127.0.0.1:${server.address().port}/internal/extension-apply`;
+ const headers={Authorization:'Basic '+Buffer.from('fixture:fixture').toString('base64'),'Content-Type':'application/json'};
+ const post=(body,override={})=>fetch(url,{method:'POST',headers:{...headers,...override},body:JSON.stringify(body)});
+ try {
+  const input={mode:'update',id:'demo'};
+  assert.equal((await post(input,{Authorization:''})).status,401);
+  assert.equal((await post(input,{Origin:'http://panel.localhost:19540'})).status,403);
+  assert.equal((await post({...input,id:'../demo'})).status,400);
+  assert.equal((await post({...input,args:[]})).status,400);
+  assert.equal((await post({...input,mode:'exec'})).status,400);
+  assert.deepEqual(calls,[]);
+  const ok=await post(input);
+  assert.equal(ok.status,200);
+  assert.deepEqual(await ok.json(),{...input,changed:true});
+  assert.deepEqual(calls,[input]);
+ } finally { await new Promise(resolve=>server.close(resolve)); }
+}));

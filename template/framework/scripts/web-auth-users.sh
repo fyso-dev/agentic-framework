@@ -8,7 +8,7 @@
 # it again instead of resetting it. It is printed in this terminal only.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
-export SOPS_AGE_KEY_FILE="${MISE_SOPS_AGE_KEY_FILE:-${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}}"
+export SOPS_AGE_KEY_FILE="$(admin_age_key)"
 action=${1:-}; [ "$#" -eq 0 ] || shift
 new=false; if [ "${1:-}" = --new ]; then new=true; shift; fi
 username=${1:-${FYSO_ADMIN_USER:-admin}}
@@ -29,6 +29,7 @@ password=""; generated=false; entry=""
 if [ "$action" != remove ]; then
   if [ "$action" = init ] && [ -n "${FYSO_INITIAL_PASSWORD_FILE:-}" ]; then
     password=$(head -n 1 "$FYSO_INITIAL_PASSWORD_FILE")
+    [ -n "$password" ] || fail "password must contain 12-72 bytes"
   elif [ "$action" != password ] && [ -t 0 ]; then
     read -r -s -p "Password for $username (12-72 bytes; empty to generate one): " password; printf '\n' >&2
     if [ -n "$password" ]; then
@@ -65,7 +66,11 @@ if [ "$restart" = true ]; then
   else echo "! The login service has not answered yet: check 'mise run status' and 'mise run logs web-auth'." >&2; fi
 fi
 if [ "$generated" = true ]; then
-  printf '\n  User      %s\n  Password  %s\n\n' "$username" "$password"
+  if [ -t 0 ]; then
+    printf '\n  User      %s\n  Password  %s\n\n' "$username" "$password" >/dev/tty
+  else
+    printf '\n  User      %s\n  Password  %s\n\n' "$username" "$password"
+  fi
 fi
 [ "$action" = remove ] || echo "See it again: mise run web-auth:password${1:+ $username}"
 unset password repeated

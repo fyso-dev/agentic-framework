@@ -65,11 +65,11 @@ async function prepare(env = process.env) {
   const result = spawnSync('caddy.exe', ['adapt', '--config', 'Caddyfile', '--adapter', 'caddyfile'],
     {cwd: root, env: settings, encoding: 'utf8', windowsHide: true});
   if (result.status !== 0) throw Error('Caddy could not adapt the Windows gateway configuration.');
-  JSON.parse(result.stdout);
+  const config = require("./gateway-probe.cjs").withGatewayProbe(JSON.parse(result.stdout), settings);
   const target = path.join(data, 'caddy/config.json');
   const temporary = `${target}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(temporary, result.stdout, {flag: 'wx'});
+    fs.writeFileSync(temporary, JSON.stringify(config), {flag: 'wx'});
     fs.renameSync(temporary, target);
   } finally {
     fs.rmSync(temporary, {force: true});

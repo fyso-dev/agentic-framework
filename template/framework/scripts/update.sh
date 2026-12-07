@@ -13,7 +13,8 @@ source "$(dirname "$0")/lib.sh"
 # which may not contain the GitHub credential helper yet.
 auth="$(cd "$(dirname "$0")" && pwd)/github-auth.cjs"
 which_js="$(cd "$(dirname "$0")" && pwd)/which.cjs"
-ref=${REF:-}; src=${SRC:-}
+(( $# <= 1 )) || fail "usage: mise run update [ref]"
+ref=${1:-${REF:-}}; src=${SRC:-}
 [[ -z $ref || $ref =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || fail "REF must be a tag, branch or commit"
 # Inside the sandbox (a Dagu step, D93) Copier cannot run: git init and clone write
 # .git/config and older templates hold .mcp.json, both forbidden to confined processes.
@@ -31,6 +32,7 @@ const request = http.request({socketPath, path:'/internal/framework-update', met
   response.on('end', () => {
     let data = {}; try { data = JSON.parse(body); } catch {}
     if (response.statusCode === 200) { process.stdout.write(`${JSON.stringify(data)}\n`); return; }
+    if (data.error === 'conflict') process.stdout.write(`${JSON.stringify(data)}\n`);
     process.stderr.write(`error: update failed (${data.error || response.statusCode})\n${data.detail || ''}\n`);
     process.exit(1);
   });
@@ -82,8 +84,18 @@ fi
 conflicts=$( { find . -name '*.rej' -not -path './.git/*'; \
   git ls-files -z --modified --others --exclude-standard \
     | xargs -0 grep -IlE '^(<<<<<<<|>>>>>>>) ' /dev/null 2>/dev/null || true; } | sort -u)
-[[ -z $conflicts ]] || fail "the update conflicts with local changes; nothing was applied: $(echo $conflicts)"
 to=$(answer _commit "$answers")
+if [[ -n $conflicts ]]; then
+  # Record only the Copier worktree. The current checkout and its local edits stay intact.
+  branch="fyso-update/conflict-${wt##*.}"
+  git reset -q --mixed "$base"
+  git add -A
+  git commit -q -m "framework: record update conflict" >&2
+  git branch "$branch" HEAD
+  node -e 'console.log(JSON.stringify({error:"conflict",from:process.argv[1],to:process.argv[2],branch:process.argv[3],files:process.argv[4].split("\n")}))' \
+    "$from" "$to" "$branch" "$conflicts"
+  fail "the update conflicts with local changes; nothing was applied: inspect $branch ($conflicts)"
+fi
 git reset -q --soft "$base"
 git add -A
 commit=
