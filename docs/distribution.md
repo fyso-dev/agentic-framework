@@ -152,6 +152,7 @@ setup until committed.
 - Set `FYSO_DIST_EXPECT_INPUTS` to the preview fingerprint when publishing. A mismatch exits 6 with `preview_stale` on stderr before committing or uploading the bundle.
 - `base` is the version this project is built on (`none` if none). For a git repository, which has no such record, it is the repository's latest tag.
 - Files are compared with the latest published version (Biz: its current setup; git: the repository's latest tag). The first publish lists everything as `added`. A bot is `modified` when its team entry, its soul file or its delivered memory changed.
+- For Biz, optional `bots.moved` entries carry the agent name and destination team from the committed rosters. They identify former organization agents now scoped to a team. The JSON retains these names in `bots.removed` for existing clients. The move does not confirm team delivery.
 - `changed: false` means nothing differs (files and recipients): publish would do nothing, and `version` is the latest published one.
 - If a check fails, the command exits non-zero and the JSON has `"failed"` for that check plus `checks.error`.
 - If Biz has a newer version than `base`, the JSON is `{"stale_base":true,"base":...,"current":...}` and the exit code is 3, as for publish (also when `base` is `none`, where publish itself exits 5).

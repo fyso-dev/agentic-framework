@@ -126,6 +126,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 - **Desktop panel session recovery.** Reopening a panel now checks the gateway session before reusing the view. When the open panel detects expiry, the app attempts to restore its session before the page reloads. On macOS, both paths recovered after removing the session cookie in Electron against an isolated Caddy and TinyAuth stack. The stack passed `mise run doctor`. [Desktop panel contract](../installer/desktop/README.md#panel-inside-the-app)
 
+- Biz publication previews identify agents moved from the organization distribution to a team. [Dry-run contract](distribution.md#9-publish-dry-run)
+
 - 2026-12-07. Framework updates expose a Unix CLI task and retain Copier conflicts on a local inspection branch. The secrets editor shares the setup key order. A running extension reloads its processes following a code update. Doctor checks the public HTTPS routes against the active gateway identity.
 
 - 2026-12-07. A stopped Unix project skips connector readiness. A running project reports the connector socket on failure. Windows Workbench documents a process-scoped execution policy and reports missing Node before starting. Biz preview and publish infer the transport when the connection is configured and the distribution file is absent. A successful publication records publisher status for later three-way updates. The full Desktop matrix runs through the release workflow on main and by manual dispatch.

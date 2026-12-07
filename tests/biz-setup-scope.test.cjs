@@ -59,7 +59,7 @@ for (const [label, input] of [
 ]) {
   test(label, () => {
     const bytes = Buffer.from(input);
-    assert.deepEqual(scopeBizTeam(bytes, yaml), { content: bytes, removed: new Set() });
+    assert.deepEqual(scopeBizTeam(bytes, yaml), { content: bytes, removed: new Set(), departments: new Map() });
   });
 }
 

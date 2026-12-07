@@ -56,7 +56,7 @@ function scopeBizTeam(content,yaml,departmentBots=new Set()) {
   const resolve=node=>yaml.isAlias(node)?node.resolve(document):node;
   const get=(node,key)=>yaml.isMap(resolve(node))?resolve(node).get(key):undefined;
   const hasDepartment=node=>Boolean(String(get(node,'team')??'').trim());
-  const removed=new Set();
+  const removed=new Set(),departments=new Map();
   const bots=list('bots'),rooms=list('rooms');
   let changed=document.delete('teams');
   if(bots)bots.items=bots.items.filter(bot=>{
@@ -64,6 +64,7 @@ function scopeBizTeam(content,yaml,departmentBots=new Set()) {
     if(!botKey(name))fail('invalid bot in Biz setup team file');
     if(!hasDepartment(bot)&&!departmentBots.has(botKey(name)))return true;
     removed.add(name);
+    if(hasDepartment(bot))departments.set(botKey(name),String(get(bot,'team')).trim());
     changed=true;
     return false;
   });
@@ -89,10 +90,10 @@ function scopeBizTeam(content,yaml,departmentBots=new Set()) {
     if(scoped)changed=true;
     return !scoped;
   });
-  if(!changed)return {removed,content};
+  if(!changed)return {removed,departments,content};
   // A kept YAML alias may refer to a removed department or bot. Refuse a partial document.
   try {document.toJS();} catch {fail('cannot scope Biz setup team aliases');}
-  return {removed,content:Buffer.from(document.toString().replaceAll(marker,'${FYSO_ROOT}'))};
+  return {removed,departments,content:Buffer.from(document.toString().replaceAll(marker,'${FYSO_ROOT}'))};
 }
 
 function bizSetupIncludes(file,dest,departmentBots) {
@@ -453,14 +454,18 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     const expected=dryRun?null:process.env.FYSO_DIST_EXPECT_INPUTS;
     let secretSourceHash;
     const writeInput=(file,content,mode=0o644)=>fs.writeFileSync(path.join(work,file),content,{mode});
-    const entries=committed(),teamSources=new Map(),scopedTeams=new Map(),departmentBots=new Set(biz?localAssistants:[]);
+    const entries=committed(),teamSources=new Map(),scopedTeams=new Map(),departments=new Map(),departmentBots=new Set(biz?localAssistants:[]);
     if(biz) {
       const yaml=require('./which.cjs').yaml();
-      for(const {sha,file} of entries) {
-        if(!teamFiles.has(file))continue;
+      const byFile=new Map(entries.map(entry=>[entry.file,entry.sha]));
+      for(const file of teamFiles) {
+        const sha=byFile.get(file);
+        if(!sha)continue;
         const source=git(['cat-file','blob',sha]);
         teamSources.set(file,source);
         const scoped=scopeBizTeam(source,yaml);
+        // The snapshot supplies assignments missing from the project declaration.
+        for(const [name,team] of scoped.departments)departments.set(name,team);
         for(const name of scoped.removed)departmentBots.add(botKey(name));
       }
       for(const [file,source] of teamSources)scopedTeams.set(file,scopeBizTeam(source,yaml,departmentBots).content);
@@ -547,7 +552,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     const tags=git(['-C',work,'tag','--list']).toString().split('\n').filter(Boolean);
     const unchanged=spawnSync('git',['-C',work,'diff','--cached','--quiet']).status===0;
     if(dryRun) {
-      const report=dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks,inputs});
+      const report=dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks,inputs,departments});
       if(json)console.log(JSON.stringify({...report,...pendingChanges},null,2));else printDryRun(report);
       return;
     }
@@ -577,7 +582,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
 const hashes=(dir,ref)=>{const map=tree(dir,ref,'template/'),shas=new Map();for(const [file,sha] of map)shas.set(file,sha);return shas;};
 
 /** What publish would send, compared with the latest published version in `work`. */
-function dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks,inputs}) {
+function dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks,inputs,departments}) {
   const latest=latestTag(versionTags(tags));
   const old=latest?hashes(work,latest):new Map();
   const oldFiles=old.has(MANIFEST)?JSON.parse(blob(work,old.get(MANIFEST)).toString('utf8')).files||[]:[];
@@ -614,6 +619,12 @@ function dryRunReport({work,template,files,tags,unchanged,requested,biz,base,sec
     bots={added:newNames.filter(n=>!oldNames.includes(n)).sort(),
       modified:newTeam.filter(bot=>oldByName.has(bot.name)&&botModified(bot)).map(bot=>bot.name).sort(),
       removed:oldNames.filter(n=>!newNames.includes(n)).sort()};
+    // Keep the scope removals for existing JSON consumers.
+    const moved=bots.removed.flatMap(name=>{
+      const team=departments.get(botKey(name));
+      return team?[{name,team}]:[];
+    });
+    if(moved.length)bots.moved=moved;
     const newMcp=files.includes(MCP)?mcpOf(fs.readFileSync(path.join(template,MCP))):[],oldMcp=mcpOf(old.has(MCP)?blob(work,old.get(MCP)):null);
     mcp={added:newMcp.filter(n=>!oldMcp.includes(n)),removed:oldMcp.filter(n=>!newMcp.includes(n))};
   } finally {fs.rmSync(scratch,{recursive:true,force:true});}
@@ -631,7 +642,11 @@ function printDryRun(r) {
   if(!r.changed){console.log(`Dry run: no changes since ${r.version||'the last version'}; publish would do nothing.`);return;}
   console.log(`Dry run (${r.transport}): ${r.base} → ${r.version}, ${r.files_count} files`);
   list('Files added',r.files.added);list('Files modified',r.files.modified);list('Files removed',r.files.removed);
-  list('Bots added',r.bots.added);list('Bots modified',r.bots.modified);list('Bots removed',r.bots.removed);
+  list('Bots added',r.bots.added);list('Bots modified',r.bots.modified);
+  const moved=r.bots.moved||[];
+  const movedNames=new Set(moved.map(({name})=>name));
+  list('Bots moved to teams',moved.map(({name,team})=>`${name} → ${team}`));
+  list('Bots removed',r.bots.removed.filter(name=>!movedNames.has(name)));
   list('Extensions added',r.extensions.added);list('Extensions removed',r.extensions.removed);
   list('MCP servers added',r.mcp_servers.added);list('MCP servers removed',r.mcp_servers.removed);
   if(r.secrets.length)console.log(`Secrets: ${r.secrets.join(', ')} (${r.recipients.count} recipients${r.recipients.changed?', changed':''})`);
