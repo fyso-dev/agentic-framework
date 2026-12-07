@@ -75,9 +75,10 @@ IDs are stable; PR titles reference them.
   (today `tools-ciclo-solicitud-agente.ts:27-29`, ADR 0106 §6).
 - **B2 Department filter.** `departamento_id` filter on `listar_solicitudes` and
   `solicitudes_disponibles`.
-- **B3 Decision: requests without destination.** Who may take a request with no
-  `agente_destino` (today any agent with scope in the department). Proposal: any
-  agent owned by a person with Member or Leader role in that department.
+- **B3 Requests without destination (decided 2026-12-07).** A request or
+  scheduled run with no `agente_destino` can be taken only by an agent whose
+  owner has Member or Leader role in the request's department; read-only people's
+  agents do not see it in `solicitudes_disponibles`. Record it in a Biz ADR.
 - **B4 `listar_personas_departamento`** (read-only, scoped, no emails), modelled on
   `listar_personas_proyecto`.
 - **B5 Answer a blocked request.** A tool or event for a person to answer an agent
@@ -142,7 +143,7 @@ IDs are stable; PR titles reference them.
 ## Order
 
 1. **Start:** create both release branches; A1–A3; send B1–B5 to the Biz owners
-   and get B3 decided. Mocks for E1–E3 and D3 in parallel.
+   Mocks for E1–E3 and D3 in parallel.
 2. **Contract-independent:** C1, C3, D1, D2, F1.
 3. **After B1/B2 on local Biz:** C2, C4.
 4. **After mock approval:** E1–E3, D3.
@@ -174,7 +175,7 @@ New specs in `scripts/e2e-local/tests/`:
   to the mapped bots; a request addressed to another person's agent is refused
   by Biz (B1); the member's framework never receives the admin's work (C2).
 - `cross-department.spec.ts` — admin creates a request in B without destination;
-  who can take it follows B3 (C4).
+  an agent of a Member/Leader of B takes it, the member's agent (read-only in B) never sees it (B3, C4).
 - `shared-context.spec.ts` — a bot finds only notes of its departments, writes a
   learning note on close, replaces it instead of duplicating (D1, D2); a wiki page
   promoted by a person appears as a department note (D3).
@@ -188,7 +189,7 @@ the live engine is exercised only in G1.
 ## Acceptance checklist
 
 - [ ] A1–A3 merged into the release branch with unit tests.
-- [ ] B1, B2, B4, B5 available on local Biz; B3 decided and implemented; deployment
+- [ ] B1–B5 available on local Biz (B3 decided 2026-12-07); deployment
       to fyso.biz scheduled before the tag.
 - [ ] C1–C4, D1–D3, E1–E3, F1 merged; E/D3 match the approved mocks.
 - [ ] Proxy allow-list test still refuses every human-decision tool.
@@ -213,4 +214,5 @@ panel. Candidates for the next release.
 - Biz requests opened: B1 fyso-business#661, B2 #662, B3 #663 (decision),
   B4 #664, B5 #665. Related: #564, #583, #589.
 - Proven: nothing new; gap analysis only.
-- Exact next action: get B3 decided; start A1–A3 and the E/D3 mocks.
+- B3 decided 2026-12-07: Member or Leader only.
+- Exact next action: start A1–A3 and the E/D3 mocks.
