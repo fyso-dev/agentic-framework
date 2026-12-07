@@ -42,10 +42,6 @@ function panelOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
-function panelOrigin(url: string, panelUrl: string): boolean {
-  return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
-}
-
 /** The size the window grows to, at least, when it shows a panel (the list is smaller). */
 // Keep this in sync with the desktop renderer’s panel toolbar height.
 const TOOLBAR_HEIGHT = 56;
