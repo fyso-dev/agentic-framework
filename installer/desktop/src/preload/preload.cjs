@@ -7,6 +7,11 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 /** @type {import("../shared/api.ts").FysoApi} */
 const api = {
+  panelToolbarVisible: () => ipcRenderer.invoke("fyso:panel-toolbar-visible"),
+  onPanelToolbarVisible: (listener) => {
+    ipcRenderer.on("fyso:panel-toolbar-visible", (_event, visible) => listener(visible));
+  },
+  returnToPanel: () => ipcRenderer.invoke("fyso:return-to-panel"),
   snapshot: () => ipcRenderer.invoke("fyso:snapshot"),
   texts: () => ipcRenderer.invoke("fyso:texts"),
   act: (kind, id) => ipcRenderer.invoke("fyso:act", kind, id),

@@ -122,6 +122,10 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+- **Desktop panel navigation.** The Electron window shows **Back to panel** when OpenMausBot or another app takes over the web view. The button hides on panel pages. [Desktop panel contract](../installer/desktop/README.md#panel-inside-the-app)
+
+- **Desktop panel session recovery.** Reopening a panel now checks the gateway session before reusing the view. When the open panel detects expiry, the app attempts to restore its session before the page reloads. On macOS, both paths recovered after removing the session cookie in Electron against an isolated Caddy and TinyAuth stack. The stack passed `mise run doctor`. [Desktop panel contract](../installer/desktop/README.md#panel-inside-the-app)
+
 - Biz publication previews identify agents moved from the organization distribution to a team. [Dry-run contract](distribution.md#9-publish-dry-run)
 
 - 2026-12-07. Framework updates expose a Unix CLI task and retain Copier conflicts on a local inspection branch. The secrets editor shares the setup key order. A running extension reloads its processes following a code update. Doctor checks the public HTTPS routes against the active gateway identity.

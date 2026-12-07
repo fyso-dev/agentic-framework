@@ -25,6 +25,7 @@
   "action.start": "Iniciar",
   "action.stop": "Detener",
   "action.open_panel": "Abrir panel",
+  "action.return_to_panel": "Volver al panel",
   "action.open_folder": "Abrir carpeta",
   "action.copy_password": "Copiar contraseña",
   "action.remove": "Quitar de la lista",

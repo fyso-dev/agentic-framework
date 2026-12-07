@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { desktopHost } from "../lib/desktopHost";
 import { useStore } from "../store";
 
 type Identity = { authenticated: boolean; username: string; name: string; providerId: string };
@@ -11,6 +12,7 @@ export function SessionMenu() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const loggingOut = useRef(false);
   const previous = useRef<string | null>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -24,16 +26,24 @@ export function SessionMenu() {
     if (mock) return;
     const controller = new AbortController();
     let pending = false;
+    let recovering = false;
+    const expired = async () => {
+      if (recovering || loggingOut.current || controller.signal.aborted) return;
+      recovering = true;
+      await desktopHost()?.recoverSession?.().catch(() => undefined);
+      if (!loggingOut.current && !controller.signal.aborted) window.location.reload();
+    };
     const refresh = async () => {
-      if (pending || document.hidden) return;
+      if (pending || loggingOut.current || document.hidden) return;
       pending = true;
       try {
         const response = await fetch("/api/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
-        if (response.status === 401 || response.status === 403) { window.location.reload(); return; }
+        if (response.status === 401) { void expired(); return; }
+        if (response.status === 403) { window.location.reload(); return; }
         if (!response.ok) { setError(true); return; }
         const { auth } = await response.json() as { auth: Identity };
         if (controller.signal.aborted) return;
-        if (!auth.authenticated) { window.location.reload(); return; }
+        if (!auth.authenticated) { void expired(); return; }
         const key = `${auth.providerId}:${auth.username}`;
         // A different browser session must not reuse the previous user's panel state.
         if (previous.current !== null && previous.current !== key) { window.location.reload(); return; }
@@ -42,7 +52,6 @@ export function SessionMenu() {
       } catch { if (!controller.signal.aborted) setError(true); }
       finally { pending = false; }
     };
-    const expired = () => window.location.reload();
     void refresh();
     const timer = window.setInterval(() => void refresh(), 30_000);
     window.addEventListener("focus", refresh);
@@ -57,12 +66,13 @@ export function SessionMenu() {
   }, [mock]);
   if (mock) return null;
   async function logout() {
+    loggingOut.current = true;
     setBusy(true); setError(false);
     try {
       const response = await fetch("/api/session/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (!response.ok && response.status !== 401) throw Error();
       window.location.reload();
-    } catch { setBusy(false); setError(true); }
+    } catch { loggingOut.current = false; setBusy(false); setError(true); }
   }
   return <div className="session-menu">
     {identity && <details ref={menu} onKeyDown={(event) => {
