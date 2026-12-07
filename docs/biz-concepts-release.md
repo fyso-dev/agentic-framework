@@ -208,8 +208,9 @@ panel. Candidates for the next release.
 ## Current checkpoint
 
 - Updated at (UTC): 2026-12-07
-- Branch: `release/biz-concepts` from framework `main` `0ce1d6d` (local, not pushed);
-  ext-biz release branch not yet created (base `main` `ecf7e55`).
+- Branches: `release/biz-concepts` pushed in agentic-framework (from `main`
+  `0ce1d6d`) and fyso-ext-biz (from `main` `ecf7e55`).
+- Biz requests opened: B1 fyso-business#661, B2 #662, B3 #663 (decision),
+  B4 #664, B5 #665. Related: #564, #583, #589.
 - Proven: nothing new; gap analysis only.
-- Exact next action: create and push both release branches; send B1–B5 to the
-  Biz owners; start A1–A3 and the E/D3 mocks.
+- Exact next action: get B3 decided; start A1–A3 and the E/D3 mocks.
