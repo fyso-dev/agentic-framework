@@ -89,6 +89,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Project distributions: publish a prepared project (configuration, documents, memory, chosen secrets) and install/update it in client projects (D56) | [distribution.md](distribution.md) · step-by-step: [guide-share-project.md](guide-share-project.md) |
 | Fyso Biz integration (independent Copier repository; D39) | [fyso-dev/fyso-ext-biz](https://github.com/fyso-dev/fyso-ext-biz) |
 | Native teams and Biz work delivery: beta scope, acceptance, native chat access boundary and checkpoint | [teams-biz-delivery.md](teams-biz-delivery.md) |
+| Next release, Biz core concepts: departments, OKRs, levers, tasks and shared context; release branch, work items, e2e additions | [biz-concepts-release.md](biz-concepts-release.md) |
 | Department templates: `omb-team/1` packages, core import/export, extension `teams/` slot (D82); one-way Biz sync: publish once, then change proposals decided on fyso.biz, Biz name always wins (D89) | [team-templates.md](team-templates.md) |
 | Langfuse integration: OMB traces exported over OTLP (independent Copier repository; D48) | [fyso-dev/fyso-ext-langfuse](https://github.com/fyso-dev/fyso-ext-langfuse) · [evidence](../artifacts/delivery-evidence/langfuse/README.md) |
 | Agent surface: the `fyso` platform MCP (project map and file reads, typed tools over the panel workflows, forwarded Dagu tools for desktop agents, workflow scopes for bot groups) and Dagu's MCP + skill for coding agents (D33, D57, D60) | [agent-surface.md](agent-surface.md) |
