@@ -5,6 +5,25 @@ published Fyso Biz service. Its steps, logs and human checkpoints appear in
 **Workflows** inside the publisher panel. The regular framework template does
 not install the workflow.
 
+## Run headless against local Biz
+
+```sh
+make -C scripts/dev-smoke e2e
+```
+
+This uses the extension's existing Playwright sweep and the seeded local Biz
+stack. It signs in as the seeded admin and member, and uses its own generated
+framework projects. No session capture or browser interaction is required.
+Start the local Docker engine first. Set `FYSO_BUSINESS_ROOT` or
+`FYSO_SMOKE_BIZ_CHECKOUT` if the checkouts are in different locations.
+Run `make -C scripts/dev-smoke e2e-preflight` for the shorter OAuth and gateway
+checks. The runner installs from committed framework and extension revisions.
+It reports the Playwright result and the location of the logs.
+
+The headless sweep exercises setup publication, receiving, managed team delivery
+and revocation against local Biz. The hosted smoke below still uses captured
+sessions and manual team creation and reassignment checkpoints.
+
 ## Prepare two smoke projects
 
 From the framework checkout on macOS or Linux, run:
@@ -24,9 +43,9 @@ The launcher installs the workflow and Playwright in `smoke-admin`. Run
 `make -C scripts/dev-smoke prepare` to prepare without starting the services,
 `make -C scripts/dev-smoke doctor` to check both projects, or
 `make -C scripts/dev-smoke down` to stop them without deleting their state.
-After startup, `up` opens the native Biz authorization for each disconnected
-project agent. Complete sign-in and consent in the browser using the smoke
-administrator. To repeat only the publisher step, use
+After startup, `up` prints the native Biz authorization link for each
+disconnected project agent and exits without opening a browser. Use the link
+when an agent still needs authorization from the smoke administrator. To repeat only the publisher step, use
 `make -C scripts/dev-smoke connect`.
 From a browser session signed in to the member panel as the smoke admin, use
 `make -C scripts/dev-smoke connect-member` to authorize that project's agent.

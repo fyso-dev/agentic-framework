@@ -523,7 +523,7 @@ class BizDistributionTests(DistBase):
         p, c, pe, ce = self.publisher, self.client, self.publisher_env, self.client_env
         write(p, "project/distribution.yaml", "repo: biz\n")
         write(p, "project/bots/team.yaml",
-              "teams: [{name: MKT}]\nbots: [{name: Global}, {name: Mkt Agent, team: MKT}]\n")
+              "teams: [{name: MKT}]\nbots: [{name: Global}, {name: Mkt Agent, team: MKT}, {name: Builder}, {name: Biz Partner}]\n")
         write(p, "state/bots/team.yaml", "bots: [{name: Global}, {name: Mkt Agent}]\n")
         write(p, "project/biz-teams.json", '{"departments":{"MKT":{}}}')
         write(p, "project/bots/managed.json", '{"owners":{"biz":{"departments":{"MKT":{}}}}}')
@@ -545,6 +545,8 @@ class BizDistributionTests(DistBase):
             self.assertIn("Global", contents)
             self.assertNotIn("Mkt Agent", contents)
             self.assertNotIn("MKT", contents)
+            self.assertNotIn("Builder", contents)
+            self.assertNotIn("Biz Partner", contents)
         for private in ("project/biz-teams.json", "project/bots/managed.json",
                         "project/bots/teams/mkt", "state/dist/memory/Mkt Agent"):
             self.assertFalse((c / private).exists(), private)

@@ -149,7 +149,7 @@ JSON
 )
 
 connect_project() (
-  local name=$1 port=$2 project="$root/$1"
+  local name=$1 port=$2 launch=${3:-browser} project="$root/$1"
   [[ -f "$root/.$name-managed" && -f "$project/.data/dev-smoke/prepared" ]] || {
     echo "Run make up before connecting $name." >&2
     return 1
@@ -172,6 +172,7 @@ connect_project() (
     return
   fi
   printf 'Authorize the agent for %s with the smoke administrator: %s\n' "$name" "$login"
+  [[ "$launch" == browser ]] || return 0
   if [[ "$(uname -s)" == Darwin ]] && command -v open >/dev/null; then
     open "$login" || echo 'Open the URL above in a browser.'
   elif command -v xdg-open >/dev/null && [[ -n "${DISPLAY:-${WAYLAND_DISPLAY:-}}" ]]; then
@@ -251,8 +252,8 @@ case "$action" in
     if [[ "$action" == walkthrough ]]; then
       walkthrough
     else
-      connect_project smoke-admin 48420
-      connect_project smoke-member 48440
+      connect_project smoke-admin 48420 link
+      connect_project smoke-member 48440 link
     fi
     ;;
   connect)

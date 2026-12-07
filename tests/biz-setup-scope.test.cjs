@@ -132,3 +132,45 @@ test('YAML merge fields cannot mask a department assignment', () => {
   const input = Buffer.from('defaults: &scoped {team: MKT}\nbots: [{name: Hidden, <<: *scoped}]\n');
   assert.throws(() => scopeBizTeam(input, yaml), /YAML merge keys/);
 });
+
+test('legacy member migration retains local team state and drops inherited ownership', t => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-legacy-scope-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const remote = path.join(root, '.data/dist/biz-source');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  function write(cwd, file, content) {
+    const destination = path.join(cwd, file);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, content);
+  }
+  function commit(cwd) {
+    git(cwd, 'add', '.');
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'Fixture');
+  }
+  fs.mkdirSync(remote, { recursive: true });
+  git(root, 'init', '-q');
+  git(remote, 'init', '-q');
+  const local = 'project/biz-teams.json';
+  const inherited = 'project/bots/managed.json';
+  const manifest = 'state/dist/manifest.json';
+  const sales = '{"departments":{"Sales":{"equipoId":"sales","managed":true}}}';
+  write(remote, 'template/' + local, '{"departments":{"MKT":{"equipoId":"marketing"}}}');
+  write(remote, 'template/' + inherited, '{}');
+  commit(remote);
+  git(remote, 'tag', 'v1');
+  write(root, '.gitignore', '.data/\n');
+  write(root, '.copier-answers.dist.yml', '_commit: v1\n_src_path: .data/dist/biz-source\n');
+  write(root, local, sales);
+  write(root, inherited, '{}');
+  write(root, manifest, JSON.stringify({ files: [local, inherited] }));
+  commit(root);
+  write(root, manifest, JSON.stringify({ files: [] }));
+  const dist = require.resolve('../template/framework/scripts/dist.cjs');
+  execFileSync(process.execPath, [dist, 'prune', git(root, 'rev-parse', 'HEAD')], { cwd: root });
+  assert.equal(fs.readFileSync(path.join(root, local), 'utf8'), sales);
+  assert.equal(fs.existsSync(path.join(root, inherited)), false);
+});

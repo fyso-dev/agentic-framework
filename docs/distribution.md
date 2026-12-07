@@ -73,7 +73,7 @@ Live, on generated projects with a running client stack: `dist:add`, then `fyso-
 
 ## 6. Biz transport
 
-`repo: biz` in `project/distribution.yaml` publishes to Fyso Biz instead of a git repository (Biz stores one setup per organization and only displays it). Git repositories keep working unchanged. The Biz setup manifest excludes department declarations, department bots and rooms, and their agent memory. Publish department agents through the department team workflow. The framework knows only HTTP, not Biz's OAuth: the caller (the Biz extension) provides two environment variables.
+`repo: biz` in `project/distribution.yaml` publishes to Fyso Biz instead of a git repository (Biz stores one setup per organization and only displays it). Git repositories keep working unchanged. The Biz setup manifest excludes department declarations, department bots and rooms, and their agent memory. Publish department agents through the department team workflow. Provisioned framework and Biz assistants also stay local. When a new setup omits inherited team state, a member keeps files it changed independently of the installed bundle. The framework knows only HTTP, not Biz's OAuth: the caller (the Biz extension) provides two environment variables.
 
 | Variable | Meaning |
 |---|---|

@@ -34,6 +34,8 @@ const readYaml=file=>require('./extensions.cjs').read(file);
 const readTeam=file=>require('./extensions.cjs').parse(fs.readFileSync(file,'utf8').replaceAll('${FYSO_ROOT}','__FYSO_PATH_ROOT__'));
 
 const teamFiles=new Set(['project/bots/team.yaml','state/bots/team.yaml']);
+// These provisioned assistants belong to the local framework or Biz extension.
+const localAssistants=['workflow architect','run operator','builder','bot architect','biz partner'];
 const botKey=name=>typeof name==='string'?name.trim().toLowerCase():'';
 
 /** Biz's organization setup is separate from department delivery. */
@@ -436,7 +438,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     const expected=dryRun?null:process.env.FYSO_DIST_EXPECT_INPUTS;
     let secretSourceHash;
     const writeInput=(file,content,mode=0o644)=>fs.writeFileSync(path.join(work,file),content,{mode});
-    const entries=committed(),teamSources=new Map(),scopedTeams=new Map(),departmentBots=new Set();
+    const entries=committed(),teamSources=new Map(),scopedTeams=new Map(),departmentBots=new Set(biz?localAssistants:[]);
     if(biz) {
       const yaml=require('./which.cjs').yaml();
       for(const {sha,file} of entries) {
@@ -677,8 +679,15 @@ const manifestFiles=content=>content?JSON.parse(content.toString('utf8')).files|
 function prune(base) {
   if(!fs.existsSync(MANIFEST))return;
   const now=new Set(manifestFiles(fs.readFileSync(MANIFEST)));
+  const previousAnswers=show(base,ANSWERS);
+  const previous=previousAnswers?require('./extensions.cjs').parse(previousAnswers.toString('utf8')):null;
   for(const file of manifestFiles(show(base,MANIFEST))) {
     if(now.has(file)||!fs.existsSync(file))continue;
+    if(isBiz(previous)&&!bizSetupIncludes(file,file,new Set())) {
+      const delivered=spawnSync('git',['-C',BIZ_SRC,'show',`${previous._commit}:template/${file}`],{maxBuffer:1<<28});
+      // The member can have replaced a legacy delivered file with its own team state.
+      if(delivered.status!==0||!delivered.stdout.equals(fs.readFileSync(file)))continue;
+    }
     fs.rmSync(file);console.log(`removed (no longer distributed): ${file}`);
   }
   const framework=JSON.parse(fs.readFileSync(MANIFEST,'utf8')).framework,mine=frameworkVersion();
