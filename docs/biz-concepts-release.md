@@ -100,6 +100,8 @@ IDs are stable; PR titles reference them.
   on departments in the viewer's `departments` from `/api/panel-access`, not the
   connection owner's whole scope. Server-side check in the extension API, not
   only hidden UI.
+  Decided 2026-12-07: under Biz-managed access, a person who is not an
+  organization admin and has no department sees and writes nothing.
 - **C4 Cross-department request.** From Work or a bot, create a request in another
   department the person reaches, without destination, following B3; a person
   without a role there gets the refusal, not an empty list.
