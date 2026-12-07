@@ -121,7 +121,9 @@ stages the installer using Python 3 and mise.
 | --- | --- | --- |
 | macOS or Linux | `bash installer/desktop/scripts/workbench.sh --workbench` | `bash installer/desktop/scripts/workbench.sh` |
 | Linux without a display | `xvfb-run -a bash installer/desktop/scripts/workbench.sh --workbench` (with a way to view that display) | `xvfb-run -a bash installer/desktop/scripts/workbench.sh` |
-| Windows PowerShell 5.1 | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1 --workbench` | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1` |
+| Windows PowerShell 5.1 | `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\installer\desktop\scripts\workbench.ps1 --workbench` | `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\installer\desktop\scripts\workbench.ps1` |
+
+On Windows with mise, run `mise install` and `mise exec -- powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/workbench.ps1 --workbench` from `installer/desktop`. This makes the pinned Node available to the child PowerShell process.
 
 In UI mode, select **@local** or **@biz** in the tag filter, or run a single case. The first UI run downloads Playwright's pinned
 Chromium for the workbench itself. The Electron app still requires a display in headless runner
@@ -155,7 +157,7 @@ fyso-ext-biz Git checkout to use it as the clone source.
 | --- | --- | --- |
 | macOS or Linux | `bash installer/desktop/scripts/workbench.sh --grep @biz` | `bash installer/desktop/scripts/workbench.sh --biz-local --biz-root /path/to/fyso-business --grep @biz` |
 | Linux without a display | Prefix the commands with `xvfb-run -a` | Prefix the commands with `xvfb-run -a` |
-| Windows PowerShell 5.1 | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1 --grep '@biz'` | `powershell.exe -NoProfile -File .\installer\desktop\scripts\workbench.ps1 --biz-local --biz-root C:\path\to\fyso-business --grep '@biz'` |
+| Windows PowerShell 5.1 | `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\installer\desktop\scripts\workbench.ps1 --grep '@biz'` | `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\installer\desktop\scripts\workbench.ps1 --biz-local --biz-root C:\path\to\fyso-business --grep '@biz'` |
 
 Add `--workbench` to open the Playwright UI with either Biz mode. For local Biz, start
 `npm run local:full:up` from the fyso-business checkout first. Use `--biz-root` or set

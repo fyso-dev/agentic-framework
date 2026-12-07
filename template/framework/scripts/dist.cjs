@@ -123,8 +123,10 @@ function committed() {
 }
 
 function config() {
-  if(!fs.existsSync(CONFIG))fail(`${CONFIG} is missing. Create it with at least:\n  repo: gh:<org>/<distribution-repo>`);
-  const data=readYaml(CONFIG)||{};
+  let data;
+  if(fs.existsSync(CONFIG))data=readYaml(CONFIG)||{};
+  else if(bizConnection().ready)data={repo:'biz'};
+  else fail(`${CONFIG} is missing. Create it with either:\n  repo: biz (with a Fyso Biz connection)\n  repo: gh:<org>/<distribution-repo>`);
   if(typeof data.repo!=='string'||!data.repo.trim())fail(`${CONFIG}: set repo (the Git repository clients install from)`);
   const secrets=data.secrets??[],recipients=data.recipients??[];
   if(!Array.isArray(secrets)||!secrets.every(name=>typeof name==='string'&&NAME.test(name)))fail(`${CONFIG}: secrets must be a list of secret names`);
@@ -163,9 +165,14 @@ function frameworkVersion() {
  * come from the environment (the Biz extension provides both). The token is never logged.
  * `fetchImpl` is injectable for tests.
  */
-function bizClient(env=process.env,fetchImpl=globalThis.fetch) {
+function bizConnection(env=process.env) {
   const base=String(env.FYSO_DIST_BIZ_URL||'').replace(/\/+$/,''),command=env.FYSO_DIST_BIZ_TOKEN_CMD,organization=String(env.FYSO_DIST_BIZ_ORGANIZATION||'').trim();
-  if(!base||!command||!organization)fail('the Biz transport needs FYSO_DIST_BIZ_URL, FYSO_DIST_BIZ_TOKEN_CMD and FYSO_DIST_BIZ_ORGANIZATION (the Biz extension sets them)');
+  return {base,command,organization,ready:Boolean(base&&command&&organization)};
+}
+
+function bizClient(env=process.env,fetchImpl=globalThis.fetch) {
+  const {base,command,organization,ready}=bizConnection(env);
+  if(!ready)fail('the Biz transport needs FYSO_DIST_BIZ_URL, FYSO_DIST_BIZ_TOKEN_CMD and FYSO_DIST_BIZ_ORGANIZATION (the Biz extension sets them)');
   let token=null;
   const bearer=()=>{
     if(token)return token;

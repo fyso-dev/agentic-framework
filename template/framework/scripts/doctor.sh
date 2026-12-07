@@ -50,10 +50,6 @@ for t in dagu openmausbot caddy process-compose sops; do
   command -v "$t" >/dev/null && ok "$t" || bad "$t missing: run 'mise install'"
 done
 
-echo "Connector setup"
-framework/scripts/health.sh connector-setup \
-  && ok "Composio setup service" || bad "Composio setup service unavailable"
-
 echo "Logins"
 # Only engines a bot uses are required; at least one must be signed in (PLAN D32).
 used=" $(node framework/scripts/panel-data.cjs engines 2>/dev/null | tr '\n' ' ')"
@@ -84,6 +80,9 @@ echo "Isolation"
 
 if stack_running; then
   echo "Running stack"
+  framework/scripts/health.sh connector-setup 2>/dev/null \
+    && ok "Composio setup service" \
+    || bad "Composio setup service unavailable at Unix socket $(connector_setup_socket)"
   framework/scripts/health.sh dagu  && ok "Dagu answers on :$FYSO_DAGU_PORT"  || bad "Dagu does not answer"
   framework/scripts/health.sh omb   && ok "OpenMausBot answers on :$FYSO_OMB_PORT" || bad "OpenMausBot does not answer"
   if [[ $used == *" pi "* ]]; then

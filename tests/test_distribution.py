@@ -519,6 +519,34 @@ class BizDistributionTests(DistBase):
         self.tokens.append(result.stdout + result.stderr)
         return result
 
+    def test_connected_biz_publishes_without_a_distribution_file(self):
+        p, pe = self.publisher, self.publisher_env
+        write(p, "project/wiki/index.md", "# Organization setup\n")
+        self.commit(p, pe, "Initialize publisher")
+        config = p / "project/distribution.yaml"
+        self.assertFalse(config.exists())
+        disconnected = dict(pe, FYSO_DIST_BIZ_ORGANIZATION="")
+        error = self.run_dist(p, disconnected, "publish", "--dry-run", check=False)
+        self.assertNotEqual(error.returncode, 0)
+        preview = json.loads(self.run_dist(p, pe, "publish", "--dry-run", "--json").stdout)
+        self.assertIn("repo: biz", error.stderr)
+        self.assertIn("repo: gh:", error.stderr)
+        self.assertEqual(preview["transport"], "biz")
+        self.assertIsNone(self.biz.setup)
+        result = self.run_dist(p, dict(pe, FYSO_DIST_EXPECT_INPUTS=preview["inputs"]), "publish")
+        self.assertIn("published v1", result.stdout)
+        self.assertIsNotNone(self.biz.setup)
+        self.assertFalse(config.exists())
+
+    def test_explicit_git_repository_wins_with_biz_connected(self):
+        p, pe = self.publisher, self.publisher_env
+        write(p, "project/distribution.yaml", f"repo: {self.repo}\n")
+        write(p, "project/wiki/index.md", "# Git setup\n")
+        self.commit(p, pe, "Configure an explicit Git distribution")
+        preview = json.loads(self.run_dist(p, pe, "publish", "--dry-run", "--json").stdout)
+        self.assertEqual(preview["transport"], "git")
+        self.assertIsNone(self.biz.setup)
+
     def test_biz_setup_keeps_department_data_out_of_preview_and_received_files(self):
         p, c, pe, ce = self.publisher, self.client, self.publisher_env, self.client_env
         write(p, "project/distribution.yaml", "repo: biz\n")
