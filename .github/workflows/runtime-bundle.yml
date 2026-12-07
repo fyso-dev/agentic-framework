@@ -1,6 +1,16 @@
 name: Fyso runtime bundles
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/runtime-bundle.yml
+      - scripts/build-unix-runtime.py
+      - scripts/build-windows-runtime.ps1
+      - scripts/build-framework.py
+      - copier.yml
+      - LICENSE
+      - template/**
   pull_request:
     paths:
       - .github/workflows/runtime-bundle.yml
@@ -76,7 +86,8 @@ jobs:
 
   publish:
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.windows_preview &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
+      !inputs.windows_preview &&
       github.repository == 'fyso-dev/agentic-framework' && github.ref == 'refs/heads/main'
     needs: bundle
     runs-on: ubuntu-24.04
@@ -98,6 +109,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd dist
+          channel=fyso-runtime-current
+          if gh release view "$channel" --json tagName >/dev/null 2>&1; then
+            current_revision=$(gh release download "$channel" --pattern runtime-manifest.json --output - | jq -er .frameworkRevision)
+            order=$(gh api "repos/$GH_REPO/compare/$current_revision...$GITHUB_SHA" --jq .status)
+            case "$order" in
+              behind|identical) exit 0 ;;
+              ahead) ;;
+              *) echo "::error::Runtime revisions have diverged"; exit 1 ;;
+            esac
+          fi
           tag="fyso-runtime-${GITHUB_SHA:0:12}"
           base="https://github.com/$GH_REPO/releases/download/$tag"
           for platform in windows linux macos; do
@@ -113,7 +134,6 @@ jobs:
           gh release create "$tag" runtime-manifest.json fyso-runtime-*.zip* \
             --target "$GITHUB_SHA" --title "Fyso runtime ${GITHUB_SHA:0:12}" \
             --latest=false --notes "Versioned runtimes for Windows, Linux and macOS, for framework revision $GITHUB_SHA."
-          channel=fyso-runtime-current
           if gh release view "$channel" --json tagName >/dev/null 2>&1; then
             gh release upload "$channel" runtime-manifest.json --clobber
           else
