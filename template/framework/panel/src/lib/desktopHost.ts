@@ -16,6 +16,7 @@ export type DesktopHost = {
   create: () => Promise<unknown>;
   /** Back to the app's list of environments; absent in apps before D104. */
   home?: () => Promise<unknown>;
+  recoverSession?: () => Promise<unknown>;
 };
 
 export const MAX_HOST_ITEMS = 50;
@@ -24,9 +25,13 @@ const STATES: readonly HostState[] = ["running", "starting", "stopping", "stoppe
 export function desktopHost(scope: unknown = globalThis): DesktopHost | null {
   const host = scope && typeof scope === "object" ? (scope as { fysoDesktop?: unknown }).fysoDesktop : undefined;
   if (!host || typeof host !== "object") return null;
-  const { environments, open, create, home } = host as Partial<DesktopHost>;
+  const { environments, open, create, home, recoverSession } = host as Partial<DesktopHost>;
   if (typeof environments !== "function" || typeof open !== "function" || typeof create !== "function") return null;
-  return typeof home === "function" ? { environments, open, create, home } : { environments, open, create };
+  return {
+    environments, open, create,
+    ...(typeof home === "function" && { home }),
+    ...(typeof recoverSession === "function" && { recoverSession }),
+  };
 }
 
 export function hostList(data: unknown): HostList {

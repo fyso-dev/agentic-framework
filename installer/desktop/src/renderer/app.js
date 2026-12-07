@@ -38,6 +38,19 @@ function byId(id) {
   return /** @type {HTMLElement} */ (document.getElementById(id));
 }
 
+const returnToPanel = /** @type {HTMLButtonElement} */ (byId("return-to-panel"));
+/** @param {boolean} visible */
+function showPanelToolbar(visible) {
+  document.body.classList.toggle("panel-open", visible);
+  returnToPanel.hidden = !visible;
+}
+fyso.onPanelToolbarVisible(showPanelToolbar);
+void fyso.panelToolbarVisible().then(showPanelToolbar);
+returnToPanel.addEventListener("click", () => {
+  returnToPanel.disabled = true;
+  void fyso.returnToPanel().finally(() => { returnToPanel.disabled = false; });
+});
+
 /** @type {"list" | "new"} */
 let currentView = "list";
 /** @type {CreateView | null} */
