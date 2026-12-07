@@ -123,8 +123,10 @@ function committed() {
 }
 
 function config() {
-  if(!fs.existsSync(CONFIG))fail(`${CONFIG} is missing. Create it with at least:\n  repo: gh:<org>/<distribution-repo>`);
-  const data=readYaml(CONFIG)||{};
+  let data;
+  if(fs.existsSync(CONFIG))data=readYaml(CONFIG)||{};
+  else if(bizConnection().ready)data={repo:'biz'};
+  else fail(`${CONFIG} is missing. Create it with either:\n  repo: biz (with a Fyso Biz connection)\n  repo: gh:<org>/<distribution-repo>`);
   if(typeof data.repo!=='string'||!data.repo.trim())fail(`${CONFIG}: set repo (the Git repository clients install from)`);
   const secrets=data.secrets??[],recipients=data.recipients??[];
   if(!Array.isArray(secrets)||!secrets.every(name=>typeof name==='string'&&NAME.test(name)))fail(`${CONFIG}: secrets must be a list of secret names`);
@@ -163,9 +165,14 @@ function frameworkVersion() {
  * come from the environment (the Biz extension provides both). The token is never logged.
  * `fetchImpl` is injectable for tests.
  */
-function bizClient(env=process.env,fetchImpl=globalThis.fetch) {
+function bizConnection(env=process.env) {
   const base=String(env.FYSO_DIST_BIZ_URL||'').replace(/\/+$/,''),command=env.FYSO_DIST_BIZ_TOKEN_CMD,organization=String(env.FYSO_DIST_BIZ_ORGANIZATION||'').trim();
-  if(!base||!command||!organization)fail('the Biz transport needs FYSO_DIST_BIZ_URL, FYSO_DIST_BIZ_TOKEN_CMD and FYSO_DIST_BIZ_ORGANIZATION (the Biz extension sets them)');
+  return {base,command,organization,ready:Boolean(base&&command&&organization)};
+}
+
+function bizClient(env=process.env,fetchImpl=globalThis.fetch) {
+  const {base,command,organization,ready}=bizConnection(env);
+  if(!ready)fail('the Biz transport needs FYSO_DIST_BIZ_URL, FYSO_DIST_BIZ_TOKEN_CMD and FYSO_DIST_BIZ_ORGANIZATION (the Biz extension sets them)');
   let token=null;
   const bearer=()=>{
     if(token)return token;
@@ -253,16 +260,24 @@ function installedBase() {
   return isBiz(answers)&&answers._commit?String(answers._commit):'none';
 }
 
+function writeBizAnswers(version,{publisher=false}={}) {
+  fs.writeFileSync(ANSWERS,`# Installed distribution (D56). Updated by \`mise run dist:update\`; do not edit.\n_commit: ${version}\n_src_path: ${BIZ_SRC}\n${publisher?'_fyso_publisher: true\n':''}`);
+}
+
 /** A publisher is installed at what it published, so the next publish is built on top of it. */
 function recordInstalled(version) {
   try {
-    fs.writeFileSync(ANSWERS,`# Installed distribution (D56). Updated by \`mise run dist:update\`; do not edit.\n_commit: ${version}\n_src_path: ${BIZ_SRC}\n`);
+    writeBizAnswers(version,{publisher:true});
     git(['add','--',ANSWERS]);
     git(['commit','-q','-m',`dist: published ${version}`,'--',ANSWERS]);
   } catch(error) {console.error(`note: could not record ${version} as installed (${(error.stderr||error.message).toString().trim()})`);}
 }
 
-const isPublisher=()=>fs.existsSync(CONFIG)&&String((readYaml(CONFIG)||{}).repo||'').trim()==='biz';
+function isPublisher(installed) {
+  if(fs.existsSync(CONFIG))return String((readYaml(CONFIG)||{}).repo||'').trim()==='biz';
+  const answers=installed??(fs.existsSync(ANSWERS)?readYaml(ANSWERS):null);
+  return isBiz(answers)&&answers._fyso_publisher===true;
+}
 
 /**
  * Three-way merge per file between the installed version (base), this project's current files
@@ -338,7 +353,7 @@ async function merge(args) {
     if(content===null)fs.rmSync(file,{force:true});
     else {fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,content);}
   }
-  fs.writeFileSync(ANSWERS,`# Installed distribution (D56). Updated by \`mise run dist:update\`; do not edit.\n_commit: ${latest}\n_src_path: ${BIZ_SRC}\n`);
+  writeBizAnswers(latest,{publisher:answers._fyso_publisher===true});
   const paths=[...writes.keys(),ANSWERS];
   git(['add','-A','--',...paths]);
   git(['commit','-q','-m',`dist: merge ${latest}`,'--',...paths]);
@@ -886,7 +901,7 @@ async function plan(args) {
     const current=installed?._commit||null;
     const result=planAgainst(src,target,current,dir);
     const output={mode:installed?'update':'add',transport:biz?'biz':'git',source:biz?'biz':repo,current,version:target,up_to_date:current===target,...result};
-    if(installed&&biz&&isPublisher()) {
+    if(installed&&biz&&isPublisher(installed)) {
       output.merge=git(['-C',src,'tag','--list']).toString().split('\n').includes(current)?{base:current,latest:target,conflicts:current===target?[]:threeWay(src,current,target).conflicts}:null;
     }
     if(json)console.log(JSON.stringify(output,null,2));else printPlan(output);

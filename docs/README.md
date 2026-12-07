@@ -122,6 +122,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+- 2026-12-07. A stopped Unix project skips connector readiness. A running project reports the connector socket on failure. Windows Workbench documents a process-scoped execution policy and reports missing Node before starting. Biz preview and publish infer the transport when the connection is configured and the distribution file is absent. A successful publication records publisher status for later three-way updates. The full Desktop matrix runs through the release workflow on main and by manual dispatch.
+
 Bot snapshots record the built-in OpenMausBot icon style (color, body and expression) in `state/bots/appearance.json`. A fresh restore and distribution apply match entries by exact name and department. Department packages also carry the built-in appearance through team export and apply. Custom avatar files are outside this snapshot.
 
 2026-12-06: **Opt-in published Biz smoke from Workflows.** An isolated Dagu workflow uses real panel sessions against the dedicated smoke tenant and checks the live member roster. Full acceptance depends on authenticated QA projects. [Setup and execution](../scripts/dev-smoke/README.md)
