@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loopback } from "../../src/biz/oauth.ts";
-import { bizPanelSession, type BizSessionDeps } from "../../src/environments/panel-biz-session.ts";
+import { bizPanelSession, isBizProfileLogin, type BizSessionDeps } from "../../src/environments/panel-biz-session.ts";
 
 const PANEL = "http://panel.demo-8520.localhost:8520/";
 const BIZ = "https://fyso.biz";
+
+test("desktop handles the panel's profile login without intercepting a callback or a consent request", () => {
+  assert.equal(isBizProfileLogin(`${PANEL}api/ext/biz/profile/login`, PANEL), true);
+  assert.equal(isBizProfileLogin(`${PANEL}api/ext/biz/profile/login?consent=1`, PANEL), false);
+  assert.equal(isBizProfileLogin(`${PANEL}extensions/biz/oauth/callback`, PANEL), false);
+  assert.equal(isBizProfileLogin(`${BIZ}/api/ext/biz/profile/login`, PANEL), false);
+});
 
 type Reply = { status: number; body?: string };
 

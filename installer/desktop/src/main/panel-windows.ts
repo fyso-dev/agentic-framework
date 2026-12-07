@@ -11,8 +11,8 @@
 // Biz session is (../environments/panel-biz-session.ts).
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
 import { loopback } from "../biz/oauth.ts";
-import { bizPanelSession } from "../environments/panel-biz-session.ts";
-import { inPanelSite, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
+import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
+import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 
 export type PanelTarget = {
@@ -42,6 +42,10 @@ function panelOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
+function panelOrigin(url: string, panelUrl: string): boolean {
+  return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
+}
+
 /** The size the window grows to, at least, when it shows a panel (the list is smaller). */
 // Keep this in sync with the desktop renderer’s panel toolbar height.
 const TOOLBAR_HEIGHT = 56;
@@ -51,6 +55,7 @@ export class PanelWindows {
   #view: WebContentsView | null = null;
   #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
+  readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
   #shown = false;
   readonly #window: () => BrowserWindow;
   readonly #appTitle: () => string;
@@ -100,15 +105,7 @@ export class PanelWindows {
     let reload = !reuse || result !== "already";
     if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
     else if (target.biz && this.#target === target) {
-      const biz = await bizPanelSession(target.panelUrl, target.biz.bizUrl, {
-        request: async (url, method) => {
-          const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
-          return { status: response.status, body: await response.text() };
-        },
-        loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
-        openBrowser: (url) => shell.openExternal(url),
-      });
-      reload ||= biz !== "already" && biz !== "unsupported";
+      const biz = await this.#signInToBiz(view, target);
       if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
     }
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
@@ -143,6 +140,33 @@ export class PanelWindows {
       login: async (url, body) =>
         (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
     });
+  }
+
+  #signInToBiz(view: WebContentsView, target: PanelTarget): Promise<BizPanelSession> {
+    const pending = this.#bizSignIns.get(target.panelUrl);
+    if (pending) return pending;
+    const ses = view.webContents.session;
+    const signIn = bizPanelSession(target.panelUrl, target.biz?.bizUrl ?? null, {
+      request: async (url, method) => {
+        const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
+        if (!response.ok && new URL(url).pathname === "/extensions/biz/oauth/callback") console.warn(`panel ${target.id}: Fyso Business ${method} ${new URL(url).pathname} returned HTTP ${response.status}`);
+        return { status: response.status, body: await response.text() };
+      },
+      loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
+      openBrowser: (url) => shell.openExternal(url),
+    }).finally(() => this.#bizSignIns.delete(target.panelUrl));
+    this.#bizSignIns.set(target.panelUrl, signIn);
+    return signIn;
+  }
+
+  async #resumeBizSignIn(view: WebContentsView, target: PanelTarget): Promise<void> {
+    const result = await this.#signInToBiz(view, target);
+    if (this.#view !== view || this.#target !== target || view.webContents.isDestroyed() || !this.#shown) return;
+    if (result === "already" || result === "claimed" || result === "signed-in") {
+      await view.webContents.loadURL(target.panelUrl).catch(() => console.warn("Fyso Business: could not reload the signed-in panel"));
+      return;
+    }
+    console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);
   }
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
@@ -246,13 +270,23 @@ export class PanelWindows {
     const contents = view.webContents;
     contents.on("did-navigate", () => this.#updateToolbar());
     contents.on("page-title-updated", (_event, title) => this.#title(title));
+    const staysInPanel = (url: string) => {
+      const panelUrl = this.#target?.panelUrl;
+      return !!panelUrl && inPanelSite(url, panelUrl) && !isBizConnectionLogin(url, panelUrl);
+    };
     contents.setWindowOpenHandler(({ url }) => {
-      if (this.#target && inPanelSite(url, this.#target.panelUrl)) void contents.loadURL(url);
+      if (staysInPanel(url)) void contents.loadURL(url);
       else external(url);
       return { action: "deny" };
     });
     contents.on("will-navigate", (event, url) => {
-      if (this.#target && inPanelSite(url, this.#target.panelUrl)) return;
+      const target = this.#target;
+      if (target?.biz && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
+        event.preventDefault();
+        void this.#resumeBizSignIn(view, target);
+        return;
+      }
+      if (staysInPanel(url)) return;
       event.preventDefault();
       external(url);
     });
