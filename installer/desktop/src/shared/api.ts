@@ -267,6 +267,9 @@ export type UpdateCommand = "download" | "restart";
 export const UPDATE_COMMANDS: readonly UpdateCommand[] = ["download", "restart"];
 
 export type FysoApi = {
+  panelToolbarVisible(): Promise<boolean>;
+  onPanelToolbarVisible(listener: (visible: boolean) => void): void;
+  returnToPanel(): Promise<void>;
   snapshot(): Promise<Snapshot>;
   texts(): Promise<Texts>;
   act(kind: ActionKind, id: string): Promise<void>;

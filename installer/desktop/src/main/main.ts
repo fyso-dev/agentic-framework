@@ -515,6 +515,10 @@ async function main(): Promise<void> {
     await environments.act("open-panel", id);
     return true;
   });
+  ipcMain.handle("fyso-panel:recover-session", (event) => {
+    const frame = event.senderFrame;
+    if (frame && frame === event.sender.mainFrame) return panels.recoverSession(event.sender, frame.url);
+  });
   ipcMain.handle("fyso-panel:home", (event) => {
     if (!fromPanel(event)) return false;
     showWindow("list");
@@ -527,6 +531,11 @@ async function main(): Promise<void> {
   });
 
   ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources } : null));
+  ipcMain.handle("fyso:panel-toolbar-visible", (event) =>
+    fromApp(event) && event.sender === window?.webContents && panels.toolbarVisible);
+  ipcMain.handle("fyso:return-to-panel", (event) => {
+    if (fromApp(event) && event.sender === window?.webContents) return panels.returnToPanel();
+  });
   ipcMain.handle("fyso:snapshot", (event) => (fromApp(event) ? environments.snapshot : null));
   ipcMain.handle("fyso:act", async (event, kind: unknown, id: unknown) => {
     if (!fromApp(event) || !ACTION_KINDS.includes(kind as ActionKind) || typeof id !== "string") return;
