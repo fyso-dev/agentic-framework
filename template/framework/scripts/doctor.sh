@@ -97,6 +97,20 @@ if stack_running; then
     bad "could not confirm OpenMausBot's instance (environment-id mismatch)"
   fi
   framework/scripts/health.sh web-auth && ok "web login service answers" || bad "web login service is unavailable"
+  if [ "${FYSO_WEB_SCHEME:-http}" = https ]; then
+    public_status=0
+    public=$(node framework/scripts/gateway-probe.cjs) || public_status=$?
+    while read -r result host; do
+      case "$result" in
+        ok) ok "public gateway reaches this project ($host)" ;;
+        warn) warn "public gateway check: $host" ;;
+        bad) bad "public gateway did not reach this project ($host)" ;;
+      esac
+    done <<< "$public"
+    if [ "$public_status" -ne 0 ] && [ -z "$public" ]; then
+      bad "could not inspect the public gateway"
+    fi
+  fi
   framework/scripts/health.sh caddy && ok "gateway denies unauthenticated access" || bad "gateway is not denying unauthenticated access"
   node framework/scripts/check-web-auth.cjs && ok "web session boundary (authenticated browser E2E is a separate check)" || bad "web session verification failed"
   framework/scripts/bots.sh check >/dev/null 2>&1 && ok "bots match project/bots/team.yaml" \

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class HookLifecycle(unittest.TestCase):
     def test_hot_install_and_upgrade_wait_for_their_service(self):
-        for tool in ['process-compose', 'uvx', 'node']:
+        for tool in ['process-compose', 'uvx', 'node', 'yaml']:
             if not shutil.which(tool):
                 self.skipTest(f'{tool} unavailable')
         with tempfile.TemporaryDirectory(prefix='extension-hook-') as temporary:
@@ -32,7 +32,6 @@ class HookLifecycle(unittest.TestCase):
             (project / 'process-compose.yaml').write_text('version: "0.5"\nprocesses:\n  caddy:\n    command: sleep 300\n  web-auth:\n    command: sleep 300\n')
             toolbin = project / 'bin'
             toolbin.mkdir()
-            (toolbin / 'yaml').symlink_to(ROOT / 'template/framework/panel/node_modules/yaml/bin.mjs')
             # Tool installation/environment refresh is an external boundary. Use
             # native Copier and process-compose for their actual lifecycle.
             mise = toolbin / 'mise'
@@ -57,13 +56,14 @@ class HookLifecycle(unittest.TestCase):
             (source / 'copier.yml').write_text('_min_copier_version: "9.19.1"\n_answers_file: .copier-answers.ext-service.yml\n_templates_suffix: .jinja\n_exclude: [copier.yml, .git]\n')
             (source / '.copier-answers.ext-service.yml.jinja').write_text('{{ _copier_answers | to_nice_yaml -}}\n')
             def version(number):
-                marker = f'.data/service-ready-{number}'
+                marker = '.data/service-version'
+                (slot / 'service.sh').write_text(f'printf "{number}" > {marker}\nexec sleep 300\n')
                 (slot / 'process.yaml').write_text('version: "0.5"\nprocesses:\n  ext-service:\n'
-                    f'    command: bash -c "sleep 1; touch {marker}; exec sleep 300"\n'
+                    '    command: bash extensions/service/service.sh\n'
                     '    readiness_probe:\n      exec:\n'
-                    f'        command: test -f {marker}\n'
+                    f'        command: test -s {marker}\n'
                     '      period_seconds: 1\n      failure_threshold: 30\n')
-                (slot / 'connect.sh').write_text(f'#!/usr/bin/env bash\nset -eu\ntest -f {marker}\nprintf "{number}\\n" >> .data/hook-runs\n')
+                (slot / 'connect.sh').write_text(f'#!/usr/bin/env bash\nset -eu\ntest "$(cat {marker})" = "{number}"\nprintf "{number}\\n" >> .data/hook-runs\n')
                 commit(source)
                 run(['git', 'tag', f'v{number}.0.0'], source)
             run(['git', 'init', '-q'], source)
@@ -87,7 +87,11 @@ class HookLifecycle(unittest.TestCase):
                 result = json.loads(run(['bash', 'framework/scripts/ext.sh', 'apply', 'update', 'service']))
                 self.assertEqual(result['version'], 'v2.0.0')
                 self.assertEqual((project / '.data/hook-runs').read_text().splitlines(), ['1', '2'])
-                self.assertEqual((project / 'README.md').read_text(), 'keep this project file\n')
+                version(3)
+                (project / 'README.md').write_text('keep this local edit\n')
+                run(['bash', 'framework/scripts/ext.sh', 'update', 'service'])
+                self.assertEqual((project / '.data/hook-runs').read_text().splitlines(), ['1', '2', '3'])
+                self.assertEqual((project / 'README.md').read_text(), 'keep this local edit\n')
             finally:
                 subprocess.run(['process-compose', 'down', '--unix-socket', socket], cwd=project, env=env,
                                capture_output=True, timeout=30)

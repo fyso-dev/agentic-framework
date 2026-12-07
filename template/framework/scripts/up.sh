@@ -31,9 +31,24 @@ if stack_running; then
 fi
 
 busy=()
-for p in $(block_ports); do port_in_use "$p" && busy+=("$p"); done
+for p in $(block_ports); do
+  if port_in_use "$p"; then
+    if [ "$p" = "${FYSO_AUTH_PORT:-}" ] && ! shared_login; then
+      fail "web login port $p is in use (port_base + 9). Move the existing listener, or use a project-local Unix socket for a project app."
+    fi
+    busy+=("$p")
+  fi
+done
 [ ${#busy[@]} -eq 0 ] || fail "ports in use: ${busy[*]}. Another program (or project) uses this block; change port_base."
 
+if ! shared_login && [[ ${FYSO_AUTH_PORT:-} =~ ^[0-9]+$ ]]; then
+  for app_config in project/apps/*/Caddyfile; do
+    [ -f "$app_config" ] || continue
+    if grep -Eq "^[[:space:]]*reverse_proxy[[:space:]].*(127[.]0[.]0[.]1|localhost):${FYSO_AUTH_PORT}([[:space:]/]|$)" "$app_config"; then
+      printf 'warning: %s routes to the reserved web login port %s (port_base + 9). Check the app listener before starting.\n' "$app_config" "$FYSO_AUTH_PORT" >&2
+    fi
+  done
+fi
 shared_login || framework/scripts/install-web-auth.sh
 # With FYSO_CONFINE=strict OMB and Dagu run confined (D93): check the sandbox and give the
 # project its own age key. Off by default (D103).

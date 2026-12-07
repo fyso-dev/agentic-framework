@@ -30,4 +30,10 @@ clean_exec \
   FYSO_BIND="${FYSO_BIND:-127.0.0.1}" FYSO_HTTP_PORT="$FYSO_HTTP_PORT" FYSO_CADDY_ADMIN_PORT="$FYSO_CADDY_ADMIN_PORT" \
   FYSO_CONNECTOR_SETUP_SOCKET="$(connector_setup_socket)" FYSO_MCP_SOCKET="$(mcp_socket)" \
   FYSO_DAGU_PORT="$FYSO_DAGU_PORT" FYSO_OMB_PORT="$FYSO_OMB_PORT" FYSO_OMB_TOKEN="$omb_token" \
-  caddy run --config Caddyfile --adapter caddyfile
+  bash -euo pipefail -c '
+    umask 077
+    config=$(mktemp "$FYSO_DATA/caddy/active.XXXXXXXX")
+    caddy adapt --config Caddyfile --adapter caddyfile | node framework/scripts/gateway-probe.cjs prepare >"$config" || { rm -f "$config"; exit 1; }
+    mv -f "$config" "$FYSO_DATA/caddy/active.json"
+    exec caddy run --config "$FYSO_DATA/caddy/active.json"
+  '

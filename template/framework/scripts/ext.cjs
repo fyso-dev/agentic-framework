@@ -99,7 +99,7 @@ function completed(pcw, name, {timeoutMs = 120_000} = {}) {
  * which may be running the panel action that asked for this, is never restarted. The gateway's
  * configuration step runs again before Caddy restarts.
  */
-function reloadWindows({login = true} = {}) {
+function reloadWindows({login = true, restart = []} = {}) {
   const {state, pcw} = windowsSupervisor();
   run('mise', ['exec', '--', 'node', 'framework/scripts/windows-stack.cjs', 'reload'], {out: 2});
   pcw(['project', 'update', '-f', path.join(state, 'stack.yaml')], {out: 2});
@@ -107,6 +107,7 @@ function reloadWindows({login = true} = {}) {
     run('mise', ['exec', '--', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', 'framework/scripts/prepare-web-auth.ps1'], {out: 2});
     pcw(['process', 'restart', 'web-auth'], {out: 2});
   }
+  for (const name of restart) pcw(['process', 'restart', name], {out: 2});
   pcw(['process', 'restart', 'prepare-caddy'], {out: 2});
   if (!completed(pcw, 'prepare-caddy')) fail('the gateway configuration did not complete; see the prepare-caddy log');
   pcw(['process', 'restart', 'caddy'], {out: 2});
@@ -117,12 +118,18 @@ function reloadWindows({login = true} = {}) {
  * supervisor and restart the login and the gateway (natively on Windows: reloadWindows), then run
  * the hooks, failing on a failed one.
  */
-function activate() {
+function extensionProcesses(id) {
+  const file = `extensions/${id}/process.yaml`;
+  return fs.existsSync(file) ? Object.keys(require('./extensions.cjs').read(file)?.processes || {}) : [];
+}
+
+function activate(restart = []) {
   installTools();
   if (!stackRunning()) return;
-  if (windows) reloadWindows();
+  if (windows) reloadWindows({restart});
   else {
     pc(['project', 'update'], {out: 2});
+    for (const name of restart) pc(['process', 'restart', name], {out: 2});
     // The login authority reads app access at startup (D58); sessions survive the restart.
     pc(['process', 'restart', 'web-auth'], {out: 2});
     pc(['process', 'restart', 'caddy'], {out: 2});
@@ -187,6 +194,10 @@ function update(argv) {
     if (!fs.existsSync(files[0])) fail(`extension not installed: ${files[0]}`);
   }
   if (args[0] === '--') args.shift();
+  if (!args.length && !process.env.EXT_APPLY) {
+    for (const file of files) apply(['update', file.slice('.copier-answers.ext-'.length, -4)]);
+    return;
+  }
   for (const [i, file] of files.entries()) {
     const mode = bundledSource(require('./extensions.cjs').read(file)._src_path) ? 'recopy' : 'update';
     copier([mode, '--trust', '--answers-file', file, ...args]);
@@ -196,7 +207,7 @@ function update(argv) {
     }
   }
   refresh();
-  if (!process.env.EXT_APPLY) activate();
+  if (!process.env.EXT_APPLY) activate(files.flatMap(file => extensionProcesses(file.slice('.copier-answers.ext-'.length, -4))));
 }
 
 /** `mise run ext:remove <id>`: the extension's slots go; a running login reloads its providers. */
@@ -225,7 +236,7 @@ function apply(argv, env = process.env) {
   const from = readVersion(answers);
   if (mode === 'recover') {
     refresh({out: 2});
-    activate();
+    activate(extensionProcesses(id));
     console.log(JSON.stringify({id, mode, version: from || null, commit: shortHead()}));
     return;
   }
@@ -302,7 +313,7 @@ function apply(argv, env = process.env) {
     run('git', ['worktree', 'remove', '--force', wt], {quiet: true, check: false});
   }
   refresh({out: 2});
-  activate();
+  activate(changed ? extensionProcesses(id) : []);
   console.log(JSON.stringify({id, mode, version: version || null, from: from || null, changed, commit: changed ? shortHead() : null}));
 }
 
@@ -355,13 +366,40 @@ function configured([id] = []) {
   console.log(JSON.stringify({missing: ext.missing(id), check: ext.doctor(id)}));
 }
 
+async function applyThroughConnector([mode = process.env.MODE, id = process.env.ID, ...rest]) {
+  if (rest.length) fail('Options for extension installation require a terminal');
+  const port = process.env.FYSO_HTTP_PORT;
+  if (!/^\d{1,5}$/.test(port || '')) fail('Missing project connector socket');
+  const auth = 'Basic ' + Buffer.from(`${process.env.FYSO_ADMIN_USER}:${process.env.FYSO_ADMIN_PASSWORD}`).toString('base64');
+  return new Promise((resolve,reject)=>{
+    const request = require('node:http').request({
+      socketPath: `/tmp/fyso-connectors-${port}.sock`, path:'/internal/extension-apply', method:'POST',
+      headers:{Authorization:auth,'Content-Type':'application/json'},
+    },async response=>{
+      try {
+        let body='';
+        for await (const chunk of response) body+=chunk;
+        const result=JSON.parse(body);
+        if(response.statusCode!==200)fail(result.error || 'Extension operation failed');
+        console.log(JSON.stringify(result));
+        resolve();
+      } catch(error) { reject(error); }
+    });
+    request.on('error',error=>reject(new Failure(`Extension service unavailable (${error.code || 'connection error'})`)));
+    request.end(JSON.stringify({mode,id}));
+  });
+}
+
 module.exports = {add, apply, update, remove, configured, refresh, activate, slots};
-if (require.main === module) {
+if (require.main === module) void (async()=>{
   try {
     const [operation, ...argv] = process.argv.slice(2);
     if (operation === 'add') add(argv);
     else if (operation === 'update') update(argv);
-    else if (operation === 'apply') apply(argv);
+    else if (operation === 'apply') {
+      if (process.env.FYSO_CONFINED) await applyThroughConnector(argv);
+      else apply(argv);
+    }
     else if (operation === 'configured') configured(argv);
     else if (operation === 'remove') remove(argv);
     else if (operation === 'list') node(['framework/scripts/ext-lifecycle.cjs', 'list']);
@@ -373,4 +411,4 @@ if (require.main === module) {
     console.error(`error: ${error.message}`);
     process.exitCode = 1;
   }
-}
+})();

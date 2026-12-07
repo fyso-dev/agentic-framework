@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unicodedata
 import unittest
 from unittest.mock import patch
@@ -240,6 +241,40 @@ class DistBase(ToolTestCase):
 
 
 class DistributionTests(DistBase):
+    def test_secrets_editor_uses_the_setup_age_key(self):
+        root, env = self.publisher, self.publisher_env
+        self.secrets(root, env, {"FYSO_ADMIN_PASSWORD": "disposable-editor-fixture"})
+        encrypted = (root / "secrets.enc.yaml").read_bytes()
+        key = Path(env["SOPS_AGE_KEY_FILE"])
+        other = self.tmp / "client.age"
+        home = self.tmp / "editor-home"
+        default = home / ".config/mise/age.txt"
+        default.parent.mkdir(parents=True)
+        shutil.copy(key, default)
+        editor = self.tmp / "editor.sh"
+        editor.write_text('#!/bin/sh\ngrep -q disposable-editor-fixture "$1" && touch "$EDITOR_MARKER"\n')
+        editor.chmod(0o755)
+        marker = self.tmp / "editor-ran"
+        env = dict(env, HOME=str(home), SOPS_EDITOR=str(editor), EDITOR_MARKER=str(marker))
+        env.pop("SOPS_AGE_KEY_FILE")
+        template = (ROOT / "template/mise.toml.jinja").read_text()
+        task = "[tasks.secrets]" + template.split("[tasks.secrets]", 1)[1].split("\n[", 1)[0]
+        command = tomllib.loads(task)["tasks"]["secrets"]["run"]
+        for name, overrides in [
+            ("default", {}),
+            ("explicit sops key", {"SOPS_AGE_KEY_FILE": str(key)}),
+            ("mise key takes precedence", {"MISE_SOPS_AGE_KEY_FILE": str(key), "SOPS_AGE_KEY_FILE": str(other)}),
+        ]:
+            with self.subTest(name=name):
+                if name != "default":
+                    default.unlink(missing_ok=True)
+                marker.unlink(missing_ok=True)
+                result = run_tool("bash", "-c", command, cwd=root, env=dict(env, **overrides), check=False)
+                # SOPS exits with a diagnostic when the editor leaves the plaintext unchanged.
+                self.assertTrue(marker.exists(), result.stderr)
+                self.assertIn("File has not changed", result.stderr)
+                self.assertEqual((root / "secrets.enc.yaml").read_bytes(), encrypted)
+
     def test_local_users_encrypt_from_node(self):
         root, env = self.publisher, self.publisher_env
         self.secrets(root, env, {"FYSO_ADMIN_PASSWORD": "fixture-technical-password"})

@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 if (!$env:FYSO_DATA) { throw 'Run this command with the Fyso project environment.' }
-if (!$env:SOPS_AGE_KEY_FILE) { $env:SOPS_AGE_KEY_FILE = $env:MISE_SOPS_AGE_KEY_FILE }
+if ($env:MISE_SOPS_AGE_KEY_FILE) { $env:SOPS_AGE_KEY_FILE = $env:MISE_SOPS_AGE_KEY_FILE }
 if (!$env:SOPS_AGE_KEY_FILE) {
     $env:SOPS_AGE_KEY_FILE = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.config/mise/age.txt'
 }

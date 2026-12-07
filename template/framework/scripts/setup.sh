@@ -2,9 +2,9 @@
 # One-time setup: age key (per developer), .sops.yaml and secrets.enc.yaml.
 # Safe to re-run: it never overwrites an existing key or secrets file.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+source "$(dirname "$0")/lib.sh"
 
-key_file="${MISE_SOPS_AGE_KEY_FILE:-${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}}"
+key_file="$(admin_age_key)"
 if [ ! -f "$key_file" ]; then
   mkdir -p "$(dirname "$key_file")"
   age-keygen -o "$key_file" 2>/dev/null

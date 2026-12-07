@@ -59,7 +59,7 @@ mise run up
 mise run doctor
 ```
 
-If Git has no author configured, set `git config user.name` and `git config user.email` for this project before the first commit. `mise install` downloads the pinned native tools with signature verification enabled. `setup` creates an age key if absent, `.sops.yaml` and encrypted `secrets.enc.yaml`; rerunning it preserves existing files and initializes local web users if they are missing. Choose a password of 12–72 bytes; there is no default human password. Back up the age key securely. Do not commit the private key or plaintext secrets.
+If Git has no author configured, set `git config user.name` and `git config user.email` for this project before the first commit. `mise install` downloads the pinned native tools with signature verification enabled. `setup` creates an age key if absent, `.sops.yaml` and encrypted `secrets.enc.yaml`; rerunning it preserves existing files and initializes local web users if they are missing. Choose a password of 12–72 bytes or press Enter at the interactive prompt to generate one. Back up the age key securely. Do not commit the private key or plaintext secrets.
 
 For `project_slug=my-project` and `port_base=8400`:
 
@@ -73,7 +73,9 @@ All three share the local web session established at `auth.my-project-8400.local
 
 HTTP access is loopback-only. Remote deployment requires the separate HTTPS acceptance in Phase 6. See [web authentication](web-auth.md) for permissions, identity limitations and future providers.
 
-For an existing generated project, stop its stack, apply the Copier update, run `mise install` and `mise run setup` to create local users, then start it again and run doctor. No user credentials are migrated implicitly from the old shared browser password. Rotate a legacy `admin` technical password through `mise run secrets` before restarting. To add/change a human password use `mise run web-auth:users add <username>` while stopped; it invalidates all web sessions. Grant application permissions separately in `project/auth/tinyauth.yaml`.
+For a Copier-managed project on Unix, run `mise run update [ref]` from the project directory to update the framework. On archive-managed projects, use `mise run framework:update <version> <sha256>`.
+
+For an existing generated project, stop its stack, apply the Copier update, run `mise install` and `mise run setup` to create local users, then start it again and run doctor. The local web login reserves `port_base + 9`. Before restarting, check existing app listeners on that port and move any collision to another configured port or a project-local Unix socket. No user credentials are migrated implicitly from the old shared browser password. Rotate a legacy `admin` technical password through `mise run secrets` before restarting. To add/change a human password use `mise run web-auth:users add <username>` while stopped; it invalidates all web sessions. Grant application permissions separately in `project/auth/tinyauth.yaml`.
 
 ## 3. Verify the installation
 

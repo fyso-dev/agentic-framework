@@ -146,7 +146,7 @@ Started with `enqueue` and no params. Output `result`: `"no changes"` or `"commi
 
 ### `fyso-update` — framework update
 
-Params `REF` (template tag, branch or commit; empty: Copier's latest tag) and `SRC` (another Copier source for this run only). Output `result`: `{ "from": "58f57cf", "to": "73b74c2", "commit": "1dcf4be" | null, "changed": true | false }`. The Framework card (Apps → Extensions) shows `project.framework.src` and `.commit`, a `REF` field (default `main`), `SRC` under an "alternative source" disclosure, and the result line; it reloads the config after a run. Conflicts and edited framework files fail the run before anything is applied (`framework/scripts/update.sh`).
+Params `REF` (template tag, branch or commit; empty: Copier's latest tag) and `SRC` (another Copier source for this run only). Output `result`: `{ "from": "58f57cf", "to": "73b74c2", "commit": "1dcf4be" | null, "changed": true | false }`. The Framework card (Apps → Extensions) shows `project.framework.src` and `.commit`, a `REF` field (default `main`), `SRC` under an "alternative source" disclosure, and the result line; it reloads the config after a run. Conflicts and edited framework files stop the run before applying the update. A Copier conflict also leaves a local inspection branch and a result with the source version, target version and conflicted file names (`framework/scripts/update.sh`).
 
 Saved local sources and the optional `SRC` override resolve against the project directory before entering the temporary worktree. The original `_src_path` spelling is restored through YAML before committing, including paths with spaces and YAML punctuation.
 
