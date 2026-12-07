@@ -12,6 +12,14 @@ export function SessionMenu() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const previous = useRef<string | null>(null);
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (menu.current?.open && !event.composedPath().includes(menu.current)) menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
   useEffect(() => {
     if (mock) return;
     const controller = new AbortController();
@@ -57,8 +65,22 @@ export function SessionMenu() {
     } catch { setBusy(false); setError(true); }
   }
   return <div className="session-menu">
-    {identity && <span className="only-desktop" title={identity.username}>{identity.name || identity.username}</span>}
-    <button type="button" className="btn btn-sm btn-ghost" disabled={busy || !identity} onClick={() => void logout()}>{t("session.logout")}</button>
-    {error && <span role="status">{t("session.unavailable")}</span>}
+    {identity && <details ref={menu} onKeyDown={(event) => {
+      if (event.key === "Escape" && event.currentTarget.open) {
+        event.stopPropagation();
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }
+    }}>
+      <summary className="btn btn-sm btn-ghost" title={identity.username}>
+        <span>{identity.name || identity.username}</span>
+        <span className="session-chevron" aria-hidden="true" />
+      </summary>
+      <div className="session-dropdown">
+        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void logout()}>{t("session.logout")}</button>
+        {error && <span role="status">{t("session.unavailable")}</span>}
+      </div>
+    </details>}
+    {!identity && error && <span role="status">{t("session.unavailable")}</span>}
   </div>;
 }

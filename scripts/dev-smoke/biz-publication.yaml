@@ -1,0 +1,29 @@
+description: Run the published Biz smoke in real local framework panels
+type: graph
+max_active_runs: 1
+working_dir: ../..
+steps:
+  - id: prepare_publisher
+    run: mise exec -- node project/dev-smoke/biz-publication.cjs prepare
+  - id: publish_setup
+    depends: [prepare_publisher]
+    run: mise exec -- node project/dev-smoke/biz-publication.cjs setup
+    timeout_sec: 1320
+  - id: prepare_team
+    depends: [publish_setup]
+    action: human.task
+    with:
+      prompt: Create and apply the configured test team in the publisher panel. Keep it outside the published setup.
+  - id: publish_and_deliver_team
+    depends: [prepare_team]
+    run: node project/dev-smoke/biz-publication.cjs team
+    timeout_sec: 1140
+  - id: move_member
+    depends: [publish_and_deliver_team]
+    action: human.task
+    with:
+      prompt: In Fyso Biz, move the smoke member from Support to Sales, then complete this step.
+  - id: verify_withdrawal
+    depends: [move_member]
+    run: node project/dev-smoke/biz-publication.cjs withdrawal
+    timeout_sec: 1140

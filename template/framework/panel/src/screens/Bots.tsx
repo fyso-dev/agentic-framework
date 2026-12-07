@@ -14,6 +14,7 @@ import { accessFor } from "../lib/connector-access";
 import { byteLength, isDefaultChief, parseTeam, readBots, readTeams, serializeTeam, soulFileLabel, splitModel, teamNames, upsertTeam, TEAM_BRIEF_MAX_BYTES, TEAM_NAME_MAX, type BotState, type Team } from "../lib/team";
 import { botRoster, groupByTeam, unmatchedVersion } from "../lib/botRoster";
 import { useDaguAction } from "../lib/useDaguAction";
+import { useCapability, usePageAccess } from "../lib/access";
 import { ActionStatus, ActionError } from "../components/Action";
 import { useStore } from "../store";
 import { Preview } from "./Preview";
@@ -53,6 +54,9 @@ export function BotStatePill({ state }: { state: BotState }) {
 
 export function Bots({ review, index, tab, native }: { review: boolean; index?: number | null; tab?: BotTab; native?: string }) {
   const { t, i18n } = useTranslation();
+  const canOpen = usePageAccess();
+  const mayReview = useCapability(`workflow:${DAGS.botsPlan}:run`);
+  const mayApply = useCapability(`workflow:${DAGS.botsApply}:run`);
   const s = useStore();
   const eng = useEngineLabel();
   const observation = useObservation();
@@ -111,9 +115,11 @@ export function Bots({ review, index, tab, native }: { review: boolean; index?: 
           <h1>{t("bots.title")}</h1>
           <span className="bd-ib" tabIndex={0} aria-label={t("bots.subtitle")} data-tip={t("bots.subtitle")}><IconInfo size={16} /></span>
           <span className="grow" />
-          <button type="button" className="bd-ib tip-r" aria-label={t("bots.templates.add")} data-tip={t("bots.templates.add")} disabled={s.team.status !== "ok"} onClick={() => setTemplatesOpen(true)}><IconLayers size={18} /></button>
-          <button type="button" className="bd-ib tip-r" aria-label={t("bots.team.create")} data-tip={t("bots.team.create")} disabled={s.team.status !== "ok"} onClick={() => setDepartment({ name: null })}><IconUsers size={18} /></button>
-          <a href={href.newBot} className="bd-ib accent-solid tip-r" aria-label={t("bots.add")} data-tip={t("bots.add")}><IconPlus size={18} /></a>
+          {mayReview && mayApply && <>
+            <button type="button" className="bd-ib tip-r" aria-label={t("bots.templates.add")} data-tip={t("bots.templates.add")} disabled={s.team.status !== "ok"} onClick={() => setTemplatesOpen(true)}><IconLayers size={18} /></button>
+            <button type="button" className="bd-ib tip-r" aria-label={t("bots.team.create")} data-tip={t("bots.team.create")} disabled={s.team.status !== "ok"} onClick={() => setDepartment({ name: null })}><IconUsers size={18} /></button>
+            <a href={href.newBot} className="bd-ib accent-solid tip-r" aria-label={t("bots.add")} data-tip={t("bots.add")}><IconPlus size={18} /></a>
+          </>}
         </div>
 
         {s.team.status === "error" && (
@@ -135,7 +141,9 @@ export function Bots({ review, index, tab, native }: { review: boolean; index?: 
             <p><strong>{t("bots.banner", { count: unapplied })}</strong></p>
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               {s.draft && <button type="button" className="bd-ib" aria-label={t("bots.discard")} data-tip={t("bots.discard")} onClick={() => setConfirmDiscard(true)}><IconUndo size={16} /></button>}
-              <a href={href.review} className="btn btn-sm btn-pri" title={t("bots.bannerBody")}>{t("bots.review")}</a>
+              {mayReview
+                ? <a href={href.review} className="btn btn-sm btn-pri" title={t("bots.bannerBody")}>{t(mayApply ? "bots.review" : "bots.reviewOnly")}</a>
+                : <p className="mute">{t("preview.reviewPermission")}</p>}
             </div>
           </div>
         )}
@@ -154,13 +162,13 @@ export function Bots({ review, index, tab, native }: { review: boolean; index?: 
             <span aria-hidden="true" className="empty-icon"><IconBot size={22} /></span>
             <p className="empty-title">{t("bots.emptyTitle")}</p>
             <p className="mute" style={{ maxWidth: 360 }}>{t("bots.emptyBody")}</p>
-            <a href={href.newBot} className="btn btn-lg btn-pri" style={{ marginTop: 4 }}>+ {t("bots.add")}</a>
+            {mayReview && mayApply && <a href={href.newBot} className="btn btn-lg btn-pri" style={{ marginTop: 4 }}>+ {t("bots.add")}</a>}
           </div>
         ) : (
           groups.map((group) => (
           <section key={group.team || "-"} className="bots-team" aria-label={grouped ? group.team || t("bots.team.none") : undefined}>
           {grouped && <TeamHeading name={group.team} team={teams.find((x) => x.name.toLowerCase() === group.team.toLowerCase())} count={group.rows.length}
-            onEdit={group.team && s.team.status === "ok" ? () => setDepartment({ name: group.team }) : undefined} />}
+            onEdit={mayReview && mayApply && group.team && s.team.status === "ok" ? () => setDepartment({ name: group.team }) : undefined} />}
           <ul className="bots-picks">
             {group.rows.map((row) => {
               const state = row.configuration?.state ?? "applied";
@@ -200,7 +208,7 @@ export function Bots({ review, index, tab, native }: { review: boolean; index?: 
 
         <p className="note bots-engines">
           {available.length > 0 ? t("bots.enginesAvailable", { list: list.format(available) }) : t("bots.enginesUnknown")}{" "}
-          <a href={href.setup}>{t("bots.enginesReview")}</a>
+          {canOpen("setup") && <a href={href.setup}>{t("bots.enginesReview")}</a>}
         </p>
       </div>
 
@@ -208,7 +216,7 @@ export function Bots({ review, index, tab, native }: { review: boolean; index?: 
         {selectedRow && !selectedRow.configuration && selectedRow.nativeId ? (
           <NativeBot row={selectedRow} version={unmatchedVersion(selectedRow, inventory, synchronized)}
             importing={importing} onImport={() => void importBot(selectedRow.nativeId!)} />
-        ) : selectedIndex === null ? (
+        ) : selectedIndex === null && mayReview && mayApply ? (
           <BotDetail key="new" bot={null} tab={tab} observation={observation} />
         ) : selectedBot ? (
           <BotDetail key={`${selectedBot.index}:${selectedBot.fingerprint}`} bot={selectedBot} tab={tab} runtime={runtimeFor(selectedBot.name)} observation={observation} />
@@ -378,8 +386,10 @@ function TemplatesDialog({ teams, onClose }: { teams: Team[]; onClose: () => voi
 /** A bot that lives only in OpenMausBot: it can be imported into the project, not edited here. */
 function NativeBot({ row, version, importing, onImport }: { row: ReturnType<typeof botRoster>[number]; version: ReturnType<typeof unmatchedVersion>; importing: ReturnType<typeof useDaguAction<{ botId: string; commit: string }>>; onImport: () => void }) {
   const { t } = useTranslation();
+  const canOpen = usePageAccess();
   const s = useStore();
-  const canImport = version === "native" || version === "snapshot";
+  const canStartImport = useCapability(`workflow:${DAGS.botArchitect}:run`);
+  const canImport = canStartImport && (version === "native" || version === "snapshot");
   const { modelId } = splitModel(row.model);
   return (
     <section className="card bd">
@@ -390,7 +400,7 @@ function NativeBot({ row, version, importing, onImport }: { row: ReturnType<type
           <div className="bd-title"><h2 className="ellipsis">{row.name}</h2><span className={`pill ${version === "native" ? "pill-warn" : "pill-outline"}`} title={t("bots.versionHint")}>{t(`bots.version.${version}`)}</span></div>
           <p className="mute ellipsis">{row.title || "—"}</p>
         </div>
-        {s.project.data && <div className="bd-toolbar"><a href={s.project.data.urls.omb} target="_blank" rel="noopener noreferrer" className="bd-ib" aria-label={t("bots.runtimeOpen")} data-tip={t("bots.runtimeOpen")}><IconChat size={18} /></a></div>}
+        {s.project.data && canOpen("app:omb") && <div className="bd-toolbar"><a href={s.project.data.urls.omb} target="_blank" rel="noopener noreferrer" className="bd-ib" aria-label={t("bots.runtimeOpen")} data-tip={t("bots.runtimeOpen")}><IconChat size={18} /></a></div>}
       </div>
       <div className="bd-panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <span className="bd-mchip" style={{ alignSelf: "flex-start" }}>{modelId || "—"}</span>

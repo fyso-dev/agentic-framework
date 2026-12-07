@@ -519,6 +519,56 @@ class BizDistributionTests(DistBase):
         self.tokens.append(result.stdout + result.stderr)
         return result
 
+    def test_biz_setup_keeps_department_data_out_of_preview_and_received_files(self):
+        p, c, pe, ce = self.publisher, self.client, self.publisher_env, self.client_env
+        write(p, "project/distribution.yaml", "repo: biz\n")
+        write(p, "project/bots/team.yaml",
+              "teams: [{name: MKT}]\nbots: [{name: Global}, {name: Mkt Agent, team: MKT}, {name: Builder}, {name: Biz Partner}]\n")
+        write(p, "state/bots/team.yaml", "bots: [{name: Global}, {name: Mkt Agent}]\n")
+        write(p, "project/biz-teams.json", '{"departments":{"MKT":{}}}')
+        write(p, "project/bots/managed.json", '{"owners":{"biz":{"departments":{"MKT":{}}}}}')
+        write(p, "project/bots/teams/mkt/revision/review/SKILL.md", "# Scoped skill\n")
+        write(p, "state/memory/Mkt Agent/MEMORY.md", "# Scoped memory\n")
+        write(p, "state/memory/Global/MEMORY.md", "# Global memory\n")
+        self.commit(p, pe, "Organization setup with a department")
+        preview = json.loads(self.run_dist(p, pe, "publish", "--dry-run", "--json").stdout)
+        self.assertEqual(preview["bots"]["added"], ["Global"])
+        self.assertNotIn("mkt", json.dumps(preview).lower())
+        self.assertIsNone(self.biz.setup)
+
+        self.assertIn("published v1", self.run_dist(p, pe, "publish").stdout)
+        self.assertEqual(self.biz.setup["manifest"]["bots"], ["Global"])
+        self.commit(c, ce, "Initialize member")
+        self.run_dist(c, ce, "add", "biz")
+        for team_file in ("project/bots/team.yaml", "state/bots/team.yaml"):
+            contents = (c / team_file).read_text()
+            self.assertIn("Global", contents)
+            self.assertNotIn("Mkt Agent", contents)
+            self.assertNotIn("MKT", contents)
+            self.assertNotIn("Builder", contents)
+            self.assertNotIn("Biz Partner", contents)
+        for private in ("project/biz-teams.json", "project/bots/managed.json",
+                        "project/bots/teams/mkt", "state/dist/memory/Mkt Agent"):
+            self.assertFalse((c / private).exists(), private)
+        self.assertEqual((c / "state/memory/Global/MEMORY.md").read_text(), "# Global memory\n")
+        self.assertIn("Mkt Agent", (p / "project/bots/team.yaml").read_text())
+
+    def test_preview_identifies_an_agent_when_only_its_icon_color_changes(self):
+        p, pe = self.publisher, self.publisher_env
+        appearance = "state/bots/appearance.json"
+        write(p, "project/distribution.yaml", "repo: biz\n")
+        write(p, "project/bots/team.yaml", "bots: [{name: Desk}]\n")
+        write(p, appearance, json.dumps([{"name": "Desk", "section": "", "color": "red"}]))
+        self.commit(p, pe, "Save the first appearance")
+        self.run_dist(p, pe, "publish")
+
+        write(p, appearance, json.dumps([{"name": "Desk", "section": "", "color": "green"}]))
+        self.commit(p, pe, "Change the icon color")
+        preview = json.loads(self.run_dist(p, pe, "publish", "--dry-run", "--json").stdout)
+        self.assertEqual(preview["bots"]["modified"], ["Desk"])
+        self.assertIn(appearance, preview["files"]["modified"])
+        self.assertEqual(self.biz.setup["version"], "v1")
+
     def test_preview_inputs_change_after_second_edit_to_same_file(self):
         p, pe = self.publisher, self.publisher_env
         wiki = "project/wiki/index.md"
@@ -816,6 +866,20 @@ class BizDistributionTests(DistBase):
         self.assertEqual(report["recipients"]["count"], 2)
         self.assertEqual(report["checks"], {"gitleaks": "ok", "machine_paths": "ok"})
         self.assertGreater(report["files_count"], 5)
+        self.assertFalse(report["uncommitted_changes"])
+        write(p, "project/wiki/index.md", "# local edit\n")
+        local_report = self.dry_run(p, pe, "--json")[1]
+        self.assertTrue(local_report["uncommitted_changes"])
+        self.assertEqual(local_report["inputs"], report["inputs"])
+        overlay = p / ".git/panel-preview.json"
+        overlay.write_text(json.dumps({
+            "project/wiki/index.md": {"installed": hashlib.sha256(b"# local edit\n").hexdigest()},
+        }))
+        preview_env = {**pe, "FYSO_DIST_PREVIEW_OVERLAY": str(overlay)}
+        self.assertFalse(self.dry_run(p, preview_env, "--json")[1]["uncommitted_changes"])
+        write(p, "project/wiki/index.md", "# edited after launch\n")
+        self.assertTrue(self.dry_run(p, preview_env, "--json")[1]["uncommitted_changes"])
+        write(p, "project/wiki/index.md", "# v1\n")
         self.assertNotIn("key-1", result.stdout + result.stderr)
         self.assertFalse((p / ".data/dist/biz-mirror/.git").exists() and
                          "v1" in subprocess.run(["git", "tag"], cwd=p / ".data/dist/biz-mirror", capture_output=True, text=True).stdout)

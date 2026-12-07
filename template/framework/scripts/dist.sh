@@ -74,6 +74,7 @@ apply() {
     # The delivered team: its bot snapshot when it has one, else its project file. Never this
     # project's own snapshot, taken before the update (fetch).
     framework/scripts/bots.sh apply "$(dist team-source)"
+    node framework/scripts/bot-appearance.cjs
     # Re-export, so state/bots/ (what restore.sh applies on a fresh start) matches the bots now.
     framework/scripts/snapshot.sh bots
     node framework/scripts/app-access.cjs restore

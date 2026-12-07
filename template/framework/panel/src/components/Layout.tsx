@@ -22,8 +22,7 @@ export type ThemeProps = { theme: Theme; toggleTheme: () => void };
 export const openSteps = (s: Store) =>
   Object.values(s.steps).filter((v) => v === "pending" || v === "failed" || v === "never").length;
 
-export const unappliedCount = (s: Store) =>
-  s.draftChanges > 0 ? s.draftChanges : s.checkData && !s.checkData.bots.ok ? s.checkData.bots.pending : 0;
+export const unappliedCount = (s: Store) => s.unappliedBots;
 
 export const downApps = (s: Store) =>
   (s.apps.data ?? []).filter((a) => a.enabled && s.health[a.id] === "down").length;
@@ -112,7 +111,7 @@ function MoreMenu(props: ThemeProps) {
 }
 
 /** What extension pages marked as needing attention are counting, e.g. "Pendientes: 3". */
-function Attention() {
+function Attention({ visible }: { visible: (id: string) => boolean }) {
   const { t, i18n } = useTranslation();
   const s = useStore();
   const extensions = s.extensions.data ?? [];
@@ -120,7 +119,7 @@ function Attention() {
   return (
     <>
       {extensions.flatMap((ext) =>
-        (ext.pages ?? []).filter((page) => page.badge?.attention).map((page) => {
+        (ext.pages ?? []).filter((page) => page.badge?.attention && visible(`extension:${ext.id}:${page.id}`)).map((page) => {
           const badge = badges[`extension:${ext.id}:${page.id}`];
           if (!badge || badge.count === 0) return null;
           return (
@@ -137,7 +136,9 @@ function Attention() {
 
 export function TopBar(props: ThemeProps & { route: Route; visible: (id: string) => boolean; navCollapsed: boolean; toggleNav: () => void }) {
   const { t, i18n } = useTranslation();
-  const { project, apps, extensions } = useStore();
+  const { project, apps, extensions, mock } = useStore();
+  const extensionList = extensions.data ?? [];
+  const shown = useExtensionVisibility(extensionList, !mock);
   const p = project.data;
   const edition = extensions.data?.some((ext) => ext.id === "biz") ? "pro" : "free";
   const embedded = (id: string) => !!apps.data?.some((app) => app.id === id && app.enabled && app.embed);
@@ -145,6 +146,7 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
   const host = desktopHost();
   const brandName = p?.brand?.name ?? p?.name ?? t("top.logo");
   const edition_ = extensions.data && <span className={`edition-badge edition-${edition}`}>{t(`top.edition.${edition}`)}</span>;
+  const Brand = props.visible("setup") ? "a" : "span";
   const openApp = route.name === "app" && props.visible(`app:${route.id}`) ? apps.data?.find((app) => app.id === route.id && app.enabled && app.embed) : undefined;
   return (
     <header className="topbar">
@@ -153,7 +155,7 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
         <IconSidebar size={18} />
       </button>
       {/* Inside the desktop app the project name itself opens the environment menu (D102). */}
-      <a className="brand" href={href.setup}>
+      <Brand className="brand" href={props.visible("setup") ? href.setup : undefined}>
         {/* The Fyso mark from the design system; the project name sits beside it. */}
         {p?.brand?.icon ? <img className="logo logo-custom" src={p.brand.icon} alt="" width={28} height={28} /> : <>
           <img className="logo logo-on-light" src={markUrl} alt="" width={28} />
@@ -161,7 +163,7 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
         </>}
         {!host && <span className="brand-name">{brandName}</span>}
         {!host && edition_}
-      </a>
+      </Brand>
       {host ? <><HostSwitcher host={host} name={brandName} />{edition_}</> : <InstanceSwitcher />}
       {openApp && (
         <span className="crumb">
@@ -175,8 +177,13 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
       )}
       {p && <span className="env-badge only-desktop">{t(`top.env.${p.env}`, { defaultValue: p.env })}</span>}
       <span className="grow only-desktop" />
-      <Attention />
-      <GlobalState className="only-desktop" />
+      {!mock && extensionList.flatMap(ext => (ext.pages ?? []).filter(page =>
+        page.topbar && props.visible(`extension:${ext.id}:${page.id}`) && shown(ext.id, page.id, true)).map(page =>
+        <a key={`${ext.id}:${page.id}`} className="btn btn-sm btn-pri" href={href.extension(ext.id, page.id)}>
+          {localized(i18n.language, page.name, page.name_i18n)}
+        </a>))}
+      <Attention visible={props.visible} />
+      {props.visible("setup") && <GlobalState className="only-desktop" />}
       <span className="only-desktop">
         <LangSwitch />
       </span>
@@ -211,7 +218,7 @@ const ITEMS: NavItem[] = [
 
 const mcpItem: NavItem = { id: "mcp", href: href.mcp, icon: IconPlug, label: "MCP" };
 
-const extensionItems = (extensions:Extension[],lang:string,shown:(ext:string,page:string,conditional:boolean)=>boolean):NavItem[] => extensions.flatMap(ext=>(ext.pages??[]).filter(page=>shown(ext.id,page.id,!!page.visible)).map(page=>{
+const extensionItems = (extensions:Extension[],lang:string,shown:(ext:string,page:string,conditional:boolean)=>boolean):NavItem[] => extensions.flatMap(ext=>(ext.pages??[]).filter(page=>!page.topbar && shown(ext.id,page.id,!!page.visible)).map(page=>{
   const icon = page.icon ?? "apps";
   return {
     id: `extension:${ext.id}:${page.id}`,

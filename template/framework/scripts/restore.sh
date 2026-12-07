@@ -12,6 +12,7 @@ src=project/bots/team.yaml
 echo "Applying bots from $src"
 node framework/scripts/managed-mcp.cjs
 framework/scripts/bots.sh apply "$src"
+node framework/scripts/bot-appearance.cjs
 node framework/scripts/app-access.cjs restore
 
 omb bots --json | node -e '

@@ -26,7 +26,7 @@ node framework/scripts/render-team.cjs "$source_file" > "$rendered"
 omb() { openmausbot "$@" --port "$FYSO_OMB_PORT"; }
 case "$mode" in
   plan)  omb team apply "$rendered" --dry-run ;;
-  apply) omb team apply "$rendered" ;;
+  apply) omb team apply "$rendered"; node framework/scripts/bot-appearance.cjs team "$source_file" ;;
   check) omb team apply "$rendered" --check || { code=$?; [ $code -eq 6 ] && fail "bots differ from project/bots/team.yaml (run 'mise run bots:plan')"; exit $code; } ;;
   repair)  # used by up.sh on every start: never replays the whole declaration
     out="$FYSO_DATA/team-repair"

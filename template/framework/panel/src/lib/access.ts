@@ -70,3 +70,15 @@ export function routePage(route: Route): string {
     default: return route.name;
   }
 }
+
+/** Use the same page permission for links inside a screen and for direct navigation. */
+export function usePageAccess() {
+  const { capabilities, remoteCredentialPath } = useContext(PanelAccessContext);
+  return (id: string) => canOpenPage(capabilities, id, remoteCredentialPath);
+}
+
+export function canOpenPage(capabilities: Access["capabilities"], id: string, remoteCredentialPath?: string): boolean {
+  return capabilities === null ||
+    (capabilities.has("app:panel") && capabilities.has(pageCapability(id)) &&
+      (id !== "mcp" || Boolean(remoteCredentialPath)));
+}

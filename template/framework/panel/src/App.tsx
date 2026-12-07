@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BottomNav, SideNav, TopBar, useNavCollapsed } from "./components/Layout";
-import { PanelAccessContext, pageCapability, routePage, usePanelAccess } from "./lib/access";
+import { PanelAccessContext, canOpenPage, routePage, usePanelAccess } from "./lib/access";
 import { useRoute, type Route } from "./lib/router";
 import { localized } from "./lib/i18n";
 import { applyFavicon, applyLook } from "./lib/brand";
@@ -24,8 +24,7 @@ export function App() {
   const [theme, toggleTheme] = useTheme();
   const s = useStore();
   const access = usePanelAccess(Boolean(s.mock));
-  const visible = (id: string) => access.capabilities === null ||
-    (access.capabilities.has("app:panel") && access.capabilities.has(pageCapability(id)));
+  const visible = (id: string) => canOpenPage(access.capabilities, id, access.remoteCredentialPath);
   const [navCollapsed, toggleNav] = useNavCollapsed();
   const brand = s.project.data?.brand;
   const name = brand?.name ?? s.project.data?.name;

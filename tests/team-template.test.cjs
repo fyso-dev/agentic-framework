@@ -218,8 +218,18 @@ test('exportDepartment always passes the explicit port and rejects an unknown de
     if(args[args.indexOf('--team')+1]!=='Ventas')throw Object.assign(Error('x'),{stderr:'error: no team named "nope"'});
     fs.cpSync(dir,path.dirname(out),{recursive:true});fs.writeFileSync(out,EXPORT);};
   try {
-    const result=await t.exportDepartment('Ventas',{port:'34704',tmp,run});
-    assert.equal(result.digest,t.digest(sample()));
+    const team = t.validate(sample());
+    const request = async url => {
+      assert.equal(url, 'http://127.0.0.1:34704/api/bots?messages=0');
+      return {ok: true, json: async () => ({bots: team.bots.map(bot => ({
+        name: bot.name, section: 'Ventas', color: 'purple', mascotBody: 'drop',
+      }))})};
+    };
+    const result=await t.exportDepartment('Ventas',{port:'34704',tmp,run,request});
+    assert.equal(result.legacyDigest,t.digest(sample()));
+    assert.notEqual(result.digest,result.legacyDigest);
+    assert.ok(t.validate(result.package).bots.every(bot => bot.appearance.color === 'purple' && bot.appearance.mascotBody === 'drop'));
+    assert.match(t.propose(EXPORT, result.package, 'ventas'), /color: purple/);
     assert.deepEqual(calls[0].slice(-2),['--port','34704']);
     await assert.rejects(t.exportDepartment('nope',{port:'34704',tmp,run}),e=>e.message==='omb_export_failed'&&/no team named/.test(e.detail));
     await assert.rejects(t.exportDepartment('Ventas',{port:'',tmp,run}),/omb_port_required/);

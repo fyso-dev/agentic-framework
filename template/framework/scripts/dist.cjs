@@ -33,6 +33,74 @@ const readYaml=file=>require('./extensions.cjs').read(file);
 // parse with a marker, as managed-bots.cjs does. Only bot names are read from it.
 const readTeam=file=>require('./extensions.cjs').parse(fs.readFileSync(file,'utf8').replaceAll('${FYSO_ROOT}','__FYSO_PATH_ROOT__'));
 
+const teamFiles=new Set(['project/bots/team.yaml','state/bots/team.yaml']);
+// These provisioned assistants belong to the local framework or Biz extension.
+const localAssistants=['workflow architect','run operator','builder','bot architect','biz partner'];
+const botKey=name=>typeof name==='string'?name.trim().toLowerCase():'';
+
+/** Biz's organization setup is separate from department delivery. */
+function scopeBizTeam(content,yaml,departmentBots=new Set()) {
+  const source=content.toString('utf8');
+  let marker='__FYSO_PATH_ROOT__';
+  while(source.includes(marker))marker+='_';
+  const document=yaml.parseDocument(source.replaceAll('${FYSO_ROOT}',marker));
+  if(document.errors.length||!yaml.isMap(document.contents))fail('cannot scope an invalid Biz setup team file');
+  yaml.visit(document,{Pair(_key,pair){
+    if(yaml.isScalar(pair.key)&&pair.key.value==='<<')fail('cannot scope Biz setup YAML merge keys');
+  }});
+  const list=key=>{
+    const value=document.get(key);
+    if(value!==undefined&&!yaml.isSeq(value))fail(`invalid Biz setup team list: ${key}`);
+    return value;
+  };
+  const resolve=node=>yaml.isAlias(node)?node.resolve(document):node;
+  const get=(node,key)=>yaml.isMap(resolve(node))?resolve(node).get(key):undefined;
+  const hasDepartment=node=>Boolean(String(get(node,'team')??'').trim());
+  const removed=new Set();
+  const bots=list('bots'),rooms=list('rooms');
+  let changed=document.delete('teams');
+  if(bots)bots.items=bots.items.filter(bot=>{
+    const name=get(bot,'name');
+    if(!botKey(name))fail('invalid bot in Biz setup team file');
+    if(!hasDepartment(bot)&&!departmentBots.has(botKey(name)))return true;
+    removed.add(name);
+    changed=true;
+    return false;
+  });
+  const scopedNames=new Set([...departmentBots,...Array.from(removed,botKey)]);
+  const scopedMember=node=>{
+    const value=resolve(node);
+    return yaml.isScalar(value)&&scopedNames.has(botKey(value.value));
+  };
+  for(const bot of bots?.items??[]) {
+    const manages=resolve(get(bot,'manages'));
+    if(!yaml.isSeq(manages))continue;
+    const kept=manages.items.filter(member=>!scopedMember(member));
+    if(kept.length!==manages.items.length) {
+      resolve(bot).set('manages',new yaml.YAMLSeq());
+      resolve(bot).get('manages').items=kept;
+      changed=true;
+    }
+  }
+  if(rooms)rooms.items=rooms.items.filter(room=>{
+    const members=resolve(get(room,'members'));
+    const scoped=hasDepartment(room)||scopedNames.has(botKey(get(room,'responder')))||
+      (yaml.isSeq(members)&&members.items.some(scopedMember));
+    if(scoped)changed=true;
+    return !scoped;
+  });
+  if(!changed)return {removed,content};
+  // A kept YAML alias may refer to a removed department or bot. Refuse a partial document.
+  try {document.toJS();} catch {fail('cannot scope Biz setup team aliases');}
+  return {removed,content:Buffer.from(document.toString().replaceAll(marker,'${FYSO_ROOT}'))};
+}
+
+function bizSetupIncludes(file,dest,departmentBots) {
+  if(file==='project/biz-teams.json'||file==='project/bots/managed.json'||
+    file.startsWith('project/bots/biz/')||file.startsWith('project/bots/teams/'))return false;
+  return !dest.startsWith(MEMORY+'/')||!departmentBots.has(botKey(dest.split('/')[3]));
+}
+
 /** Where a committed project file goes in the distribution, or null when it stays here. */
 function target(file) {
   if(file===CONFIG||file.startsWith('project/auth/'))return null;
@@ -320,8 +388,22 @@ function publishArgs(args) {
 
 async function publish(requested,{dryRun=false,json=false}={}) {
   const {repo,biz,secrets,recipients:listed}=config();
-  if(git(['status','--porcelain','--','project','state','extensions']).toString().trim())
+  let overlay = {};
+  if (dryRun && process.env.FYSO_DIST_PREVIEW_OVERLAY) {
+    try { overlay = JSON.parse(fs.readFileSync(process.env.FYSO_DIST_PREVIEW_OVERLAY,'utf8')) ?? {}; }
+    catch { /* Missing preview metadata leaves the regular change detection in place. */ }
+  }
+  const uncommitted = [
+    ...git(['diff','--name-only','--no-renames','-z','HEAD','--']).toString().split('\0'),
+    ...git(['ls-files','--others','--exclude-standard','-z']).toString().split('\0'),
+  ].some(file=>{
+    if(!target(file))return false;
+    const hash=overlay[file]?.installed;
+    return typeof hash!=='string' || !fs.lstatSync(file,{throwIfNoEntry:false})?.isFile() || sha256(fs.readFileSync(file))!==hash;
+  });
+  if(uncommitted)
     console.error('note: uncommitted changes are not published (run `mise run snapshot` or commit them first)');
+  const pendingChanges = {uncommitted_changes:uncommitted};
   let client=null,recipients=listed,work,base=null,current=null;
   if(biz) {
     client=bizClient();
@@ -338,7 +420,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
       else {work=path.join(work,'src');fs.mkdirSync(work,{recursive:true});git(['init','-q','-b','main',work]);}
       // The same pre-check Biz applies to the upload.
       if((current||'none')!==base) {
-        if(json)console.log(JSON.stringify({transport:'biz',base,current,version:null,stale_base:true,changed:null},null,2));
+        if(json)console.log(JSON.stringify({transport:'biz',base,current,version:null,stale_base:true,changed:null,...pendingChanges},null,2));
         fs.rmSync(path.dirname(work),{recursive:true,force:true});
         fail(`stale_base: Biz has ${current||'a setup'} and this project is based on ${base}; run \`mise run dist:update\` to merge it, then publish again`,3);
       }
@@ -356,11 +438,26 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     const expected=dryRun?null:process.env.FYSO_DIST_EXPECT_INPUTS;
     let secretSourceHash;
     const writeInput=(file,content,mode=0o644)=>fs.writeFileSync(path.join(work,file),content,{mode});
-    for(const {mode,sha,file} of committed()) {
+    const entries=committed(),teamSources=new Map(),scopedTeams=new Map(),departmentBots=new Set(biz?localAssistants:[]);
+    if(biz) {
+      const yaml=require('./which.cjs').yaml();
+      for(const {sha,file} of entries) {
+        if(!teamFiles.has(file))continue;
+        const source=git(['cat-file','blob',sha]);
+        teamSources.set(file,source);
+        const scoped=scopeBizTeam(source,yaml);
+        for(const name of scoped.removed)departmentBots.add(botKey(name));
+      }
+      for(const [file,source] of teamSources)scopedTeams.set(file,scopeBizTeam(source,yaml,departmentBots).content);
+    }
+    for(const {mode,sha,file} of entries) {
       const dest=target(file);if(!dest)continue;
+      if(biz&&!bizSetupIncludes(file,dest,departmentBots))continue;
       const out=path.join(template,dest);
       fs.mkdirSync(path.dirname(out),{recursive:true});
-      writeInput(`template/${dest}`,git(['cat-file','blob',sha]),mode==='100755'?0o755:0o644);
+      let content=scopedTeams.get(file)??git(['cat-file','blob',sha]);
+      if(biz&&dest==='state/bots/appearance.json')content=require('./bot-appearance.cjs').scopeAppearance(content,departmentBots);
+      writeInput(`template/${dest}`,content,mode==='100755'?0o755:0o644);
       files.push(dest);
     }
     if(!files.length)fail('nothing to publish: commit the project configuration first');
@@ -372,7 +469,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
       if(machine.length)checks.machine_paths='failed';
       if(leaks||machine.length) {
         const message=[leaks&&'gitleaks found possible secrets in the files to publish',machine.length&&`machine-specific paths in: ${machine.join(', ')}`].filter(Boolean).join('; ');
-        if(json)console.log(JSON.stringify({transport:biz?'biz':'git',base:base??'none',version:null,changed:null,checks:{...checks,error:message}},null,2));
+        if(json)console.log(JSON.stringify({transport:biz?'biz':'git',base:base??'none',version:null,changed:null,...pendingChanges,checks:{...checks,error:message}},null,2));
         fail(`${message}; dry run`);
       }
     } else scan(template,files);
@@ -436,7 +533,7 @@ async function publish(requested,{dryRun=false,json=false}={}) {
     const unchanged=spawnSync('git',['-C',work,'diff','--cached','--quiet']).status===0;
     if(dryRun) {
       const report=dryRunReport({work,template,files,tags,unchanged,requested,biz,base,secrets,recipientsInfo,checks,inputs});
-      if(json)console.log(JSON.stringify(report,null,2));else printDryRun(report);
+      if(json)console.log(JSON.stringify({...report,...pendingChanges},null,2));else printDryRun(report);
       return;
     }
     if(unchanged&&tags.length){console.log(`no changes since the last version; nothing published`);return;}
@@ -485,9 +582,15 @@ function dryRunReport({work,template,files,tags,unchanged,requested,biz,base,sec
     const newTeam=teamOf(TEAM,files.includes(TEAM)?true:undefined)||[],oldTeam=teamOf(TEAM,old.get(TEAM))||[];
     const changedFiles=new Set([...added,...removed,...modified]);
     const oldByName=new Map(oldTeam.map(bot=>[bot.name,bot]));
+    const appearance='state/bots/appearance.json';
+    const looksByBot=bytes=>new Map((bytes?JSON.parse(bytes):[]).map(entry=>[JSON.stringify([entry.section||'',entry.name]),entry]));
+    const beforeLooks=looksByBot(old.has(appearance)?blob(work,old.get(appearance)):null);
+    const afterLooks=looksByBot(now.has(appearance)?fs.readFileSync(path.join(template,appearance)):null);
     const botModified=bot=>{
       const before=oldByName.get(bot.name);
       if(JSON.stringify(before)!==JSON.stringify(bot))return true;
+      const identity=JSON.stringify([bot.team||'',bot.name]);
+      if(JSON.stringify(beforeLooks.get(identity))!==JSON.stringify(afterLooks.get(identity)))return true;
       const soul=String(bot.soul?.file||'').replace(/^__FYSO_PATH_ROOT__\//,'');
       if(soul&&changedFiles.has(soul))return true;
       return [...changedFiles].some(file=>file.startsWith(`${MEMORY}/${bot.name}/`));
@@ -576,8 +679,15 @@ const manifestFiles=content=>content?JSON.parse(content.toString('utf8')).files|
 function prune(base) {
   if(!fs.existsSync(MANIFEST))return;
   const now=new Set(manifestFiles(fs.readFileSync(MANIFEST)));
+  const previousAnswers=show(base,ANSWERS);
+  const previous=previousAnswers?require('./extensions.cjs').parse(previousAnswers.toString('utf8')):null;
   for(const file of manifestFiles(show(base,MANIFEST))) {
     if(now.has(file)||!fs.existsSync(file))continue;
+    if(isBiz(previous)&&!bizSetupIncludes(file,file,new Set())) {
+      const delivered=spawnSync('git',['-C',BIZ_SRC,'show',`${previous._commit}:template/${file}`],{maxBuffer:1<<28});
+      // The member can have replaced a legacy delivered file with its own team state.
+      if(delivered.status!==0||!delivered.stdout.equals(fs.readFileSync(file)))continue;
+    }
     fs.rmSync(file);console.log(`removed (no longer distributed): ${file}`);
   }
   const framework=JSON.parse(fs.readFileSync(MANIFEST,'utf8')).framework,mine=frameworkVersion();
@@ -875,4 +985,4 @@ if(require.main===module) (async()=>{
     process.exit(error.exit||1);
   }
 })();
-module.exports={target,cloneUrl,nextVersion,union,config,ports,bizClient,bizMessage};
+module.exports={scopeBizTeam,bizSetupIncludes,target,cloneUrl,nextVersion,union,config,ports,bizClient,bizMessage};

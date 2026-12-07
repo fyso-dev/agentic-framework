@@ -17,6 +17,7 @@ import { ExtensionSetup } from "../components/ExtensionSetup";
 import { ExtensionWorkflow } from "../components/ExtensionWorkflow";
 import { CopyLine } from "../components/ui";
 import { SkillsTab } from "./Skills";
+import { useCapability, usePageAccess } from "../lib/access";
 import { localized } from "../lib/i18n";
 import { go, href, type AppsTab } from "../lib/router";
 import { useDaguAction, type Action } from "../lib/useDaguAction";
@@ -143,7 +144,8 @@ function TileSkeleton() {
 function OpenTab() {
   const { t } = useTranslation();
   const s = useStore();
-  const apps = s.apps.data ?? [];
+  const canOpen = usePageAccess();
+  const apps = (s.apps.data ?? []).filter((app) => canOpen(`app:${app.id}`));
   const groups: { id: App["group"]; title: string; apps: App[] }[] = [
     { id: "framework", title: t("apps.framework"), apps: apps.filter((a) => a.group === "framework") },
     { id: "project", title: s.project.data?.brand?.name ?? s.project.data?.name ?? t("apps.project"), apps: apps.filter((a) => a.group === "project") },
@@ -526,6 +528,10 @@ function ExtensionsTab({ market }: { market: Market }) {
 
 export function Apps({ tab }: { tab: AppsTab }) {
   const { t } = useTranslation();
+  const canBrowseExtensions = useCapability(`workflow:${DAGS.extCatalog}:run`);
+  const canBrowseSkills = useCapability(`workflow:${DAGS.skillsCatalog}:run`);
+  const availableTab = (id: AppsTab) => id === "open" || (id === "ext" ? canBrowseExtensions : canBrowseSkills);
+  const activeTab = availableTab(tab) ? tab : "open";
   const market = useMarket();
   const updates = market.entries.filter((e) => e.update).length;
   const tabs: { id: AppsTab; label: string; Icon: typeof IconPuzzle }[] = [
@@ -542,8 +548,8 @@ export function Apps({ tab }: { tab: AppsTab }) {
         <span className="bd-ib" tabIndex={0} aria-label={t("apps.subtitle")} data-tip={t("apps.subtitle")}><IconInfo size={16} /></span>
         <span className="grow" />
         <div className="ap-tabs" role="tablist" aria-label={t("apps.title")}>
-          {tabs.map(({ id, label, Icon }) => (
-            <button key={id} type="button" role="tab" id={`apps-tab-${id}`} aria-controls={`apps-panel-${id}`} aria-selected={tab === id} onClick={() => go(href.appsTab(id))}>
+          {tabs.filter(({ id }) => availableTab(id)).map(({ id, label, Icon }) => (
+            <button key={id} type="button" role="tab" id={`apps-tab-${id}`} aria-controls={`apps-panel-${id}`} aria-selected={activeTab === id} onClick={() => go(href.appsTab(id))}>
               <Icon size={16} />{label}
               {id === "ext" && updates > 0 && (
                 <span className="ap-count" data-tip={t("apps.updates", { count: updates })}>{updates}<span className="sr-only"> {t("apps.updates", { count: updates })}</span></span>
@@ -555,7 +561,7 @@ export function Apps({ tab }: { tab: AppsTab }) {
           ))}
         </div>
       </div>
-      {tab === "open" ? <OpenTab /> : tab === "skills" ? <SkillsTab /> : <ExtensionsTab market={market} />}
+      {activeTab === "open" ? <OpenTab /> : activeTab === "skills" ? <SkillsTab /> : <ExtensionsTab market={market} />}
     </main>
   );
 }

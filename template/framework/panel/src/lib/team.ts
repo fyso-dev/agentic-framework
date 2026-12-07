@@ -170,6 +170,15 @@ export function readBots(doc: Document): Bot[] {
 /** The framework's own chief: OpenMausBot's default MausBot, the chief without a team. */
 export const isDefaultChief = (b: Pick<Bot, "chief" | "team">) => b.chief && !b.team;
 
+const frameworkBots = new Set(["mausbot", "workflow architect", "run operator", "builder", "bot architect"]);
+
+/** Mirrors the native removal guard for draft controls. */
+export function isProtectedRemoval(bot: Pick<Bot, "name" | "chief">, runtime?: { chiefOfStaff?: boolean; defaultBot?: boolean }) {
+  return bot.chief || runtime?.chiefOfStaff === true || runtime?.defaultBot === true ||
+    frameworkBots.has(bot.name.trim().toLowerCase());
+}
+
+
 /** OMB ignores an omitted team on existing bots; don't present that as a move. */
 export const invalidTeamRemoval = (previous: string, next: string) => !!previous.trim() && !next.trim();
 
