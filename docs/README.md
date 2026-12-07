@@ -122,6 +122,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+- 2026-12-07. Desktop opens the Fyso Business connection and panel sign-in in the system browser. Panel sign-in uses the existing loopback handoff to complete the session in Desktop.
+
 - **Desktop panel navigation.** The Electron window shows **Back to panel** when OpenMausBot or another app takes over the web view. The button hides on panel pages. [Desktop panel contract](../installer/desktop/README.md#panel-inside-the-app)
 
 - **Desktop panel session recovery.** Reopening a panel now checks the gateway session before reusing the view. When the open panel detects expiry, the app attempts to restore its session before the page reloads. On macOS, both paths recovered after removing the session cookie in Electron against an isolated Caddy and TinyAuth stack. The stack passed `mise run doctor`. [Desktop panel contract](../installer/desktop/README.md#panel-inside-the-app)

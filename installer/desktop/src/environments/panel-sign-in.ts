@@ -54,6 +54,15 @@ export function inPanelSite(url: string, panelUrl: string): boolean {
   }
 }
 
+/** Start the Biz connection in the browser that will receive its callback cookie. */
+export function isBizConnectionLogin(url: string, panelUrl: string): boolean {
+  if (!inPanelSite(url, panelUrl)) return false;
+  const panel = new URL(panelUrl);
+  if (!panel.hostname.startsWith("panel.")) return false;
+  const target = new URL(url);
+  return target.hostname === `biz.${panel.hostname.slice("panel.".length)}` && target.pathname === "/login";
+}
+
 const ok = (status: number) => status >= 200 && status < 300;
 
 function sameHost(a: string, b: string): boolean {

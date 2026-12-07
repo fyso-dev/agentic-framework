@@ -40,6 +40,15 @@ export type BizSessionDeps = {
 
 const ok = (status: number) => status >= 200 && status < 300;
 
+/** The profile sign-in form targets this route on the panel's own origin. */
+export function isBizProfileLogin(url: string, panelUrl: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const target = new URL(url);
+  return target.origin === new URL(panelUrl).origin
+    && target.pathname === "/api/ext/biz/profile/login"
+    && !target.search;
+}
+
 function json(text: string): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text);
