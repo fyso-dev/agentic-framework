@@ -108,7 +108,13 @@ mise -C installer/desktop run package   # this system's packages into .data/dist
 mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG_STATE_HOME)
 ```
 
-`.github/workflows/desktop.yml` runs unit tests, type checking, packaging, an installed smoke test and a publication dry run. The `desktop-live-create` pull request label or a manual run adds the packaged create and lifecycle check on macOS and native Windows: it creates a local environment from the installed app, starts it from the list, signs in to its panel with the password "Copiar contraseña" copied, and stops it (`driver/live-create.ts`; on Windows it also fails if any window of the environment shows, `driver/windows-watch.ts`). On Linux and Windows the same label brings an environment from a fake Fyso Business (`driver/live-biz.ts` against `driver/fake-biz.ts`, which also answers the extension's own server calls, unlike the app-only `test/biz/fake-biz.ts`): sign-in, organization, create, grant, access, the panel's Fyso Business sign-in, the panel's extension update, the extension's scheduled workflows, the setup and extension checks, Stop and Start. A push that rebuilds the preview also runs this check on Windows before publication. `driver/return.ts` checks locally that a Dock click or a second launch during a Fyso Business sign-in keeps the sign-in on screen and that the browser coming back brings the window to the front on the organization (against `test/biz/fake-biz.ts`).
+Pull requests run the Workbench launcher regression in Framework checks. The full Desktop
+matrix runs after relevant changes reach `main`, or when started manually. It runs the
+Desktop unit tests, type check, packaging and installed smoke tests on Linux, macOS and
+Windows. The release workflow runs the matrix before updating the preview. A push that
+rebuilds the preview also runs the packaged local create check on Windows. A manual run
+can exercise the packaged create and lifecycle check and the fake Fyso Business environment
+flow (`driver/live-create.ts` and `driver/live-biz.ts`).
 
 ## Workbench
 

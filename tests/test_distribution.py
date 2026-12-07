@@ -538,6 +538,39 @@ class BizDistributionTests(DistBase):
         self.assertIsNotNone(self.biz.setup)
         self.assertFalse(config.exists())
 
+    def test_inferred_biz_publisher_keeps_merge_behavior(self):
+        a, ae, b, be = self.publisher, self.publisher_env, self.client, self.client_env
+        write(a, "project/wiki/index.md", "original\n")
+        self.commit(a, ae, "First setup")
+        self.assertIn("published v1", self.run_dist(a, ae, "publish").stdout)
+
+        self.commit(b, be, "Initialize member")
+        self.run_dist(b, be, "add", "biz")
+        # Receiving a setup alone does not opt a connected member into the publisher merge.
+        self.assertNotIn("merge", json.loads(self.run_dist(b, be, "plan", "--json").stdout))
+        write(b, "project/wiki/index.md", "remote edit\n")
+        self.commit(b, be, "Second setup from B")
+        self.assertIn("published v2", self.run_dist(b, be, "publish").stdout)
+
+        write(a, "project/wiki/index.md", "local edit\n")
+        self.commit(a, ae, "Local edits in A")
+        plan = json.loads(self.run_dist(a, ae, "plan", "--json").stdout)
+        self.assertEqual(plan.get("merge"), {
+            "base": "v1", "latest": "v2", "conflicts": ["project/wiki/index.md"],
+        })
+        result = self.run_dist(a, ae, "update", check=False)
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertEqual((a / "project/wiki/index.md").read_text(), "local edit\n")
+        self.assertIn("merged v2", self.run_dist(a, ae, "update", "--ours", "project/wiki/index.md").stdout)
+
+        write(b, "project/wiki/other.md", "another remote file\n")
+        self.commit(b, be, "Third setup from B")
+        self.assertIn("published v3", self.run_dist(b, be, "publish").stdout)
+        self.assertIn("merged v3", self.run_dist(a, ae, "update").stdout)
+        self.assertEqual((a / "project/wiki/index.md").read_text(), "local edit\n")
+        self.assertEqual((a / "project/wiki/other.md").read_text(), "another remote file\n")
+        self.assertFalse((a / "project/distribution.yaml").exists())
+
     def test_explicit_git_repository_wins_with_biz_connected(self):
         p, pe = self.publisher, self.publisher_env
         write(p, "project/distribution.yaml", f"repo: {self.repo}\n")

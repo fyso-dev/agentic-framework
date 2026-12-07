@@ -260,16 +260,24 @@ function installedBase() {
   return isBiz(answers)&&answers._commit?String(answers._commit):'none';
 }
 
+function writeBizAnswers(version,{publisher=false}={}) {
+  fs.writeFileSync(ANSWERS,`# Installed distribution (D56). Updated by \`mise run dist:update\`; do not edit.\n_commit: ${version}\n_src_path: ${BIZ_SRC}\n${publisher?'_fyso_publisher: true\n':''}`);
+}
+
 /** A publisher is installed at what it published, so the next publish is built on top of it. */
 function recordInstalled(version) {
   try {
-    fs.writeFileSync(ANSWERS,`# Installed distribution (D56). Updated by \`mise run dist:update\`; do not edit.\n_commit: ${version}\n_src_path: ${BIZ_SRC}\n`);
+    writeBizAnswers(version,{publisher:true});
     git(['add','--',ANSWERS]);
     git(['commit','-q','-m',`dist: published ${version}`,'--',ANSWERS]);
   } catch(error) {console.error(`note: could not record ${version} as installed (${(error.stderr||error.message).toString().trim()})`);}
 }
 
-const isPublisher=()=>fs.existsSync(CONFIG)&&String((readYaml(CONFIG)||{}).repo||'').trim()==='biz';
+function isPublisher(installed) {
+  if(fs.existsSync(CONFIG))return String((readYaml(CONFIG)||{}).repo||'').trim()==='biz';
+  const answers=installed??(fs.existsSync(ANSWERS)?readYaml(ANSWERS):null);
+  return isBiz(answers)&&answers._fyso_publisher===true;
+}
 
 /**
  * Three-way merge per file between the installed version (base), this project's current files
@@ -345,7 +353,7 @@ async function merge(args) {
     if(content===null)fs.rmSync(file,{force:true});
     else {fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,content);}
   }
-  fs.writeFileSync(ANSWERS,`# Installed distribution (D56). Updated by \`mise run dist:update\`; do not edit.\n_commit: ${latest}\n_src_path: ${BIZ_SRC}\n`);
+  writeBizAnswers(latest,{publisher:answers._fyso_publisher===true});
   const paths=[...writes.keys(),ANSWERS];
   git(['add','-A','--',...paths]);
   git(['commit','-q','-m',`dist: merge ${latest}`,'--',...paths]);
@@ -893,7 +901,7 @@ async function plan(args) {
     const current=installed?._commit||null;
     const result=planAgainst(src,target,current,dir);
     const output={mode:installed?'update':'add',transport:biz?'biz':'git',source:biz?'biz':repo,current,version:target,up_to_date:current===target,...result};
-    if(installed&&biz&&isPublisher()) {
+    if(installed&&biz&&isPublisher(installed)) {
       output.merge=git(['-C',src,'tag','--list']).toString().split('\n').includes(current)?{base:current,latest:target,conflicts:current===target?[]:threeWay(src,current,target).conflicts}:null;
     }
     if(json)console.log(JSON.stringify(output,null,2));else printPlan(output);
