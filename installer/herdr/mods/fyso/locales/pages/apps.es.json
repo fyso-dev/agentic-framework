@@ -1,0 +1,18 @@
+{
+  "apps.subtitle": "Todo lo que corre en el proyecto",
+  "apps.framework": "Framework",
+  "apps.project": "Proyecto",
+  "apps.extension": "Apps de extensiones",
+  "apps.open": "Abrir",
+  "apps.off": "Apagada",
+  "apps.downFlag": "No responde",
+  "apps.health.ok": "Funcionando",
+  "apps.health.down": "Caída",
+  "apps.health.unknown": "Sin comprobar",
+  "apps.health.off": "Apagada",
+  "apps.loadError": "No se pudo leer apps.json.",
+  "apps.add": "Crear una app del proyecto",
+  "apps.addHint": "Copia la plantilla y se enciende en project/apps.",
+  "apps.addCopy": "Copiar comando",
+  "apps.browserNote": "Las apps son web: se abren en el navegador hasta que Herdr tenga pestañas web."
+}

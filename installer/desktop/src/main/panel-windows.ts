@@ -10,7 +10,7 @@
 // the grant the person gave when it was created, or one sign-in in their browser, where their
 // Biz session is (../environments/panel-biz-session.ts).
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
-import { loopback } from "../biz/oauth.ts";
+import { loopback } from "../biz/loopback.ts";
 import { bizPanelSession } from "../environments/panel-biz-session.ts";
 import { inPanelSite, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";

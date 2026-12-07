@@ -413,6 +413,75 @@ An extension's own Caddy files (`authorize.caddy`, its routes) reach the API thr
 
 Use it for reads and small, idempotent actions. Keep changes that people review, that need run history or that write to the repository on Dagu workflows. The socket is private to the project user. Trust the identity headers only on this socket, never on a TCP port.
 
+### Herdr view (slot C, D112)
+
+Herdr has no web view, so an extension may ship a native view for one of its pages. The shell host
+is generic: it contains no extension-specific code and never branches on an extension id.
+
+```text
+extensions/<ext>/herdr/<page>/   a standard Herdr mod folder: mod.json, main.js, locales/, icons/ …
+```
+
+declared in the same page file, next to the panel URL:
+
+```yaml
+# extensions/<ext>/pages/<page>.yaml
+name: Fyso Biz
+url: /extensions/<ext>/panel/index.html
+herdr: herdr/<page>     # optional; relative to extensions/<ext>/, must hold a mod.json
+```
+
+`herdr` must be exactly `herdr/<page>` (the page's own ID) and the folder must contain `mod.json` and
+`main.js`; `extensions.cjs` refuses anything else and lists it in the inventory as `pages[].herdr`.
+The folder is Herdr's own mod format as-is; there is no Fyso UI schema, and no panel (`panel/**`)
+code is reused.
+
+**Install.** The Herdr shell syncs the folder into the Herdr app home as
+`mods/fyso-x-<ext>-<page>/` whenever it reads the project's extensions (every 30 s and when
+the person opens the page), so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
+panel's installer all end in the same files. The copy is replaced only when its content differs, and a
+`.fyso-extension.json` marker (`{ext, page, version, project}`) records where it came from. When the
+extension is removed from the project, the shell removes its copies on the next read. Herdr hot-reloads
+mods, so no restart is needed. Pages without `herdr` stay a native stub with *open in the browser*
+(or, once Herdr has a web view, a web tab).
+
+**Opening.** The page's sidebar entry opens the mod as a tab of the environment's space with props:
+
+| Prop | Value |
+|---|---|
+| `ext`, `page` | The extension and page IDs |
+| `project` | `{id, name, folder}` of the environment |
+| `panelUrl` | The panel URL (for links such as `#/extensions/<ext>/<page>`) |
+| `lang` | `es` or `en` |
+| `host` | The command prefix of the host CLI (below), ending in the extension ID |
+
+**The only road to the project is the host CLI.** The view runs
+`exec(host[0], [...host.slice(1), <op>, ...], { cwd: project.folder })` and reads one JSON line:
+
+| Op | Answer |
+|---|---|
+| `access` | `{state: "unmanaged"}` (everything allowed), `{state: "signed-in", capabilities, admin, departments, policy}`, or `{state: "signed-out" \| "no-access" \| "unreachable"}` (everything denied: fail closed) |
+| `api <METHOD> <path> [bodyFile]` | `{status, json?, text?}` of the gateway's answer |
+| `run <dag> <outputKey> [paramsFile] [timeoutSeconds]` | Starts the workflow, waits and answers `{status: "succeeded" \| "failed" \| "timeout" \| "denied" \| "unavailable", id, output?, error?}`; `output` is the parsed value of that Dagu output |
+
+Bodies and workflow parameters (a JSON object) go in a file the view writes under
+`<app home>/data/fyso/tmp/`, never in argv; the host reads and deletes it. Every call travels through
+the gateway with the person's own session, so the gateway's login and the project's access policy
+(`authorize.caddy`) decide it exactly as for the web page. On top of that the host narrows what a view
+may name to its own extension: `/api/ext/<ext>/**`; the workflows `ext-<ext>-*` and the framework's
+`fyso-bots-plan` / `fyso-bots-apply`; `GET /api/panel-access`, `GET /api/omb/bots` and
+`GET /config/project.json`. Anything else exits with an error. The view never receives the
+cookie jar, the extension socket, a token or a decrypted secret.
+
+**The view enforces the same capabilities as the page.** It reads `access` when it opens and every
+30 s, hides what it may not see and shows a locked control with the reason for what it may not do
+(`action:<ext>:*`, `workflow:<dag>:run`, …); the gateway still refuses the request regardless.
+`page:extension:<ext>` is checked by the shell, which hides the entry without it.
+
+Mods are trusted code in Herdr, the same trust level as `connect.cjs` hooks; the host CLI is a
+narrowing and a convenience, not a sandbox for hostile code. Mod runtime limits to keep in mind:
+no `Array.prototype.at`, no `Intl`.
+
 ## 10. HTTPS provider (D62)
 
 An extension that terminates TLS for the project declares it in its conf.d file
@@ -450,6 +519,18 @@ The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes C
 answers to the panel's install path. The menu bar app uses this path to connect a new
 instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
 
+### Proposed bearer authorization slot (D113)
+
+Status: proposal, not implemented ([ADR 0008](adr/0008-herdr-remote-environments-ssh.md)). A
+managed-access extension may ship `extensions/<ext>/bearer.caddy`. When a request to a
+`fyso_login` site carries `Authorization: Bearer`, the gateway asks that file (a `forward_auth`
+to the extension's socket through `import fyso_ext_forward_auth`) instead of the web login. A
+2xx answer must carry `Remote-User`, `Remote-Name`, `Remote-Email` and `Remote-Groups`, the
+headers the web login gives; anything else refuses the request. The extension's
+`authorize.caddy` runs afterwards unchanged. Without the file, bearer requests are refused as
+today. `/mcp` keeps its own route. `framework/panel/access-api.json` version 3 marks gateways
+with the slot, and an extension that uses it should require that version at install.
+
 ### Proposed policy capability slot
 
 Status: proposal, not implemented. A policy extension such as Fyso Biz can report a
@@ -470,6 +551,11 @@ provider. Each row is a core action that would call it.
 | `framework:mcp_servers:catalog`, `framework:mcp_servers:any` | Adding project MCP servers (`project/mcp.json`) and panel-created connectors | Not gated by policy |
 | `framework:bots:create` | Bot Architect `create` | Existing managed-bot lock only |
 | `framework:machine:read`, `framework:machine:write`, `:ask` | File access by agents outside `project/` | Sandbox only |
+
+The Herdr shell (D112) reads these strings from the permission report and applies
+`framework:machine:read|write` (start, stop, restart, logs) and `framework:shell`
+(terminals, coding agents) in its UI, the click being the `:ask` confirmation. That is
+display policy for actions that never reach the gateway, not enforcement.
 
 Open decisions before any enforcement: whether the check is a synchronous call to the
 provider or a cached permission report, how a `:ask` confirmation reaches the person,
