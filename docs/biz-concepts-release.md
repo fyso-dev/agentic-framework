@@ -114,6 +114,9 @@ IDs are stable; PR titles reference them.
 - **D3 Promote local knowledge.** "Share with the department" from the knowledge
   page (or the bot, with the person's confirmation) creates a Biz note in a
   department the person reaches. **UI: mock first.**
+  Decided 2026-12-07: the note is created with the environment's connection,
+  so Biz attributes it to the connection owner as agent-written; the dialog
+  says so. Recording the person who asked is a Biz change for a later release.
 
 ### E. Visibility (ext-biz, UI: mocks approved before code)
 
@@ -204,7 +207,8 @@ the live engine is exercised only in G1.
 Person-destination tasks in Biz, accepting an agent's delivery, cross-department
 progress roll-up, agent-made KPI measurements, Biz-sent page capabilities
 (removing `department-capabilities.cjs`), department administration from the
-panel. Candidates for the next release.
+panel. Recording on a Biz note the person who asked an environment to share it.
+Candidates for the next release.
 
 ## Current checkpoint
 
