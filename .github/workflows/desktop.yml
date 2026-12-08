@@ -27,6 +27,11 @@ on:
       ref:
         type: string
         default: ""
+      # desktop-canary.yml, after it published the runtime of this commit: every system creates an
+      # environment from the installed package through that runtime bundle, as a person would.
+      runtime_bundle:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -197,7 +202,7 @@ jobs:
         id: live
         if: >-
           ${{ !cancelled() && steps.installed.outputs.app &&
-          ((github.event_name == 'workflow_dispatch' && inputs.runtime_bundle) ||
+          (inputs.runtime_bundle ||
           (matrix.name == 'windows-x64' && github.event_name == 'push') ||
           ((matrix.name == 'mac-arm64' || matrix.name == 'windows-x64') &&
           github.event_name == 'workflow_dispatch')) }}
@@ -205,7 +210,7 @@ jobs:
         env:
           FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
           FYSO_LIVE_PORT: "12000"
-          FYSO_LIVE_RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime_bundle && '1' || '' }}
+          FYSO_LIVE_RUNTIME: ${{ inputs.runtime_bundle && '1' || '' }}
           FYSO_SOURCE: ${{ github.workspace }}
           FYSO_REF: ${{ inputs.ref || github.sha }}
         run: |

@@ -6,7 +6,9 @@ name: Desktop app canary release
 # replaces the rolling prerelease `desktop-canary` with the packages and their update feeds
 # (installer/desktop/scripts/publish-preview.sh --canary). Stable releases are never touched.
 # macOS packages are signed only when the repository has a certificate, and not notarized yet,
-# as for stable.
+# as for stable. With `live`, the packages are built after the runtime is published, and each
+# system creates an environment through it before anything is published. canary-sync.yml calls
+# this after every sync it pushed.
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +16,18 @@ on:
         description: Branch, tag or commit to build the canary from
         type: string
         default: canary
+      live:
+        description: Create an environment from each package through the canary runtime first
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: canary
+      live:
+        type: boolean
+        default: true
 permissions:
   contents: read
 # One canary publication at a time; a newer dispatch waits instead of racing the older one.
@@ -27,6 +41,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       revision: ${{ steps.commit.outputs.revision }}
+      version: ${{ steps.commit.outputs.version }}
     steps:
       - id: commit
         env:
@@ -37,6 +52,12 @@ jobs:
           revision=$(gh api "repos/$GH_REPO/commits/$REF" --jq .sha)
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$REF is not a commit of $GH_REPO"; exit 1; }
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          # Canary's own feed: its versions only compare with each other (electron-updater), and
+          # must grow whether a dispatch or canary-sync.yml publishes (each has its own run
+          # numbers): 0.<days since 2026-01-01>.<seconds of the UTC day / 2>. Every part stays
+          # below 65536, as Windows version resources need.
+          now=$(date -u +%s)
+          echo "version=0.$(( (now - 1767225600) / 86400 )).$(( now % 86400 / 2 ))" >> "$GITHUB_OUTPUT"
           echo "Canary from $REF: $revision" >> "$GITHUB_STEP_SUMMARY"
   runtime:
     needs: resolve
@@ -47,14 +68,15 @@ jobs:
       channel: canary
       revision: ${{ needs.resolve.outputs.revision }}
   build:
-    needs: resolve
+    # The live create installs through fyso-runtime-canary, so that must name this commit first.
+    needs: [resolve, runtime]
     uses: ./.github/workflows/desktop.yml
     secrets: inherit
     with:
-      # Canary's own feed: its versions only ever compare with each other (electron-updater).
-      version: 0.2.${{ github.run_number }}
+      version: ${{ needs.resolve.outputs.version }}
       channel: canary
       ref: ${{ needs.resolve.outputs.revision }}
+      runtime_bundle: ${{ inputs.live }}
   publish:
     needs: [resolve, runtime, build]
     if: github.repository == 'fyso-dev/agentic-framework'
