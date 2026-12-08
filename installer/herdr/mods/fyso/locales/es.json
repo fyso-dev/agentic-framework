@@ -241,5 +241,20 @@
   "signin.sshUnavailable": "El inicio de sesión no está disponible por SSH para este entorno.",
   "palette.removeRemote": "Fyso: Quitar entorno remoto",
   "palette.mode.remote": "Quitar entorno remoto",
-  "remote.removed": "{name} quitado de la lista remota."
+  "remote.removed": "{name} quitado de la lista remota.",
+  "subagents.title": "Subagentes",
+  "subagents.of": "de {name}",
+  "subagents.readOnly": "Solo lectura",
+  "subagents.reading": "Leyendo…",
+  "subagents.unreadable": "No se puede leer su salida en este momento.",
+  "subagents.noOutput": "Todavía no escribió nada.",
+  "subagents.state.working": "Trabajando",
+  "subagents.state.blocked": "Te necesita",
+  "subagents.state.done": "Terminó su turno",
+  "subagents.state.idle": "En espera",
+  "subagents.state.error": "Error",
+  "subagents.state.running": "En ejecución",
+  "subagents.state.finished": "Terminó",
+  "subagents.state.failed": "Terminó con código {code}",
+  "subagents.state.removed": "Quitado"
 }

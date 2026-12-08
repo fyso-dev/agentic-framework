@@ -596,6 +596,79 @@ bot sends the native entry as JSON to `fyso-bot-architect` (`OP=plan`, review mo
 draft model (edit `team.yaml` text, "N cambios sin aplicar", Descartar) is not reproduced; changes
 are planned and applied one bot at a time.
 
+## Sub-agents in the parent's layout
+
+Issue #184. With the `fyso` layout shown, the sub-agents of the agent the person is looking at
+appear below its tab, in the same window, with their live screen, name and state. Nothing to open
+and nothing to navigate to.
+
+### Outcome and boundaries
+
+- **Observable outcome:** the focused agent's direct children show as cards under the active tab.
+  Each card shows the child's name, its machine when remote, a localized state and its last
+  screen lines, refreshed while it works. A child that appears, changes state or ends shows
+  without reopening anything.
+- **Delivery level:** testable beta.
+- **Read-only (assumed, not confirmed in the issue):** no approve, stop, retry, send or focus
+  action. The cards have no controls, and presses on the block stop there.
+- **Excluded:** grandchildren (only direct children); sub-agents that Herdr does not know about
+  (see the table below); the board of `feat/shell-workflow-board`; herdr-chat changes.
+
+### How it works
+
+| Need | Existing piece used |
+|---|---|
+| Who is the parent | `focused()`: the `terminal.show` replacement when there is one, else the focused terminal. A mod pane (Inicio) has no terminal, so it has no sub-agents. |
+| Which children | `terminals()`: entries whose `parent` equals the parent's address. Herdr writes `parent` with the app's machine names (`vps/t7`) and bare IDs for this computer. Pane-less terminals are included, so are those of other machines. No Dagu, workflow or phase name is read. |
+| Live screen | `hc(["read", <address>, "--json"])`: `{text, complete, how}`, the screen only (no `--lines`, so a full-screen program is never scrolled and nothing is typed). It reads through the core, so it works for pane-less and remote terminals. `terminalRows` is not used: it needs an attached view, which a pane-less child does not have. |
+| State | The terminal's `state` (`live`, `finished`) and its agent `status` (`working`, `blocked`, `done`, `idle`, `error`, none). Labels in `locales/{es,en}.json` (`subagents.state.*`). A finished child with a nonzero `exit_code` shows "Ended with code N". |
+| Finished vs removed | A child still listed with `state: finished` is finished. A child that leaves `terminals()` is asked about once with `hc get <address> --json`: `finished` keeps its card (final screen read once more), `not_found` (exit 3) means removed (`hc rm`, `--rm`) and its card goes. An unreachable machine is asked again next round. |
+| Show and hide | A `subagents` block in `layouts/fyso.json`, `hidden: true`, below the active tab. The status bar part (always shown) sends `layout.show` / `layout.hide {id: "subagents"}` when the focused agent's child count goes above or back to zero. With no children the window looks as before. An older installed layout without the block is left alone. |
+| Refresh | Herdr re-renders mods when `terminals()` or `focused()` change, so the list and states follow at once. Screens are read every 1.5 s, and not while `window().visible` is false. Each round reads at most 8 children and asks about at most 8 that left the list, least recently served first, so with more than 8 every child gets its turn over the following rounds. |
+
+Reads are kept per parent (`readKey(parent, child)`), and a round started for one parent drops its
+answers if the focus has moved meanwhile (generation check in `readRound`). A new parent starts
+from nothing, so one agent's output never shows under another. Screen text goes through the same
+redaction as logs (`redactText`).
+
+Each `hc` call of a round goes through Herdr's `exec("hc", args, {timeout: 2000})` with the
+machine-qualified address and runs in parallel with the others, so a stalled remote machine ends as
+"unreadable" for its children only: the rest get their screens and a parent switch waits at most one
+timeout. A failed read keeps the last good screen; a finished child whose final read fails is read again.
+
+### Which sub-agents show
+
+| Kind | Shown? | Why | Evidence level |
+|---|---|---|---|
+| `hc run` from an agent's terminal | Yes, local and remote (`hc run --on <machine>`) | herdr-core records the starting terminal as `parent` (`hc run --help`: "default: the terminal it is started from"); Herdr maps remote parents to machine-qualified addresses (`defaults/AGENTS.md`, Herdr 0.1.21). | Isolated runtime for local children: a scratch herdr-core 0.1.23 (own `HC_SESSION`, socket, HOME and XDG folders) recorded `parent: "t1"` for two `hc run --bg` children. `hc read --json` returned `{complete, how: "screen", text}` for a live child and a finished one. `hc ls --all` and `hc get` reported `state: finished` with `exit_code`. After `hc rm`, `hc get` and `hc read` returned `not_found` with exit 3. Remote children: documented contract only, no machine was used. |
+| Claude Code `Task`/`Agent` tool calls, Codex sub-agent threads | No | They run inside the agent's own process; no core terminal is created, so `terminals()` has no entry. herdr-chat shows them from the agent's event stream as nested tool cards (`host/providers/claude/mapper.ts`, `host/providers/codex/map.ts` in fyso-dev/herdr-chat), not from Herdr. | Source only (herdr-chat `e1bc9b4`). Not run. |
+| OpenMausBot teammates (`ask_bot`, `delegate_bot`) | No | They are nodes of the OpenMausBot job tree (`GET /api/threads/T/job`) run by the OpenMausBot server, which starts engines as its own child processes. The installed OpenMausBot 0.1.141 has no reference to `hc` or Herdr. | Installed source only (`dist-server`). Not run. |
+| `canary-task` phases started by Dagu | No | Each phase (`plan`, `dev`, `review`, `qa`, `doc`) is a Dagu step running `openmausbot run --bot …`. Neither the step nor OpenMausBot runs in a herdr-core terminal, so there is no `parent`. | The project's `project/workflows/canary-task.yaml`, read-only. Not run; no canary was triggered. |
+
+What Herdr does not expose is a limit, not simulated: the view does not parse logs, workflow runs
+or OpenMausBot jobs to invent children. A parent address that Herdr could not map to a machine name
+stays as the core reported it and matches nothing.
+
+### Verification and limits
+
+- **Unit tests:** `tests/herdr-subagents.test.cjs` covers no sub-agents, several, another parent's,
+  pane-less, remote, finished while listed, finished after leaving the list, removed, unreadable,
+  the stale answer after a parent switch, more than 8 children rotating over three rounds, bounded
+  rotating missing-child checks, a failed remote read keeping the last screen, the `hc` exec timeout,
+  the layout block, show/hide requests, strings and the read-only rule. Herdr's `terminals()` and `hc` are fixtures shaped like the isolated runtime's answers.
+- **Native check:** `herdr-app check` (Herdr 0.1.21) passed on a temporary copy of the mod. A second
+  run, on a temporary copy forced to the `subagents` part with fixture data, built the cards for two local
+  children, a remote child and a finished child, and left out the other parent's child (`--print-spec`).
+  The check does not lay out, paint or run async states.
+- **Not verified in a real Herdr window:** the block showing and hiding, its size, live refresh,
+  that `layout.show`/`hide` leave keyboard focus where it was, that a press on the block does not
+  focus it, and `focused().terminal` for a remote terminal having the same machine-qualified form as
+  `parent`, and the `hc` timeout against a real stalled machine. These need a person in the secondary
+  window; real Herdr window browsing was off for this work, so none of it was tried there.
+- `hc(args)` has no timeout in the mod API: a read to an unreachable machine holds that round.
+  The list and states still follow focus, because they come from `terminals()` at render time.
+- Finished children that Herdr stops listing stay only while the focus stays on their parent.
+
 ## Remote environments over SSH (D113, testable beta)
 
 Decision and evidence: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). This section is the
