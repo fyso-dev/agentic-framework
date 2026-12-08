@@ -423,7 +423,7 @@ test("a remote environment's log and message tabs run the local helper through t
 test("removing a remote environment: list entry gone, tunnel stopped, grant, jar and state deleted", async () => {
   const { removeRemote, addRemote, remoteId } = await load("lib.js");
   let list = addRemote(addRemote([], "m", "~/a"), "m", "/srv/b");
-  list = removeRemote(list, remoteId("m", "/home/x/a"), { m: "/home/x" });
+  list = removeRemote(list, remoteId("m", "/srv/x/a"), { m: "/srv/x" });
   assert.deepEqual(list, [{ machine: "m", folder: "/srv/b" }]);
 
   const { spawn } = require("node:child_process");
