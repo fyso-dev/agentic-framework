@@ -73,6 +73,28 @@ function authorizePage(value: unknown, bizUrl: string | null): string | null {
   }
 }
 
+type BrowserHandoff = { state: string; code: string } |
+  { failure: "failed" | "unsupported" | "unreachable" | "cancelled" };
+
+async function browserHandoff(origin: string, bizUrl: string | null, deps: BizSessionDeps): Promise<BrowserHandoff> {
+  let expected: string | null = null;
+  const listener = await deps.loopback(() => expected).catch(() => null);
+  if (!listener) return { failure: "failed" };
+  const started = await deps.request(`${origin}/api/ext/biz/profile/handoff?redirect_uri=${encodeURIComponent(listener.redirectUri)}`, "POST").catch(() => null);
+  const answer = started && ok(started.status) ? json(started.body) : null;
+  const page = authorizePage(answer?.url, bizUrl);
+  if (!started || !page || typeof answer?.state !== "string" || !answer.state) {
+    listener.cancel();
+    // An extension without the handoff answers its unknown route with 404 or 405.
+    if (!started || started.status === 0) return { failure: "unreachable" };
+    return { failure: [404, 405].includes(started.status) ? "unsupported" : "failed" };
+  }
+  expected = answer.state;
+  await deps.openBrowser(page).catch(() => listener.cancel());
+  const result = await listener.result;
+  return result.kind === "code" ? { state: answer.state, code: result.code } : { failure: "cancelled" };
+}
+
 export async function bizPanelSession(
   panelUrl: string, bizUrl: string | null, deps: BizSessionDeps, { reauthorize = false } = {},
 ): Promise<BizPanelSession> {
@@ -96,22 +118,9 @@ export async function bizPanelSession(
     if (claimed?.status === 204 && connected(await readStatus())) return "claimed";
   }
 
-  let expected: string | null = null;
-  const listener = await deps.loopback(() => expected).catch(() => null);
-  if (!listener) return "failed";
-  const started = await deps.request(`${origin}/api/ext/biz/profile/handoff?redirect_uri=${encodeURIComponent(listener.redirectUri)}`, "POST").catch(() => null);
-  const answer = started && ok(started.status) ? json(started.body) : null;
-  const page = authorizePage(answer?.url, bizUrl);
-  if (!started || !page || typeof answer?.state !== "string" || !answer.state) {
-    listener.cancel();
-    // An extension without the handoff answers its unknown route with 404 or 405.
-    return !started || started.status === 0 ? "unreachable" : [404, 405].includes(started.status) ? "unsupported" : "failed";
-  }
-  expected = answer.state;
-  await deps.openBrowser(page).catch(() => listener.cancel());
-  const result = await listener.result;
-  if (result.kind !== "code") return "cancelled";
-  const query = new URLSearchParams({ state: answer.state, code: result.code }).toString();
+  const handoff = await browserHandoff(origin, bizUrl, deps);
+  if ("failure" in handoff) return handoff.failure;
+  const query = new URLSearchParams({ state: handoff.state, code: handoff.code }).toString();
   const finished = await deps.finishCallback(`${origin}/extensions/biz/oauth/callback?${query}`).catch(() => null);
   if (!finished || finished.status === 0) return "unreachable";
   if (!ok(finished.status) || !finished.cookieChanged) return "failed";

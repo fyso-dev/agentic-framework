@@ -41,6 +41,52 @@ type Options = {
   sessionRecovery?: boolean;
 };
 
+async function opened(app: ElectronApplication): Promise<string> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const [url] = await app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);
+    if (url) return url;
+    assert.ok(Date.now() < deadline, "the app never handed a URL to the browser");
+    await sleep(200);
+  }
+}
+
+async function assertDesktopSession(desktop: ElectronApplication, panelUrl: string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const state = await desktop.evaluate(async ({ session, webContents }, url) => {
+      const panel = new URL(url);
+      const opened = webContents.getAllWebContents().some((view) => {
+        const loaded = view.getURL();
+        return URL.canParse(loaded) && new URL(loaded).origin === panel.origin &&
+          new URL(loaded).pathname === panel.pathname && !view.isLoadingMainFrame();
+      });
+      const requests = (globalThis as { __opened?: string[] }).__opened?.length ?? 0;
+      if (!opened) return { connected: false, requests };
+      const partition = session.fromPartition("persist:panels");
+      const fetchPanel = (path: string) => partition.fetch(new URL(path, panel).href, {
+        credentials: "include", bypassCustomProtocolHandlers: true, redirect: "error",
+      }).catch(() => null);
+      const response = await fetchPanel("/api/ext/biz/profile/status");
+      const profile = response?.ok ? await response.json().catch(() => null) : null;
+      const protectedPanel = profile?.connected === true ? await fetchPanel(panel.pathname) : null;
+      return { connected: protectedPanel?.status === 200, requests };
+    }, panelUrl);
+    assert.equal(state.requests, 0, "Desktop must not request another browser sign-in");
+    if (state.connected) return;
+    assert.ok(Date.now() < deadline, "the Electron panel did not open with a saved Biz session");
+    await sleep(200);
+  }
+}
+
+async function returnToEnvironmentList(desktop: ElectronApplication, panelUrl: string): Promise<void> {
+  const returned = await desktop.evaluate(({ webContents }, origin) => {
+    const panel = webContents.getAllWebContents().find((view) => view.getURL().startsWith(origin + "/"));
+    return panel?.executeJavaScript("window.fysoDesktop.home()");
+  }, new URL(panelUrl).origin);
+  assert.equal(returned, true, "the panel returned to the environment list");
+}
+
 export async function runBizFlow({
   dir, port, biz, extensionSource, advanceExtension, isolatedEnv, privateRun, sessionRecovery,
   step = (_name, fn) => fn(),
@@ -105,52 +151,6 @@ export async function runBizFlow({
       if (windows) await promisify(execFile)("taskkill.exe", ["/PID", String(child.pid), "/F"], { windowsHide: true }).catch(() => {});
       else child.kill("SIGKILL");
     }
-  }
-
-  async function opened(app: ElectronApplication): Promise<string> {
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      const [url] = await app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);
-      if (url) return url;
-      assert.ok(Date.now() < deadline, "the app never handed a URL to the browser");
-      await sleep(200);
-    }
-  }
-
-  async function assertDesktopSession(desktop: ElectronApplication, panelUrl: string): Promise<void> {
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      const state = await desktop.evaluate(async ({ session, webContents }, url) => {
-        const panel = new URL(url);
-        const opened = webContents.getAllWebContents().some((view) => {
-          const loaded = view.getURL();
-          return URL.canParse(loaded) && new URL(loaded).origin === panel.origin &&
-            new URL(loaded).pathname === panel.pathname && !view.isLoadingMainFrame();
-        });
-        const requests = (globalThis as { __opened?: string[] }).__opened?.length ?? 0;
-        if (!opened) return { connected: false, requests };
-        const partition = session.fromPartition("persist:panels");
-        const fetchPanel = (path: string) => partition.fetch(new URL(path, panel).href, {
-          credentials: "include", bypassCustomProtocolHandlers: true, redirect: "error",
-        }).catch(() => null);
-        const response = await fetchPanel("/api/ext/biz/profile/status");
-        const profile = response?.ok ? await response.json().catch(() => null) : null;
-        const protectedPanel = profile?.connected === true ? await fetchPanel(panel.pathname) : null;
-        return { connected: protectedPanel?.status === 200, requests };
-      }, panelUrl);
-      assert.equal(state.requests, 0, "Desktop must not request another browser sign-in");
-      if (state.connected) return;
-      assert.ok(Date.now() < deadline, "the Electron panel did not open with a saved Biz session");
-      await sleep(200);
-    }
-  }
-
-  async function returnToEnvironmentList(desktop: ElectronApplication, panelUrl: string): Promise<void> {
-    const returned = await desktop.evaluate(({ webContents }, origin) => {
-      const panel = webContents.getAllWebContents().find((view) => view.getURL().startsWith(origin + "/"));
-      return panel?.executeJavaScript("window.fysoDesktop.home()");
-    }, new URL(panelUrl).origin);
-    assert.equal(returned, true, "the panel returned to the environment list");
   }
 
   async function completeBrowserLogin(desktop: ElectronApplication, panelUrl: string): Promise<void> {
@@ -445,68 +445,7 @@ export async function runBizFlow({
   let createLog: string | null = null;
   let stopped = false;
   let app: ElectronApplication | undefined;
-  try {
-    const desktop = app = await step("Launch Fyso", launch);
-    let page = await desktop.firstWindow();
-    await step("Sign in and choose the organization", async () => {
-      await page.waitForSelector('#list[data-ready="true"]', { state: "attached", timeout: 30_000 });
-      if (await page.locator("#new-view").isHidden()) await page.click("#new");
-      await page.waitForSelector("#new-choice:not([hidden])", { timeout: 15_000 });
-      await capture(page, "choice");
-      await page.click("#choose-biz");
-      const url = await opened(desktop);
-      assert.ok(url.startsWith(`${biz.url}/oauth/authorize?`), "the browser gets Biz's authorization page");
-      result.authorizeScope = new URL(url).searchParams.get("scope");
-      // The browser: Biz approves and sends it back to the app's loopback callback.
-      result.browserLanded = await biz.land(url);
-      await waitBiz(page, "organization");
-      result.organizationScreen = {
-        title: await page.locator("#biz-org-title").innerText(),
-        access: await page.locator("#biz-org-access").innerText(),
-        departments: await page.locator("#biz-departments li").allInnerTexts(),
-      };
-      await capture(page, "organization");
-      await page.click("#biz-bring");
-    });
-    environment = await step("Create the environment and verify its grant", async () => {
-      // The AI engine step (D100) comes before the form, for Fyso Business creates too.
-      await passEngineStep(page, usePi ? "pi" : "claude");
-      await page.waitForSelector("#create-biz-project:not([hidden])", { timeout: 10_000 });
-      result.banner = await page.locator("#create-biz-project-text").innerText();
-      await page.click("#create-choose");
-      await page.fill('input[name="name"]', "CI Biz");
-      // No panel user and no password to type (#138): the app generates the password.
-      await page.fill('input[name="port"]', port);
-      await capture(page, "form");
-      await page.click("#create-submit");
-      const create = await follow(page);
-      result.create = create;
-      await capture(page, "create-end");
-      result.view = (await page.locator("#create-local").innerText()).split("\n").filter(Boolean).slice(0, 40);
-      const pending = await readPending(home);
-      result.pending = pending && { outcome: pending.outcome, phase: pending.phase, failedStep: pending.failedStep, checks: pending.checks ?? [] };
-      const logs = join(home, "logs");
-      const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
-      createLog = pending?.log ?? (newest ? join(logs, newest) : null);
-      assert.equal(create.final, "done", `the create ended as ${create.final}`);
-      const environment = (await readRegistry(home)).environments[0] ?? null;
-      assert.ok(environment, "nothing was registered");
-      assert.equal(environment.origin.kind, "biz", "registered as a Biz environment");
-      if (biz.organization) assert.ok(environment.origin.organization === biz.organization, "the seeded organization was selected");
-      result.environment = { origin: { ...environment.origin, bizUrl: bizLabel }, port: environment.port, distribution: environment.distribution ?? null };
-      result.grant = await grantFacts(environment.folder);
-      assert.deepEqual(result.grant, { origin: bizLabel, clientId: true, accessToken: true, refreshToken: true }, "the project holds the grant");
-      // Managed teams: the Biz team's bot is in the project's team file, recorded as managed by Biz.
-      if (biz.expectedTeam) {
-        const teamFile = await readFile(join(environment.folder, "project", "bots", "team.yaml"), "utf8");
-        const managed = await readFile(join(environment.folder, "project", "bots", "managed.json"), "utf8").catch(() => "");
-        result.managedTeam = { botInTeamFile: teamFile.includes(`name: ${biz.expectedTeam.bot}`), departmentInTeamFile: teamFile.includes(`name: ${biz.expectedTeam.name}`), recordedAsManaged: managed.includes(biz.expectedTeam.bot) };
-        assert.deepEqual(result.managedTeam, { botInTeamFile: true, departmentInTeamFile: true, recordedAsManaged: true }, "the Biz team was delivered");
-      }
-      result.extensionAnswers = (await readFile(join(environment.folder, ".copier-answers.ext-biz.yml"), "utf8")).split("\n").filter((l) => /^(_commit|biz_access_organization|biz_url):/.test(l)).map((l) => l.replace(biz.url, bizLabel));
-      return environment;
-    });
-    const registered = environment;
+  async function verifyProvisioned(desktop: ElectronApplication, page: Page, registered: Environment): Promise<void> {
     // The list: the extension's /access verdict as the app reads it, the panel's Biz sign-in, Stop and Start.
     await page.click("#create-to-list").catch(() => {});
     const list: Record<string, unknown> = {};
@@ -597,6 +536,70 @@ export async function runBizFlow({
       list.stopAgain = await waitState(page, registered.id, "stopped", 3 * 60_000);
       stopped = true;
     });
+  }
+
+  try {
+    const desktop = app = await step("Launch Fyso", launch);
+    const page = await desktop.firstWindow();
+    await step("Sign in and choose the organization", async () => {
+      await page.waitForSelector('#list[data-ready="true"]', { state: "attached", timeout: 30_000 });
+      if (await page.locator("#new-view").isHidden()) await page.click("#new");
+      await page.waitForSelector("#new-choice:not([hidden])", { timeout: 15_000 });
+      await capture(page, "choice");
+      await page.click("#choose-biz");
+      const url = await opened(desktop);
+      assert.ok(url.startsWith(`${biz.url}/oauth/authorize?`), "the browser gets Biz's authorization page");
+      result.authorizeScope = new URL(url).searchParams.get("scope");
+      // The browser: Biz approves and sends it back to the app's loopback callback.
+      result.browserLanded = await biz.land(url);
+      await waitBiz(page, "organization");
+      result.organizationScreen = {
+        title: await page.locator("#biz-org-title").innerText(),
+        access: await page.locator("#biz-org-access").innerText(),
+        departments: await page.locator("#biz-departments li").allInnerTexts(),
+      };
+      await capture(page, "organization");
+      await page.click("#biz-bring");
+    });
+    environment = await step("Create the environment and verify its grant", async () => {
+      // The AI engine step (D100) comes before the form, for Fyso Business creates too.
+      await passEngineStep(page, usePi ? "pi" : "claude");
+      await page.waitForSelector("#create-biz-project:not([hidden])", { timeout: 10_000 });
+      result.banner = await page.locator("#create-biz-project-text").innerText();
+      await page.click("#create-choose");
+      await page.fill('input[name="name"]', "CI Biz");
+      // No panel user and no password to type (#138): the app generates the password.
+      await page.fill('input[name="port"]', port);
+      await capture(page, "form");
+      await page.click("#create-submit");
+      const create = await follow(page);
+      result.create = create;
+      await capture(page, "create-end");
+      result.view = (await page.locator("#create-local").innerText()).split("\n").filter(Boolean).slice(0, 40);
+      const pending = await readPending(home);
+      result.pending = pending && { outcome: pending.outcome, phase: pending.phase, failedStep: pending.failedStep, checks: pending.checks ?? [] };
+      const logs = join(home, "logs");
+      const newest = (await readdir(logs).catch(() => [] as string[])).filter((f) => f.startsWith("create-")).sort().at(-1);
+      createLog = pending?.log ?? (newest ? join(logs, newest) : null);
+      assert.equal(create.final, "done", `the create ended as ${create.final}`);
+      const environment = (await readRegistry(home)).environments[0] ?? null;
+      assert.ok(environment, "nothing was registered");
+      assert.equal(environment.origin.kind, "biz", "registered as a Biz environment");
+      if (biz.organization) assert.ok(environment.origin.organization === biz.organization, "the seeded organization was selected");
+      result.environment = { origin: { ...environment.origin, bizUrl: bizLabel }, port: environment.port, distribution: environment.distribution ?? null };
+      result.grant = await grantFacts(environment.folder);
+      assert.deepEqual(result.grant, { origin: bizLabel, clientId: true, accessToken: true, refreshToken: true }, "the project holds the grant");
+      // Managed teams: the Biz team's bot is in the project's team file, recorded as managed by Biz.
+      if (biz.expectedTeam) {
+        const teamFile = await readFile(join(environment.folder, "project", "bots", "team.yaml"), "utf8");
+        const managed = await readFile(join(environment.folder, "project", "bots", "managed.json"), "utf8").catch(() => "");
+        result.managedTeam = { botInTeamFile: teamFile.includes(`name: ${biz.expectedTeam.bot}`), departmentInTeamFile: teamFile.includes(`name: ${biz.expectedTeam.name}`), recordedAsManaged: managed.includes(biz.expectedTeam.bot) };
+        assert.deepEqual(result.managedTeam, { botInTeamFile: true, departmentInTeamFile: true, recordedAsManaged: true }, "the Biz team was delivered");
+      }
+      result.extensionAnswers = (await readFile(join(environment.folder, ".copier-answers.ext-biz.yml"), "utf8")).split("\n").filter((l) => /^(_commit|biz_access_organization|biz_url):/.test(l)).map((l) => l.replace(biz.url, bizLabel));
+      return environment;
+    });
+    await verifyProvisioned(desktop, page, environment);
     biz.verify();
   } catch (error) {
     if (privateRun) throw new Error("Local Biz flow failed. See the failed Playwright step.");
