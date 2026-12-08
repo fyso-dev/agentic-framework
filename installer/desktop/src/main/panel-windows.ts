@@ -138,7 +138,7 @@ export class PanelWindows {
     });
   }
 
-  #signInToBiz(view: WebContentsView, target: PanelTarget): Promise<BizPanelSession> {
+  #signInToBiz(view: WebContentsView, target: PanelTarget, reauthorize = false): Promise<BizPanelSession> {
     const pending = this.#bizSignIns.get(target.panelUrl);
     if (pending) return pending;
     const ses = view.webContents.session;
@@ -146,17 +146,17 @@ export class PanelWindows {
       request: async (url, method) => {
         const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
         if (!response.ok && new URL(url).pathname === "/extensions/biz/oauth/callback") console.warn(`panel ${target.id}: Fyso Business ${method} ${new URL(url).pathname} returned HTTP ${response.status}`);
-        return { status: response.status, body: await response.text() };
+        return { status: response.status, body: await response.text(), redirected: response.redirected, url: response.url };
       },
       loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
       openBrowser: (url) => shell.openExternal(url),
-    }).finally(() => this.#bizSignIns.delete(target.panelUrl));
+    }, { reauthorize }).finally(() => this.#bizSignIns.delete(target.panelUrl));
     this.#bizSignIns.set(target.panelUrl, signIn);
     return signIn;
   }
 
   async #resumeBizSignIn(view: WebContentsView, target: PanelTarget): Promise<void> {
-    const result = await this.#signInToBiz(view, target);
+    const result = await this.#signInToBiz(view, target, true);
     if (this.#view !== view || this.#target !== target || view.webContents.isDestroyed() || !this.#shown) return;
     if (result === "already" || result === "claimed" || result === "signed-in") {
       await view.webContents.loadURL(target.panelUrl).catch(() => console.warn("Fyso Business: could not reload the signed-in panel"));

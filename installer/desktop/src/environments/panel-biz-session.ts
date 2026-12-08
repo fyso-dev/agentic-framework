@@ -32,7 +32,7 @@ export type LoopbackListener = {
 
 export type BizSessionDeps = {
   /** A request in the panel window's session (its cookies kept), redirects followed. */
-  readonly request: (url: string, method: "GET" | "POST") => Promise<{ readonly status: number; readonly body: string }>;
+  readonly request: (url: string, method: "GET" | "POST") => Promise<{ readonly status: number; readonly body: string; readonly redirected?: boolean; readonly url?: string }>;
   /** A one-shot listener on 127.0.0.1 that accepts the callback carrying the state `expected()` returns. */
   readonly loopback: (expected: () => string | null) => Promise<LoopbackListener>;
   readonly openBrowser: (url: string) => Promise<void>;
@@ -71,21 +71,28 @@ function authorizePage(value: unknown, bizUrl: string | null): string | null {
   }
 }
 
-export async function bizPanelSession(panelUrl: string, bizUrl: string | null, deps: BizSessionDeps): Promise<BizPanelSession> {
+export async function bizPanelSession(
+  panelUrl: string, bizUrl: string | null, deps: BizSessionDeps, { reauthorize = false } = {},
+): Promise<BizPanelSession> {
   let origin: string;
   try {
     origin = new URL(panelUrl).origin;
   } catch {
     return "unsupported";
   }
-  const status = await deps.request(`${origin}/api/ext/biz/profile/status`, "GET").catch(() => null);
+  const readStatus = () => deps.request(`${origin}/api/ext/biz/profile/status`, "GET").catch(() => null);
+  const connected = (reply: Awaited<ReturnType<typeof readStatus>>) =>
+    !!reply && ok(reply.status) && json(reply.body)?.connected === true;
+  const status = await readStatus();
   if (!status || status.status === 0) return "unreachable";
   // 404: no Biz-managed access here (the extension answers the status route only with it).
   if (!ok(status.status)) return status.status === 404 ? "unsupported" : "failed";
-  if (json(status.body)?.connected === true) return "already";
-  // The grant the person gave in the create's browser tab, left for the extension: no browser now.
-  const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);
-  if (claimed && ok(claimed.status)) return "claimed";
+  if (!reauthorize) {
+    if (connected(status)) return "already";
+    // The grant the person gave in the create's browser tab, left for the extension: no browser now.
+    const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);
+    if (claimed?.status === 204 && connected(await readStatus())) return "claimed";
+  }
 
   let expected: string | null = null;
   const listener = await deps.loopback(() => expected).catch(() => null);
@@ -105,5 +112,10 @@ export async function bizPanelSession(panelUrl: string, bizUrl: string | null, d
   const query = new URLSearchParams({ state: answer.state, code: result.code }).toString();
   const finished = await deps.request(`${origin}/extensions/biz/oauth/callback?${query}`, "GET").catch(() => null);
   if (!finished || finished.status === 0) return "unreachable";
-  return ok(finished.status) ? "signed-in" : "failed";
+  // The extension sets the session cookie on a redirect back to this panel.
+  // A successful-looking HTML page cannot confirm a new session, even if an old cookie still works.
+  if (!ok(finished.status) || !finished.redirected || !finished.url || !URL.canParse(finished.url)) return "failed";
+  const landed = new URL(finished.url);
+  if (landed.origin !== origin || landed.pathname !== "/") return "failed";
+  return connected(await readStatus()) ? "signed-in" : "failed";
 }

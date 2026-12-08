@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { test, type TestInfo } from "@playwright/test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { runBizFlow } from "../driver/biz-flow.ts";
@@ -12,7 +12,7 @@ const initialRef = "2a2e9648b35d2f30493585506b0d098cd1d6170e"; // desktop.yml's 
 const updatedRef = "e196bba422883cfd87cef3a17eae3560facbc42a";
 const header = "the workbench launchers";
 
-test("create an environment from Fyso Business", { tag: "@biz" }, async ({}, testInfo) => {
+async function runWorkbenchBiz(testInfo: TestInfo, sessionRecovery = false): Promise<void> {
   const localRoot = process.env.FYSO_WORKBENCH_BIZ_ROOT;
   const root = required("FYSO_SMOKE_DIR", header);
   const dir = await mkdtemp(join(root, "case-"));
@@ -42,12 +42,13 @@ test("create an environment from Fyso Business", { tag: "@biz" }, async ({}, tes
     const source = await test.step("Prepare a disposable extension checkout", async () => {
       const folder = join(dir, "extension");
       await run("git", ["clone", "--no-local", "--no-checkout", "--no-tags", "--", process.env.FYSO_EXT_BIZ_SOURCE || "https://github.com/fyso-dev/fyso-ext-biz.git", folder]);
-      await run("git", ["-C", folder, "checkout", "--detach", initialRef]);
-      await run("git", ["-C", folder, "tag", "v0.8.8", initialRef]);
+      const ref = sessionRecovery ? updatedRef : initialRef;
+      await run("git", ["-C", folder, "checkout", "--detach", ref]);
+      await run("git", ["-C", folder, "tag", sessionRecovery ? "v0.8.10" : "v0.8.8", ref]);
       return folder;
     });
     await runBizFlow({
-      dir, port: String(port), biz, extensionSource: source, isolatedEnv, privateRun: Boolean(localRoot),
+      dir, port: String(port), biz, extensionSource: source, isolatedEnv, privateRun: Boolean(localRoot), sessionRecovery,
       step: (name, fn) => test.step(name, async () => {
         if (!localRoot) return fn();
         try { return await fn(); }
@@ -70,6 +71,14 @@ test("create an environment from Fyso Business", { tag: "@biz" }, async ({}, tes
       }
     }
   }
+}
+
+test("create an environment from Fyso Business", { tag: "@biz" }, async ({}, testInfo) => {
+  await runWorkbenchBiz(testInfo);
+});
+
+test("recover the Fyso Business panel session after restarting Desktop and the stack", { tag: "@biz-session-recovery" }, async ({}, testInfo) => {
+  await runWorkbenchBiz(testInfo, true);
 });
 
 if (process.env.FYSO_WORKBENCH_BIZ_ROOT) {

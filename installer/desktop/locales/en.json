@@ -188,6 +188,7 @@
   "biz.back": "Back",
   "biz.other_project": "Choose another",
   "biz.page_done": "Done. You can close this tab and go back to Fyso.",
+  "biz.page_received": "Fyso received your authorization. Return to the app to check whether the panel signed in.",
   "biz.page_failed": "The sign-in could not be completed. Go back to Fyso to try again.",
   "create.biz_expired": "The Fyso Business sign-in is no longer available. Sign in again and choose the project again. Nothing was created.",
   "stage.connecting": "Connecting to Fyso Business: teams and people",
