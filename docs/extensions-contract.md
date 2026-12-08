@@ -533,16 +533,18 @@ extension that uses them should require that version at install.
   <id> <uri> { copy_headers Remote-User Remote-Name Remote-Email Remote-Groups }`); a 2xx answer
   must carry those identity headers, any other status refuses the request. A request that ends
   without `Remote-User` is answered 401, so without the file every bearer request fails closed.
-  The `Authorization` header is removed before the request reaches any app, and
-  `extensions/*/authorize.caddy` then runs unchanged, so a person has the same policy as with a
-  web session. The token is opaque to the core: the extension issues it, binds it to this
+  `extensions/*/authorize.caddy` and `panel-access.caddy` run unchanged and still see the
+  `Authorization` header (so the extension can bind its check to the token); it is removed after
+  them, before the request reaches any app. The token is opaque to the core: the extension issues it, binds it to this
   environment and verifies it. `/mcp` keeps its own route.
-- **`extensions/<ext>/native-sign-in.caddy`.** `GET /.well-known/fyso-native-sign-in` on
-  `panel.<web_domain>` is routed, outside `fyso_login`, to the extension, which answers a JSON
-  discovery document (`version`, `issuer`, `authorization_endpoint`, `client_id`, `scope`,
-  `token_path`, `logout_path`) that a native client such as the Herdr shell uses to sign the
-  person in with PKCE and a loopback redirect. Without the file the path answers 404, which the
-  client reads as "no native sign-in".
+- **`extensions/<ext>/native-sign-in.caddy`.** Imported at panel-site level, outside `fyso_login`
+  and before the panel's `handle` blocks. The extension writes its own `route @matcher { ... }`
+  blocks for its public native paths: `GET /.well-known/fyso-native-sign-in` (discovery), and the
+  token and logout paths the discovery names. Discovery is a JSON document (`version`, `issuer`,
+  `authorization_endpoint`, `client_id`, `scope`, `token_path`, `logout_path`, and optionally
+  `organization`, which a client adds to the authorization request) that a native client such as the
+  Herdr shell uses to sign the person in with PKCE and a loopback redirect. Without the file the
+  discovery path answers 404, which the client reads as "no native sign-in".
 
 ### Proposed policy capability slot
 

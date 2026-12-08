@@ -75,7 +75,10 @@ export function validDiscovery(doc) {
   if (typeof doc.client_id !== "string" || !/^[\x21-\x7e]{1,200}$/.test(doc.client_id)) return null;
   if (typeof doc.scope !== "string" || !/^[\x21-\x7e]+(?: [\x21-\x7e]+)*$/.test(doc.scope) || doc.scope.length > 200) return null;
   if (!safePath(doc.token_path) || !safePath(doc.logout_path)) return null;
+  const organization = doc.organization === undefined ? null : doc.organization;
+  if (organization !== null && !(typeof organization === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(organization))) return null;
   return {
+    organization,
     issuer: issuer.origin, authorization_endpoint: endpoint.href, client_id: doc.client_id,
     scope: doc.scope, token_path: doc.token_path, logout_path: doc.logout_path,
   };
@@ -97,6 +100,8 @@ export function authorizeUrl(doc, { redirectUri, state, challenge }) {
     response_type: "code", client_id: doc.client_id, redirect_uri: redirectUri, scope: doc.scope,
     state, code_challenge: challenge, code_challenge_method: "S256",
   })) url.searchParams.set(key, value);
+  // fyso.biz asks for the organization on the authorization request of framework_access.
+  if (doc.organization) url.searchParams.set("organization", doc.organization);
   return url.href;
 }
 

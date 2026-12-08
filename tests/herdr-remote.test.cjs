@@ -239,6 +239,8 @@ test("discovery: 404 means no native sign-in; foreign endpoints and odd paths ar
   assert.equal(validDiscovery({ ...discovery, token_path: "//evil.example/x" }), null);
   assert.equal(validDiscovery({ ...discovery, logout_path: "/a/../b" }), null);
   assert.equal(validDiscovery({ ...discovery, version: 2 }), null);
+  assert.equal(validDiscovery({ ...discovery, organization: "a b" }), null);
+  assert.equal(validDiscovery({ ...discovery, organization: "skalo" }).organization, "skalo");
 });
 
 test("PKCE: S256 challenge of the verifier; the authorize URL carries it, the state and a loopback redirect", async () => {
@@ -249,6 +251,8 @@ test("PKCE: S256 challenge of the verifier; the authorize URL carries it, the st
   assert.notEqual(pkce().verifier, secrets.verifier);
   const url = new URL(authorizeUrl(discovery, { redirectUri: "http://127.0.0.1:50999/callback", state: "st", challenge: secrets.challenge }));
   assert.equal(url.origin + url.pathname, "https://fyso.biz/oauth/authorize");
+  const withOrg = new URL(authorizeUrl({ ...discovery, organization: "skalo" }, { redirectUri: "http://127.0.0.1:1/callback", state: "s", challenge: "c" }));
+  assert.equal(withOrg.searchParams.get("organization"), "skalo");
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     response_type: "code", client_id: "client-123", redirect_uri: "http://127.0.0.1:50999/callback", scope: "framework_access",
     state: "st", code_challenge: secrets.challenge, code_challenge_method: "S256",

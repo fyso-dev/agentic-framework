@@ -106,7 +106,6 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 			# The login builds its redirects from the public scheme (D62).
 			header_up X-Forwarded-Proto {$FYSO_WEB_SCHEME:http}
 		}
-		request_header @bearer -Authorization
 		# Only the panel's authority-backed handlers may retain the web session.
 		@upstream {
 			not {
@@ -117,6 +116,12 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 		request_header @upstream Cookie "(^|;[ \t]*)tinyauth-session-[^=;]+=[^;]*" ""
 		# Extension authorization runs on the authenticated request before any app handler.
 		import "{$FYSO_ROOT}/extensions/*/authorize.caddy"
+		# The extension's checks (authorize.caddy, panel-access.caddy) see the bearer; no app does.
+		@stripBearer {
+			header_regexp fysoStrip Authorization "^Bearer [A-Za-z0-9._~+/=-]+$"
+			not path /api/panel-access
+		}
+		request_header @stripBearer -Authorization
 	}
 }
 
@@ -180,10 +185,11 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 			header_up X-Fyso-Private-Mcp "{$FYSO_MCP_PROXY_TOKEN:}"
 		}
 	}
-	# Native sign-in discovery (D113): public, answered by the managed-access extension.
-	@nativeSignIn path /.well-known/fyso-native-sign-in
-	route @nativeSignIn {
-		import "{$FYSO_ROOT}/extensions/*/native-sign-in.caddy"
+	# Native sign-in (D113): the managed-access extension answers its discovery, token and logout
+	# paths here, outside the web login, with its own `route` blocks. Without one, discovery is 404.
+	import "{$FYSO_ROOT}/extensions/*/native-sign-in.caddy"
+	@nativeDiscovery path /.well-known/fyso-native-sign-in
+	route @nativeDiscovery {
 		respond 404
 	}
 	import fyso_brand

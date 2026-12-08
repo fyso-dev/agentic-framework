@@ -35,7 +35,7 @@ async function gateway(withExtension,fn) {
   put('project/apps/echo/Caddyfile','http://echo.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {\n import fyso_login\n reverse_proxy 127.0.0.1:'+app.address().port+'\n}\n');
   if (withExtension) {
     put('extensions/fake/bearer.caddy','forward_auth 127.0.0.1:'+ext.address().port+' {\n uri /native/check\n copy_headers Remote-User Remote-Name Remote-Email Remote-Groups\n}\n');
-    put('extensions/fake/native-sign-in.caddy','reverse_proxy 127.0.0.1:'+ext.address().port+'\n');
+    put('extensions/fake/native-sign-in.caddy','@fakeNative path /.well-known/fyso-native-sign-in /extensions/fake/native/token\nroute @fakeNative {\n reverse_proxy 127.0.0.1:'+ext.address().port+'\n}\n');
   }
   const env={...process.env,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_CADDY_ADMIN_PORT:String(admin),FYSO_HTTP_PORT:String(port),FYSO_WEB_DOMAIN:'t.localhost',
     FYSO_AUTH_UPSTREAM:'127.0.0.1:'+login.address().port,FYSO_MCP_SOCKET:'mcp.sock',FYSO_DAGU_PORT:'1',FYSO_OMB_PORT:'2',FYSO_OMB_TOKEN:'t',FYSO_DAGU_AUTH:'b',FYSO_BIND:'127.0.0.1'};
@@ -70,4 +70,5 @@ test('bearer slot: accepted token reaches the app with identity and no Authoriza
   assert.equal(web.status,401);assert.deepEqual(seen,['login'],'a non-bearer request still goes to the web login');
   const d=await request(port,'panel.t.localhost',{},'/.well-known/fyso-native-sign-in');
   assert.equal(d.status,200);assert.equal(JSON.parse(d.body).version,1);
+  const t=await request(port,'panel.t.localhost',{},'/extensions/fake/native/token');assert.equal(t.status,404,'the fake extension answers its own path');
 }));
