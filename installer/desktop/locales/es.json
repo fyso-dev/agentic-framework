@@ -188,6 +188,7 @@
   "biz.back": "Volver",
   "biz.other_project": "Elegir otro",
   "biz.page_done": "Listo. Ya podés cerrar esta pestaña y volver a {{app}}.",
+  "biz.page_received": "{{app}} recibió tu autorización. Volvé a la app para comprobar si se abrió la sesión del panel.",
   "biz.page_failed": "No se pudo completar el inicio de sesión. Volvé a {{app}} para intentarlo de nuevo.",
   "create.biz_expired": "El inicio de sesión en Fyso Business ya no está disponible. Volvé a iniciar sesión y elegí el proyecto otra vez. No se creó nada.",
   "stage.connecting": "Conectando con Fyso Business: equipos y personas",
