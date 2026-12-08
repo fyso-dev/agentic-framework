@@ -60,7 +60,7 @@ const folder = process.argv[2];
 const manifest = JSON.parse(fs.readFileSync(`${folder}/mod.json`, "utf8"));
 const locale = /^en(?:\b|[_-])/i.test(process.env.LANG ?? "") ? "en" : "es";
 const strings = JSON.parse(fs.readFileSync(`${folder}/locales/${locale}.json`, "utf8"));
-manifest.palette = ["open", "start", "stop", "panel", "newAgent", "doctor", "chat", "runflow", "addRemote"].map((action) => ({
+manifest.palette = ["open", "start", "stop", "panel", "newAgent", "doctor", "chat", "runflow", "addRemote", "removeRemote"].map((action) => ({
   title: strings[`palette.${action}`], command: `fyso.${action}`, words: "fyso",
 }));
 fs.writeFileSync(`${folder}/mod.json`, JSON.stringify(manifest, null, 2) + "\n");

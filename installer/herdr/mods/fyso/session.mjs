@@ -10,10 +10,11 @@
 // with FYSO_HERDR_HOME (the Herdr app home), FYSO_HERDR_ENV (the environment id) and
 // FYSO_HERDR_PANEL (its panel URL). Prints one JSON line; never a cookie or a password.
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clientFromEnv } from "./gateway.mjs";
+import { stopTunnel } from "./tunnel.mjs";
 import { discover, forgetGrant, logout, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
 import { accessState, REMOTE_SHELL, remoteScript } from "./lib.js";
 import { signInToPanel } from "./shared/panel-sign-in.ts";
@@ -195,7 +196,17 @@ async function end() {
   return { result: "signed-out" };
 }
 
-const commands = { status, "sign-in": signIn, "sign-out": signOut };
+/** Removing a remote environment: revoke the grant (best effort), stop its tunnel, delete its jar, state and grant. */
+async function forget() {
+  if (remote && readGrant(client.grant())) await logout({ transport: client.raw, files: client.grant() });
+  forgetGrant(client.grant());
+  if (remote) stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
+  client.forget();
+  rmSync(client.files.state, { force: true });
+  return { result: "forgotten" };
+}
+
+const commands = { status, "sign-in": signIn, "sign-out": signOut, forget };
 try {
   const command = commands[process.argv[2]];
   if (!command) throw new Error("command");

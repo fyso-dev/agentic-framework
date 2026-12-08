@@ -369,3 +369,101 @@ test("machines: SSH machines are operable, --via machines are listed but not", a
   ]);
   assert.ok(environments.every((e) => /^[A-Za-z0-9_-]{1,64}$/.test(e.id)));
 });
+
+// ---- local tabs for remote environments, and removal -------------------------------------------
+
+test("a remote environment's log and message tabs run the local helper through the tunnel, with no secret in argv", async () => {
+  // project.js imports "herdr": give it a stand-in module next to a copy of the mod files.
+  const dir = home();
+  try {
+    fs.mkdirSync(path.join(dir, "node_modules", "herdr"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules", "herdr", "package.json"), JSON.stringify({ name: "herdr", main: "index.js" }));
+    fs.writeFileSync(path.join(dir, "node_modules", "herdr", "index.js"),
+      "const calls = [];\nexports.calls = calls;\nexports.appHome = () => '/srv/app-home';\n" +
+      "exports.exec = async (command, argv, options) => { calls.push({ command, argv, options }); return { code: 0, stdout: '{}' }; };\n" +
+      "exports.readTextFile = async () => null;\nexports.writeTextFile = async () => {};\n");
+    for (const file of ["project.js", "lib.js"]) fs.copyFileSync(path.join(modDir, file), path.join(dir, file));
+    fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+    const mod = await import(pathToFileURL(path.join(dir, "project.js")).href);
+    const stub = await import(pathToFileURL(path.join(dir, "node_modules", "herdr", "index.js")).href);
+    const remote = { id: "r-m-1", machine: "m", target: "u@h", port: 8500, folder: "/srv/skalo", panelUrl: "https://panel.skalo.example", socket: "/tmp/fyso-s-8500.sock" };
+    const log = mod.logTab(remote, "wf", "run1", "n/a", "close");
+    const message = mod.messageTab(remote, "bot1", "msg", "n/a", "close");
+    for (const argv of [log, message]) {
+      const words = argv.join(" ");
+      assert.ok(words.includes("services.mjs"), "runs the helper");
+      assert.ok(!argv.includes("mise"), "no project mise on this computer");
+      assert.ok(argv.includes('FYSO_HERDR_REMOTE={"machine":"m","target":"u@h","port":8500}'));
+      assert.ok(argv.includes("FYSO_HERDR_ENV=r-m-1"));
+      assert.doesNotMatch(words, /password|token|secret|Bearer/i);
+    }
+    assert.ok(log.includes("log") && message.includes("message"));
+    // The helper's own calls from the mod run here, not in the remote folder.
+    await mod.session(remote, "status");
+    const last = stub.calls.at(-1);
+    assert.equal(last.options.cwd, undefined);
+    assert.equal(last.options.on, undefined);
+    // A log of a process is a terminal of the machine itself.
+    assert.deepEqual(mod.processLogTab(remote, "caddy", "n/a"), ["mise", "run", "logs", "--", "caddy"]);
+    // Host commands go to the machine, quoted, in its interactive login shell.
+    await mod.hostExec(remote, "mise", ["run", "up"], { cwd: remote.folder });
+    const host = stub.calls.at(-1);
+    assert.equal(host.command, "sh");
+    assert.equal(host.options.on, "m");
+    assert.equal(host.argv.at(-1), "cd '/srv/skalo' && exec 'mise' 'run' 'up'");
+  } finally {
+    finish(dir);
+  }
+  const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
+  assert.match(main, /logTab\(project, name, run_\.id[^\n]*null, null, true\)/);
+  assert.match(main, /messageTab\(project, bot\.id[^\n]*\), null, null, true\)/);
+  assert.match(main, /companion \? appHome\(\) : project\.folder/);
+});
+
+test("removing a remote environment: list entry gone, tunnel stopped, grant, jar and state deleted", async () => {
+  const { removeRemote, addRemote, remoteId } = await load("lib.js");
+  let list = addRemote(addRemote([], "m", "~/a"), "m", "/srv/b");
+  list = removeRemote(list, remoteId("m", "/home/x/a"), { m: "/home/x" });
+  assert.deepEqual(list, [{ machine: "m", folder: "/srv/b" }]);
+
+  const { spawn } = require("node:child_process");
+  const { grantFiles, writeGrant } = await load("native-auth.mjs");
+  const { tunnelFiles } = await load("tunnel.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const seen = [];
+  const server = await listen((req, res) => { seen.push([req.method, req.url, req.headers.authorization]); res.writeHead(204).end(); });
+  const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  try {
+    const id = "r-m-2";
+    const grant = grantFiles(dir, id);
+    writeGrant(grant, { access_token: "opaque", refresh_token: "r", expires_at: Date.now() + 3600_000,
+      token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.jar, "# jar\n");
+    fs.writeFileSync(session.state, "{}");
+    const tunnel = tunnelFiles(dir, id);
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, port: server.address().port, target: "u@h", remotePort: 8500 }));
+    const exited = new Promise((resolve) => supervisor.once("exit", resolve));
+    const child = spawn(process.execPath, ["--experimental-strip-types", path.join(modDir, "session.mjs"), "forget"], {
+      env: { ...process.env, NODE_NO_WARNINGS: "1", FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+        FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) },
+    });
+    const run = { stdout: "", stderr: "" };
+    child.stdout.on("data", (c) => { run.stdout += c; });
+    child.stderr.on("data", (c) => { run.stderr += c; });
+    await new Promise((resolve) => child.once("close", resolve));
+    // The extension was asked to revoke, with the bearer, through the (live) tunnel's local end.
+    assert.deepEqual(seen, [["POST", "/extensions/biz/native/logout", "Bearer opaque"]]);
+    assert.match(run.stdout, /forgotten/, run.stderr);
+    await exited;
+    for (const file of [grant.file, session.jar, session.state, tunnel.state]) assert.equal(fs.existsSync(file), false, file);
+    assert.doesNotMatch(run.stdout + run.stderr, /opaque/);
+  } finally {
+    supervisor.kill();
+    server.close();
+    finish(dir);
+  }
+});

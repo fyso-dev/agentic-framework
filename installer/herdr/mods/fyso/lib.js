@@ -489,6 +489,11 @@ export function serializeRemoteList(list) {
   return JSON.stringify({ version: 1, environments: parseRemoteList(JSON.stringify({ environments: list })) }, null, 2) + "\n";
 }
 
+/** The list without the entry whose environment id is `id` (`~` expanded with each machine's home). */
+export function removeRemote(list, id, homes = {}) {
+  return list.filter(({ machine, folder }) => remoteId(machine, expandHome(folder, homes[machine])) !== id);
+}
+
 export function addRemote(list, machine, folder) {
   return parseRemoteList(JSON.stringify({ environments: [...list, { machine, folder }] }));
 }

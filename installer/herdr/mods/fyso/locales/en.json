@@ -238,5 +238,8 @@
   "remote.noPublicUrl": "This environment has no public address; its panel cannot be opened from this computer.",
   "state.offline": "Machine not reachable",
   "state.unsupported": "Machine added with --via: not supported",
-  "signin.sshUnavailable": "Sign-in is not available over SSH for this environment."
+  "signin.sshUnavailable": "Sign-in is not available over SSH for this environment.",
+  "palette.removeRemote": "Fyso: Remove remote environment",
+  "palette.mode.remote": "Remove remote environment",
+  "remote.removed": "{name} removed from the remote list."
 }

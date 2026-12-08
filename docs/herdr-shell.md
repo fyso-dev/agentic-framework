@@ -699,12 +699,18 @@ delivery brief.
   of the template Caddyfile with no extension and with a fake extension providing both slots.
   Not run: the Python gateway suite (`tests/test_web_auth_http.py` needs a Tinyauth binary), any
   live machine, `ssh`, a browser, and `mise run doctor` in a generated project.
-- **Not done in this beta:** the workflow-run log tab and the bot message/chat tab of a remote
-  environment (they run the local helper in a terminal and show "unavailable" there; workflow runs,
-  roster and `api` calls do work through the helper); removing a remote environment from the list;
-  opening the remote panel without a public URL (the shell says so). fyso-ext-biz (discovery,
-  token exchange, `bearer.caddy`, environment binding) is its own PR: until it lands, a Biz-managed
-  environment shows "sign-in not available over SSH".
+- **Local tabs and removal (added after the first commit):** the workflow-run log tab and the bot
+  message tab of a remote environment run the local helper (through the tunnel) in a local companion
+  space named `<environment> (local)`, never in the remote space; a process log tab is a terminal of
+  the machine (`mise run logs`). The palette action "Fyso: Remove remote environment" deletes the
+  person's list entry, revokes the grant at the extension (best effort), stops the tunnel supervisor
+  and deletes the grant, jar and state files (`session.mjs forget`). Tests: `tests/herdr-remote.test.cjs`.
+- **Not done in this beta:** herdr-chat for a remote bot (the message tab is used instead);
+  an extension's Herdr view for a remote environment; opening the remote panel without a public URL
+  (the shell says so); registry entries read from a machine cannot be removed from the shell (only
+  the person's own list entries). fyso-ext-biz (discovery, token exchange, `bearer.caddy`,
+  environment binding) is its own PR: until it lands, a Biz-managed environment shows "sign-in not
+  available over SSH".
 - Remaining: the live checklist above (mac-mini, a password project, a Biz-managed project once the
   extension PR exists).
 - Live handles: the space `skalo (mac-mini)` stays open in the person's Herdr window.

@@ -109,13 +109,12 @@ export function sessionJar(project) {
   return `${appHome()}/data/fyso/sessions/${project.id}.cookies`;
 }
 
-/** A tab that only says why it cannot show what was asked (remote environments: see the delivery brief). */
-function unavailableTab(unavailable, pause) {
-  return ["sh", "-c", 'printf "%s\\n\\n%s " "$0" "$1"; IFS= read -r _', unavailable, pause];
-}
-
+/**
+ * The log and message tabs run the local helper, which talks to the gateway (through the SSH tunnel
+ * for a remote environment). A remote environment's tab is therefore a LOCAL terminal: `openTab`
+ * puts it in the environment's local companion space.
+ */
 export function logTab(project, name, id, unavailable, pause) {
-  if (project.machine) return unavailableTab(unavailable, pause);
   return ["sh", "-c", '"$@" 2>/dev/null; printf "\\n%s " "$0"; IFS= read -r _', pause,
     ...serviceArgs(project, "log", [name, id, unavailable])];
 }
@@ -127,7 +126,6 @@ export function processLogTab(project, name, unavailable) {
 }
 
 export function messageTab(project, id, prompt, unavailable, pause) {
-  if (project.machine) return unavailableTab(unavailable, pause);
   return ["sh", "-c", 'printf "%s " "$0"; if IFS= read -r message; then pause=$1; shift; printf "%s" "$message" | "$@" 2>/dev/null; printf "\\n%s " "$pause"; IFS= read -r _; fi',
     prompt, pause, ...serviceArgs(project, "message", [id, "", unavailable])];
 }

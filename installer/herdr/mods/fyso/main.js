@@ -12,7 +12,7 @@ import {
   inFolder, initials, json, language, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
-  addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, sameSite, serializeRemoteList,
+  addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteId, removeRemote, sameSite, serializeRemoteList,
 } from "./lib.js";
 import { api, copyText, hostExec, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
@@ -351,6 +351,7 @@ export default class Fyso extends View {
     cache.environments = remoteEnvironments(
       list.map(({ machine, folder }) => ({ machine, folder: expandHome(folder, home(machine)) })),
       cache.registries, cache.machines);
+    this.remoteListIds = list.map(({ machine, folder }) => remoteId(machine, expandHome(folder, home(machine))));
     return cache.environments;
   }
 
@@ -769,7 +770,7 @@ export default class Fyso extends View {
       if (project.machine || !(await botChatConfig())) {
         notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
         this.openTab(cx, project, name,
-          messageTab(project, bot.id, this.t("messagePrompt"), this.t("actionUnavailable"), this.t("closeTab")));
+          messageTab(project, bot.id, this.t("messagePrompt"), this.t("actionUnavailable"), this.t("closeTab")), null, null, true);
         return;
       }
       this.openTab(cx, project, name, null, null, {
@@ -806,15 +807,21 @@ export default class Fyso extends View {
     });
   }
 
-  openTab(cx, project, name, argv, task, modTab) {
+  /**
+   * A tab of the environment's space. `local` is for tabs that run this computer's helper (workflow
+   * logs, bot messages): a remote environment's go to a local companion space, since its own space
+   * runs on the other machine.
+   */
+  openTab(cx, project, name, argv, task, modTab, local = false) {
+    const companion = local && project.machine;
     cx.spawn(async (cx) => {
       const projectSpaces = this.projectSpaces(project);
-      const space = this.spaceId
+      const space = companion ? await this.companionSpace(cx, project) : this.spaceId
         ? projectSpaces.find(({ id }) => id === this.spaceId)
         : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project);
       if (space) {
         const before = new Set(space.tabs.map(({ id }) => id));
-        run("tab.new", { space: space.id, folder: project.folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
+        run("tab.new", { space: space.id, folder: companion ? appHome() : project.folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const current = spaces().find(({ id }) => id === space.id);
           const opened = current?.tabs.find((tab) => tab.name === name && !before.has(tab.id));
@@ -827,6 +834,32 @@ export default class Fyso extends View {
       }
       notify({ title: this.t("tabFailed", project), level: "error" });
     });
+  }
+
+  /** The local terminal space of a remote environment ("<name> (local)"), created once. */
+  async companionSpace(cx, project) {
+    const name = `${project.name} (local)`;
+    const find = () => spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
+    if (!find()) {
+      run("space.new", { name, folder: appHome(), machine: "" });
+      for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
+    }
+    return find();
+  }
+
+  /** Forgets a remote environment: its list entry, tunnel, grant, jar and state. */
+  async removeRemoteEnvironment(project) {
+    if (!project?.machine) return;
+    await session(project, "forget").catch(() => null);
+    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+    const next = removeRemote(current, project.id, this.remoteCache?.homes ?? {});
+    if (next.length !== current.length) {
+      await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    }
+    accessCache.delete(projectKey(project));
+    detailCache.delete(projectKey(project));
+    if (this.remoteCache) this.remoteCache.at = 0;
+    notify({ title: this.t("remote.removed", { name: project.name }), level: "success" });
   }
 
   stateOf(project) {
@@ -862,6 +895,7 @@ export default class Fyso extends View {
     if (["chat", "runflow", "newAgent", "attention"].includes(action)) return this.openPalette(action);
     if (action === "open" && this.projects.length > 1) return this.openPalette("env");
     if (action === "addRemote") return this.openPalette("machine");
+    if (action === "removeRemote") return this.openPalette("remote");
     const direct = {
       open: () => project && this.can(project, "open") && this.openProject(cx, project),
       start: () => project && this.task(cx, project, "up"),
@@ -879,6 +913,11 @@ export default class Fyso extends View {
     }
     const pick = /^do\/([a-z]+)(?:\/(.+))?$/.exec(action);
     if (pick?.[1] === "machine") return this.pickMachine(decodeURIComponent(pick[2] ?? ""));
+    if (pick?.[1] === "removeremote") {
+      const target = this.projects.find(({ id }) => id === decodeURIComponent(pick[2] ?? ""));
+      if (target) this.removeRemoteEnvironment(target);
+      return;
+    }
     if (pick?.[1] === "addremote") {
       const [machine, folder] = String(pick[2] ?? "").split("/").map(decodeURIComponent);
       if (machine && folder) this.addRemoteEnvironment(machine, folder);
@@ -939,6 +978,13 @@ export default class Fyso extends View {
       return (this.remoteCache?.machines ?? []).map((machine) => ({
         id: `machine/${encodeURIComponent(machine.name)}`, label: machine.name,
         hint: machine.operable ? machine.state : this.t("remote.viaHint"), icon: machine.operable ? "terminal" : "lock", group: this.t("remote.machines"),
+      }));
+    }
+    if (mode === "remote") {
+      // Only the person's own list entries can be removed; a machine's desktop registry is read-only here.
+      const own = new Set((this.remoteListIds ?? []));
+      return this.projects.filter((item) => item.machine && own.has(item.id)).map((item) => ({
+        id: `removeremote/${encodeURIComponent(item.id)}`, label: item.name, hint: `${item.machine}:${item.folder}`, icon: "x", group: this.t("remote.machines"),
       }));
     }
     const project = this.selectedProject();
@@ -1663,7 +1709,7 @@ export default class Fyso extends View {
             : this.gated(t, `flow-run-${name}`, { label: this.t("runWorkflow"), icon: "play", disabled: !online || pending, onClick: (_e, cx) => this.startWorkflow(cx, project, daily, name) },
               can(`workflow:${name}:run`), `workflow:${name}:run`))
           .when(online && Boolean(run_?.id) && can(`workflow:${name}:read`), (el) => el.child(button(t, `flow-log-${name}`, { icon: "file-text", variant: "ghost", tooltip: this.t("logs"),
-            onClick: (_e, cx) => this.openTab(cx, project, `${this.t("logs")} · ${name}`, logTab(project, name, run_.id, this.t("actionUnavailable"), this.t("closeTab"))) })))));
+            onClick: (_e, cx) => this.openTab(cx, project, `${this.t("logs")} · ${name}`, logTab(project, name, run_.id, this.t("actionUnavailable"), this.t("closeTab")), null, null, true) })))));
     }
 
     const agentCard = card(t, "launchers").child(cardHead(t, this.t("newAgent"), null, kbd(t, this.shortcutLabel("fyso.newAgent", "cmd-n"))));
