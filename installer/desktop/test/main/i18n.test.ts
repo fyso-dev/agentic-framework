@@ -3,7 +3,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { STAGES } from "../../src/create/events.ts";
-import { pickLanguage } from "../../src/main/i18n.ts";
+import { createI18n, LANGUAGES, loadResources, pickLanguage } from "../../src/main/i18n.ts";
+import { channelTraits } from "../../src/shared/channel.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 
@@ -67,5 +68,43 @@ test("lost access names what Fyso Business takes away now, and the panel actions
     assert.match(texts["access.no-access"], /departamento|department/i, lang);
     assert.doesNotMatch(texts["access.no-access"], /nivel|level|proyecto|project/i, lang);
     for (const action of actions) assert.ok(texts["access.revoked"].includes(action), `${lang}: ${action}`);
+  }
+});
+
+test("no text writes the app's name: {{app}} is the channel's product name (D114)", async () => {
+  const resources = loadResources(join(root, "locales"));
+  for (const lng of LANGUAGES) {
+    for (const [key, text] of Object.entries(resources[lng].translation)) {
+      // Fyso Business (and its panel page, Fyso Biz) is another product; it keeps its name.
+      assert.doesNotMatch(text, /\bFyso\b(?! Business| Biz)/, `${lng} ${key}`);
+    }
+  }
+});
+
+test("stable reads exactly as before; canary says Fyso Canary everywhere it names the app", async () => {
+  const resources = loadResources(join(root, "locales"));
+  const stable = channelTraits("stable").productName;
+  const canary = channelTraits("canary").productName;
+  assert.equal(stable, "Fyso");
+  assert.equal(canary, "Fyso Canary");
+  for (const lng of LANGUAGES) {
+    const s = await createI18n(lng, resources, stable);
+    const c = await createI18n(lng, resources, canary);
+    const byDefault = await createI18n(lng, resources);
+    for (const [key, text] of Object.entries(resources[lng].translation)) {
+      const values = { version: "1.2.3", percent: 40, folder: "/home/x", organization: "Org", url: "https://biz.example", user: "admin", name: "n", slug: "s", message: "m" };
+      const stableText = s.t(key, values);
+      assert.equal(byDefault.t(key, values), stableText, `${lng} ${key}`);
+      assert.doesNotMatch(stableText, /\{\{app\}\}|Canary/, `${lng} ${key}`);
+      if (!text.includes("{{app}}")) continue;
+      // Stable: the text as it was written before the name became a value.
+      assert.equal(stableText, s.t(key, { ...values, app: "Fyso" }), `${lng} ${key}`);
+      assert.equal(c.t(key, values), stableText.replaceAll(/\bFyso\b(?! Business| Biz)/g, canary), `${lng} ${key}`);
+    }
+    assert.equal(s.t("app.title"), "Fyso");
+    assert.equal(c.t("app.title"), "Fyso Canary");
+    assert.match(c.t("tray.show"), /Fyso Canary$/);
+    assert.match(c.t("tray.quit"), /Fyso Canary$/);
+    assert.match(c.t("update.available", { version: "0.2.7" }), /Fyso Canary.*0\.2\.7/);
   }
 });

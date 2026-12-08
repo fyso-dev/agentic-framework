@@ -31,7 +31,7 @@ import electronUpdater from "electron-updater";
 import { downloadPage, macSigned, Updates, updateMode } from "./updates.ts";
 import { desktopEntryPaths, ensureDesktopEntry } from "./desktop-entry.ts";
 import { Environments } from "./environments.ts";
-import { createI18n, loadResources, pickLanguage } from "./i18n.ts";
+import { createI18n, loadResources, pickLanguage, textDefaults } from "./i18n.ts";
 import { desktopTraits } from "./platform.ts";
 import { traySupported } from "./tray-support.ts";
 import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
@@ -75,6 +75,9 @@ if (process.env.FYSO_HOME) app.setPath("userData", join(process.env.FYSO_HOME, "
 // Canary's own Chromium profile and single-instance lock: its data folder, as stable's is its own
 // ("Fyso"). A package's productName already names it; this also holds for a development run.
 else if (canary) app.setPath("userData", dataDir);
+// The app menu ("About …", "Quit …") and the macOS About panel read the app's name. A package's
+// productName already is the channel's; a development run of canary names itself the same way.
+if (canary) app.setName(build.traits.productName);
 
 // Each environment's gateway listens on 127.0.0.1 only (FYSO_BIND). Chromium answers
 // *.localhost with ::1 and, unlike a browser, the embedded panel did not fall back to IPv4:
@@ -155,7 +158,7 @@ async function main(): Promise<void> {
   const t0 = performance.now();
   const resources = loadResources(join(root, "locales"));
   const lng = pickLanguage(app.getPreferredSystemLanguages(), process.env.FYSO_LANG);
-  const i18n = await createI18n(lng, resources);
+  const i18n = await createI18n(lng, resources, build.traits.productName);
   const t = i18n.t.bind(i18n) as (key: string, values?: Record<string, string | number>) => string;
   // An AppImage run by hand has no launcher entry, so the dock shows a generic icon: write one.
   // Not under FYSO_HOME (tests and live checks never write in the person's profile).
@@ -206,7 +209,7 @@ async function main(): Promise<void> {
   const clipboardClear = new ClipboardClear(clipboard);
   // The page the browser shows after a Fyso Business sign-in returns to the app.
   const bizReturnPage = (ok: boolean) =>
-    `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? "biz.page_done" : "biz.page_failed"))}</p></body>`;
+    `<!doctype html><meta charset="utf-8"><title>${escapeHtml(t("app.title"))}</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? "biz.page_done" : "biz.page_failed"))}</p></body>`;
   const panels = new PanelWindows({
     window: () => {
       if (!window) createWindow();
@@ -305,6 +308,7 @@ async function main(): Promise<void> {
     target,
     // Development checks may shorten it; five minutes as the Swift app otherwise.
     timeoutMs: Number(process.env.FYSO_BIZ_SIGN_IN_TIMEOUT_MS) || 5 * 60_000,
+    clientName: `${build.traits.productName} desktop`,
     openBrowser: (url) => shell.openExternal(url),
     page: bizReturnPage,
     connect: async (folder, log, grant, origin, panel) => {
@@ -542,7 +546,7 @@ async function main(): Promise<void> {
     return true;
   });
 
-  ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources } : null));
+  ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources, defaults: textDefaults(build.traits.productName) } : null));
   ipcMain.handle("fyso:panel-toolbar-visible", (event) =>
     fromApp(event) && event.sender === window?.webContents && panels.toolbarVisible);
   ipcMain.handle("fyso:return-to-panel", (event) => {
