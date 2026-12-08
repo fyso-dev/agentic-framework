@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { expect } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { access, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { readPending } from "../src/create/pending.ts";
+import { PANEL_GRANT_FILE } from "../src/biz/extension.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
 import { configureNativeMise, miseCommand } from "../src/environments/mise.ts";
 import { PASSWORD_TASK, passwordFrom } from "../src/environments/password.ts";
@@ -37,10 +39,74 @@ type Options = {
   step?: Step;
   isolatedEnv?: Record<string, string>;
   privateRun?: boolean;
+  sessionRecovery?: boolean;
 };
 
+async function opened(app: ElectronApplication): Promise<string> {
+  let openedUrl = "";
+  await expect.poll(async () => {
+    const [url] = await app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);
+    openedUrl = url ?? "";
+    return Boolean(url);
+  }, { timeout: 30_000, message: "the app never handed a URL to the browser" }).toBe(true);
+  return openedUrl;
+}
+
+async function assertDesktopSession(desktop: ElectronApplication, panelUrl: string): Promise<void> {
+  await expect.poll(async () => {
+    const state = await desktop.evaluate(async ({ session, webContents }, url) => {
+      const panel = new URL(url);
+      const opened = webContents.getAllWebContents().some((view) => {
+        const loaded = view.getURL();
+        return URL.canParse(loaded) && new URL(loaded).origin === panel.origin &&
+          new URL(loaded).pathname === panel.pathname && !view.isLoadingMainFrame();
+      });
+      const requests = (globalThis as { __opened?: string[] }).__opened?.length ?? 0;
+      if (!opened) return { connected: false, requests };
+      const partition = session.fromPartition("persist:panels");
+      const fetchPanel = (path: string) => partition.fetch(new URL(path, panel).href, {
+        credentials: "include", bypassCustomProtocolHandlers: true, redirect: "error",
+      }).catch(() => null);
+      const response = await fetchPanel("/api/ext/biz/profile/status");
+      const profile = response?.ok ? await response.json().catch(() => null) : null;
+      const protectedPanel = profile?.connected === true ? await fetchPanel(panel.pathname) : null;
+      return { connected: protectedPanel?.status === 200, requests };
+    }, panelUrl);
+    assert.equal(state.requests, 0, "Desktop must not request another browser sign-in");
+    return state.connected;
+  }, { timeout: 30_000, message: "the Electron panel did not open with a saved Biz session" }).toBe(true);
+}
+
+async function clickPanelLoginAfterCookieLoss(desktop: ElectronApplication, panelUrl: string): Promise<void> {
+  const clicked = await desktop.evaluate(async ({ session, webContents }, url) => {
+    const origin = new URL(url).origin;
+    const view = webContents.getAllWebContents().find((contents) => contents.getURL().startsWith(origin + "/"));
+    if (!view) return false;
+    const cookies = session.fromPartition("persist:panels").cookies;
+    const name = new URL(url).protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+    if ((await cookies.get({ url, name })).length !== 1) return false;
+    await cookies.remove(url, name);
+    await view.loadURL(new URL("/extensions/biz/sign-in", url).href);
+    return view.executeJavaScript(`(() => {
+      const button = document.querySelector('form[action="/api/ext/biz/profile/login"] button');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`, true);
+  }, panelUrl);
+  assert.equal(clicked, true, "the panel offered its sign-in form after losing the Biz cookie");
+}
+
+async function returnToEnvironmentList(desktop: ElectronApplication, panelUrl: string): Promise<void> {
+  const returned = await desktop.evaluate(({ webContents }, origin) => {
+    const panel = webContents.getAllWebContents().find((view) => view.getURL().startsWith(origin + "/"));
+    return panel?.executeJavaScript("window.fysoDesktop.home()");
+  }, new URL(panelUrl).origin);
+  assert.equal(returned, true, "the panel returned to the environment list");
+}
+
 export async function runBizFlow({
-  dir, port, biz, extensionSource, advanceExtension, isolatedEnv, privateRun,
+  dir, port, biz, extensionSource, advanceExtension, isolatedEnv, privateRun, sessionRecovery,
   step = (_name, fn) => fn(),
 }: Options): Promise<void> {
   const windows = process.platform === "win32";
@@ -105,14 +171,17 @@ export async function runBizFlow({
     }
   }
 
-  async function opened(app: ElectronApplication): Promise<string> {
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      const [url] = await app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);
-      if (url) return url;
-      assert.ok(Date.now() < deadline, "the app never handed a URL to the browser");
-      await sleep(200);
-    }
+  async function completeBrowserLogin(desktop: ElectronApplication, panelUrl: string): Promise<void> {
+    const url = new URL(await opened(desktop));
+    assert.ok(url.origin === new URL(biz.url).origin && url.pathname === "/oauth/authorize",
+      "Desktop must send the Biz authorization to the external browser");
+    assert.equal(url.searchParams.get("scope"), "framework_access");
+    const callback = new URL(url.searchParams.get("redirect_uri") ?? "");
+    assert.ok(callback.hostname === "127.0.0.1" && callback.pathname === "/callback",
+      "the browser must return to Desktop's loopback listener");
+    assert.equal(await biz.land(url.href), 200, "the browser returned the authorization code");
+    await desktop.evaluate(() => { (globalThis as { __opened?: string[] }).__opened = []; });
+    await assertDesktopSession(desktop, panelUrl);
   }
 
   async function waitBiz(page: Page, want: string, timeoutMs = 60_000): Promise<void> {
@@ -394,6 +463,83 @@ export async function runBizFlow({
   let createLog: string | null = null;
   let stopped = false;
   let app: ElectronApplication | undefined;
+  async function verifyProvisioned(desktop: ElectronApplication, page: Page, registered: Environment): Promise<void> {
+    // The list: the extension's /access verdict as the app reads it, the panel's Biz sign-in, Stop and Start.
+    await page.click("#create-to-list").catch(() => {});
+    const list: Record<string, unknown> = {};
+    result.list = list;
+    await step("Verify access and sign in to the panel", async () => {
+      list.running = await waitState(page, registered.id, "running", 3 * 60_000);
+      list.access = await accessShown(page, registered.id, "connected", 4 * 60_000);
+      await capture(page, "list-connected");
+      if (sessionRecovery) return;
+      list.panelSignIn = await panelBizSignIn(registered);
+      const signIn = list.panelSignIn as Record<string, unknown>;
+      assert.equal(signIn.signInPage, 200, "the panel's Fyso Biz sign-in page");
+      assert.equal(signIn.loginPost, 303, "the sign-in form's POST");
+      assert.equal(signIn.redirectedToBiz, true, "the sign-in goes to Biz");
+      assert.equal(signIn.callback, 303, "the callback from Biz");
+      assert.equal(signIn.bizSessionCookie, true, "the Biz session after the callback");
+    });
+    if (!sessionRecovery) await step("Update and check the extension and run scheduled workflows", async () => {
+      list.panelExtension = await panelExtensionChecks(registered, page);
+      const checks = list.panelExtension as { update: { statusLabel: string; result: Record<string, unknown> | null }; deliveredFile: boolean; signInPageAfterUpdate: number; dispatch: { statusLabel: string; printed: Record<string, unknown> | null }; sync: { statusLabel: string; result: Record<string, unknown> | null } };
+      assert.equal(checks.update.statusLabel, "succeeded", "the panel's extension update");
+      assert.equal(checks.update.result?.mode, "update", "the update's result");
+      assert.equal(checks.update.result?.changed, true, "the update brought the new commit");
+      assert.equal(checks.deliveredFile, true, "the new commit's file is in the project");
+      assert.equal(checks.signInPageAfterUpdate, 200, "the extension serves after the update");
+      assert.equal(checks.dispatch.statusLabel, "succeeded", "the scheduled dispatch");
+      assert.equal(typeof checks.dispatch.printed?.enabled, "boolean", "the dispatch ran and printed its result");
+      assert.equal(checks.sync.statusLabel, "succeeded", "the scheduled sync");
+      assert.equal(typeof checks.sync.result?.status, "string", "the sync ran and printed its result");
+      const setup = (list.panelExtension as { setupCheck: { statusLabel: string; result: Record<string, unknown> | null }; doctors: string[] });
+      assert.equal(setup.setupCheck.statusLabel, "succeeded", "the panel's setup check");
+      assert.ok(setup.setupCheck.result && "checkedAt" in setup.setupCheck.result, "the setup check printed its result");
+      assert.deepEqual(setup.doctors, ["ok extensions/biz/doctor.cjs"], "the extension's check through its launcher");
+    });
+    const panelUrl = (await readProjectInfo(registered)).panelUrl;
+    if (sessionRecovery) {
+      await step("Complete the external login and recover the session after restarting Desktop", async () => {
+        // Force a fresh browser authorization in this disposable project, even if creation left a grant.
+        await rm(join(registered.folder, PANEL_GRANT_FILE), { force: true });
+        await desktop.evaluate(() => { (globalThis as { __opened?: string[] }).__opened = []; });
+        await row(page, registered.id).locator('button[data-action="open-panel"]').click();
+        await completeBrowserLogin(desktop, panelUrl);
+        await quit(desktop);
+        app = await launch();
+        page = await app.firstWindow();
+        await waitState(page, registered.id, "running", 60_000);
+        await row(page, registered.id).locator('button[data-action="open-panel"]').click();
+        await assertDesktopSession(app, panelUrl);
+        list.desktopSessionAfterRestart = true;
+        await returnToEnvironmentList(app, panelUrl);
+      });
+    }
+    await step("Restart the environment and verify its panel session", async () => {
+      watch?.mark("list: Stop and Start");
+      await row(page, registered.id).locator('button[data-action="stop"]').click();
+      list.stop = await waitState(page, registered.id, "stopped", 3 * 60_000);
+      await row(page, registered.id).locator('button[data-action="start"]').click();
+      list.start = await waitState(page, registered.id, "running", 6 * 60_000);
+      list.accessAfterStart = await accessShown(page, registered.id, "connected", 4 * 60_000);
+      if (sessionRecovery) {
+        await row(page, registered.id).locator('button[data-action="open-panel"]').click();
+        await assertDesktopSession(app!, panelUrl);
+        list.desktopSessionAfterStackRestart = true;
+        await step("Reconnect from the panel button after losing only the Biz cookie", async () => {
+          await clickPanelLoginAfterCookieLoss(app!, panelUrl);
+          await completeBrowserLogin(app!, panelUrl);
+          list.desktopSessionAfterCookieLoss = true;
+        });
+        await returnToEnvironmentList(app!, panelUrl);
+      } else list.signInPageAfterStart = (await panelBizSignIn(registered)).signInPage;
+      await row(page, registered.id).locator('button[data-action="stop"]').click();
+      list.stopAgain = await waitState(page, registered.id, "stopped", 3 * 60_000);
+      stopped = true;
+    });
+  }
+
   try {
     const desktop = app = await step("Launch Fyso", launch);
     const page = await desktop.firstWindow();
@@ -455,52 +601,7 @@ export async function runBizFlow({
       result.extensionAnswers = (await readFile(join(environment.folder, ".copier-answers.ext-biz.yml"), "utf8")).split("\n").filter((l) => /^(_commit|biz_access_organization|biz_url):/.test(l)).map((l) => l.replace(biz.url, bizLabel));
       return environment;
     });
-    const registered = environment;
-    // The list: the extension's /access verdict as the app reads it, the panel's Biz sign-in, Stop and Start.
-    await page.click("#create-to-list").catch(() => {});
-    const list: Record<string, unknown> = {};
-    result.list = list;
-    await step("Verify access and sign in to the panel", async () => {
-      list.running = await waitState(page, registered.id, "running", 3 * 60_000);
-      list.access = await accessShown(page, registered.id, "connected", 4 * 60_000);
-      await capture(page, "list-connected");
-      list.panelSignIn = await panelBizSignIn(registered);
-      const signIn = list.panelSignIn as Record<string, unknown>;
-      assert.equal(signIn.signInPage, 200, "the panel's Fyso Biz sign-in page");
-      assert.equal(signIn.loginPost, 303, "the sign-in form's POST");
-      assert.equal(signIn.redirectedToBiz, true, "the sign-in goes to Biz");
-      assert.equal(signIn.callback, 303, "the callback from Biz");
-      assert.equal(signIn.bizSessionCookie, true, "the Biz session after the callback");
-    });
-    await step("Update and check the extension and run scheduled workflows", async () => {
-      list.panelExtension = await panelExtensionChecks(registered, page);
-      const checks = list.panelExtension as { update: { statusLabel: string; result: Record<string, unknown> | null }; deliveredFile: boolean; signInPageAfterUpdate: number; dispatch: { statusLabel: string; printed: Record<string, unknown> | null }; sync: { statusLabel: string; result: Record<string, unknown> | null } };
-      assert.equal(checks.update.statusLabel, "succeeded", "the panel's extension update");
-      assert.equal(checks.update.result?.mode, "update", "the update's result");
-      assert.equal(checks.update.result?.changed, true, "the update brought the new commit");
-      assert.equal(checks.deliveredFile, true, "the new commit's file is in the project");
-      assert.equal(checks.signInPageAfterUpdate, 200, "the extension serves after the update");
-      assert.equal(checks.dispatch.statusLabel, "succeeded", "the scheduled dispatch");
-      assert.equal(typeof checks.dispatch.printed?.enabled, "boolean", "the dispatch ran and printed its result");
-      assert.equal(checks.sync.statusLabel, "succeeded", "the scheduled sync");
-      assert.equal(typeof checks.sync.result?.status, "string", "the sync ran and printed its result");
-      const setup = (list.panelExtension as { setupCheck: { statusLabel: string; result: Record<string, unknown> | null }; doctors: string[] });
-      assert.equal(setup.setupCheck.statusLabel, "succeeded", "the panel's setup check");
-      assert.ok(setup.setupCheck.result && "checkedAt" in setup.setupCheck.result, "the setup check printed its result");
-      assert.deepEqual(setup.doctors, ["ok extensions/biz/doctor.cjs"], "the extension's check through its launcher");
-    });
-    await step("Stop, start and stop the environment", async () => {
-      watch?.mark("list: Stop and Start");
-      await row(page, registered.id).locator('button[data-action="stop"]').click();
-      list.stop = await waitState(page, registered.id, "stopped", 3 * 60_000);
-      await row(page, registered.id).locator('button[data-action="start"]').click();
-      list.start = await waitState(page, registered.id, "running", 6 * 60_000);
-      list.accessAfterStart = await accessShown(page, registered.id, "connected", 4 * 60_000);
-      list.signInPageAfterStart = (await panelBizSignIn(registered)).signInPage;
-      await row(page, registered.id).locator('button[data-action="stop"]').click();
-      list.stopAgain = await waitState(page, registered.id, "stopped", 3 * 60_000);
-      stopped = true;
-    });
+    await verifyProvisioned(desktop, page, environment);
     biz.verify();
   } catch (error) {
     if (privateRun) throw new Error("Local Biz flow failed. See the failed Playwright step.");
