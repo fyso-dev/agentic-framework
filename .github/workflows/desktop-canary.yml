@@ -1,0 +1,103 @@
+name: Desktop app canary release
+# The canary channel (D114): the desktop app built with FYSO_CHANNEL=canary from any git ref
+# (default: the rolling integration branch `canary`), so it installs next to the stable app as
+# "Fyso Canary". One dispatch builds every system with desktop.yml, publishes the runtime bundles
+# of the same commit to the rolling `fyso-runtime-canary` manifest (runtime-bundle.yml), and
+# replaces the rolling prerelease `desktop-canary` with the packages and their update feeds
+# (installer/desktop/scripts/publish-preview.sh --canary). Stable releases are never touched.
+# macOS packages are signed only when the repository has a certificate, and not notarized yet,
+# as for stable. With `live`, the packages are built after the runtime is published, and each
+# system creates an environment through it before anything is published. canary-sync.yml calls
+# this after every sync it pushed.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build the canary from
+        type: string
+        default: canary
+      live:
+        description: Create an environment from each package through the canary runtime first
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: canary
+      live:
+        type: boolean
+        default: true
+permissions:
+  contents: read
+# One canary publication at a time; a newer dispatch waits instead of racing the older one.
+concurrency:
+  group: desktop-canary-release
+  cancel-in-progress: false
+jobs:
+  resolve:
+    # The exact commit, so the packages, the runtime and the template all come from the same one.
+    if: github.repository == 'fyso-dev/agentic-framework'
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.commit.outputs.revision }}
+      version: ${{ steps.commit.outputs.version }}
+    steps:
+      - id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+        run: |
+          revision=$(gh api "repos/$GH_REPO/commits/$REF" --jq .sha)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$REF is not a commit of $GH_REPO"; exit 1; }
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          # Canary's own feed: its versions only compare with each other (electron-updater), and
+          # must grow whether a dispatch or canary-sync.yml publishes (each has its own run
+          # numbers): 0.<days since 2026-01-01>.<seconds of the UTC day / 2>. Every part stays
+          # below 65536, as Windows version resources need.
+          now=$(date -u +%s)
+          echo "version=0.$(( (now - 1767225600) / 86400 )).$(( now % 86400 / 2 ))" >> "$GITHUB_OUTPUT"
+          echo "Canary from $REF: $revision" >> "$GITHUB_STEP_SUMMARY"
+  runtime:
+    needs: resolve
+    uses: ./.github/workflows/runtime-bundle.yml
+    permissions:
+      contents: write
+    with:
+      channel: canary
+      revision: ${{ needs.resolve.outputs.revision }}
+  build:
+    # The live create installs through fyso-runtime-canary, so that must name this commit first.
+    needs: [resolve, runtime]
+    uses: ./.github/workflows/desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      channel: canary
+      ref: ${{ needs.resolve.outputs.revision }}
+      runtime_bundle: ${{ inputs.live }}
+  publish:
+    needs: [resolve, runtime, build]
+    if: github.repository == 'fyso-dev/agentic-framework'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: fyso-desktop-*
+          path: dist
+          merge-multiple: true
+      - name: Replace the desktop-canary prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: ${{ needs.resolve.outputs.revision }}
+        run: bash installer/desktop/scripts/publish-preview.sh --canary dist "$REVISION"

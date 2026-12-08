@@ -1,0 +1,129 @@
+name: Canary sync
+# Keeps the rolling integration branch `canary` (D114: main plus the work in progress merged into
+# it by hand, never merged back into main) up to date with main, then tests the result and
+# publishes it as Fyso Canary. scripts/canary-sync.sh merges main with --no-ff. When only the
+# built panel bundle conflicts, it is rebuilt from the merged sources. Any other conflict pushes
+# nothing and opens (or updates) the issue "canary: conflict merging main". A failing check or
+# publication opens "canary: tests failing". Each issue closes on the next run without that
+# problem. A push by GITHUB_TOKEN starts no other workflow, so the checks and the publication are
+# called from here.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+# One sync at a time; a newer one waits for the running one instead of racing its push.
+concurrency:
+  group: canary-sync
+  cancel-in-progress: false
+env:
+  CONFLICT_TITLE: "canary: conflict merging main"
+  TESTS_TITLE: "canary: tests failing"
+jobs:
+  merge:
+    if: github.repository == 'fyso-dev/agentic-framework'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      status: ${{ steps.sync.outputs.status }}
+      revision: ${{ steps.sync.outputs.revision }}
+      main: ${{ steps.sync.outputs.main }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: canary
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
+      - id: sync
+        env:
+          CANARY_REGENERATE_PATHS: template/framework/panel/dist/
+          CANARY_REGENERATE_COMMAND: npm ci --prefix template/framework/panel --no-audit --no-fund && npm run build --prefix template/framework/panel
+          CANARY_REPORT: ${{ runner.temp }}/canary-report.md
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
+          bash scripts/canary-sync.sh origin/main
+      - name: Push canary
+        if: steps.sync.outputs.status == 'merged'
+        run: git push origin HEAD:canary
+      - name: Report the conflict
+        if: steps.sync.outputs.status == 'conflict'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/canary-issue.sh open "$CONFLICT_TITLE" "$RUNNER_TEMP/canary-report.md"
+      - name: Close the conflict issue
+        if: steps.sync.outputs.status == 'merged' || steps.sync.outputs.status == 'up-to-date'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MAIN: ${{ steps.sync.outputs.main }}
+        run: bash scripts/canary-issue.sh close "$CONFLICT_TITLE" "main at $MAIN merges into canary again."
+      - name: Summary
+        env:
+          STATUS: ${{ steps.sync.outputs.status }}
+          REVISION: ${{ steps.sync.outputs.revision }}
+          MAIN: ${{ steps.sync.outputs.main }}
+        run: echo "canary $STATUS at $REVISION (main $MAIN)" >> "$GITHUB_STEP_SUMMARY"
+  # A push to main that canary already has changes nothing to test; a scheduled or dispatched run
+  # tests and publishes canary even then, so merges into canary by hand are published daily.
+  checks:
+    needs: merge
+    if: needs.merge.outputs.status == 'merged' || (needs.merge.outputs.status == 'up-to-date' && github.event_name != 'push')
+    uses: ./.github/workflows/framework-checks.yml
+    with:
+      ref: ${{ needs.merge.outputs.revision }}
+  publish:
+    needs: [merge, checks]
+    uses: ./.github/workflows/desktop-canary.yml
+    secrets: inherit
+    permissions:
+      contents: write
+    with:
+      ref: ${{ needs.merge.outputs.revision }}
+      live: true
+  report:
+    needs: [merge, checks, publish]
+    if: always() && needs.merge.result == 'success' && needs.checks.result != 'skipped'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Open, update or close the tests issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHECKS: ${{ needs.checks.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          REVISION: ${{ needs.merge.outputs.revision }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$CHECKS" = success ] && [ "$PUBLISH" = success ]; then
+            bash scripts/canary-issue.sh close "$TESTS_TITLE" "canary at $REVISION passes its checks and was published: $RUN"
+            exit 0
+          fi
+          body="$RUNNER_TEMP/tests.md"
+          {
+            echo "\`canary\` at $REVISION does not pass, so no Fyso Canary was published from it."
+            echo
+            echo "- Framework checks: $CHECKS"
+            echo "- Desktop build, live create and publication: $PUBLISH"
+            echo
+            echo "Run: $RUN"
+            echo
+            echo "Fix it on the branch that brought the change, merge it into \`canary\` again, or run **Canary sync** once fixed; the next green run closes this issue."
+          } > "$body"
+          bash scripts/canary-issue.sh open "$TESTS_TITLE" "$body"
