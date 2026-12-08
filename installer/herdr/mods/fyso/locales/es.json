@@ -226,5 +226,20 @@
   "close": "Cerrar",
   "retry": "Reintentar",
   "loadingData": "Cargando…",
-  "dataUnavailable": "No se pudieron leer los datos."
+  "dataUnavailable": "No se pudieron leer los datos.",
+  "palette.addRemote": "Fyso: Añadir entorno remoto",
+  "palette.mode.machine": "Máquina (hc machine)",
+  "palette.mode.folder": "Carpeta del entorno en esa máquina",
+  "remote.machines": "Máquinas",
+  "remote.viaHint": "añadida con --via: aún no operable",
+  "remote.notOperable": "{name} no es una máquina SSH que este shell pueda operar.",
+  "remote.exists": "Ese entorno ya está en la lista.",
+  "remote.added": "Entorno añadido en {name}.",
+  "remote.noPublicUrl": "Este entorno no tiene dirección pública; su panel no se puede abrir desde este equipo.",
+  "state.offline": "Máquina sin conexión",
+  "state.unsupported": "Máquina añadida con --via: no soportada",
+  "signin.sshUnavailable": "El inicio de sesión no está disponible por SSH para este entorno.",
+  "palette.removeRemote": "Fyso: Quitar entorno remoto",
+  "palette.mode.remote": "Quitar entorno remoto",
+  "remote.removed": "{name} quitado de la lista remota."
 }

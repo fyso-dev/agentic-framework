@@ -418,3 +418,140 @@ export function navAllowed(access, id) {
   if (!need) return true;
   return need.host ? hostAllowed(access, need.host) : allowed(access, need.capability);
 }
+
+// ---- remote environments over SSH (D113, docs/adr/0008-herdr-remote-environments-ssh.md) ----------
+
+/** One argument quoted for a POSIX shell. */
+export function shQuote(value) {
+  return `'${String(value).replaceAll("'", `'\\''`)}'`;
+}
+
+/** The script a remote non-terminal command runs: `cd <folder> && exec <argv…>`, quoted word by word. */
+export function remoteScript(argv, cwd) {
+  const command = `exec ${argv.map(shQuote).join(" ")}`;
+  if (!cwd) return command;
+  return `cd ${cwd.startsWith("~/") ? `"$HOME"${shQuote(cwd.slice(1))}` : shQuote(cwd)} && ${command}`;
+}
+
+/** `~/x` on a machine whose home is `home`. */
+export function expandHome(folder, home) {
+  return home && (folder === "~" || folder.startsWith("~/")) ? home.replace(/\/+$/, "") + folder.slice(1) : folder;
+}
+
+/**
+ * The remote machine's own `$SHELL -ilc`: mise is on the PATH only in an interactive shell there
+ * (.zshrc). `$1` is the script, so nothing the caller passes is parsed by the outer shell.
+ */
+export const REMOTE_SHELL = ["-c", 'exec "${SHELL:-/bin/sh}" -ilc "$1"', "sh"];
+
+/** A stable, filename-safe environment id for `{machine, folder}`: `r-<machine>-<hash>`. */
+export function remoteId(machine, folder) {
+  let hash = 0x811c9dc5;
+  for (const char of `${machine}\n${folder}`) {
+    hash ^= char.codePointAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const slug = String(machine).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "m";
+  return `r-${slug}-${hash.toString(36)}`;
+}
+
+/** `hc machine ls --json`: the SSH machines (operable) and the ones added with --via (listed, not operable). */
+export function parseMachines(text) {
+  const data = json(text);
+  if (!Array.isArray(data?.machines)) return [];
+  return data.machines.filter((m) => typeof m?.name === "string" && m.name && !/^-/.test(m.name)).map((m) => ({
+    name: m.name,
+    target: typeof m.target === "string" && m.target && !/^-/.test(m.target) ? m.target : null,
+    state: typeof m.state === "string" ? m.state : "unknown",
+    via: m.via === true,
+  })).map((m) => ({ ...m, operable: !m.via && m.target !== null }));
+}
+
+/** The person's list of remote environments (`data/fyso/remote-environments.json`). */
+export function parseRemoteList(text) {
+  const data = json(text);
+  const list = Array.isArray(data?.environments) ? data.environments : [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of list) {
+    if (typeof entry?.machine !== "string" || typeof entry?.folder !== "string") continue;
+    const folder = entry.folder.replace(/\/+$/, "");
+    if (!entry.machine || /^-/.test(entry.machine) || !folder.startsWith("/") && !folder.startsWith("~") || folder.includes("\0")) continue;
+    const id = remoteId(entry.machine, folder);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ machine: entry.machine, folder });
+  }
+  return out;
+}
+
+export function serializeRemoteList(list) {
+  return JSON.stringify({ version: 1, environments: parseRemoteList(JSON.stringify({ environments: list })) }, null, 2) + "\n";
+}
+
+/** The list without the entry whose environment id is `id` (`~` expanded with each machine's home). */
+export function removeRemote(list, id, homes = {}) {
+  return list.filter(({ machine, folder }) => remoteId(machine, expandHome(folder, homes[machine])) !== id);
+}
+
+export function addRemote(list, machine, folder) {
+  return parseRemoteList(JSON.stringify({ environments: [...list, { machine, folder }] }));
+}
+
+/**
+ * The environments to show for one machine: the desktop registry read there plus the person's
+ * own `{machine, folder}` entries. Registry entries win by folder; a WSL entry is skipped.
+ */
+export function remoteEnvironments(list, registries, machines) {
+  const byName = new Map((machines ?? []).map((m) => [m.name, m]));
+  const out = [];
+  const seen = new Set();
+  const push = (machine, environment) => {
+    const info = byName.get(machine);
+    const id = remoteId(machine, environment.folder);
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({
+      ...environment, id, machine, remote: true,
+      target: info?.target ?? null, machineState: info?.state ?? "unknown", operable: info?.operable === true,
+    });
+  };
+  for (const [machine, text] of Object.entries(registries ?? {})) {
+    for (const environment of parseRegistry(text).environments ?? []) {
+      if (!environment.distribution) push(machine, environment);
+    }
+  }
+  for (const { machine, folder } of list ?? []) {
+    push(machine, { name: folder.split("/").filter(Boolean).pop() ?? folder, folder, port: null, distribution: null, biz: false });
+  }
+  return out;
+}
+
+/** The three values a helper needs to reach a remote environment, as the `FYSO_HERDR_REMOTE` JSON. */
+export function remoteEnv(project) {
+  return project.machine ? JSON.stringify({ machine: project.machine, target: project.target, port: project.port }) : null;
+}
+
+/** A cache key for an environment: its folder, qualified by the machine when it is not on this one. */
+export function projectKey(project) {
+  return project.machine ? `${project.machine}:${project.folder}` : project.folder;
+}
+
+/** Whether `url` is on the same site (the same `<app>.<domain>` family) as the panel address. */
+export function sameSite(url, panelUrl) {
+  try {
+    const a = new URL(url);
+    const b = new URL(panelUrl);
+    const domain = (host) => host.replace(/^[^.]+\./, "");
+    return a.port === b.port && domain(a.hostname) === domain(b.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** A log line with control characters, bearer tokens and `password=`-style values removed. */
+export function redactText(value) {
+  return String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
+    .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
+    .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
+}

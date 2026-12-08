@@ -12,8 +12,9 @@ import {
   inFolder, initials, json, language, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
+  addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteId, removeRemote, sameSite, serializeRemoteList,
 } from "./lib.js";
-import { api, copyText, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
+import { api, copyText, hostExec, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
 import { PAGES, pageById } from "./pages/index.js";
 import { openExtensionPage, sidebarEntries } from "./pages/extensions.js";
@@ -278,24 +279,9 @@ export default class Fyso extends View {
       : { error: "unsupportedOs" };
     this.error = registry.error;
     const previous = new Map(this.projects.map((project) => [project.id, project]));
-    this.projects = await Promise.all((registry.environments ?? []).filter(({ id }) => !this.projectId || id === this.projectId).map(async (environment) => {
-      if (environment.distribution) return { ...environment, state: "wsl" };
-      const old = previous.get(environment.id);
-      const read = (file) => readTextFile(`${environment.folder}/${file}`).catch(() => null);
-      const [answers, panel] = await Promise.all([read(".copier-answers.yml"), read(".data/panel/project.json")]);
-      if (answers === null) return { ...environment, missing: true, state: "missing" };
-      const refresh = !old?.metadataAt || Date.now() - old.metadataAt >= METADATA_MS;
-      const runtime = refresh && !json(panel)?.urls?.panel && !json(panel)?.urls?.dagu
-        ? await runtimeMetadata(environment.folder) : old?.runtime;
-      const info = projectInfo(environment, answers, panel, runtime);
-      const probe = await exec("curl", ["-fsS", "--max-time", "2", "--unix-socket", info.socket, "http://localhost/processes"])
-        .catch(() => ({ code: 1, stdout: "" }));
-      const state = stackState(probe.code, probe.stdout);
-      if (this.part === "sidebar" && state === "failed" && old && old.state !== "failed") {
-        notify({ title: this.t("stackFailed", environment), level: "error" });
-      }
-      return { ...environment, ...info, state, processes: processes(probe.code, probe.stdout), runtime, metadataAt: refresh ? Date.now() : old.metadataAt };
-    }));
+    const own = (registry.environments ?? []).filter(({ id }) => !this.projectId || id === this.projectId);
+    const remote = (await this.remoteEnvironments()).filter(({ id }) => !this.projectId || id === this.projectId);
+    this.projects = await Promise.all([...own, ...remote].map((environment) => this.probe(environment, previous.get(environment.id))));
     if (this.part === "home") {
       const project = this.projects[0];
       if (project && this.can(project, "open")) {
@@ -303,10 +289,84 @@ export default class Fyso extends View {
         await this.loadDetail(project);
       }
     }
-    if (["home", "sidebar"].includes(this.part) && Date.now() >= (this.agentsUntil ?? 0)) {
-      this.installed = (await knownAgents().catch(() => [])).filter((agent) => agent.installed);
+    const wanted = this.projects.find(({ id }) => id === this.selectedId)?.machine ?? null;
+    if (["home", "sidebar"].includes(this.part) && (Date.now() >= (this.agentsUntil ?? 0) || (this.installedFor ?? null) !== wanted)) {
+      const machine = this.projects.find(({ id }) => id === this.selectedId)?.machine;
+      this.installed = (await knownAgents(machine ? { on: machine } : undefined).catch(() => [])).filter((agent) => agent.installed);
+      this.installedFor = machine ?? null;
       this.agentsUntil = Date.now() + METADATA_MS;
     }
+  }
+
+  /** One environment's state: its files, address and stack, here or on its machine (D113). */
+  async probe(environment, old) {
+    const machine = environment.machine ?? null;
+    const on = machine ? { on: machine } : undefined;
+    if (environment.distribution) return { ...environment, state: "wsl" };
+    if (machine && !environment.operable) return { ...environment, unavailable: true, state: "unsupported" };
+    if (machine && environment.machineState !== "connected") return { ...old, ...environment, unavailable: true, state: "offline" };
+    const read = (file) => readTextFile(`${environment.folder}/${file}`, on).catch(() => null);
+    const [answers, panel] = await Promise.all([read(".copier-answers.yml"), read(".data/panel/project.json")]);
+    if (answers === null) return { ...environment, missing: true, state: "missing" };
+    const refresh = !old?.metadataAt || Date.now() - old.metadataAt >= METADATA_MS;
+    const needsRuntime = !environment.port || (!json(panel)?.urls?.panel && !json(panel)?.urls?.dagu);
+    const runtime = refresh && needsRuntime ? await runtimeMetadata(environment.folder, machine) : old?.runtime;
+    const sized = { ...environment, port: environment.port ?? Number(runtime?.port) };
+    if (!Number.isInteger(sized.port)) return { ...environment, unavailable: true, state: "offline" };
+    const info = projectInfo(sized, answers, panel, runtime);
+    const probe = await exec("curl", ["-fsS", "--max-time", "2", "--unix-socket", info.socket, "http://localhost/processes"], on)
+      .catch(() => ({ code: 1, stdout: "" }));
+    const state = stackState(probe.code, probe.stdout);
+    if (this.part === "sidebar" && state === "failed" && old && old.state !== "failed") {
+      notify({ title: this.t("stackFailed", environment), level: "error" });
+    }
+    return { ...sized, ...info, state, processes: processes(probe.code, probe.stdout), runtime, metadataAt: refresh ? Date.now() : old.metadataAt };
+  }
+
+  get remoteListPath() {
+    return `${appHome()}/data/fyso/remote-environments.json`;
+  }
+
+  /**
+   * Environments on other machines (D113, ADR 0008): the person's own `{machine, folder}` list plus
+   * the desktop registry read on each SSH machine that answers. Machines come from `hc machine ls`.
+   */
+  async remoteEnvironments() {
+    const cache = (this.remoteCache ??= { at: 0, machines: [], registries: {}, homes: {} });
+    if (Date.now() - cache.at < METADATA_MS) return cache.environments ?? [];
+    cache.at = Date.now();
+    const listed = await exec("hc", ["machine", "ls", "--json"]).catch(() => null);
+    cache.machines = listed?.code === 0 ? parseMachines(listed.stdout) : [];
+    const list = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+    const script = 'printf "%s\\n" "$HOME"; cat "${FYSO_HOME:-$HOME/Library/Application Support/Fyso}/environments.json" 2>/dev/null || cat "${XDG_CONFIG_HOME:-$HOME/.config}/Fyso/environments.json" 2>/dev/null; true';
+    await Promise.all(cache.machines.filter((m) => m.operable && m.state === "connected").map(async (m) => {
+      const result = await exec("sh", ["-c", script], { on: m.name, timeout: 15000 }).catch(() => null);
+      if (result?.code !== 0) return;
+      const at = result.stdout.indexOf("\n");
+      cache.homes[m.name] = result.stdout.slice(0, at).trim();
+      const text = result.stdout.slice(at + 1).trim();
+      if (text) cache.registries[m.name] = text; else delete cache.registries[m.name];
+    }));
+    const home = (machine) => cache.homes[machine];
+    cache.environments = remoteEnvironments(
+      list.map(({ machine, folder }) => ({ machine, folder: expandHome(folder, home(machine)) })),
+      cache.registries, cache.machines);
+    this.remoteListIds = list.map(({ machine, folder }) => remoteId(machine, expandHome(folder, home(machine))));
+    return cache.environments;
+  }
+
+  /** Remembers `{machine, folder}` (data/fyso/remote-environments.json under the Herdr app home). */
+  async addRemoteEnvironment(machine, folder) {
+    const cache = this.remoteCache;
+    const info = cache?.machines.find(({ name }) => name === machine);
+    if (!info?.operable) return notify({ title: this.t("remote.notOperable", { name: machine }), level: "error" });
+    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+    const next = addRemote(current, machine, folder.trim());
+    if (next.length === current.length) return notify({ title: this.t("remote.exists"), level: "info" });
+    await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
+    await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    if (cache) cache.at = 0;
+    notify({ title: this.t("remote.added", { name: machine }), level: "success" });
   }
 
   /** The shown page's own data, once per poll (the page throttles itself with `state.until`). */
@@ -323,10 +383,10 @@ export default class Fyso extends View {
 
   /** The project's inventory, roles and bot roster, loaded once for every part that asks. */
   async ensureDetail(project, force) {
-    let entry = detailCache.get(project.folder);
+    let entry = detailCache.get(projectKey(project));
     if (!entry) {
       entry = { data: undefined, roles: [], roster: null, until: 0, rosterUntil: 0 };
-      detailCache.set(project.folder, entry);
+      detailCache.set(projectKey(project), entry);
     }
     if (entry.pending) return entry.pending.then(() => entry);
     const stale = force || Date.now() >= entry.until;
@@ -334,7 +394,7 @@ export default class Fyso extends View {
     if (!stale && !rosterStale) return entry;
     entry.pending = (async () => {
       if (stale) {
-        const [data, projectRoles] = await Promise.all([inventory(project), roles(project.folder)]);
+        const [data, projectRoles] = await Promise.all([inventory(project), roles(project.folder, project.machine)]);
         Object.assign(entry, { data, roles: projectRoles, until: Date.now() + METADATA_MS });
       }
       if (project.state === "running" && rosterStale && this.open(project)) {
@@ -430,7 +490,7 @@ export default class Fyso extends View {
 
   /** The person's access to the environment, as the gateway last told it. */
   accessOf(project) {
-    return (project && accessCache.get(project.folder)?.value) ?? { state: "checking" };
+    return (project && accessCache.get(projectKey(project))?.value) ?? { state: "checking" };
   }
 
   /** Whether the gateway lets the person in at all; data is only asked for then. */
@@ -459,10 +519,10 @@ export default class Fyso extends View {
 
   /** Re-read the access (every 30 s, on focus, after a sign-in); only while the stack runs. */
   async ensureAccess(project, force, cx) {
-    let entry = accessCache.get(project.folder);
+    let entry = accessCache.get(projectKey(project));
     if (!entry) {
       entry = { value: { state: "checking" }, until: 0, generation: 0 };
-      accessCache.set(project.folder, entry);
+      accessCache.set(projectKey(project), entry);
     }
     if (entry.signingIn || project.state !== "running") return entry;
     if (entry.pending) {
@@ -480,15 +540,15 @@ export default class Fyso extends View {
       entry.value = value;
       entry.until = Date.now() + ACCESS_MS;
       // A change of access invalidates what the previous person could read.
-      if (was !== value.state) detailCache.delete(project.folder);
+      if (was !== value.state) detailCache.delete(projectKey(project));
     }).finally(() => { entry.pending = null; });
     await entry.pending;
     return entry;
   }
 
   signIn(cx, project) {
-    const entry = accessCache.get(project.folder) ?? { value: { state: "checking" }, until: 0, generation: 0 };
-    accessCache.set(project.folder, entry);
+    const entry = accessCache.get(projectKey(project)) ?? { value: { state: "checking" }, until: 0, generation: 0 };
+    accessCache.set(projectKey(project), entry);
     if (entry.signingIn) return;
     const generation = ++entry.generation;
     entry.signingIn = true;
@@ -501,18 +561,18 @@ export default class Fyso extends View {
       entry.signingIn = false;
       entry.until = 0;
       if (!["already", "claimed", "signed-in", "unsupported"].includes(answer.result)) {
-        entry.failed = { refused: "signin.refused", "no-password": "signin.noPassword" }[answer.result] ?? "signin.failed";
+        entry.failed = { refused: "signin.refused", "no-password": "signin.noPassword", "ssh-unavailable": "signin.sshUnavailable" }[answer.result] ?? "signin.failed";
       }
       entry.value = answer.state ? answer : { state: "signed-out" };
       if (answer.state) entry.until = Date.now() + ACCESS_MS;
-      detailCache.delete(project.folder);
+      detailCache.delete(projectKey(project));
       cx.notify();
     });
   }
 
   /** Stop waiting for the browser; the helper's late answer is ignored. */
   cancelSignIn(cx, project) {
-    const entry = accessCache.get(project.folder);
+    const entry = accessCache.get(projectKey(project));
     if (!entry?.signingIn) return;
     entry.generation += 1;
     entry.signingIn = false;
@@ -523,12 +583,12 @@ export default class Fyso extends View {
   }
 
   signOut(cx, project, then) {
-    const entry = accessCache.get(project.folder);
+    const entry = accessCache.get(projectKey(project));
     if (entry) entry.generation += 1;
     this.accountOpen = false;
     cx.spawn(async (cx) => {
       await session(project, "sign-out");
-      detailCache.delete(project.folder);
+      detailCache.delete(projectKey(project));
       if (entry) {
         entry.value = { state: "signed-out" };
         entry.until = 0;
@@ -541,12 +601,11 @@ export default class Fyso extends View {
   // ---- project and window state -------------------------------------------------------
 
   focusedSpace() {
-    return spaces().find((space) => space.active && !space.machine);
+    return spaces().find((space) => space.active);
   }
 
   projectFor(space) {
-    if (space.machine) return null;
-    return this.projects.filter((project) => !project.distribution && inFolder(space.folder, project.folder))
+    return this.projects.filter((project) => !project.distribution && (project.machine ?? null) === (space.machine || null) && inFolder(space.folder, project.folder))
       .sort((a, b) => b.folder.length - a.folder.length)[0];
   }
 
@@ -565,7 +624,7 @@ export default class Fyso extends View {
   }
 
   can(project, action) {
-    if (project.missing || project.distribution) return false;
+    if (project.missing || project.distribution || project.unavailable) return false;
     if (action === "start") return !this.starting.has(project.id) && !this.stopping.has(project.id) && project.state === "stopped";
     if (action === "stop") return !this.stopping.has(project.id) && ["running", "starting", "failed"].includes(this.stateOf(project));
     return true;
@@ -581,7 +640,7 @@ export default class Fyso extends View {
     }
     cx.notify();
     cx.spawn(async (cx) => {
-      const result = await exec("mise", ["run", which], { cwd: project.folder, timeout: 600000 }).catch(() => null);
+      const result = await hostExec(project, "mise", ["run", which], { cwd: project.folder, timeout: 600000 }).catch(() => null);
       active.delete(project.id);
       if (which !== "up" || !this.interrupted?.delete(project.id)) {
         const ok = result?.code === 0;
@@ -599,7 +658,7 @@ export default class Fyso extends View {
     if (!this.hostAllows(project, "machine:write")) return this.lockedNotice("framework:machine:write");
     cx.spawn(async (cx) => {
       const results = await Promise.all(names.map((name) =>
-        exec("curl", ["-fsS", "--max-time", "5", "--unix-socket", project.socket, "-X", "POST",
+        hostExec(project, "curl", ["-fsS", "--max-time", "5", "--unix-socket", project.socket, "-X", "POST",
           `http://localhost/process/restart/${encodeURIComponent(name)}`]).catch(() => ({ code: 1 }))));
       const ok = results.every((result) => result.code === 0);
       notify({ title: this.t(ok ? "restarted" : "restartFailed", { count: names.length }), level: ok ? "success" : "error" });
@@ -609,6 +668,10 @@ export default class Fyso extends View {
 
   openUrl(url) {
     if (!url) return;
+    // A remote environment without a public address has no URL this computer's browser can reach.
+    if (this.projects.some((project) => project.machine && project.runtime?.scheme !== "https" && sameSite(url, project.panelUrl))) {
+      return notify({ title: this.t("remote.noPublicUrl"), level: "info" });
+    }
     exec(this.platform === "macos" || this.platform === "darwin" ? "open" : "xdg-open", [url]).catch(() => null).then((result) => {
       if (result?.code !== 0) notify({ title: this.t("openFailed"), level: "error" });
     });
@@ -668,7 +731,7 @@ export default class Fyso extends View {
       }
       spacesOpening.add(project.id);
       try {
-        run("space.new", { name: project.name, folder: project.folder, machine: "", argv: withProjectEnv([engine]) });
+        run("space.new", { name: project.name, folder: project.folder, machine: project.machine ?? "", argv: withProjectEnv([engine]) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const created = named();
           if (created) return created;
@@ -704,10 +767,10 @@ export default class Fyso extends View {
     if (!this.allows(project, "app:omb")) return this.lockedNotice("app:omb");
     cx.spawn(async (cx) => {
       const name = `${this.t("message")} · ${bot.name}`;
-      if (!(await botChatConfig())) {
+      if (project.machine || !(await botChatConfig())) {
         notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
         this.openTab(cx, project, name,
-          messageTab(project, bot.id, this.t("messagePrompt"), this.t("actionUnavailable"), this.t("closeTab")));
+          messageTab(project, bot.id, this.t("messagePrompt"), this.t("actionUnavailable"), this.t("closeTab")), null, null, true);
         return;
       }
       this.openTab(cx, project, name, null, null, {
@@ -744,15 +807,21 @@ export default class Fyso extends View {
     });
   }
 
-  openTab(cx, project, name, argv, task, modTab) {
+  /**
+   * A tab of the environment's space. `local` is for tabs that run this computer's helper (workflow
+   * logs, bot messages): a remote environment's go to a local companion space, since its own space
+   * runs on the other machine.
+   */
+  openTab(cx, project, name, argv, task, modTab, local = false) {
+    const companion = local && project.machine;
     cx.spawn(async (cx) => {
       const projectSpaces = this.projectSpaces(project);
-      const space = this.spaceId
+      const space = companion ? await this.companionSpace(cx, project) : this.spaceId
         ? projectSpaces.find(({ id }) => id === this.spaceId)
         : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project);
       if (space) {
         const before = new Set(space.tabs.map(({ id }) => id));
-        run("tab.new", { space: space.id, folder: project.folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
+        run("tab.new", { space: space.id, folder: companion ? appHome() : project.folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const current = spaces().find(({ id }) => id === space.id);
           const opened = current?.tabs.find((tab) => tab.name === name && !before.has(tab.id));
@@ -765,6 +834,32 @@ export default class Fyso extends View {
       }
       notify({ title: this.t("tabFailed", project), level: "error" });
     });
+  }
+
+  /** The local terminal space of a remote environment ("<name> (local)"), created once. */
+  async companionSpace(cx, project) {
+    const name = `${project.name} (local)`;
+    const find = () => spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
+    if (!find()) {
+      run("space.new", { name, folder: appHome(), machine: "" });
+      for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
+    }
+    return find();
+  }
+
+  /** Forgets a remote environment: its list entry, tunnel, grant, jar and state. */
+  async removeRemoteEnvironment(project) {
+    if (!project?.machine) return;
+    await session(project, "forget").catch(() => null);
+    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+    const next = removeRemote(current, project.id, this.remoteCache?.homes ?? {});
+    if (next.length !== current.length) {
+      await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    }
+    accessCache.delete(projectKey(project));
+    detailCache.delete(projectKey(project));
+    if (this.remoteCache) this.remoteCache.at = 0;
+    notify({ title: this.t("remote.removed", { name: project.name }), level: "success" });
   }
 
   stateOf(project) {
@@ -784,7 +879,7 @@ export default class Fyso extends View {
 
   /** Bots of the selected project: declared and live, with the facts the cards draw. */
   botsOf(project) {
-    const entry = project && detailCache.get(project.folder);
+    const entry = project && detailCache.get(projectKey(project));
     return entry ? mergeBots(entry.data?.bots, entry.roster) : [];
   }
 
@@ -799,6 +894,8 @@ export default class Fyso extends View {
     if (action === "palette") return this.openPalette("root");
     if (["chat", "runflow", "newAgent", "attention"].includes(action)) return this.openPalette(action);
     if (action === "open" && this.projects.length > 1) return this.openPalette("env");
+    if (action === "addRemote") return this.openPalette("machine");
+    if (action === "removeRemote") return this.openPalette("remote");
     const direct = {
       open: () => project && this.can(project, "open") && this.openProject(cx, project),
       start: () => project && this.task(cx, project, "up"),
@@ -815,6 +912,17 @@ export default class Fyso extends View {
       return;
     }
     const pick = /^do\/([a-z]+)(?:\/(.+))?$/.exec(action);
+    if (pick?.[1] === "machine") return this.pickMachine(decodeURIComponent(pick[2] ?? ""));
+    if (pick?.[1] === "removeremote") {
+      const target = this.projects.find(({ id }) => id === decodeURIComponent(pick[2] ?? ""));
+      if (target) this.removeRemoteEnvironment(target);
+      return;
+    }
+    if (pick?.[1] === "addremote") {
+      const [machine, folder] = String(pick[2] ?? "").split("/").map(decodeURIComponent);
+      if (machine && folder) this.addRemoteEnvironment(machine, folder);
+      return;
+    }
     if (!pick || !project) return;
     const [, kind, arg] = pick;
     if (kind === "chat") {
@@ -832,7 +940,7 @@ export default class Fyso extends View {
       const agent = this.installed.find((item) => item.key === arg);
       if (agent) this.shellTab(cx, project, agent.name, withProjectEnv(agent.run));
     } else if (kind === "role") {
-      const role = (detailCache.get(project.folder)?.roles ?? []).find((item) => item.name === arg);
+      const role = (detailCache.get(projectKey(project))?.roles ?? []).find((item) => item.name === arg);
       if (role) this.shellTab(cx, project, role.name, withProjectEnv(role.argv), role.instructions);
     } else if (kind === "page") {
       // `<page>` or `<page>/<argument>` (an extension id, `<ext>/<page>`).
@@ -866,6 +974,19 @@ export default class Fyso extends View {
 
   /** The entries a palette mode lists, as plain data the palette overlay can receive. */
   paletteEntries(mode) {
+    if (mode === "machine") {
+      return (this.remoteCache?.machines ?? []).map((machine) => ({
+        id: `machine/${encodeURIComponent(machine.name)}`, label: machine.name,
+        hint: machine.operable ? machine.state : this.t("remote.viaHint"), icon: machine.operable ? "terminal" : "lock", group: this.t("remote.machines"),
+      }));
+    }
+    if (mode === "remote") {
+      // Only the person's own list entries can be removed; a machine's desktop registry is read-only here.
+      const own = new Set((this.remoteListIds ?? []));
+      return this.projects.filter((item) => item.machine && own.has(item.id)).map((item) => ({
+        id: `removeremote/${encodeURIComponent(item.id)}`, label: item.name, hint: `${item.machine}:${item.folder}`, icon: "x", group: this.t("remote.machines"),
+      }));
+    }
     const project = this.selectedProject();
     if (!project) return [];
     const live = project.state === "running";
@@ -879,13 +1000,13 @@ export default class Fyso extends View {
       }));
     }
     if (mode === "runflow") {
-      const workflows = projectWorkflows(detailCache.get(project.folder)?.data?.workflows);
+      const workflows = projectWorkflows(detailCache.get(projectKey(project))?.data?.workflows);
       return workflows.filter((flow) => flow.runnable).map((flow) => ({
         id: `flow/${flow.name}`, label: flow.name, icon: "workflow", group: this.t("workflows"),
       }));
     }
     if (mode === "newAgent") {
-      const roleEntries = (detailCache.get(project.folder)?.roles ?? []).map((role) => ({
+      const roleEntries = (detailCache.get(projectKey(project))?.roles ?? []).map((role) => ({
         id: `role/${role.name}`, label: role.name, hint: role.description || undefined, chip: initials(role.name), group: this.t("roles"),
       }));
       return [
@@ -923,17 +1044,25 @@ export default class Fyso extends View {
     ];
   }
 
-  openPalette(mode) {
+  openPalette(mode, extra = {}) {
     const entries = this.paletteEntries(mode);
     openOverlay({
       mod: "fyso", kind: "dialog", width: 560, height: 470,
-      props: { part: "palette", mode, entries, placeholder: this.t(`palette.mode.${mode}`) },
+      props: { part: "palette", mode, entries, placeholder: this.t(`palette.mode.${mode}`), ...extra },
     });
+  }
+
+  /** A machine chosen to add an environment from: SSH machines go on to the folder; `--via` ones are not operable. */
+  async pickMachine(name) {
+    const machine = this.remoteCache?.machines.find((item) => item.name === name);
+    if (!machine?.operable) return notify({ title: this.t("remote.notOperable", { name }), level: "info" });
+    this.openPalette("folder", { machine: name });
   }
 
   initPalette(cx) {
     const options = props();
     this.mode = options?.mode ?? "root";
+    this.machine = options?.machine ?? null;
     this.entries = Array.isArray(options?.entries) ? options.entries : [];
     this.at = 0;
     this.filter = "";
@@ -951,6 +1080,11 @@ export default class Fyso extends View {
   }
 
   shown() {
+    // The folder is typed, not picked: the one entry is what was typed.
+    if (this.mode === "folder") {
+      const folder = this.filter.trim();
+      return folder ? [{ id: `addremote/${encodeURIComponent(this.machine)}/${encodeURIComponent(folder)}`, label: folder, hint: this.machine, icon: "plus" }] : [];
+    }
     return filterEntries(this.entries, this.filter);
   }
 
@@ -1095,7 +1229,7 @@ export default class Fyso extends View {
       return root.p(12).child(div().text_size(12).text_color(t.muted).child(this.t("empty")));
     }
     const liveAgents = agents();
-    const entry = detailCache.get(project.folder);
+    const entry = detailCache.get(projectKey(project));
     const bots = this.botsOf(project);
     const flows = projectWorkflows(entry?.data?.workflows);
     const selected = this.focusedSpace();
@@ -1575,7 +1709,7 @@ export default class Fyso extends View {
             : this.gated(t, `flow-run-${name}`, { label: this.t("runWorkflow"), icon: "play", disabled: !online || pending, onClick: (_e, cx) => this.startWorkflow(cx, project, daily, name) },
               can(`workflow:${name}:run`), `workflow:${name}:run`))
           .when(online && Boolean(run_?.id) && can(`workflow:${name}:read`), (el) => el.child(button(t, `flow-log-${name}`, { icon: "file-text", variant: "ghost", tooltip: this.t("logs"),
-            onClick: (_e, cx) => this.openTab(cx, project, `${this.t("logs")} · ${name}`, logTab(project, name, run_.id, this.t("actionUnavailable"), this.t("closeTab"))) })))));
+            onClick: (_e, cx) => this.openTab(cx, project, `${this.t("logs")} · ${name}`, logTab(project, name, run_.id, this.t("actionUnavailable"), this.t("closeTab")), null, null, true) })))));
     }
 
     const agentCard = card(t, "launchers").child(cardHead(t, this.t("newAgent"), null, kbd(t, this.shortcutLabel("fyso.newAgent", "cmd-n"))));
@@ -1681,7 +1815,7 @@ export default class Fyso extends View {
 
   /** The main area while there is no usable session (PermisosEstados: sign in, waiting, no access, revoked). */
   accessPanel(t, project, access) {
-    const entry = accessCache.get(project.folder);
+    const entry = accessCache.get(projectKey(project));
     const panel = v_flex().id("access-panel").w_full().max_w(520).p(24).gap(14).rounded(12).border_1().border_color(t.border).bg(t.surface)
       .child(h_flex().size(40).items_center().justify_center().rounded(10).bg(t.selected)
         .child(icon(access.state === "signed-out" || access.state === "signing-in" ? "lock" : "triangle-alert", 20, t.ansi5)));
@@ -1712,7 +1846,7 @@ export default class Fyso extends View {
 
   accessNotice(t, project, access) {
     const expired = access.state === "expired";
-    const entry = accessCache.get(project.folder);
+    const entry = accessCache.get(projectKey(project));
     return h_flex().id("access-notice").w_full().px(16).py(10).gap(12).items_center().rounded(10)
       .border_1().border_color(`${expired ? t.working : t.blocked}66`).bg(`${expired ? t.working : t.blocked}14`)
       .child(icon("triangle-alert", 16, expired ? t.working : t.blocked))

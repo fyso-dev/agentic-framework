@@ -10,11 +10,13 @@
 // with FYSO_HERDR_HOME (the Herdr app home), FYSO_HERDR_ENV (the environment id) and
 // FYSO_HERDR_PANEL (its panel URL). Prints one JSON line; never a cookie or a password.
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gateway } from "./gateway.mjs";
-import { accessState } from "./lib.js";
+import { clientFromEnv } from "./gateway.mjs";
+import { stopTunnel } from "./tunnel.mjs";
+import { discover, forgetGrant, logout, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
+import { accessState, REMOTE_SHELL, remoteScript } from "./lib.js";
 import { signInToPanel } from "./shared/panel-sign-in.ts";
 import { bizPanelSession } from "./shared/panel-biz-session.ts";
 import { loopback } from "./shared/loopback.ts";
@@ -36,10 +38,18 @@ function returnPage(ok) {
   return `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font-family:system-ui;padding:48px">${escaped}</body>`;
 }
 
-/** The project's panel password (D64, `mise run web-auth:password`), kept in memory only. */
+/**
+ * The project's panel password (D64, `mise run web-auth:password`), kept in memory only. On a remote
+ * environment it is read on that machine through `hc exec --on`, in its interactive login shell
+ * (mise is on the PATH only there); only the command goes in argv, the password comes back on stdout.
+ */
 function password() {
+  const [program, ...args] = remote
+    ? ["hc", "exec", "--on", remote.machine, "--timeout", "60", "--", "sh", ...REMOTE_SHELL,
+      remoteScript(["mise", "run", "-q", "web-auth:password"], env.FYSO_HERDR_FOLDER)]
+    : ["mise", "run", "-q", "web-auth:password"];
   return new Promise((resolve) => {
-    execFile("mise", ["run", "-q", "web-auth:password"], { timeout: 60_000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(program, args, { timeout: 60_000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         const text = String(stderr);
         return resolve(text.includes("is not stored") ? { kind: "not-stored" } : /shared (web )?login/.test(text) ? { kind: "shared" } : { kind: "failed" });
@@ -56,8 +66,9 @@ function openBrowser(url) {
   return new Promise((resolve, reject) => execFile(command, [url], (error) => (error ? reject(error) : resolve())));
 }
 
-const client = gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL });
+const client = clientFromEnv(env);
 const panel = client.origin;
+const remote = client.remote ? JSON.parse(env.FYSO_HERDR_REMOTE) : null;
 
 async function webLogin() {
   return signInToPanel(panel, env.FYSO_ADMIN_USER || "admin", {
@@ -70,9 +81,38 @@ async function webLogin() {
   });
 }
 
+/** A bearer session (native sign-in over SSH): the extension's token, no cookies, no Biz profile. */
+async function bearerStatus(saved) {
+  const access = await client.request("GET", "/api/panel-access");
+  let data = null;
+  try { data = access.status === 200 ? JSON.parse(access.body) : null; } catch {}
+  // A grant the extension no longer honours is gone (revoked or expired for good).
+  if (access.status === 401) forgetGrant(client.grant());
+  const state = access.status === 401 ? "expired"
+    : accessState({ access: { status: access.status, data }, biz: { connected: true }, previous: saved.state, hadBizCookie: false, signedOut: false });
+  client.writeState({ ...saved, state, signedOut: false });
+  return describe(state, data);
+}
+
+function describe(state, data) {
+  return {
+    state, person: null,
+    capabilities: state === "signed-in" ? data.capabilities : [],
+    admin: data?.admin === true,
+    departments: Array.isArray(data?.departments) ? data.departments.map((d) => ({ name: d.name, role: d.role?.name ?? null })) : [],
+    policy: data?.policy?.preset ? { preset: data.policy.preset } : null,
+  };
+}
+
 async function status() {
   const saved = client.readState();
   const signedOut = saved.signedOut === true;
+  if (remote && readGrant(client.grant())) return bearerStatus(saved);
+  if (remote && !signedOut && (await discover(client.raw)).kind === "ok") {
+    // Native sign-in is how this environment is entered over SSH; nothing silent to try.
+    client.writeState({ ...saved, state: "signed-out", signedOut: false });
+    return describe("signed-out", null);
+  }
   let access = await client.request("GET", "/api/panel-access");
   // The web login expired or never happened: sign in again silently, unless the person signed out.
   if (!signedOut && (access.status === 401 || (access.status >= 300 && access.status < 400))) {
@@ -86,8 +126,10 @@ async function status() {
     const answer = await client.request("GET", "/api/ext/biz/profile/status");
     try { biz = answer.status === 200 ? JSON.parse(answer.body) : null; } catch {}
   }
-  const state = accessState({ access: { status: access.status, data }, biz, previous: saved.state,
+  const computed = accessState({ access: { status: access.status, data }, biz, previous: saved.state,
     hadBizCookie: saved.bizSession === true, signedOut });
+  // Over SSH there is no Biz hand-off: a session the silent password login could not open is just signed out.
+  const state = remote && computed === "expired" ? "signed-out" : computed;
   let person = null;
   if (state === "signed-in" || state === "no-access" || state === "revoked") {
     try {
@@ -97,13 +139,7 @@ async function status() {
   }
   const bizSession = client.hasCookie("fyso_biz_profile") || client.hasCookie("__Host-fyso_biz_profile");
   client.writeState({ state, signedOut, bizSession: bizSession || (saved.bizSession === true && state !== "signed-out") });
-  return {
-    state, person,
-    capabilities: state === "signed-in" ? data.capabilities : [],
-    admin: data?.admin === true,
-    departments: Array.isArray(data?.departments) ? data.departments.map((d) => ({ name: d.name, role: d.role?.name ?? null })) : [],
-    policy: data?.policy?.preset ? { preset: data.policy.preset } : null,
-  };
+  return { ...describe(state, data), person };
 }
 
 async function signIn() {
@@ -111,8 +147,28 @@ async function signIn() {
   return outcome.result ? { ...outcome, ...(await status()) } : outcome;
 }
 
+/** Over SSH: native sign-in when the environment offers it, else the project's password; else nothing. */
+async function establishRemote() {
+  const found = await discover(client.raw);
+  if (found.kind === "unavailable") return { result: "unreachable" };
+  if (found.kind === "ok") {
+    const outcome = await nativeSignIn({
+      transport: client.raw, doc: found.doc, files: client.grant(), openBrowser,
+      loopback: (state) => loopback({ state, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
+    });
+    client.forget();
+    return { result: outcome === "signed-in" ? "signed-in" : outcome === "unavailable" ? "unreachable" : "failed" };
+  }
+  // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
+  const web = await webLogin();
+  if (web === "unreachable") return { result: "unreachable" };
+  if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };
+  return { result: web };
+}
+
 async function establish() {
   client.writeState({ ...client.readState(), signedOut: false });
+  if (remote) return establishRemote();
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: web };
@@ -132,14 +188,25 @@ async function signOut() {
 }
 
 async function end() {
-  await client.request("POST", "/api/ext/biz/profile/logout");
+  if (remote && readGrant(client.grant())) await logout({ transport: client.raw, files: client.grant() });
+  if (!remote) await client.request("POST", "/api/ext/biz/profile/logout");
   await client.request("POST", "/api/session/logout");
   client.forget();
   client.writeState({ state: "signed-out", signedOut: true, bizSession: false });
   return { result: "signed-out" };
 }
 
-const commands = { status, "sign-in": signIn, "sign-out": signOut };
+/** Removing a remote environment: revoke the grant (best effort), stop its tunnel, delete its jar, state and grant. */
+async function forget() {
+  if (remote && readGrant(client.grant())) await logout({ transport: client.raw, files: client.grant() });
+  forgetGrant(client.grant());
+  if (remote) stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
+  client.forget();
+  rmSync(client.files.state, { force: true });
+  return { result: "forgotten" };
+}
+
+const commands = { status, "sign-in": signIn, "sign-out": signOut, forget };
 try {
   const command = commands[process.argv[2]];
   if (!command) throw new Error("command");

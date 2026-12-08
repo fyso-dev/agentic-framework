@@ -439,7 +439,7 @@ Open items:
    (no extension with `setup.yaml` on `skalo`), the "te necesita" notice in status bar and bell.
 8. **Known deviations:** bot editing has no draft / "cambios sin aplicar" / Descartar (it uses
    `fyso-bot-architect` plan → apply); Conectar tu IA client cards need a non-managed project.
-9. **Remote environments over SSH (D113)** are proposed; see their section below.
+9. **Remote environments over SSH (D113)** are implemented for a testable beta and not yet checked live; see their section below.
 10. **Tests:** two herdr-chat suite tests are timing-flaky under full load (transport "same
     records", fixtures "steer during sleep 3"); desktop `i18n.test.ts` needs `i18next` installed.
 
@@ -596,7 +596,7 @@ bot sends the native entry as JSON to `fyso-bot-architect` (`OP=plan`, review mo
 draft model (edit `team.yaml` text, "N cambios sin aplicar", Descartar) is not reproduced; changes
 are planned and applied one bot at a time.
 
-## Remote environments over SSH (D113, proposed)
+## Remote environments over SSH (D113, testable beta)
 
 Decision and evidence: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). This section is the
 delivery brief.
@@ -658,7 +658,7 @@ delivery brief.
 ### Current checkpoint
 
 - Updated at (UTC): 2026-12-07.
-- Branch/revision: `feat/shell` at `fab78c8` plus the uncommitted D112 work.
+- Branch/revision: `feat/shell-remote-ssh` on top of `feat/shell` (`8cd4dd1`).
 - Proven: transport and password login over SSH (ADR 0008, Context table). **Critical experiment
   passed (20:35 UTC):** a public client registered by a scratch script with `oauth.ts` got
   `framework_access` through PKCE and a loopback redirect after the person approved in their
@@ -673,7 +673,46 @@ delivery brief.
   remote `$SHELL -lic`, so agent tabs need no extra wrapper. mise on that machine is on `PATH` only
   in an interactive shell (`.zshrc`); `hc exec --on` and `$SHELL -lc` do not find it, so the mod's
   non-terminal remote calls go through `$SHELL -ilc`.
-- Remaining: everything in the checklist (implementation).
+- **Implemented (2026-12-07, branch `feat/shell-remote-ssh`):**
+  - Template: `fyso_login` decides a bearer request through `extensions/*/bearer.caddy` instead of
+    Tinyauth (fail closed 401 with no extension, spoofed headers stripped first, `Authorization`
+    removed before the upstream, `authorize.caddy` unchanged); `/.well-known/fyso-native-sign-in` on
+    the panel host through `extensions/*/native-sign-in.caddy` (404 without one); `access-api.json`
+    version 3; [extensions contract](extensions-contract.md#bearer-authorization-and-native-sign-in-slots-d113).
+  - Shell (`installer/herdr/mods/fyso/`): remote list (`data/fyso/remote-environments.json`) plus
+    the remote desktop registry read through `exec` with `on`; palette action "Fyso: Add remote
+    environment" (machine from `hc machine ls`, then the folder; `--via` machines listed as not
+    operable); `on: <machine>` on the probe, files, `knownAgents`, start/stop, restart, process logs,
+    roles, inventory and `space.new`, with remote commands in the machine's `$SHELL -ilc`;
+    `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<gateway port>`,
+    BatchMode, ExitOnForwardFailure, keep-alives, restart on drop, idle exit after 15 min);
+    `gateway.mjs` sends every request to the tunnel's local end with the public `Host`, records
+    `Set-Cookie` values itself into the ADR 0007 jar, and uses a bearer grant when there is one;
+    `session.mjs` password login (password read with `hc exec --on`, in memory only) or native sign-in;
+    `native-auth.mjs` (discovery, PKCE S256, loopback, grant file 0600 in a 0700 folder, refresh,
+    logout). Strings in `locales/{es,en}.json`.
+  - Tests: `tests/herdr-remote.test.cjs` (tunnel argv and lifecycle with a mocked spawn, cookie
+    recording and the jar, PKCE, discovery, grant files and permissions, no secret in argv),
+    `tests/bearer-slot.test.cjs` (a real Caddy: with and without an extension).
+- **Verified here:** `node --test tests/herdr-*.test.cjs`, `tests/extensions.test.cjs`,
+  `tests/bearer-slot.test.cjs` with the pinned Caddy, `scripts/check-paths.sh`, and `caddy validate`
+  of the template Caddyfile with no extension and with a fake extension providing both slots.
+  Not run: the Python gateway suite (`tests/test_web_auth_http.py` needs a Tinyauth binary), any
+  live machine, `ssh`, a browser, and `mise run doctor` in a generated project.
+- **Local tabs and removal (added after the first commit):** the workflow-run log tab and the bot
+  message tab of a remote environment run the local helper (through the tunnel) in a local companion
+  space named `<environment> (local)`, never in the remote space; a process log tab is a terminal of
+  the machine (`mise run logs`). The palette action "Fyso: Remove remote environment" deletes the
+  person's list entry, revokes the grant at the extension (best effort), stops the tunnel supervisor
+  and deletes the grant, jar and state files (`session.mjs forget`). Tests: `tests/herdr-remote.test.cjs`.
+- **Not done in this beta:** herdr-chat for a remote bot (the message tab is used instead);
+  an extension's Herdr view for a remote environment; opening the remote panel without a public URL
+  (the shell says so); registry entries read from a machine cannot be removed from the shell (only
+  the person's own list entries). fyso-ext-biz (discovery, token exchange, `bearer.caddy`,
+  environment binding) is its own PR: until it lands, a Biz-managed environment shows "sign-in not
+  available over SSH".
+- Remaining: the live checklist above (mac-mini, a password project, a Biz-managed project once the
+  extension PR exists).
 - Live handles: the space `skalo (mac-mini)` stays open in the person's Herdr window.
-- Next action: implement: the `bearer.caddy` slot and access-api v3 (template), the Biz bearer
-  verification (fyso-ext-biz PR), then the shell side (`installer/herdr/`).
+- Next action: the fyso-ext-biz PR (both slots, opaque environment-bound token), then the live
+  checklist on `mac-mini-de-salvador`.
