@@ -145,8 +145,19 @@ export class PanelWindows {
     const signIn = bizPanelSession(target.panelUrl, target.biz?.bizUrl ?? null, {
       request: async (url, method) => {
         const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
-        if (!response.ok && new URL(url).pathname === "/extensions/biz/oauth/callback") console.warn(`panel ${target.id}: Fyso Business ${method} ${new URL(url).pathname} returned HTTP ${response.status}`);
-        return { status: response.status, body: await response.text(), redirected: response.redirected, url: response.url };
+        return { status: response.status, body: await response.text() };
+      },
+      finishCallback: async (url) => {
+        const panel = new URL(target.panelUrl);
+        const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+        const sessionCookie = async () =>
+          (await ses.cookies.get({ url: panel.origin, name })).find((cookie) => cookie.hostOnly && cookie.path === "/")?.value;
+        const before = await sessionCookie();
+        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
+        await response.body?.cancel().catch(() => {});
+        if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
+        const after = response.ok ? await sessionCookie() : undefined;
+        return { status: response.status, cookieChanged: Boolean(after && after !== before) };
       },
       loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
       openBrowser: (url) => shell.openExternal(url),

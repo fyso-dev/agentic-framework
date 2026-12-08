@@ -32,7 +32,9 @@ export type LoopbackListener = {
 
 export type BizSessionDeps = {
   /** A request in the panel window's session (its cookies kept), redirects followed. */
-  readonly request: (url: string, method: "GET" | "POST") => Promise<{ readonly status: number; readonly body: string; readonly redirected?: boolean; readonly url?: string }>;
+  readonly request: (url: string, method: "GET" | "POST") => Promise<{ readonly status: number; readonly body: string }>;
+  /** Complete the callback in Electron and check that it replaced the panel session cookie. */
+  readonly finishCallback: (url: string) => Promise<{ readonly status: number; readonly cookieChanged: boolean }>;
   /** A one-shot listener on 127.0.0.1 that accepts the callback carrying the state `expected()` returns. */
   readonly loopback: (expected: () => string | null) => Promise<LoopbackListener>;
   readonly openBrowser: (url: string) => Promise<void>;
@@ -110,12 +112,8 @@ export async function bizPanelSession(
   const result = await listener.result;
   if (result.kind !== "code") return "cancelled";
   const query = new URLSearchParams({ state: answer.state, code: result.code }).toString();
-  const finished = await deps.request(`${origin}/extensions/biz/oauth/callback?${query}`, "GET").catch(() => null);
+  const finished = await deps.finishCallback(`${origin}/extensions/biz/oauth/callback?${query}`).catch(() => null);
   if (!finished || finished.status === 0) return "unreachable";
-  // The extension sets the session cookie on a redirect back to this panel.
-  // A successful-looking HTML page cannot confirm a new session, even if an old cookie still works.
-  if (!ok(finished.status) || !finished.redirected || !finished.url || !URL.canParse(finished.url)) return "failed";
-  const landed = new URL(finished.url);
-  if (landed.origin !== origin || landed.pathname !== "/") return "failed";
+  if (!ok(finished.status) || !finished.cookieChanged) return "failed";
   return connected(await readStatus()) ? "signed-in" : "failed";
 }

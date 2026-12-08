@@ -13,7 +13,7 @@ test("desktop handles the panel's profile login without intercepting a callback 
   assert.equal(isBizProfileLogin(`${BIZ}/api/ext/biz/profile/login`, PANEL), false);
 });
 
-type Reply = { status: number; body?: string; redirected?: boolean; url?: string };
+type Reply = { status: number; body?: string; cookieChanged?: boolean };
 
 /** The panel's routes as the Biz extension answers them; the browser is a function of the authorize page. */
 function world(routes: { status: Reply; afterCallback?: Reply; handoff?: Reply | ((redirect: string) => Reply); callback?: Reply }, browser: (page: string, redirect: string) => Promise<void>) {
@@ -30,11 +30,13 @@ function world(routes: { status: Reply; afterCallback?: Reply; handoff?: Reply |
         redirect = u.searchParams.get("redirect_uri") ?? "";
         return reply(typeof routes.handoff === "function" ? routes.handoff(redirect) : routes.handoff);
       }
-      if (u.pathname === "/extensions/biz/oauth/callback") {
-        receivedCallback = routes.callback?.status === 200;
-        return { ...reply(routes.callback), redirected: routes.callback?.redirected ?? routes.callback?.status === 200, url: routes.callback?.url ?? PANEL };
-      }
       return reply(undefined);
+    },
+    finishCallback: async (url) => {
+      const u = new URL(url);
+      calls.push(`GET ${u.pathname}${u.search}`);
+      receivedCallback = routes.callback?.status === 200;
+      return { status: routes.callback?.status ?? 404, cookieChanged: routes.callback?.cookieChanged ?? receivedCallback };
     },
     loopback: (expected) => loopback({ state: expected, timeoutMs: 2000, page: (ok) => (ok ? "done" : "failed") }),
     openBrowser: (page) => browser(page, redirect),
@@ -105,15 +107,15 @@ test("an HTTP 200 login page is not proof the callback opened a session", async 
   const w = world({
     status: { status: 200, body: '{"connected":false}' },
     handoff: handoff(),
-    callback: { status: 200, body: "<!doctype html><title>Sign in</title>", redirected: false },
+    callback: { status: 200, body: "<!doctype html><title>Sign in</title>", cookieChanged: false },
   }, signsIn("s1"));
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "failed");
 });
 
-test("explicit reauthorization rejects a redirect to the gateway login even with an old session", async () => {
+test("explicit reauthorization cannot reuse an old cookie as proof of a new session", async () => {
   const w = world({
     status: { status: 200, body: '{"connected":true}' }, handoff: handoff(),
-    callback: { status: 200, url: "http://auth.demo-8520.localhost:8520/login" },
+    callback: { status: 200, cookieChanged: false },
   }, signsIn("s1"));
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps, { reauthorize: true }), "failed");
 });
