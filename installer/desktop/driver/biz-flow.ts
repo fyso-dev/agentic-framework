@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { expect } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { access, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -42,18 +43,17 @@ type Options = {
 };
 
 async function opened(app: ElectronApplication): Promise<string> {
-  const deadline = Date.now() + 30_000;
-  for (;;) {
+  let openedUrl = "";
+  await expect.poll(async () => {
     const [url] = await app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);
-    if (url) return url;
-    assert.ok(Date.now() < deadline, "the app never handed a URL to the browser");
-    await sleep(200);
-  }
+    openedUrl = url ?? "";
+    return Boolean(url);
+  }, { timeout: 30_000, message: "the app never handed a URL to the browser" }).toBe(true);
+  return openedUrl;
 }
 
 async function assertDesktopSession(desktop: ElectronApplication, panelUrl: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
-  for (;;) {
+  await expect.poll(async () => {
     const state = await desktop.evaluate(async ({ session, webContents }, url) => {
       const panel = new URL(url);
       const opened = webContents.getAllWebContents().some((view) => {
@@ -73,10 +73,28 @@ async function assertDesktopSession(desktop: ElectronApplication, panelUrl: stri
       return { connected: protectedPanel?.status === 200, requests };
     }, panelUrl);
     assert.equal(state.requests, 0, "Desktop must not request another browser sign-in");
-    if (state.connected) return;
-    assert.ok(Date.now() < deadline, "the Electron panel did not open with a saved Biz session");
-    await sleep(200);
-  }
+    return state.connected;
+  }, { timeout: 30_000, message: "the Electron panel did not open with a saved Biz session" }).toBe(true);
+}
+
+async function clickPanelLoginAfterCookieLoss(desktop: ElectronApplication, panelUrl: string): Promise<void> {
+  const clicked = await desktop.evaluate(async ({ session, webContents }, url) => {
+    const origin = new URL(url).origin;
+    const view = webContents.getAllWebContents().find((contents) => contents.getURL().startsWith(origin + "/"));
+    if (!view) return false;
+    const cookies = session.fromPartition("persist:panels").cookies;
+    const name = new URL(url).protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+    if ((await cookies.get({ url, name })).length !== 1) return false;
+    await cookies.remove(url, name);
+    await view.loadURL(new URL("/extensions/biz/sign-in", url).href);
+    return view.executeJavaScript(`(() => {
+      const button = document.querySelector('form[action="/api/ext/biz/profile/login"] button');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`, true);
+  }, panelUrl);
+  assert.equal(clicked, true, "the panel offered its sign-in form after losing the Biz cookie");
 }
 
 async function returnToEnvironmentList(desktop: ElectronApplication, panelUrl: string): Promise<void> {
@@ -510,23 +528,7 @@ export async function runBizFlow({
         await assertDesktopSession(app!, panelUrl);
         list.desktopSessionAfterStackRestart = true;
         await step("Reconnect from the panel button after losing only the Biz cookie", async () => {
-          const clicked = await app!.evaluate(async ({ session, webContents }, url) => {
-            const origin = new URL(url).origin;
-            const view = webContents.getAllWebContents().find((contents) => contents.getURL().startsWith(origin + "/"));
-            if (!view) return false;
-            const cookies = session.fromPartition("persist:panels").cookies;
-            const name = new URL(url).protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
-            if ((await cookies.get({ url, name })).length !== 1) return false;
-            await cookies.remove(url, name);
-            await view.loadURL(new URL("/extensions/biz/sign-in", url).href);
-            return view.executeJavaScript(`(() => {
-              const button = document.querySelector('form[action="/api/ext/biz/profile/login"] button');
-              if (!button) return false;
-              button.click();
-              return true;
-            })()`, true);
-          }, panelUrl);
-          assert.equal(clicked, true, "the panel offered its sign-in form after losing the Biz cookie");
+          await clickPanelLoginAfterCookieLoss(app!, panelUrl);
           await completeBrowserLogin(app!, panelUrl);
           list.desktopSessionAfterCookieLoss = true;
         });
