@@ -6,7 +6,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PANEL_GRANT_FILE, extensionArgs, extensionSource, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
+import { PANEL_GRANT_FILE, extensionArgs, extensionSource, followArgs, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
 import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
 import { bizTarget } from "../biz/origin.ts";
@@ -20,7 +20,7 @@ import { ClaudeConnect, type ConnectTarget } from "../engines/connect.ts";
 import { credentialFiles, findOnPath, hostEngineFacts } from "../engines/engines.ts";
 import { configureNativeMise, personPath, spawnMise } from "../environments/mise.ts";
 import { readPanelPassword } from "../environments/password.ts";
-import { localFolder } from "../environments/wsl.ts";
+import { localFolder, type Place } from "../environments/wsl.ts";
 import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
 import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
@@ -41,7 +41,7 @@ import { PanelWindows } from "./panel-windows.ts";
 const root = join(import.meta.dirname, "..", "..");
 const packaging = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
   scriptInstall?: boolean; previewTag?: string; previewRevision?: string;
-  fysoChannel?: unknown; fysoTemplateRef?: unknown; fysoBizRef?: unknown;
+  fysoChannel?: unknown; fysoTemplateRef?: unknown; fysoExtensionRef?: unknown;
 };
 // The release channel (D114) the package was built for; stable unless it says canary.
 const build = readBuild(packaging, process.env, app.isPackaged);
@@ -299,7 +299,8 @@ async function main(): Promise<void> {
   // Fyso Business: https://fyso.biz unless FYSO_BIZ_URL (development) names another origin;
   // the extension from the public catalog unless FYSO_EXT_BIZ_SOURCE names a local checkout.
   const target = bizTarget(process.env);
-  const extension = extensionSource(process.env, build.bizRef);
+  const extension = extensionSource(process.env);
+  const extensionRef = build.extensionRef;
   if ("invalid" in target) console.warn("fyso: FYSO_BIZ_URL is not an HTTPS origin (HTTP only on localhost); Fyso Business sign-in is refused");
   else if (target.dev) console.warn("fyso: FYSO_BIZ_URL points at a development Fyso Business");
   if (extension.kind === "checkout") console.warn("fyso: FYSO_EXT_BIZ_SOURCE installs fyso-ext-biz from a local checkout (development only)");
@@ -335,6 +336,8 @@ async function main(): Promise<void> {
     lang: lng,
     source: installSource(preview ? {} : process.env, build.templateRef),
     ...(canary ? { installChannel: { portRange: build.traits.portRange, stateFolder: build.traits.stateFolder } } : {}),
+    // Its extensions keep following the canary ref on every later install and update (ext:follow).
+    ...(canary && extensionRef ? { follow: async (place: Place, log: string) => (await spawnMise(place, followArgs(extensionRef), log)).exited } : {}),
     ...(preview ? { frameworkDist: "archive" as const } : {}),
     ...(app.isPackaged ? { prepareRuntime: (signal, progress) => prepareRuntime(dataDir, join(installerResources, "runtime.py"), signal, progress, preview,
       { tag: build.traits.runtimeChannel, ...(build.templateRef ? { revision: build.templateRef } : {}) }) } : {}),

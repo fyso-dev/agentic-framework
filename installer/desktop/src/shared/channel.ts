@@ -1,6 +1,6 @@
 // The app's release channel (D114). One build-time switch, FYSO_CHANNEL=canary, decides it:
 // scripts/package.ts bakes the channel, and for canary the framework commit and the
-// fyso-ext-biz ref, into the package's package.json, where the running app reads them. Absent,
+// extension ref, into the package's package.json, where the running app reads them. Absent,
 // the build is stable and nothing about it changes. Every value that keeps a canary install
 // apart from a stable one on the same machine (identity, data folder, update feed, runtime
 // channel, installer state, port range) comes from the table below, and nowhere else.
@@ -78,8 +78,11 @@ export function parseChannel(value: unknown): Channel {
   throw new Error(`Unknown release channel: ${String(value)}`);
 }
 
-/** The fyso-ext-biz ref a canary build installs by default: its rolling integration branch. */
-export const CANARY_BIZ_REF = "canary";
+/**
+ * The ref a canary build's environments follow for their extensions by default (`ext:follow`):
+ * the rolling integration branch, which fyso-ext-biz has.
+ */
+export const CANARY_EXTENSION_REF = "canary";
 
 /** What the package says about itself (package.json, written by scripts/package.ts). */
 export type Build = {
@@ -87,31 +90,31 @@ export type Build = {
   readonly traits: ChannelTraits;
   /** Canary: the framework commit it was built from; environments use exactly that template. */
   readonly templateRef: string | null;
-  /** Canary: the fyso-ext-biz ref a Fyso Business environment installs. */
-  readonly bizRef: string | null;
+  /** Canary: the branch or tag its environments' extensions follow (`mise run ext:follow`). */
+  readonly extensionRef: string | null;
 };
 
 const COMMIT = /^[a-f0-9]{40}$/;
 const GIT_REF = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
 
-export function validBizRef(ref: string): boolean {
+export function validExtensionRef(ref: string): boolean {
   return GIT_REF.test(ref) && !ref.endsWith(".lock") && !ref.endsWith("/");
 }
 
 /**
  * The build's channel. A package knows it only from its package.json. A development run
- * (`mise run app`) may also take FYSO_CHANNEL, FYSO_CANARY_TEMPLATE_REF and FYSO_CANARY_BIZ_REF
+ * (`mise run app`) may also take FYSO_CHANNEL, FYSO_CANARY_TEMPLATE_REF and FYSO_CANARY_EXTENSION_REF
  * from the environment, to try canary from a checkout.
  */
-export function readBuild(pkg: { fysoChannel?: unknown; fysoTemplateRef?: unknown; fysoBizRef?: unknown }, env: NodeJS.ProcessEnv = {}, packaged = true): Build {
+export function readBuild(pkg: { fysoChannel?: unknown; fysoTemplateRef?: unknown; fysoExtensionRef?: unknown }, env: NodeJS.ProcessEnv = {}, packaged = true): Build {
   const channel = parseChannel(pkg.fysoChannel ?? (packaged ? undefined : env.FYSO_CHANNEL));
   const traits = channelTraits(channel);
-  if (channel === "stable") return { channel, traits, templateRef: null, bizRef: null };
+  if (channel === "stable") return { channel, traits, templateRef: null, extensionRef: null };
   const templateRef = pkg.fysoTemplateRef ?? (packaged ? undefined : env.FYSO_CANARY_TEMPLATE_REF);
-  const bizRef = pkg.fysoBizRef ?? (packaged ? undefined : env.FYSO_CANARY_BIZ_REF) ?? CANARY_BIZ_REF;
+  const extensionRef = pkg.fysoExtensionRef ?? (packaged ? undefined : env.FYSO_CANARY_EXTENSION_REF) ?? CANARY_EXTENSION_REF;
   if (templateRef !== undefined && (typeof templateRef !== "string" || !COMMIT.test(templateRef))) throw new Error("Invalid canary template commit");
-  if (typeof bizRef !== "string" || !validBizRef(bizRef)) throw new Error("Invalid canary fyso-ext-biz ref");
-  return { channel, traits, templateRef: templateRef ?? null, bizRef };
+  if (typeof extensionRef !== "string" || !validExtensionRef(extensionRef)) throw new Error("Invalid canary extension ref");
+  return { channel, traits, templateRef: templateRef ?? null, extensionRef };
 }
 
 /**
@@ -119,9 +122,9 @@ export function readBuild(pkg: { fysoChannel?: unknown; fysoTemplateRef?: unknow
  * channel's: it extends that file and changes only what keeps the two apart. Stable has none:
  * its package is electron-builder.yml exactly.
  */
-export function builderConfig(channel: Channel, baked: { templateRef: string; bizRef: string } | null = null): Record<string, unknown> | null {
+export function builderConfig(channel: Channel, baked: { templateRef: string; extensionRef: string } | null = null): Record<string, unknown> | null {
   if (channel === "stable") return null;
-  if (!baked || !COMMIT.test(baked.templateRef) || !validBizRef(baked.bizRef)) throw new Error("A canary package needs its template commit and fyso-ext-biz ref");
+  if (!baked || !COMMIT.test(baked.templateRef) || !validExtensionRef(baked.extensionRef)) throw new Error("A canary package needs its template commit and extension ref");
   const t = TABLE[channel];
   const p = t.artifactPrefix;
   return {
@@ -137,7 +140,7 @@ export function builderConfig(channel: Channel, baked: { templateRef: string; bi
       desktopName: `${t.executableName}.desktop`,
       fysoChannel: channel,
       fysoTemplateRef: baked.templateRef,
-      fysoBizRef: baked.bizRef,
+      fysoExtensionRef: baked.extensionRef,
     },
     // Added to the stable list: the launcher icon the AppImage writes for itself (desktop-entry.ts).
     extraResources: [{ from: t.icon, to: t.iconResource }],

@@ -56,6 +56,11 @@ export type CreatorDeps = {
   readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
   readonly trash: (folder: string) => Promise<void>;
   readonly mise?: (place: Place, task: MiseTask, log: string) => Promise<number>;
+  /**
+   * D114: an app built for a channel makes each new environment follow its extension ref
+   * (`mise run ext:follow <ref>`) before any extension is installed. Absent (stable): nothing runs.
+   */
+  readonly follow?: ((place: Place, log: string) => Promise<number>) | null;
   /** The panel password of a new environment; generatePanelPassword unless a test fixes it. */
   readonly password?: () => string;
   /**
@@ -620,6 +625,7 @@ export class Creator {
       });
       if (running.cancelling) running.run.cancel(); // cancelled while it was being spawned
       const code = await running.run.exited;
+      if (code === 0 && running.target && !running.cancelling) await this.#follow(this.#place(running.target.folder), log);
       const connected = code === 0 && running.target && bring && !running.cancelling ? await this.#connect(running, running.target, bring) : code;
       if (connected === 0 && running.target && claudeToken && !running.cancelling) await this.#giveClaude(running.target.folder, log, claudeToken);
       await this.#finish(running, connected);
@@ -673,7 +679,18 @@ export class Creator {
     if ((await mise(place, "down", log).catch(() => -1)) === 0) await mise(place, "up", log).catch(() => -1);
   }
 
-  /** The Biz step: hand the grant to the project and install fyso-ext-biz bound to it. */
+  /**
+   * Make the environment follow the channel's extension ref (D114). Idempotent (no change, no
+   * commit), so a resumed install runs it again. A failure is written to the log and the
+   * environment goes on: its extensions then follow their releases, as in a stable app.
+   */
+  async #follow(place: Place, log: string): Promise<void> {
+    if (!this.#deps.follow) return;
+    const code = await this.#deps.follow(place, log).catch(() => -1);
+    if (code !== 0) await appendFile(log, `[${new Date().toISOString()}] ext:follow failed (exit ${code}): this environment's extensions follow their releases\n`).catch(() => {});
+  }
+
+    /** The Biz step: hand the grant to the project and install fyso-ext-biz bound to it. */
   async #connect(s: Running, target: Target, bring: Bring): Promise<number | null> {
     s.phase = "extension";
     s.stage = "connecting";
@@ -823,6 +840,7 @@ export class Creator {
     if (claudeToken && (await exists(join(this.#local(pending.folder), "secrets.enc.yaml")))) {
       if (await this.#deps.writeClaudeToken?.(this.#local(pending.folder), claudeToken).catch(() => false)) this.#deps.claudeShared?.();
     }
+    await this.#follow(place, pending.log);
     const up = await mise(place, "up", pending.log).catch(() => -1);
     const connected = up === 0 && origin.kind === "biz" ? await mise(place, "connect", pending.log).catch(() => -1) : up;
     const doctor = connected === 0 ? await mise(place, "doctor", pending.log).catch(() => -1) : -1;

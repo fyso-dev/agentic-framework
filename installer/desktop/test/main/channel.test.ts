@@ -50,15 +50,15 @@ test("canary differs from stable in every value that would make the two collide"
 test("a package knows its channel from package.json only; a development run may take it from the environment", () => {
   const env = { FYSO_CHANNEL: "canary", FYSO_CANARY_TEMPLATE_REF: SHA };
   assert.equal(readBuild({}, env, true).channel, "stable");
-  assert.deepEqual(readBuild({}, {}, true), { channel: "stable", traits: channelTraits("stable"), templateRef: null, bizRef: null });
+  assert.deepEqual(readBuild({}, {}, true), { channel: "stable", traits: channelTraits("stable"), templateRef: null, extensionRef: null });
   const dev = readBuild({}, env, false);
   assert.equal(dev.channel, "canary");
   assert.equal(dev.templateRef, SHA);
-  assert.equal(dev.bizRef, "canary");
-  const packaged = readBuild({ fysoChannel: "canary", fysoTemplateRef: SHA, fysoBizRef: "canary" }, {}, true);
-  assert.deepEqual([packaged.channel, packaged.templateRef, packaged.bizRef], ["canary", SHA, "canary"]);
+  assert.equal(dev.extensionRef, "canary");
+  const packaged = readBuild({ fysoChannel: "canary", fysoTemplateRef: SHA, fysoExtensionRef: "canary" }, {}, true);
+  assert.deepEqual([packaged.channel, packaged.templateRef, packaged.extensionRef], ["canary", SHA, "canary"]);
   assert.throws(() => readBuild({ fysoChannel: "canary", fysoTemplateRef: "main" }), /template commit/);
-  assert.throws(() => readBuild({ fysoChannel: "canary", fysoTemplateRef: SHA, fysoBizRef: "--upload-pack=x" }), /fyso-ext-biz ref/);
+  assert.throws(() => readBuild({ fysoChannel: "canary", fysoTemplateRef: SHA, fysoExtensionRef: "--upload-pack=x" }), /extension ref/);
 });
 
 test("the data folder is the channel's on every system; FYSO_HOME still wins", () => {
@@ -90,7 +90,7 @@ test("the update download page and the AppImage launcher entry follow the channe
 test("stable packages from electron-builder.yml alone; canary extends it with a distinct identity", async () => {
   assert.equal(builderConfig("stable"), null);
   assert.throws(() => builderConfig("canary"), /template commit/);
-  const config = builderConfig("canary", { templateRef: SHA, bizRef: "canary" }) as Record<string, any>;
+  const config = builderConfig("canary", { templateRef: SHA, extensionRef: "canary" }) as Record<string, any>;
   assert.equal(config.extends, "electron-builder.yml");
   assert.equal(config.appId, "dev.fyso.desktop.canary");
   assert.equal(config.productName, "Fyso Canary");
@@ -98,7 +98,7 @@ test("stable packages from electron-builder.yml alone; canary extends it with a 
   assert.equal(config.publish.url, "https://github.com/fyso-dev/agentic-framework/releases/download/desktop-canary");
   assert.deepEqual(config.extraMetadata, {
     name: "fyso-desktop-canary", productName: "Fyso Canary", desktopName: "fyso-canary.desktop",
-    fysoChannel: "canary", fysoTemplateRef: SHA, fysoBizRef: "canary",
+    fysoChannel: "canary", fysoTemplateRef: SHA, fysoExtensionRef: "canary",
   });
   assert.equal(config.deb.packageName, "fyso-canary");
   assert.equal(config.nsis.artifactName, "Fyso-Canary-Setup-${version}-${arch}.${ext}");

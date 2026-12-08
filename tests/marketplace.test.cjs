@@ -92,3 +92,75 @@ test('gh: shorthand expands to a GitHub git URL',()=>fixture(({root})=>{
   const result=spawnSync(process.execPath,['-e',code],{cwd:root,env:{...process.env,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH},encoding:'utf8'});
   assert.equal(result.stdout.trim(),'https://github.com/fyso-dev/fyso-extensions.git /abs/path',result.stderr);
 }));
+
+test('a catalog that follows a ref installs and updates its extensions at that ref when they have it',()=>fixture(({base,put,run})=>{
+  const sample=ext(base,'ext-sample',['v1.0.0']);
+  git(sample,'checkout','-qb','canary');fs.writeFileSync(path.join(sample,'new.txt'),'x');git(sample,'add','.');git(sample,'commit','-qm','canary work');
+  const head=git(sample,'rev-parse','HEAD').trim();
+  const plain=ext(base,'ext-plain',['v2.0.0']);
+  const cat=catalog(base,'cat',[{id:'sample',src:sample},{id:'plain',src:plain}]);
+  put('project/marketplaces.yaml',`- source: ${cat}\n  follow: canary\n`);
+  // Copier's describe of the canary head: already there, no update.
+  put('.copier-answers.ext-sample.yml',`_commit: v1.0.0-1-g${head.slice(0,7)}\n_src_path: ${sample}\n`);
+  put('.copier-answers.ext-plain.yml',`_commit: v1.0.0\n_src_path: ${plain}\n`);
+  const result=run('json');assert.equal(result.status,0,result.stderr);
+  const data=JSON.parse(result.stdout);
+  assert.deepEqual(data.catalogs,[{source:cat,name:'cat',follow:'canary'}]);
+  const [s,p]=data.extensions;
+  assert.equal(s.latest,'canary');assert.equal(s.follows,'canary');assert.equal(s.update,false);
+  // A repo without the followed ref keeps its latest release, compared as versions.
+  assert.equal(p.latest,'v2.0.0');assert.equal(p.follows,undefined);assert.equal(p.update,true);
+  assert.equal(run('resolve','sample').stdout.trim(),`${sample}\tcanary`);
+  assert.equal(run('resolve','plain').stdout.trim(),`${plain}\tv2.0.0`);
+  // The followed branch moved past the install: an update.
+  put('.copier-answers.ext-sample.yml',`_commit: v1.0.0\n_src_path: ${sample}\n`);
+  assert.equal(JSON.parse(run('json').stdout).extensions[0].update,true);
+}));
+
+test('without follow, a ref branch of the extension changes nothing',()=>fixture(({base,put,run})=>{
+  const sample=ext(base,'ext-sample',['v1.0.0']);
+  git(sample,'checkout','-qb','canary');
+  const cat=catalog(base,'cat',[{id:'sample',src:sample}]);
+  put('project/marketplaces.yaml',`- ${cat}\n`);
+  const [s]=JSON.parse(run('json').stdout).extensions;
+  assert.equal(s.latest,'v1.0.0');assert.equal(s.follows,undefined);
+  assert.equal(run('resolve','sample').stdout.trim(),`${sample}\tv1.0.0`);
+}));
+
+test('an invalid marketplaces.yaml item or followed ref is refused',()=>fixture(({base,put,run})=>{
+  const cat=catalog(base,'cat',[]);
+  for(const bad of [`- {source: ${cat}, follow: "-x"}\n`,`- {source: ${cat}, other: 1}\n`,`- {follow: canary}\n`,`- 3\n`]){
+    put('project/marketplaces.yaml',bad);
+    const result=run('json');assert.equal(result.status,1,bad);assert.match(result.stderr,/expected a list of git sources/);
+  }
+}));
+
+test('ext:follow makes every catalog follow a ref, keeps comments, and commits only that file',()=>fixture(({root,put})=>{
+  git(root,'init','-q');
+  put('project/marketplaces.yaml','# Catalogs.\n- gh:fyso-dev/fyso-extensions\n# Private one.\n- {source: gh:acme/catalog, follow: old}\n');
+  put('other.txt','uncommitted');
+  git(root,'add','project');git(root,'commit','-qm','init');
+  const env={...process.env,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@example.invalid',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@example.invalid'};
+  const follow=ref=>spawnSync(process.execPath,['framework/scripts/ext.cjs','follow',ref],{cwd:root,env,encoding:'utf8'});
+  const ok=follow('canary');assert.equal(ok.status,0,ok.stderr);
+  const text=fs.readFileSync(path.join(root,'project/marketplaces.yaml'),'utf8');
+  assert.match(text,/# Catalogs\./);assert.match(text,/# Private one\./);
+  const code="const {sources}=require('./framework/scripts/marketplace.cjs');console.log(JSON.stringify(sources()))";
+  const listed=spawnSync(process.execPath,['-e',code],{cwd:root,env,encoding:'utf8'});
+  assert.deepEqual(JSON.parse(listed.stdout),[{source:'gh:fyso-dev/fyso-extensions',follow:'canary'},{source:'gh:acme/catalog',follow:'canary'}]);
+  assert.equal(git(root,'log','-1','--format=%s').trim(),'ext: follow canary');
+  assert.deepEqual(git(root,'show','--name-only','--format=','HEAD').trim().split('\n'),['project/marketplaces.yaml']);
+  assert.match(git(root,'status','--porcelain'),/\?\? other\.txt/);
+  // Again: nothing changes, nothing is committed.
+  assert.equal(follow('canary').status,0);assert.equal(git(root,'rev-list','--count','HEAD').trim(),'2');
+  const bad=follow('--x');assert.equal(bad.status,1);assert.match(bad.stderr,/Usage: ext\.cjs follow/);
+}));
+
+test('without project/marketplaces.yaml, ext:follow writes the official catalog followed',()=>fixture(({root})=>{
+  git(root,'init','-q');git(root,'commit','-q','--allow-empty','-m','init');
+  const env={...process.env,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@example.invalid',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@example.invalid'};
+  const ok=spawnSync(process.execPath,['framework/scripts/ext.cjs','follow','canary'],{cwd:root,env,encoding:'utf8'});assert.equal(ok.status,0,ok.stderr);
+  const code="const {sources}=require('./framework/scripts/marketplace.cjs');console.log(JSON.stringify(sources()))";
+  const listed=spawnSync(process.execPath,['-e',code],{cwd:root,env,encoding:'utf8'});
+  assert.deepEqual(JSON.parse(listed.stdout),[{source:'gh:fyso-dev/fyso-extensions',follow:'canary'}]);
+}));

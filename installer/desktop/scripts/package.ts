@@ -6,12 +6,12 @@
 // built on its own runner, and publish-preview.sh merges the two into latest-mac.yml.
 // FYSO_CHANNEL=canary builds the canary package (D114, src/shared/channel.ts): another app that
 // installs next to the stable one. It bakes the framework commit it is built from (this
-// checkout's HEAD) and the fyso-ext-biz ref (FYSO_CANARY_BIZ_REF, default `canary`).
+// checkout's HEAD) and the ref its environments' extensions follow (FYSO_CANARY_EXTENSION_REF, default `canary`).
 import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { builderConfig, CANARY_BIZ_REF, parseChannel } from "../src/shared/channel.ts";
+import { builderConfig, CANARY_EXTENSION_REF, parseChannel } from "../src/shared/channel.ts";
 
 const root = join(import.meta.dirname, "..");
 const args = ["--publish", "never"];
@@ -38,12 +38,12 @@ if (channel !== "stable") {
   if (unpacked) throw new Error("The unpacked preview ZIP is stable only");
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
   const templateRef = head.stdout.trim();
-  const bizRef = process.env.FYSO_CANARY_BIZ_REF || CANARY_BIZ_REF;
+  const extensionRef = process.env.FYSO_CANARY_EXTENSION_REF || CANARY_EXTENSION_REF;
   const config = join(root, ".data", `electron-builder.${channel}.json`);
   mkdirSync(join(root, ".data"), { recursive: true });
-  writeFileSync(config, JSON.stringify(builderConfig(channel, { templateRef, bizRef }), null, 2) + "\n");
+  writeFileSync(config, JSON.stringify(builderConfig(channel, { templateRef, extensionRef }), null, 2) + "\n");
   args.push("--config", config);
-  console.log(`package: ${channel} channel, template ${templateRef}, fyso-ext-biz ${bizRef}`);
+  console.log(`package: ${channel} channel, template ${templateRef}, extensions ${extensionRef}`);
 }
 if (process.platform === "darwin" && !process.env.CSC_LINK) args.push("-c.mac.identity=-");
 const cli = join(root, "node_modules", "electron-builder", "cli.js");

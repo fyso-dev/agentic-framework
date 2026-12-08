@@ -40,10 +40,11 @@ Multiple extensions sharing a need justifies evaluating a shared primitive; it d
 
 | Action | Command | What it runs |
 |---|---|---|
-| Install | `mise run ext:add <id\|src> [-- copier args]` | A bare id is resolved through the catalogs (§8) and pinned to its latest tag. `copier copy --trust <src> . -d extension_port=<first free>` then `mise trust` on the new conf.d file, regenerate `.mcp.json` and panel config |
+| Install | `mise run ext:add <id\|src> [-- copier args]` | A bare id is resolved through the catalogs (§8) and pinned to its latest tag, or to its catalog's followed ref (§8). `copier copy --trust <src> . -d extension_port=<first free>` then `mise trust` on the new conf.d file, regenerate `.mcp.json` and panel config |
 | Upgrade | `mise run ext:update [<ext>]` | `copier update --trust --answers-file <f>` for one extension or each `.copier-answers.ext-*.yml`. Copier refuses a dirty tree, so when one upgrade changes files the task stops and asks for a commit before the next |
 | List | `mise run ext:list` | id, source, version (`_commit`) from each answers file |
 | Search | `mise run ext:search [text]` | catalog entries with their latest tag and install state (§8) |
+| Follow a ref | `mise run ext:follow <ref>` | every catalog of `project/marketplaces.yaml` follows the branch or tag `<ref>` (§8); one commit of that file only (`ext: follow <ref>`) |
 | Remove | `mise run ext:remove <ext>`, or the panel's Uninstall (`fyso-ext-remove`, §8, D83) | deletes the slot files of §2 and the answers file. Copier has no uninstall |
 
 - Each extension's `copier.yml` sets `_answers_file: .copier-answers.ext-<ext>.yml`. The answers files **are** the list of installed extensions, versioned in git. There is no registry.
@@ -236,6 +237,15 @@ extensions:
 
 **Versions are tags** of the extension repo (`v1.2.0`, `1.2`), read with `git ls-remote --tags`; the highest version-like tag is `latest`. A catalog never stores versions.
 
+**Following a ref (D114).** An item of `project/marketplaces.yaml` may also be a map:
+
+```yaml
+- source: gh:fyso-dev/fyso-extensions
+  follow: canary            # a branch or tag of each extension's own repo
+```
+
+Then each extension of that catalog installs and updates at the branch or tag `follow` of its repo when the repo has it, and at its latest release when it does not. `ext:add <id>`, `ext:update` and the panel's install and update all resolve it the same way (`marketplace.cjs resolve` prints `src<TAB>ref`), and the installs and updates are committed as usual. `latest` is then the followed ref, `follows` says so, and `update` is true when that ref names another commit than the installed `_commit` (Copier's `git describe`, such as `v1.2.0-3-gabc1234`). The followed branch must not be rewritten, because Copier's update checks out the installed commit. `mise run ext:follow <ref>` writes `follow` into every item (the official catalog when the file is missing), keeping comments, and commits only that file. The desktop app's canary build runs it in each environment it creates (D114). Without `follow`, nothing changes.
+
 ### `fyso-ext-catalog` (no params) → output `catalog`
 
 `framework/scripts/marketplace.cjs json`, run by Dagu (it uses the network, so it is not part of `up`):
@@ -243,20 +253,21 @@ extensions:
 ```ts
 type Marketplace = {
   collectedAt: string
-  catalogs: { source: string; name: string; error?: string }[]
+  catalogs: { source: string; name: string; follow?: string; error?: string }[]
   extensions: {
     id: string; src: string; catalog: string
     name: string; name_i18n?: Record<string,string>
     description: string; description_i18n?: Record<string,string>
     tags: string[]; homepage?: string
-    latest: string | null      // highest version tag; null when the repo has none
+    latest: string | null      // highest version tag; null when the repo has none; the followed ref when `follows` is set
+    follows?: string           // the catalog's `follow`, when the repo has that ref
     installed: boolean; version: string | null; update: boolean
     error?: string             // the repo could not be read
   }[]
 }
 ```
 
-The panel takes `installed`/`version`/`update` from `extensions.json` (always current) and only `latest` from this output.
+The panel takes `installed`/`version`/`update` from `extensions.json` (always current) and only `latest` from this output. For a followed ref, which has no version to compare, it keeps this output's `update` while the installed version is still the one this output read.
 
 ### `fyso-ext-install` (params `ID`, `MODE` = `add` | `update`) → output `result`
 

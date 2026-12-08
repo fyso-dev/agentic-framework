@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, stat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { CHECKOUT_LINK, extensionArgs, extensionSource, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
+import { CHECKOUT_LINK, extensionArgs, extensionSource, followArgs, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
 import { BizFlow, type BizView } from "../../src/biz/flow.ts";
 import type { Grant } from "../../src/biz/oauth.ts";
 import { parseBizUrl, PRODUCTION_BIZ, type BizUrl } from "../../src/biz/origin.ts";
@@ -195,16 +195,13 @@ test("the install request for a Biz environment: the organization only, the proj
   ]);
 });
 
-test("a canary build installs the catalog extension at its fyso-ext-biz ref; a local checkout still wins", () => {
+test("a canary environment follows its extension ref with one task; Biz then installs through the catalog, committed", () => {
+  // The followed ref lives in project/marketplaces.yaml (ext:follow), so `apply add` resolves it.
+  assert.deepEqual(followArgs("canary"), ["run", "ext:follow", "canary"]);
   const binding = { bizUrl: PRODUCTION_BIZ as BizUrl, organization: "acme", projectId: null };
-  assert.deepEqual(extensionSource({}, null), { kind: "catalog" });
-  assert.deepEqual(extensionSource({}, "canary"), { kind: "catalog", ref: "canary" });
-  assert.deepEqual(extensionSource({ FYSO_EXT_BIZ_SOURCE: "/src/fyso-ext-biz" }, "canary"), { kind: "checkout", path: resolve("/src/fyso-ext-biz") });
-  assert.deepEqual(extensionArgs({ kind: "catalog", ref: "canary" }, binding), [
-    "run", "ext:add", "biz", "--", "--defaults", "--vcs-ref", "canary", "-d", "biz_access_organization=acme",
+  assert.deepEqual(extensionArgs(extensionSource({}), binding), [
+    "exec", "--", "framework/scripts/ext.sh", "apply", "add", "biz", "--", "-d", "biz_access_organization=acme",
   ]);
-  const local = { ...binding, bizUrl: parseBizUrl("http://localhost:3000")! };
-  assert.deepEqual(extensionArgs({ kind: "catalog", ref: "canary" }, local, true).slice(7, 9), ["-d", "biz_url=http://localhost:3000"]);
 });
 
 test("hand-off: the grant file is owner-only and in the extension's format; the checkout is linked inside the project", async () => {
