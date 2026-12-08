@@ -12,6 +12,8 @@ import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
+import { accessToken, grantFiles, readGrant, refresh } from "./native-auth.mjs";
+import { ensureTunnel } from "./tunnel.mjs";
 
 // Files curl and this helper create are private to the person.
 process.umask(0o077);
@@ -40,11 +42,60 @@ export function hostUrl(panelUrl, host = "panel") {
 }
 
 /**
+ * The jar text after a response's Set-Cookie headers, in curl's Netscape format. Used for remote
+ * environments, whose gateway is reached over a plain-HTTP tunnel: curl would drop a `Secure`
+ * cookie there (Tinyauth sets it when the project's public scheme is https), so the helper records
+ * the values itself and `cookieHeader` is asked for the public https address. `Max-Age<=0` or a past
+ * `Expires` removes the cookie. Values are never printed.
+ */
+export function recordCookies(jarText, host, setCookies, now = Date.now()) {
+  const lines = String(jarText ?? "").split(/\r?\n/).filter(Boolean);
+  const key = (line) => {
+    const [domain, , path, , , name] = (line.startsWith("#HttpOnly_") ? line.slice(10) : line).split("\t");
+    return `${domain}\t${path}\t${name}`;
+  };
+  const kept = new Map(lines.filter((line) => !line.startsWith("#") || line.startsWith("#HttpOnly_")).map((line) => [key(line), line]));
+  const header = lines.filter((line) => line.startsWith("# ") || line === "#");
+  for (const raw of setCookies ?? []) {
+    const parts = String(raw).split(";").map((part) => part.trim());
+    const eq = parts[0].indexOf("=");
+    if (eq <= 0) continue;
+    const name = parts[0].slice(0, eq);
+    const value = parts[0].slice(eq + 1);
+    let domain = host.toLowerCase();
+    let sub = "FALSE";
+    let path = "/";
+    let secure = "FALSE";
+    let httpOnly = false;
+    let expires = 0;
+    let drop = false;
+    for (const attribute of parts.slice(1)) {
+      const [rawName, ...rest] = attribute.split("=");
+      const field = rawName.toLowerCase();
+      const given = rest.join("=");
+      if (field === "domain" && given) { domain = `.${given.replace(/^\./, "").toLowerCase()}`; sub = "TRUE"; }
+      else if (field === "path" && given.startsWith("/")) path = given;
+      else if (field === "secure") secure = "TRUE";
+      else if (field === "httponly") httpOnly = true;
+      else if (field === "max-age" && /^-?\d+$/.test(given)) {
+        if (Number(given) <= 0) drop = true; else expires = Math.floor(now / 1000) + Number(given);
+      } else if (field === "expires" && !expires) {
+        const time = Date.parse(given);
+        if (Number.isFinite(time)) { if (time <= now) drop = true; else expires = Math.floor(time / 1000); }
+      }
+    }
+    const line = `${httpOnly ? "#HttpOnly_" : ""}${domain}\t${sub}\t${path}\t${secure}\t${expires}\t${name}\t${value}`;
+    if (drop) kept.delete(key(line)); else kept.set(key(line), line);
+  }
+  return [...header, ...kept.values()].join("\n") + "\n";
+}
+
+/**
  * A client of one environment's gateway. `request(method, path, options)` answers
  * `{status, body, url}`; status 0 when the gateway did not answer. No Origin header is sent:
  * the browser guard refuses only a foreign Origin or a cross-site fetch.
  */
-export function gateway({ home, id, panel, curl = "curl" }) {
+export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel = ensureTunnel }) {
   const files = sessionFiles(home, id);
   const origin = hostUrl(panel);
   // curl writes the whole jar when it exits, from what it read when it started: two writers at
@@ -52,7 +103,12 @@ export function gateway({ home, id, panel, curl = "curl" }) {
   // establish or end a session write it inside `writing()`, one process at a time.
   let persist = false;
 
-  function run(method, url, { body, follow = false, timeout = 15 } = {}) {
+  function run(method, url, options = {}) {
+    if (remote) return viaTunnel(method, url, options);
+    return runCurl(method, url, options);
+  }
+
+  function runCurl(method, url, { body, follow = false, timeout = 15 } = {}) {
     ensureDir(files.dir);
     const args = ["-sS", "--max-time", String(timeout), "-b", files.jar, ...(persist ? ["-c", files.jar] : []), "-o", "-",
       "-w", `${MARK}%{http_code} %{url_effective}`, "-H", "Accept: application/json"];
@@ -80,9 +136,81 @@ export function gateway({ home, id, panel, curl = "curl" }) {
     });
   }
 
+  /**
+   * A remote environment (D113): the same request over this environment's SSH tunnel. The address
+   * the person's browser would use stays in the URL and the Host header; only the connection goes to
+   * the tunnel's loopback end. A bearer grant (native sign-in) replaces the cookie session.
+   */
+  async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false } = {}) {
+    let local;
+    try { local = await tunnel({ home, id, target: remote.target, remotePort: remote.port }); } catch { return { status: 0, body: "", url }; }
+    const send = (target, state) => new Promise((resolve) => {
+      const address = new URL(target);
+      const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
+        headers: { Host: address.host, Accept: "application/json", ...headers }, timeout: timeout * 1000 };
+      if (state.token) out.headers.Authorization = `Bearer ${state.token}`;
+      else if (!plain) {
+        let text = "";
+        try { text = readFileSync(files.jar, "utf8"); } catch {}
+        // The gateway is plain HTTP behind the tunnel; the browser's address is the public one.
+        const cookies = cookieHeader(text, `https://${address.host}${address.pathname}`);
+        if (cookies) out.headers.Cookie = cookies;
+      }
+      const payload = state.payload;
+      if (payload !== undefined) {
+        out.headers["Content-Type"] ??= "application/json";
+        out.headers["Content-Length"] = Buffer.byteLength(payload);
+      }
+      const request = httpRequest(out, (answer) => {
+        const chunks = [];
+        answer.on("data", (chunk) => chunks.push(chunk));
+        answer.on("end", () => {
+          if (persist && !state.token && !plain && answer.headers["set-cookie"]) {
+            ensureDir(files.dir);
+            let text = "";
+            try { text = readFileSync(files.jar, "utf8"); } catch {}
+            writeFileSync(files.jar, recordCookies(text, address.hostname, answer.headers["set-cookie"]), { mode: 0o600 });
+            try { chmodSync(files.jar, 0o600); } catch {}
+          }
+          resolve({ status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), location: answer.headers.location });
+        });
+        answer.on("error", () => resolve({ status: 0, body: "" }));
+      });
+      request.on("timeout", () => request.destroy());
+      request.on("error", () => resolve({ status: 0, body: "" }));
+      request.end(payload);
+    });
+    const payload = body === undefined ? (method === "POST" ? "" : undefined) : typeof body === "string" ? body : JSON.stringify(body);
+    const grant = !plain && readGrant(grantFiles(home, id)) ? grantFiles(home, id) : null;
+    const state = { payload, token: grant ? await accessToken({ transport: raw, files: grant }) : null };
+    let target = url;
+    for (let hops = 0; ; hops += 1) {
+      let answer = await send(target, state);
+      if (grant && answer.status === 401 && state.token) {
+        const renewed = await refresh({ transport: raw, files: grant });
+        if (renewed) { state.token = renewed.access_token; answer = await send(target, state); }
+      }
+      if (follow && answer.location && answer.status >= 300 && answer.status < 400 && hops < 5) {
+        target = new URL(answer.location, target).href;
+        continue;
+      }
+      return { status: answer.status, body: answer.body, url: target };
+    }
+  }
+
+  /** The transport of native-auth.mjs: this gateway's panel host, no session of its own. */
+  function raw(method, path, { body, headers } = {}) {
+    return viaTunnel(method, origin + path, { body, headers, plain: true });
+  }
+
   return {
     files,
     origin,
+    remote: remote !== null,
+    raw,
+    grant: () => grantFiles(home, id),
+    async bearer() { const token = await accessToken({ transport: raw, files: grantFiles(home, id) }); return token; },
+    tunnelPort: () => tunnel({ home, id, target: remote.target, remotePort: remote.port }),
     /** `path` on the panel host, or on `host` (omb, dagu) of the same gateway. */
     request(method, path, options = {}) {
       const base = options.host ? hostUrl(panel, options.host) : origin;
@@ -166,14 +294,15 @@ export function cookieHeader(jarText, url, now = Date.now()) {
  * drops it and any cookie, adds the session's cookies read from the jar on each request and
  * streams the answer back without Set-Cookie. Listens on 127.0.0.1 only.
  */
-export function forward({ target, jar }) {
+export function forward({ target, jar, connect = null, bearer = null }) {
   const upstream = new URL(target);
   const token = randomBytes(24).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
-  const send = upstream.protocol === "https:" ? httpsRequest : httpRequest;
+  // A remote environment (D113) is reached through its SSH tunnel: plain HTTP to the tunnel's loopback end.
+  const send = connect || upstream.protocol !== "https:" ? httpRequest : httpsRequest;
   // *.localhost names resolve to ::1 on some systems; the gateway listens on 127.0.0.1.
-  const address = upstream.hostname.endsWith(".localhost") || upstream.hostname === "localhost" ? "127.0.0.1" : upstream.hostname;
-  const server = createServer((req, res) => {
+  const address = connect ? "127.0.0.1" : upstream.hostname.endsWith(".localhost") || upstream.hostname === "localhost" ? "127.0.0.1" : upstream.hostname;
+  const server = createServer(async (req, res) => {
     const given = Buffer.from(String(req.headers.authorization ?? ""));
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
       res.writeHead(401, { "Content-Type": "application/json" }).end('{"error":"unauthorized"}');
@@ -184,9 +313,13 @@ export function forward({ target, jar }) {
     headers.host = upstream.host;
     let text = "";
     try { text = readFileSync(jar, "utf8"); } catch {}
-    const cookies = cookieHeader(text, upstream.origin + (req.url ?? "/"));
-    if (cookies) headers.cookie = cookies;
-    const out = send({ host: address, port: upstream.port || (upstream.protocol === "https:" ? 443 : 80),
+    const token = bearer ? await bearer().catch(() => null) : null;
+    if (token) headers.authorization = `Bearer ${token}`;
+    else {
+      const cookies = cookieHeader(text, `${connect ? "https:" : upstream.protocol}//${upstream.host}${req.url ?? "/"}`);
+      if (cookies) headers.cookie = cookies;
+    }
+    const out = send({ host: address, port: connect ? connect.port : upstream.port || (upstream.protocol === "https:" ? 443 : 80),
       servername: upstream.hostname, method: req.method, path: req.url, headers }, (answer) => {
       const back = { ...answer.headers };
       delete back["set-cookie"];
@@ -203,4 +336,15 @@ export function forward({ target, jar }) {
       resolve({ url: `http://127.0.0.1:${port}`, token, close: () => { server.closeAllConnections?.(); server.close(); } });
     });
   });
+}
+
+/** The client a helper process uses: this environment's gateway, over its SSH tunnel when FYSO_HERDR_REMOTE says so. */
+export function clientFromEnv(env = process.env) {
+  let remote = null;
+  if (env.FYSO_HERDR_REMOTE) {
+    const value = JSON.parse(env.FYSO_HERDR_REMOTE);
+    if (typeof value?.target !== "string" || !Number.isInteger(value.port)) throw new Error("remote");
+    remote = { machine: typeof value.machine === "string" ? value.machine : null, target: value.target, port: value.port };
+  }
+  return gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL, remote });
 }

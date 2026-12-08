@@ -1,0 +1,180 @@
+// One SSH tunnel per remote environment (docs/adr/0008-herdr-remote-environments-ssh.md, decision 3).
+// Herdr has no port forwarding, so a small detached supervisor keeps
+//   ssh -N -L 127.0.0.1:<ephemeral>:127.0.0.1:<gateway port> <target>
+// and restarts it when it drops. Helper processes are short-lived: they call `ensureTunnel`, which
+// reuses the supervisor recorded in `data/fyso/tunnels/<id>.json` or starts one. The local end binds
+// loopback only. No credential travels here: ssh authenticates with the person's own keys
+// (BatchMode: it never prompts), and the tunnel carries what the gateway's login protects.
+//
+//   node tunnel.mjs serve <home> <id> <target> <remote port>     (started by ensureTunnel)
+//   node tunnel.mjs stop <home> <id>
+import { spawn as nodeSpawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer, connect } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+process.umask(0o077);
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const TARGET = /^[A-Za-z0-9_.@:%\[\]-]{1,255}$/;
+/** A supervisor nobody asked for in this long exits and takes its ssh with it. */
+export const IDLE_MS = 15 * 60 * 1000;
+
+export function tunnelFiles(home, id) {
+  if (typeof home !== "string" || !home.startsWith("/") || !ID.test(id ?? "")) throw new Error("tunnel");
+  const dir = join(home, "data", "fyso", "tunnels");
+  return { dir, state: join(dir, `${id}.json`), lock: join(dir, `${id}.lock`) };
+}
+
+/** The ssh argv: loopback-only local end, no prompts, fail when the forward cannot be made, keep-alives. */
+export function tunnelArgv({ target, localPort, remotePort }) {
+  if (!TARGET.test(target ?? "") || target.startsWith("-")) throw new Error("ssh target");
+  for (const port of [localPort, remotePort]) if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("port");
+  return ["-N", "-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+    "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=15",
+    "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new",
+    "--", target];
+}
+
+function ensureDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+}
+
+export function readTunnel(files) {
+  try { return JSON.parse(readFileSync(files.state, "utf8")); } catch { return null; }
+}
+
+function writeTunnel(files, state) {
+  ensureDir(files.dir);
+  writeFileSync(files.state, JSON.stringify(state) + "\n", { mode: 0o600 });
+}
+
+const realDeps = {
+  spawn: nodeSpawn,
+  alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } },
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now: () => Date.now(),
+  reachable: (port) => new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port }, () => { socket.destroy(); resolve(true); });
+    socket.on("error", () => resolve(false));
+    socket.setTimeout(1500, () => { socket.destroy(); resolve(false); });
+  }),
+  freePort: () => new Promise((resolve, reject) => {
+    const server = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  }),
+};
+
+/**
+ * The supervisor loop: keep ssh running, restart it with a growing pause, pick a new local port when
+ * ssh dies at once (the port was taken), and stop when nobody has asked for the tunnel for IDLE_MS
+ * or `stopped()` says so. Returns when it stops.
+ */
+export async function supervise({ files, target, remotePort, stopped = () => false, idleMs = IDLE_MS, onChild = () => {} }, deps = realDeps) {
+  let localPort = await deps.freePort();
+  let pause = 1000;
+  for (;;) {
+    if (stopped()) return;
+    const startedAt = deps.now();
+    writeTunnel(files, { pid: process.pid, port: localPort, target, remotePort, startedAt });
+    const child = deps.spawn("ssh", tunnelArgv({ target, localPort, remotePort }), { stdio: "ignore" });
+    onChild(child);
+    const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); });
+    let idle = false;
+    const watch = (async () => {
+      for (;;) {
+        await deps.sleep(10_000);
+        let touched = startedAt;
+        try { touched = statSync(files.state).mtimeMs; } catch { return true; }
+        if (stopped() || deps.now() - touched > idleMs) { idle = true; return true; }
+      }
+    })();
+    const result = await Promise.race([exited.then(() => "exit"), watch.then(() => "idle")]);
+    if (result === "idle" || idle) { child.kill?.(); return; }
+    if (stopped()) return;
+    // ssh died at once: the local port is probably taken; otherwise the network dropped.
+    if (deps.now() - startedAt < 3000) {
+      pause = Math.min(pause * 2, 30_000);
+      localPort = await deps.freePort();
+    } else {
+      pause = 1000;
+    }
+    await deps.sleep(pause);
+  }
+}
+
+/** The local port of this environment's tunnel, starting its supervisor when none is alive. */
+export async function ensureTunnel({ home, id, target, remotePort, script = fileURLToPath(import.meta.url), waitMs = 20_000 }, deps = realDeps) {
+  const files = tunnelFiles(home, id);
+  tunnelArgv({ target, localPort: 1, remotePort }); // validates both
+  ensureDir(files.dir);
+  const usable = (state) => state && state.target === target && state.remotePort === remotePort && deps.alive(state.pid);
+  const touch = () => { try { const t = new Date(); utimesSync(files.state, t, t); } catch {} };
+  const ready = async (limit) => {
+    for (let waited = 0; waited <= limit; waited += 250) {
+      const state = readTunnel(files);
+      if (usable(state) && await deps.reachable(state.port)) { touch(); return state.port; }
+      if (waited < limit) await deps.sleep(250);
+    }
+    return null;
+  };
+  const first = readTunnel(files);
+  if (usable(first)) {
+    // A supervisor between two ssh runs answers within a few seconds.
+    const port = await ready(first && await deps.reachable(first.port) ? 0 : 6000);
+    if (port) return port;
+  }
+  // One caller starts the supervisor; the others wait for it.
+  let owner = false;
+  try {
+    mkdirSync(files.lock, { mode: 0o700 });
+    owner = true;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    try { if (deps.now() - statSync(files.lock).mtimeMs > 60_000) rmdirSync(files.lock); } catch {}
+  }
+  if (owner) {
+    try {
+      const again = readTunnel(files);
+      if (!usable(again)) {
+        if (again && deps.alive(again.pid)) { try { process.kill(again.pid, "SIGTERM"); } catch {} }
+        rmSync(files.state, { force: true });
+        const child = deps.spawn(process.execPath, [script, "serve", home, id, target, String(remotePort)],
+          { detached: true, stdio: "ignore", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
+        child.unref?.();
+      }
+    } finally {
+      try { rmdirSync(files.lock); } catch {}
+    }
+  }
+  const port = await ready(waitMs);
+  if (!port) throw Object.assign(new Error("tunnel"), { reason: "ssh" });
+  return port;
+}
+
+export function stopTunnel({ home, id }) {
+  const files = tunnelFiles(home, id);
+  const state = readTunnel(files);
+  rmSync(files.state, { force: true });
+  if (state?.pid) { try { process.kill(state.pid, "SIGTERM"); } catch {} }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const [command, home, id, target, remotePort] = process.argv.slice(2);
+  if (command === "serve") {
+    const files = tunnelFiles(home, id);
+    let stop = false;
+    let ssh = null;
+    const quit = () => { stop = true; try { ssh?.kill(); } catch {} rmSync(files.state, { force: true }); process.exit(0); };
+    process.on("SIGTERM", quit);
+    process.on("SIGINT", quit);
+    await supervise({ files, target, remotePort: Number(remotePort), stopped: () => stop, onChild: (child) => { ssh = child; } });
+    rmSync(files.state, { force: true });
+  } else if (command === "stop") {
+    stopTunnel({ home, id });
+  }
+}

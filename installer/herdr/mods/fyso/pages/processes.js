@@ -4,9 +4,8 @@
 // person's framework policy `framework:machine:write` applies, as in the home).
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec } from "herdr";
 import { badge, button, card, cardHead, dot, eyebrow, icon, mono, pageHeader, rule } from "../ui.js";
-import { processLogs } from "../project.js";
+import { hostExec, processLogs } from "../project.js";
 import { clockLabel } from "../lib.js";
 import { formatAge, processRows, restartable, summarize, tone } from "./processes-data.js";
 import { parseLine } from "./logs-data.js";
@@ -28,7 +27,7 @@ function restart(view, project, state, cx, names) {
   cx.notify();
   cx.spawn(async (cx) => {
     const results = await Promise.all(list.map((name) =>
-      exec("curl", ["-fsS", "--max-time", "5", "--unix-socket", project.socket, "-X", "POST",
+      hostExec(project, "curl", ["-fsS", "--max-time", "5", "--unix-socket", project.socket, "-X", "POST",
         `http://localhost/process/restart/${encodeURIComponent(name)}`]).catch(() => ({ code: 1 }))));
     const good = results.every((result) => result.code === 0);
     view.toast(good ? "restarted" : "restartFailed", good ? "success" : "error", { count: list.length });

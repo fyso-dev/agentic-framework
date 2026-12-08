@@ -226,5 +226,17 @@
   "close": "Close",
   "retry": "Retry",
   "loadingData": "Loading…",
-  "dataUnavailable": "The data could not be read."
+  "dataUnavailable": "The data could not be read.",
+  "palette.addRemote": "Fyso: Add remote environment",
+  "palette.mode.machine": "Machine (hc machine)",
+  "palette.mode.folder": "Folder of the environment on that machine",
+  "remote.machines": "Machines",
+  "remote.viaHint": "added with --via: not operable yet",
+  "remote.notOperable": "{name} is not an SSH machine this shell can operate.",
+  "remote.exists": "That environment is already in the list.",
+  "remote.added": "Environment added on {name}.",
+  "remote.noPublicUrl": "This environment has no public address; its panel cannot be opened from this computer.",
+  "state.offline": "Machine not reachable",
+  "state.unsupported": "Machine added with --via: not supported",
+  "signin.sshUnavailable": "Sign-in is not available over SSH for this environment."
 }

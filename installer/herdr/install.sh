@@ -34,7 +34,7 @@ mkdir -p "$app_home/mods" "$app_home/layouts"
 staging=$(mktemp -d "$app_home/.fyso-install.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 mkdir -p "$staging/fyso/locales/pages" "$staging/fyso/icons" "$staging/fyso/shared" "$staging/fyso/pages" "$staging/fyso-toast"
-files=(main.js lib.js project.js dag.js services.mjs gateway.mjs ext-host.mjs ext-views.mjs session.mjs ui.js mascot.js mod.json)
+files=(main.js lib.js project.js dag.js services.mjs gateway.mjs tunnel.mjs native-auth.mjs ext-host.mjs ext-views.mjs session.mjs ui.js mascot.js mod.json)
 # The desktop app's own sign-in files (installer/desktop), copied rather than linked.
 shared=(panel-sign-in.ts panel-biz-session.ts loopback.ts)
 for file in "${files[@]}"; do
@@ -60,7 +60,7 @@ const folder = process.argv[2];
 const manifest = JSON.parse(fs.readFileSync(`${folder}/mod.json`, "utf8"));
 const locale = /^en(?:\b|[_-])/i.test(process.env.LANG ?? "") ? "en" : "es";
 const strings = JSON.parse(fs.readFileSync(`${folder}/locales/${locale}.json`, "utf8"));
-manifest.palette = ["open", "start", "stop", "panel", "newAgent", "doctor", "chat", "runflow"].map((action) => ({
+manifest.palette = ["open", "start", "stop", "panel", "newAgent", "doctor", "chat", "runflow", "addRemote"].map((action) => ({
   title: strings[`palette.${action}`], command: `fyso.${action}`, words: "fyso",
 }));
 fs.writeFileSync(`${folder}/mod.json`, JSON.stringify(manifest, null, 2) + "\n");

@@ -1,0 +1,367 @@
+// Remote environments over SSH in the Herdr shell (D113, docs/adr/0008-herdr-remote-environments-ssh.md):
+// tunnel argv and lifecycle, cookie recording, native sign-in (PKCE, discovery, grant files), and that
+// no secret reaches an argv. No ssh, no browser and no machine is involved: spawn, transport and the
+// loopback listener are injected.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const modDir = path.join(__dirname, "..", "installer", "herdr", "mods", "fyso");
+const load = (file) => import(pathToFileURL(path.join(modDir, file)).href);
+const mode = (file) => fs.statSync(file).mode & 0o777;
+const home = () => fs.mkdtempSync(path.join(os.tmpdir(), "fyso-remote-"));
+const finish = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+
+// ---- tunnel ---------------------------------------------------------------------------------
+
+test("tunnel argv: loopback-only forward, no prompts, fail on forward error, keep-alives, target after --", async () => {
+  const { tunnelArgv } = await load("tunnel.mjs");
+  const argv = tunnelArgv({ target: "skalo@mac-mini.tail.ts.net", localPort: 50123, remotePort: 8500 });
+  assert.deepEqual(argv.slice(0, 3), ["-N", "-L", "127.0.0.1:50123:127.0.0.1:8500"]);
+  for (const option of ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=15"]) assert.ok(argv.includes(option), option);
+  assert.deepEqual(argv.slice(-2), ["--", "skalo@mac-mini.tail.ts.net"]);
+  assert.throws(() => tunnelArgv({ target: "-oProxyCommand=x", localPort: 1, remotePort: 2 }));
+  assert.throws(() => tunnelArgv({ target: "a b", localPort: 1, remotePort: 2 }));
+  assert.throws(() => tunnelArgv({ target: "host", localPort: 0, remotePort: 2 }));
+  assert.ok(!argv.some((word) => /password|token|secret/i.test(word)));
+});
+
+function fakeSsh() {
+  const children = [];
+  const spawned = [];
+  return {
+    children, spawned,
+    spawn(command, argv) {
+      const child = new EventEmitter();
+      child.killed = false;
+      child.kill = () => { child.killed = true; child.emit("exit", null); };
+      children.push(child);
+      spawned.push([command, argv]);
+      return child;
+    },
+  };
+}
+
+const until = async (condition) => { for (let i = 0; i < 200 && !condition(); i += 1) await new Promise((r) => setImmediate(r)); assert.ok(condition(), "condition"); };
+
+test("tunnel supervisor: restarts ssh when it drops, picks a new port when it dies at once, stops idle", async () => {
+  const { supervise, tunnelFiles, readTunnel } = await load("tunnel.mjs");
+  const dir = home();
+  try {
+    const files = tunnelFiles(dir, "env-1");
+    fs.mkdirSync(files.dir, { recursive: true });
+    const ssh = fakeSsh();
+    let clock = Date.now();
+    let release;
+    const ports = [51001, 51002, 51003];
+    const deps = {
+      spawn: ssh.spawn, now: () => clock, freePort: async () => ports.shift(),
+      // the idle watcher sleeps 10 s; backoff pauses return at once
+      sleep: (ms) => ms === 10000 ? new Promise((resolve) => { release = resolve; }) : new Promise((r) => setImmediate(r)),
+    };
+    let stop = false;
+    const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
+    await until(() => ssh.children.length === 1);
+    assert.equal(readTunnel(files).port, 51001);
+    assert.equal(mode(files.state), 0o600);
+    // The connection drops after a long run: same port, ssh started again.
+    clock += 60_000;
+    ssh.children[0].emit("exit", 255);
+    await until(() => ssh.children.length === 2);
+    assert.equal(readTunnel(files).port, 51001);
+    assert.equal(ssh.spawned[1][0], "ssh");
+    assert.ok(ssh.spawned[1][1].includes("127.0.0.1:51001:127.0.0.1:8500"));
+    // ssh dies immediately (forward failed: port taken): another local port.
+    ssh.children[1].emit("exit", 255);
+    await until(() => ssh.children.length === 3);
+    assert.equal(readTunnel(files).port, 51002);
+    // Nobody asked for the tunnel for a long time: ssh is killed and the supervisor ends.
+    clock += 3 * 60 * 60 * 1000;
+    release();
+    await done;
+    assert.ok(ssh.children[2].killed);
+    stop = true;
+  } finally {
+    finish(dir);
+  }
+});
+
+test("ensureTunnel reuses a live supervisor, starts a detached one otherwise, and reports failure", async () => {
+  const { ensureTunnel, tunnelFiles } = await load("tunnel.mjs");
+  const dir = home();
+  try {
+    const files = tunnelFiles(dir, "env-2");
+    fs.mkdirSync(files.dir, { recursive: true });
+    const base = { home: dir, id: "env-2", target: "u@h", remotePort: 8500, script: "/x/tunnel.mjs" };
+    const spawns = [];
+    const deps = {
+      spawn: (command, argv, options) => { spawns.push({ command, argv, options }); return { unref() {} }; },
+      alive: (pid) => pid === 4242, sleep: async () => {}, now: () => Date.now(), reachable: async (port) => port === 52000,
+    };
+    // A supervisor is already running for this target: nothing is spawned.
+    fs.writeFileSync(files.state, JSON.stringify({ pid: 4242, port: 52000, target: "u@h", remotePort: 8500 }));
+    assert.equal(await ensureTunnel(base, deps), 52000);
+    assert.equal(spawns.length, 0);
+    // The target changed: a new supervisor starts, detached, with the values in argv and no secrets.
+    await assert.rejects(ensureTunnel({ ...base, target: "other@h", waitMs: 250 }, deps), { reason: "ssh" });
+    assert.equal(spawns.length, 1);
+    assert.equal(spawns[0].options.detached, true);
+    assert.deepEqual(spawns[0].argv.slice(1), ["serve", dir, "env-2", "other@h", "8500"]);
+    assert.equal(mode(files.dir), 0o700);
+  } finally {
+    finish(dir);
+  }
+});
+
+// ---- cookies and the gateway over the tunnel -------------------------------------------------
+
+test("Set-Cookie values are recorded into the jar, Secure included, and removed by Max-Age=0", async () => {
+  const { recordCookies, cookieHeader } = await load("gateway.mjs");
+  const now = Date.UTC(2026, 11, 7);
+  let jar = recordCookies("", "panel.skalo.example", [
+    "tinyauth-session-abc=VALUE1; Path=/; Domain=skalo.example; Secure; HttpOnly; Max-Age=3600; SameSite=Lax",
+    "other=1; Path=/",
+  ], now);
+  assert.match(jar, /^#HttpOnly_\.skalo\.example\tTRUE\t\/\tTRUE\t\d+\ttinyauth-session-abc\tVALUE1$/m);
+  // curl would not send a Secure cookie to a plain-HTTP tunnel; the helper asks for the public address.
+  assert.equal(cookieHeader(jar, "https://panel.skalo.example/api/session", now), "tinyauth-session-abc=VALUE1; other=1");
+  jar = recordCookies(jar, "panel.skalo.example", ["tinyauth-session-abc=VALUE2; Path=/; Domain=skalo.example; Secure; HttpOnly; Max-Age=3600"], now);
+  assert.equal(cookieHeader(jar, "https://panel.skalo.example/", now), "tinyauth-session-abc=VALUE2; other=1");
+  jar = recordCookies(jar, "panel.skalo.example", ["tinyauth-session-abc=; Path=/; Domain=skalo.example; Max-Age=0"], now);
+  assert.equal(cookieHeader(jar, "https://panel.skalo.example/", now), "other=1");
+});
+
+function listen(handler) {
+  return new Promise((resolve) => { const server = http.createServer(handler).listen(0, "127.0.0.1", () => resolve(server)); });
+}
+
+test("remote gateway: password login cookie lands in a 0600 jar and is sent back; Host is the public one", async () => {
+  const { gateway } = await load("gateway.mjs");
+  const dir = home();
+  const seen = [];
+  const server = await listen((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      seen.push({ method: req.method, url: req.url, host: req.headers.host, cookie: req.headers.cookie, authorization: req.headers.authorization, body });
+      if (req.url === "/api/user/login") res.writeHead(200, { "Set-Cookie": "tinyauth-session-x=SECRETVALUE; Path=/; Domain=skalo.example; Secure; HttpOnly" }).end("{}");
+      else res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+    });
+  });
+  try {
+    const client = gateway({ home: dir, id: "env-3", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: async (options) => { assert.equal(options.target, "u@h"); assert.equal(options.remotePort, 8500); return server.address().port; } });
+    assert.equal(client.remote, true);
+    const login = await client.writing(() => client.url("POST", "https://auth.skalo.example/api/user/login", { body: JSON.stringify({ username: "admin", password: "pw-in-body" }) }));
+    assert.equal(login.status, 200);
+    assert.equal(mode(client.files.jar), 0o600);
+    assert.equal(mode(client.files.dir), 0o700);
+    const answer = await client.request("GET", "/api/session");
+    assert.equal(answer.status, 200);
+    assert.equal(seen[0].host, "auth.skalo.example");
+    assert.equal(seen[0].body, JSON.stringify({ username: "admin", password: "pw-in-body" }));
+    assert.equal(seen[1].host, "panel.skalo.example");
+    assert.equal(seen[1].cookie, "tinyauth-session-x=SECRETVALUE");
+    assert.equal(seen[1].authorization, undefined);
+  } finally {
+    server.close();
+    finish(dir);
+  }
+});
+
+test("remote gateway: a bearer grant replaces cookies, refreshes on 401 and keeps files private", async () => {
+  const { gateway } = await load("gateway.mjs");
+  const { grantFiles, writeGrant, readGrant } = await load("native-auth.mjs");
+  const dir = home();
+  const seen = [];
+  const server = await listen((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      seen.push({ url: req.url, host: req.headers.host, cookie: req.headers.cookie, authorization: req.headers.authorization, body });
+      if (req.url === "/extensions/biz/native/token") {
+        return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ access_token: "new-access", token_type: "Bearer", expires_in: 3600, refresh_token: "new-refresh" }));
+      }
+      if (req.headers.authorization === "Bearer new-access") return res.writeHead(200, { "Content-Type": "application/json" }).end('{"capabilities":["app:panel"]}');
+      res.writeHead(401).end();
+    });
+  });
+  try {
+    const files = grantFiles(dir, "env-4");
+    writeGrant(files, { access_token: "old-access", refresh_token: "old-refresh", expires_at: Date.now() + 3600_000,
+      token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
+    assert.equal(mode(files.file), 0o600);
+    assert.equal(mode(files.dir), 0o700);
+    const client = gateway({ home: dir, id: "env-4", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: async () => server.address().port });
+    const answer = await client.request("GET", "/api/panel-access");
+    assert.equal(answer.status, 200);
+    assert.deepEqual(seen.map((s) => [s.url, s.authorization]), [
+      ["/api/panel-access", "Bearer old-access"],
+      ["/extensions/biz/native/token", undefined],
+      ["/api/panel-access", "Bearer new-access"],
+    ]);
+    assert.ok(seen.every((s) => s.cookie === undefined && s.host === "panel.skalo.example"));
+    // The refresh token travelled in the body, not in a header or the URL.
+    assert.deepEqual(JSON.parse(seen[1].body), { grant_type: "refresh_token", refresh_token: "old-refresh" });
+    assert.equal(readGrant(files).access_token, "new-access");
+    assert.equal(readGrant(files).refresh_token, "new-refresh");
+    assert.equal(mode(files.file), 0o600);
+  } finally {
+    server.close();
+    finish(dir);
+  }
+});
+
+// ---- native sign-in ---------------------------------------------------------------------------
+
+const discovery = {
+  version: 1, issuer: "https://fyso.biz", authorization_endpoint: "https://fyso.biz/oauth/authorize",
+  client_id: "client-123", scope: "framework_access", token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout",
+};
+
+test("discovery: 404 means no native sign-in; foreign endpoints and odd paths are refused", async () => {
+  const { discover, validDiscovery } = await load("native-auth.mjs");
+  assert.deepEqual(await discover(async () => ({ status: 404, body: "" })), { kind: "none" });
+  assert.deepEqual(await discover(async () => ({ status: 502, body: "" })), { kind: "unavailable" });
+  assert.deepEqual(await discover(async () => { throw new Error("down"); }), { kind: "unavailable" });
+  const ok = await discover(async (method, p) => { assert.equal(method, "GET"); assert.equal(p, "/.well-known/fyso-native-sign-in"); return { status: 200, body: JSON.stringify(discovery) }; });
+  assert.equal(ok.kind, "ok");
+  assert.equal(ok.doc.client_id, "client-123");
+  assert.equal(validDiscovery({ ...discovery, authorization_endpoint: "https://evil.example/oauth/authorize" }), null);
+  assert.equal(validDiscovery({ ...discovery, issuer: "http://fyso.biz", authorization_endpoint: "http://fyso.biz/a" }), null);
+  assert.equal(validDiscovery({ ...discovery, token_path: "//evil.example/x" }), null);
+  assert.equal(validDiscovery({ ...discovery, logout_path: "/a/../b" }), null);
+  assert.equal(validDiscovery({ ...discovery, version: 2 }), null);
+});
+
+test("PKCE: S256 challenge of the verifier; the authorize URL carries it, the state and a loopback redirect", async () => {
+  const { pkce, authorizeUrl } = await load("native-auth.mjs");
+  const secrets = pkce();
+  assert.equal(secrets.challenge, crypto.createHash("sha256").update(secrets.verifier).digest("base64url"));
+  assert.ok(secrets.verifier.length >= 43 && secrets.state.length >= 16);
+  assert.notEqual(pkce().verifier, secrets.verifier);
+  const url = new URL(authorizeUrl(discovery, { redirectUri: "http://127.0.0.1:50999/callback", state: "st", challenge: secrets.challenge }));
+  assert.equal(url.origin + url.pathname, "https://fyso.biz/oauth/authorize");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    response_type: "code", client_id: "client-123", redirect_uri: "http://127.0.0.1:50999/callback", scope: "framework_access",
+    state: "st", code_challenge: secrets.challenge, code_challenge_method: "S256",
+  });
+});
+
+test("native sign-in: code goes to the extension in the body, grant is written 0600 in a 0700 folder, nothing secret in the browser URL", async () => {
+  const { signIn, grantFiles, readGrant, accessToken, logout } = await load("native-auth.mjs");
+  const dir = home();
+  try {
+    const files = grantFiles(dir, "env-5");
+    const calls = [];
+    let opened;
+    let expectedState;
+    const transport = async (method, p, { body, headers } = {}) => {
+      calls.push({ method, path: p, body, headers });
+      if (p === discovery.token_path) return { status: 200, body: JSON.stringify({ access_token: "opaque-access", token_type: "Bearer", expires_in: 3600, refresh_token: "opaque-refresh" }) };
+      return { status: 204, body: "" };
+    };
+    const loopback = async (state) => {
+      expectedState = state;
+      return { redirectUri: "http://127.0.0.1:50888/callback", cancel() {}, result: Promise.resolve({ kind: "code", code: "the-code" }) };
+    };
+    const outcome = await signIn({ transport, doc: discovery, files, loopback, openBrowser: async (url) => { opened = url; } });
+    assert.equal(outcome, "signed-in");
+    const url = new URL(opened);
+    assert.equal(url.searchParams.get("state"), expectedState());
+    assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+    assert.ok(!opened.includes("the-code") && !opened.includes("opaque"));
+    const exchange = JSON.parse(calls[0].body);
+    assert.equal(exchange.code, "the-code");
+    assert.equal(exchange.redirect_uri, "http://127.0.0.1:50888/callback");
+    assert.equal(crypto.createHash("sha256").update(exchange.code_verifier).digest("base64url"), url.searchParams.get("code_challenge"));
+    assert.equal(mode(files.file), 0o600);
+    assert.equal(mode(files.dir), 0o700);
+    const grant = readGrant(files);
+    assert.equal(grant.access_token, "opaque-access");
+    assert.ok(grant.expires_at > Date.now());
+    assert.equal(await accessToken({ transport, files }), "opaque-access");
+    // Expired: the refresh token is traded for a new pair.
+    fs.writeFileSync(files.file, JSON.stringify({ ...grant, expires_at: Date.now() - 1 }), { mode: 0o600 });
+    calls.length = 0;
+    assert.equal(await accessToken({ transport, files }), "opaque-access");
+    assert.deepEqual(JSON.parse(calls[0].body), { grant_type: "refresh_token", refresh_token: "opaque-refresh" });
+    // Logout revokes at the extension with the bearer and deletes the file.
+    calls.length = 0;
+    await logout({ transport, files });
+    assert.equal(calls[0].path, discovery.logout_path);
+    assert.equal(calls[0].headers.Authorization, "Bearer opaque-access");
+    assert.equal(fs.existsSync(files.file), false);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("native sign-in: a denied or refused exchange leaves no grant; a refused refresh forgets it", async () => {
+  const { signIn, grantFiles, writeGrant, readGrant, refresh } = await load("native-auth.mjs");
+  const dir = home();
+  try {
+    const files = grantFiles(dir, "env-6");
+    const loopback = (result) => async () => ({ redirectUri: "http://127.0.0.1:1/callback", cancel() {}, result: Promise.resolve(result) });
+    const base = { doc: discovery, files, openBrowser: async () => {} };
+    assert.equal(await signIn({ ...base, transport: async () => ({ status: 200, body: "{}" }), loopback: loopback({ kind: "failed", reason: "denied" }) }), "denied");
+    assert.equal(await signIn({ ...base, transport: async () => ({ status: 401, body: "{}" }), loopback: loopback({ kind: "code", code: "c" }) }), "failed");
+    assert.equal(await signIn({ ...base, transport: async () => ({ status: 0, body: "" }), loopback: loopback({ kind: "code", code: "c" }) }), "unavailable");
+    assert.equal(fs.existsSync(files.file), false);
+    writeGrant(files, { access_token: "a", refresh_token: "r", expires_at: 1, token_path: discovery.token_path, logout_path: discovery.logout_path });
+    assert.equal(await refresh({ transport: async () => ({ status: 401, body: "{}" }), files }), null);
+    assert.equal(readGrant(files), null);
+  } finally {
+    finish(dir);
+  }
+});
+
+// ---- host side ---------------------------------------------------------------------------------
+
+test("remote commands: quoted word by word, run in the machine's interactive login shell, password never in argv", async () => {
+  const { remoteScript, REMOTE_SHELL, shQuote, expandHome } = await load("lib.js");
+  assert.equal(shQuote("it's"), "'it'\\''s'");
+  assert.equal(remoteScript(["mise", "run", "-q", "web-auth:password"], "/home/u/my project"),
+    "cd '/home/u/my project' && exec 'mise' 'run' '-q' 'web-auth:password'");
+  assert.equal(remoteScript(["a"], "~/Fyso/skalo"), "cd \"$HOME\"'/Fyso/skalo' && exec 'a'");
+  assert.equal(expandHome("~/Fyso/skalo", "/Users/skalo"), "/Users/skalo/Fyso/skalo");
+  assert.equal(expandHome("/abs", "/Users/skalo"), "/abs");
+  assert.deepEqual(REMOTE_SHELL, ["-c", 'exec "${SHELL:-/bin/sh}" -ilc "$1"', "sh"]);
+  // session.mjs builds `hc exec --on <machine> -- sh <REMOTE_SHELL> <script>`: only the command is in it.
+  const source = fs.readFileSync(path.join(modDir, "session.mjs"), "utf8");
+  assert.match(source, /"hc", "exec", "--on", remote\.machine/);
+  assert.doesNotMatch(source, /password:\s*\[|argv.*read\.password|args.*read\.password/);
+});
+
+test("machines: SSH machines are operable, --via machines are listed but not", async () => {
+  const { parseMachines, parseRemoteList, serializeRemoteList, addRemote, remoteId, remoteEnvironments } = await load("lib.js");
+  const machines = parseMachines(JSON.stringify({ machines: [
+    { name: "mac-mini", target: "skalo@mac-mini.ts.net", via: false, state: "connected" },
+    { name: "behind", target: "x@behind", via: true, state: "connected" },
+    { name: "-bad", target: "x@y", via: false },
+    { name: "no-target", via: false },
+  ] }));
+  assert.deepEqual(machines.map((m) => [m.name, m.operable]), [["mac-mini", true], ["behind", false], ["no-target", false]]);
+  assert.deepEqual(parseMachines("{"), []);
+  let list = addRemote([], "mac-mini", "~/Fyso/skalo/");
+  list = addRemote(list, "mac-mini", "~/Fyso/skalo");
+  assert.deepEqual(list, [{ machine: "mac-mini", folder: "~/Fyso/skalo" }]);
+  assert.deepEqual(parseRemoteList(serializeRemoteList(list)), list);
+  assert.deepEqual(parseRemoteList(JSON.stringify({ environments: [{ machine: "-x", folder: "/a" }, { machine: "m", folder: "relative" }] })), []);
+  assert.equal(remoteId("mac-mini", "/a"), remoteId("mac-mini", "/a"));
+  assert.match(remoteId("Mac Mini!", "/a"), /^r-mac-mini-[a-z0-9]+$/);
+  const registry = JSON.stringify({ version: 2, environments: [{ id: "e", name: "Skalo", folder: "/Users/s/Fyso/skalo", port: 8500, origin: { kind: "biz" } }] });
+  const environments = remoteEnvironments([{ machine: "mac-mini", folder: "/Users/s/Fyso/skalo" }, { machine: "behind", folder: "/srv/x" }], { "mac-mini": registry }, machines);
+  assert.deepEqual(environments.map((e) => [e.machine, e.folder, e.port, e.operable, e.biz]), [
+    ["mac-mini", "/Users/s/Fyso/skalo", 8500, true, true],
+    ["behind", "/srv/x", null, false, false],
+  ]);
+  assert.ok(environments.every((e) => /^[A-Za-z0-9_-]{1,64}$/.test(e.id)));
+});

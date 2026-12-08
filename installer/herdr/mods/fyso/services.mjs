@@ -5,7 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
 import { projectWorkflows, workflowCanRun } from "./lib.js";
-import { forward, gateway } from "./gateway.mjs";
+import { clientFromEnv, forward } from "./gateway.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -18,7 +18,7 @@ const run = "/dag-runs/" + encode(name) + "/" + encode(id);
 // Every service call goes through the project's gateway with this person's session (gateway.mjs),
 // so the gateway's login and the Biz policy decide it exactly as for the web panel. No direct
 // Dagu, OpenMausBot or setup-service port is used here.
-const client = gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL });
+const client = clientFromEnv(env);
 
 /** Dagu's API as the panel reaches it: /api/dagu/* on the panel host (Caddyfile, handle_path). */
 async function dagu(path, method = "GET") {
@@ -45,7 +45,8 @@ function print(value) {
 
 /** The openmausbot CLI against the gateway's OpenMausBot host, through a loopback forwarder that adds the session. */
 async function omb(args, input) {
-  const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar });
+  const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar,
+    ...(client.remote ? { connect: { port: await client.tunnelPort() }, bearer: () => client.bearer() } : {}) });
   try {
     return await new Promise((resolve) => {
       const child = spawn("openmausbot", [...args, "--url", relay.url, "--json", "--quiet"], {

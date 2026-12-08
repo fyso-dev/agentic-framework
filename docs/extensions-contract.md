@@ -510,7 +510,8 @@ Features that need HTTPS check the scheme, not a particular extension.
 
 `framework/panel/access-api.json` version 1 marks projects with the browser
 authorization, permission report, and remote MCP authorization slots. Version 2 adds the
-browser sign-in page route.
+browser sign-in page route. Version 3 adds the bearer authorization and native sign-in
+slots below.
 Extensions that enable managed access should require this marker during
 installation. Installing a policy extension into an older gateway must not
 silently enable a mode that the gateway cannot enforce.
@@ -519,17 +520,29 @@ The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes C
 answers to the panel's install path. The menu bar app uses this path to connect a new
 instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
 
-### Proposed bearer authorization slot (D113)
+### Bearer authorization and native sign-in slots (D113)
 
-Status: proposal, not implemented ([ADR 0008](adr/0008-herdr-remote-environments-ssh.md)). A
-managed-access extension may ship `extensions/<ext>/bearer.caddy`. When a request to a
-`fyso_login` site carries `Authorization: Bearer`, the gateway asks that file (a `forward_auth`
-to the extension's socket through `import fyso_ext_forward_auth`) instead of the web login. A
-2xx answer must carry `Remote-User`, `Remote-Name`, `Remote-Email` and `Remote-Groups`, the
-headers the web login gives; anything else refuses the request. The extension's
-`authorize.caddy` runs afterwards unchanged. Without the file, bearer requests are refused as
-today. `/mcp` keeps its own route. `framework/panel/access-api.json` version 3 marks gateways
-with the slot, and an extension that uses it should require that version at install.
+Decision: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). A managed-access extension may
+ship two files; `framework/panel/access-api.json` version 3 marks gateways that have both, and an
+extension that uses them should require that version at install.
+
+- **`extensions/<ext>/bearer.caddy`.** In `fyso_login`, a request whose `Authorization` matches
+  `^Bearer [A-Za-z0-9._~+/=-]+$` is decided by this file instead of the web login (Tinyauth). The
+  gateway strips spoofed `Remote-*`, `X-Auth-Request-*`, `X-Original-*` and `X-Forwarded-*`
+  headers first. The file is a `forward_auth` to the extension (`import fyso_ext_forward_auth
+  <id> <uri> { copy_headers Remote-User Remote-Name Remote-Email Remote-Groups }`); a 2xx answer
+  must carry those identity headers, any other status refuses the request. A request that ends
+  without `Remote-User` is answered 401, so without the file every bearer request fails closed.
+  The `Authorization` header is removed before the request reaches any app, and
+  `extensions/*/authorize.caddy` then runs unchanged, so a person has the same policy as with a
+  web session. The token is opaque to the core: the extension issues it, binds it to this
+  environment and verifies it. `/mcp` keeps its own route.
+- **`extensions/<ext>/native-sign-in.caddy`.** `GET /.well-known/fyso-native-sign-in` on
+  `panel.<web_domain>` is routed, outside `fyso_login`, to the extension, which answers a JSON
+  discovery document (`version`, `issuer`, `authorization_endpoint`, `client_id`, `scope`,
+  `token_path`, `logout_path`) that a native client such as the Herdr shell uses to sign the
+  person in with PKCE and a loopback redirect. Without the file the path answers 404, which the
+  client reads as "no native sign-in".
 
 ### Proposed policy capability slot
 
