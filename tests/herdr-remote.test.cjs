@@ -332,11 +332,11 @@ test("native sign-in: a denied or refused exchange leaves no grant; a refused re
 test("remote commands: quoted word by word, run in the machine's interactive login shell, password never in argv", async () => {
   const { remoteScript, REMOTE_SHELL, shQuote, expandHome } = await load("lib.js");
   assert.equal(shQuote("it's"), "'it'\\''s'");
-  assert.equal(remoteScript(["mise", "run", "-q", "web-auth:password"], "/home/u/my project"),
-    "cd '/home/u/my project' && exec 'mise' 'run' '-q' 'web-auth:password'");
+  assert.equal(remoteScript(["mise", "run", "-q", "web-auth:password"], "/srv/fyso/my project"),
+    "cd '/srv/fyso/my project' && exec 'mise' 'run' '-q' 'web-auth:password'");
   assert.equal(remoteScript(["a"], "~/Fyso/skalo"), "cd \"$HOME\"'/Fyso/skalo' && exec 'a'");
-  assert.equal(expandHome("~/Fyso/skalo", "/Users/skalo"), "/Users/skalo/Fyso/skalo");
-  assert.equal(expandHome("/abs", "/Users/skalo"), "/abs");
+  assert.equal(expandHome("~/Fyso/skalo", "/srv/skalo"), "/srv/skalo/Fyso/skalo");
+  assert.equal(expandHome("/abs", "/srv/skalo"), "/abs");
   assert.deepEqual(REMOTE_SHELL, ["-c", 'exec "${SHELL:-/bin/sh}" -ilc "$1"', "sh"]);
   // session.mjs builds `hc exec --on <machine> -- sh <REMOTE_SHELL> <script>`: only the command is in it.
   const source = fs.readFileSync(path.join(modDir, "session.mjs"), "utf8");
@@ -361,10 +361,10 @@ test("machines: SSH machines are operable, --via machines are listed but not", a
   assert.deepEqual(parseRemoteList(JSON.stringify({ environments: [{ machine: "-x", folder: "/a" }, { machine: "m", folder: "relative" }] })), []);
   assert.equal(remoteId("mac-mini", "/a"), remoteId("mac-mini", "/a"));
   assert.match(remoteId("Mac Mini!", "/a"), /^r-mac-mini-[a-z0-9]+$/);
-  const registry = JSON.stringify({ version: 2, environments: [{ id: "e", name: "Skalo", folder: "/Users/s/Fyso/skalo", port: 8500, origin: { kind: "biz" } }] });
-  const environments = remoteEnvironments([{ machine: "mac-mini", folder: "/Users/s/Fyso/skalo" }, { machine: "behind", folder: "/srv/x" }], { "mac-mini": registry }, machines);
+  const registry = JSON.stringify({ version: 2, environments: [{ id: "e", name: "Skalo", folder: "/srv/s/Fyso/skalo", port: 8500, origin: { kind: "biz" } }] });
+  const environments = remoteEnvironments([{ machine: "mac-mini", folder: "/srv/s/Fyso/skalo" }, { machine: "behind", folder: "/srv/x" }], { "mac-mini": registry }, machines);
   assert.deepEqual(environments.map((e) => [e.machine, e.folder, e.port, e.operable, e.biz]), [
-    ["mac-mini", "/Users/s/Fyso/skalo", 8500, true, true],
+    ["mac-mini", "/srv/s/Fyso/skalo", 8500, true, true],
     ["behind", "/srv/x", null, false, false],
   ]);
   assert.ok(environments.every((e) => /^[A-Za-z0-9_-]{1,64}$/.test(e.id)));
