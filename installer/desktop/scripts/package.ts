@@ -4,10 +4,14 @@
 // FYSO_DESKTOP_VERSION (the release workflow's) replaces package.json's 0.0.0, so the installed
 // app can tell a newer release (D105). macOS' feed file is renamed per architecture: each is
 // built on its own runner, and publish-preview.sh merges the two into latest-mac.yml.
+// FYSO_CHANNEL=canary builds the canary package (D114, src/shared/channel.ts): another app that
+// installs next to the stable one. It bakes the framework commit it is built from (this
+// checkout's HEAD) and the fyso-ext-biz ref (FYSO_CANARY_BIZ_REF, default `canary`).
 import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { builderConfig, CANARY_BIZ_REF, parseChannel } from "../src/shared/channel.ts";
 
 const root = join(import.meta.dirname, "..");
 const args = ["--publish", "never"];
@@ -28,6 +32,18 @@ const version = process.env.FYSO_DESKTOP_VERSION;
 if (version) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`FYSO_DESKTOP_VERSION is not a version: ${version}`);
   args.push(`-c.extraMetadata.version=${version}`);
+}
+const channel = parseChannel(process.env.FYSO_CHANNEL);
+if (channel !== "stable") {
+  if (unpacked) throw new Error("The unpacked preview ZIP is stable only");
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+  const templateRef = head.stdout.trim();
+  const bizRef = process.env.FYSO_CANARY_BIZ_REF || CANARY_BIZ_REF;
+  const config = join(root, ".data", `electron-builder.${channel}.json`);
+  mkdirSync(join(root, ".data"), { recursive: true });
+  writeFileSync(config, JSON.stringify(builderConfig(channel, { templateRef, bizRef }), null, 2) + "\n");
+  args.push("--config", config);
+  console.log(`package: ${channel} channel, template ${templateRef}, fyso-ext-biz ${bizRef}`);
 }
 if (process.platform === "darwin" && !process.env.CSC_LINK) args.push("-c.mac.identity=-");
 const cli = join(root, "node_modules", "electron-builder", "cli.js");

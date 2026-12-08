@@ -19,6 +19,14 @@ on:
         description: The packages' version
         type: string
         default: ""
+      # desktop-canary.yml (D114): build the canary app (FYSO_CHANNEL=canary) from this commit.
+      # Both empty: the stable app from the triggering commit, as before.
+      channel:
+        type: string
+        default: ""
+      ref:
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -65,6 +73,7 @@ jobs:
         with:
           # The live create generates its project from this checkout (Copier needs its history).
           fetch-depth: ${{ (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64' || matrix.name == 'linux-x64') && 0 || 1 }}
+          ref: ${{ inputs.ref }}
       # mise only for `mise generate install-script` (installer/qt/build.py); Node from setup-node,
       # the same pin as installer/desktop/mise.toml.
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
@@ -115,6 +124,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
           FYSO_DESKTOP_VERSION: ${{ inputs.version }}
+          FYSO_CHANNEL: ${{ inputs.channel }}
         run: |
           # Each system gets its own certificate; an empty secret must look absent to electron-builder.
           if [ "$RUNNER_OS" = macOS ] && [ -n "$MAC_CSC_LINK" ]; then
@@ -126,35 +136,44 @@ jobs:
           unset MAC_CSC_LINK MAC_CSC_KEY_PASSWORD
           [ "$RUNNER_OS" = Windows ] || unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
           [ -n "$FYSO_DESKTOP_VERSION" ] || unset FYSO_DESKTOP_VERSION
+          [ -n "$FYSO_CHANNEL" ] || unset FYSO_CHANNEL
           node scripts/package.ts
           ls -la .data/dist
       - name: Install the package
         id: installed
         if: ${{ !cancelled() }}
+        env:
+          FYSO_CHANNEL: ${{ inputs.channel }}
         run: |
+          # The names src/shared/channel.ts gives each channel's package.
+          if [ "$FYSO_CHANNEL" = canary ]; then
+            product="Fyso Canary" prefix=Fyso-Canary executable=fyso-canary
+          else
+            product=Fyso prefix=Fyso executable=fyso
+          fi
           case "$RUNNER_OS" in
             Linux)
               # The .deb as a person installs it (it sets up chrome-sandbox for Chromium's sandbox).
-              sudo apt-get install -y ./.data/dist/fyso_*_amd64.deb
-              echo "app=/opt/Fyso/fyso" >> "$GITHUB_OUTPUT" ;;
+              sudo apt-get install -y ./.data/dist/"$executable"_*_amd64.deb
+              echo "app=/opt/$product/$executable" >> "$GITHUB_OUTPUT" ;;
             macOS)
               # As a person installs it: the app copied out of the disk image.
-              dmg=$(ls .data/dist/Fyso-*.dmg | head -1)
+              dmg=$(ls .data/dist/"$prefix"-*.dmg | head -1)
               hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$dmg"
               mkdir -p "$RUNNER_TEMP/Applications"
-              ditto "$RUNNER_TEMP/dmg/Fyso.app" "$RUNNER_TEMP/Applications/Fyso.app"
+              ditto "$RUNNER_TEMP/dmg/$executable.app" "$RUNNER_TEMP/Applications/$executable.app"
               hdiutil detach "$RUNNER_TEMP/dmg"
-              app="$RUNNER_TEMP/Applications/Fyso.app"
+              app="$RUNNER_TEMP/Applications/$executable.app"
               # A broken seal makes a downloaded copy "damaged" with no way to open it.
               codesign --verify --deep --strict --verbose=2 "$app"
               codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|TeamIdentifier|Runtime)' || true
-              echo "app=$app/Contents/MacOS/Fyso" >> "$GITHUB_OUTPUT" ;;
+              echo "app=$app/Contents/MacOS/$executable" >> "$GITHUB_OUTPUT" ;;
             Windows)
               # The per-user NSIS installer, silently, as a person's double click would install it.
-              setup=$(ls .data/dist/Fyso-Setup-*.exe | head -1)
+              setup=$(ls .data/dist/"$prefix"-Setup-*.exe | head -1)
               "./$setup" //S
               programs="$(cygpath -u "$LOCALAPPDATA")/Programs"
-              for _ in $(seq 60); do exe=$(ls "$programs"/*/fyso.exe 2>/dev/null | head -1); [ -n "$exe" ] && break; sleep 1; done
+              for _ in $(seq 60); do exe=$(ls "$programs"/*/"$executable".exe 2>/dev/null | head -1); [ -n "$exe" ] && break; sleep 1; done
               ls -la "$(dirname "$exe")"
               echo "app=$(cygpath -w "$exe")" >> "$GITHUB_OUTPUT" ;;
           esac
@@ -188,7 +207,7 @@ jobs:
           FYSO_LIVE_PORT: "12000"
           FYSO_LIVE_RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime_bundle && '1' || '' }}
           FYSO_SOURCE: ${{ github.workspace }}
-          FYSO_REF: ${{ github.sha }}
+          FYSO_REF: ${{ inputs.ref || github.sha }}
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
           if [ "${FYSO_LIVE_RUNTIME:-}" = 1 ]; then unset FYSO_SOURCE FYSO_REF; fi
@@ -227,7 +246,7 @@ jobs:
           # No engine is signed in on a runner: a placeholder Pi sign-in stands for it (driver/live-biz.ts).
           FYSO_LIVE_PLACEHOLDER_ENGINE: "1"
           FYSO_SOURCE: ${{ github.workspace }}
-          FYSO_REF: ${{ github.sha }}
+          FYSO_REF: ${{ inputs.ref || github.sha }}
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
           export FYSO_EXT_BIZ_SOURCE="$GITHUB_WORKSPACE/.desktop-cache/fyso-ext-biz"

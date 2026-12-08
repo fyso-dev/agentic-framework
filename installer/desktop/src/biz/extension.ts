@@ -9,14 +9,19 @@ import { PRODUCTION_BIZ, type BizUrl } from "./origin.ts";
 
 /**
  * Where the extension comes from. Production: the public catalog id `biz` (the panel's own
- * install path, one commit). FYSO_EXT_BIZ_SOURCE, for development, names a local fyso-ext-biz
- * checkout; its committed HEAD is installed.
+ * install path, one commit), at the catalog's latest release. A canary build (D114) installs the
+ * same catalog extension at its baked ref (`bizRef`, fyso-ext-biz's `canary` branch).
+ * FYSO_EXT_BIZ_SOURCE, for development, names a local fyso-ext-biz checkout; its committed HEAD
+ * is installed.
  */
-export type ExtensionSource = { readonly kind: "catalog" } | { readonly kind: "checkout"; readonly path: string };
+export type ExtensionSource =
+  | { readonly kind: "catalog"; readonly ref?: string }
+  | { readonly kind: "checkout"; readonly path: string };
 
-export function extensionSource(env: NodeJS.ProcessEnv): ExtensionSource {
+export function extensionSource(env: NodeJS.ProcessEnv, bizRef: string | null = null): ExtensionSource {
   const path = env.FYSO_EXT_BIZ_SOURCE?.trim();
-  return path && isAbsolute(path) ? { kind: "checkout", path: resolve(path) } : { kind: "catalog" };
+  if (path && isAbsolute(path)) return { kind: "checkout", path: resolve(path) };
+  return bizRef ? { kind: "catalog", ref: bizRef } : { kind: "catalog" };
 }
 
 export type Binding = { readonly bizUrl: BizUrl; readonly organization: string; readonly projectId: string | null };
@@ -35,6 +40,9 @@ export function extensionArgs(source: ExtensionSource, binding: Binding, nativeW
   const answers = ["-d", `biz_access_organization=${binding.organization}`];
   if (binding.projectId) answers.push("-d", `biz_access_project=${binding.projectId}`);
   const url = binding.bizUrl === PRODUCTION_BIZ ? [] : ["-d", `biz_url=${binding.bizUrl}`];
+  // `ext:add biz` resolves the catalog's source as `apply add` does; `--vcs-ref` replaces its
+  // latest release with the canary ref. Like a checkout, the install is left uncommitted.
+  if (source.kind === "catalog" && source.ref) return ["run", "ext:add", "biz", "--", "--defaults", "--vcs-ref", source.ref, ...url, ...answers];
   if (source.kind === "catalog") {
     const apply = nativeWindows ? ["node", "framework/scripts/ext.cjs"] : ["framework/scripts/ext.sh"];
     return ["exec", "--", ...apply, "apply", "add", "biz", "--", ...url, ...answers];

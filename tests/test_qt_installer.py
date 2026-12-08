@@ -139,6 +139,32 @@ if 'auth' in args and 'check' in args and os.environ.get('PI_SIGNED_OUT'):sys.ex
         self.assertTrue((self.root/'projects/test-project').exists())
         self.assertIn('test-project',(self.root/'state/fyso/projects.txt').read_text())
 
+    def test_canary_request_uses_its_port_range_and_state_folder(self):
+        # D114: a canary desktop app's environments get blocks from its own range, and its
+        # projects.txt is its own, so the stable app never imports them (and vice versa).
+        self.request.update(port_range=[10400, 11900], state='fyso-canary')
+        self.run_install()
+        port=int(re.findall(r'PORT=([0-9]+)',(self.root/'commands').read_text())[0])
+        self.assertTrue(10400<=port<11900 and port%20==0)
+        self.assertIn('test-project',(self.root/'state/fyso-canary/projects.txt').read_text())
+        self.assertFalse((self.root/'state/fyso').exists())
+
+    def test_a_block_with_a_port_in_use_is_skipped(self):
+        with socket.socket() as listener:
+            try:listener.bind(('127.0.0.1',10405));listener.listen()
+            except OSError:self.skipTest('port 10405 is busy on this machine')
+            self.request.update(port_range=[10400, 10460])
+            self.run_install()
+        port=int(re.findall(r'PORT=([0-9]+)',(self.root/'commands').read_text())[0])
+        self.assertGreaterEqual(port,10420)
+
+    def test_an_invalid_port_range_or_state_is_refused(self):
+        for bad in [{'port_range':[10400]},{'port_range':[9900,8400]},{'port_range':['8400','9900']},
+                    {'port_range':[10405,11900]},{'state':'../x'},{'state':'other'}]:
+            self.request=dict(self.request,**bad)
+            with self.assertRaises(ValueError):self.run_install()
+            self.request.pop('port_range',None);self.request.pop('state',None)
+
     def test_repeated_installs_get_distinct_directories_and_ports(self):
         self.run_install();self.run_install()
         self.assertTrue((self.root/'projects/test-project-2').exists())

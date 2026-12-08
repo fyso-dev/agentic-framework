@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { machine, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -44,4 +44,61 @@ test("a preview rejects a replaced release without contacting the current runtim
   }), /Unsupported Fyso runtime manifest/);
   assert.deepEqual(requests, [`https://github.com/fyso-dev/agentic-framework/releases/download/${tag}/runtime-manifest.json`]);
   assert.deepEqual(await readdir(join(directory, "runtimes")), []);
+});
+
+const nativePlatform = ({ darwin: "macos", linux: "linux", win32: "windows" } as Record<string, string>)[process.platform]!;
+const nativeArch = /^(arm64|aarch64)$/i.test(process.env.PROCESSOR_ARCHITEW6432 ?? machine()) ? "arm64" : "x64";
+
+test("a canary build reads fyso-runtime-canary and takes only the bundle of its own framework commit", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "fyso-runtime-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const revision = "c".repeat(40);
+  const version = "fyso-runtime-" + revision.slice(0, 12);
+  const base = `https://github.com/fyso-dev/agentic-framework/releases/download/${version}`;
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requests.push(url);
+    if (url.endsWith("runtime-manifest.json")) {
+      return Response.json({
+        schemaVersion: 1, version, frameworkRevision: revision,
+        assets: [{ platform: nativePlatform, architecture: nativeArch, url: `${base}/fyso-runtime-${nativePlatform}-${nativeArch}.zip`, sha256: "b".repeat(64) }],
+      });
+    }
+    return new Response("corrupt");
+  });
+  await assert.rejects(prepareRuntime(directory, "unused", new AbortController().signal, () => {}, undefined,
+    { tag: "fyso-runtime-canary", revision }), /SHA-256 mismatch/);
+  assert.deepEqual(requests, [
+    "https://github.com/fyso-dev/agentic-framework/releases/download/fyso-runtime-canary/runtime-manifest.json",
+    `${base}/fyso-runtime-${nativePlatform}-${nativeArch}.zip`,
+  ]);
+});
+
+test("a canary build refuses a canary runtime of another commit and never falls back to stable's", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "fyso-runtime-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // A bundle of another revision is already here: it must not be used either.
+  await mkdir(join(directory, "runtimes", `fyso-runtime-${"d".repeat(12)}-${nativePlatform}-${nativeArch}`), { recursive: true });
+  await writeFile(join(directory, "runtimes", `fyso-runtime-${"d".repeat(12)}-${nativePlatform}-${nativeArch}`, "runtime.json"), "{}");
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requests.push(url);
+    return Response.json({ schemaVersion: 1, version: "fyso-runtime-" + "d".repeat(12), frameworkRevision: "d".repeat(40), assets: [] });
+  });
+  await assert.rejects(prepareRuntime(directory, "unused", new AbortController().signal, () => {}, undefined,
+    { tag: "fyso-runtime-canary", revision: "c".repeat(40) }), /Unsupported Fyso runtime manifest/);
+  assert.deepEqual(requests, ["https://github.com/fyso-dev/agentic-framework/releases/download/fyso-runtime-canary/runtime-manifest.json"]);
+});
+
+test("offline, a canary build uses a cached bundle only when it is its own commit's", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "fyso-runtime-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const revision = "c".repeat(40);
+  const own = join(directory, "runtimes", `fyso-runtime-${revision.slice(0, 12)}-${nativePlatform}-${nativeArch}`);
+  await mkdir(own, { recursive: true });
+  await writeFile(join(own, "runtime.json"), "{}");
+  t.mock.method(globalThis, "fetch", async () => new Response("down", { status: 503 }));
+  t.mock.method(console, "warn", () => {});
+  assert.equal(await prepareRuntime(directory, "unused", new AbortController().signal, () => {}, undefined,
+    { tag: "fyso-runtime-canary", revision }), own);
 });

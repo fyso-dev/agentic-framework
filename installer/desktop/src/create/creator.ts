@@ -31,7 +31,7 @@ import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type
 import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
 import { atLaunch, canResume, clearPending, readPending, writePending, type PendingCreate } from "./pending.ts";
 import { missingPrerequisites, prerequisitesFix, type HostFacts } from "./preflight.ts";
-import { generatePanelPassword, parseForm, requestLine, type CreateForm, type Engine, type InstallSource } from "./request.ts";
+import { generatePanelPassword, parseForm, requestLine, type CreateForm, type Engine, type InstallChannel, type InstallSource } from "./request.ts";
 
 const TAIL_LINES = 20;
 /** The agent's lines kept for the window (D109). */
@@ -43,6 +43,8 @@ export type CreatorDeps = {
   readonly resources: string;
   readonly lang: "es" | "en";
   readonly source: InstallSource;
+  /** Canary only (D114): its port range and install.py state folder. Absent for stable. */
+  readonly installChannel?: InstallChannel | null;
   readonly platform: NodeJS.Platform;
   /** Create new environments through the packaged native Windows adapter. */
   readonly nativeWindows?: boolean;
@@ -606,7 +608,7 @@ export class Creator {
       running.run = await runInstall({
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
-        request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
+        request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution), channel: this.#deps.installChannel ?? null }),
         env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py"), FYSO_FRAMEWORK_DIST: frameworkDist } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
         log,
         onEvent: (event) => this.#onEvent(running, event),

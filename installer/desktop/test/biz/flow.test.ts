@@ -195,6 +195,18 @@ test("the install request for a Biz environment: the organization only, the proj
   ]);
 });
 
+test("a canary build installs the catalog extension at its fyso-ext-biz ref; a local checkout still wins", () => {
+  const binding = { bizUrl: PRODUCTION_BIZ as BizUrl, organization: "acme", projectId: null };
+  assert.deepEqual(extensionSource({}, null), { kind: "catalog" });
+  assert.deepEqual(extensionSource({}, "canary"), { kind: "catalog", ref: "canary" });
+  assert.deepEqual(extensionSource({ FYSO_EXT_BIZ_SOURCE: "/src/fyso-ext-biz" }, "canary"), { kind: "checkout", path: resolve("/src/fyso-ext-biz") });
+  assert.deepEqual(extensionArgs({ kind: "catalog", ref: "canary" }, binding), [
+    "run", "ext:add", "biz", "--", "--defaults", "--vcs-ref", "canary", "-d", "biz_access_organization=acme",
+  ]);
+  const local = { ...binding, bizUrl: parseBizUrl("http://localhost:3000")! };
+  assert.deepEqual(extensionArgs({ kind: "catalog", ref: "canary" }, local, true).slice(7, 9), ["-d", "biz_url=http://localhost:3000"]);
+});
+
 test("hand-off: the grant file is owner-only and in the extension's format; the checkout is linked inside the project", async () => {
   const folder = await scratch();
   const origin = parseBizUrl("http://localhost:3000")!;

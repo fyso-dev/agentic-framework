@@ -71,6 +71,44 @@ Since macOS 15, Control-click > Open no longer skips this. The browser marks the
 
 **Windows** (11 or later, x64). If SmartScreen shows "Windows protected your PC" when you run the installer, click **More info**, then **Run anyway**. The installer puts Fyso in your account only (`%LOCALAPPDATA%\Programs`) and needs no administrator rights.
 
+## Canary channel
+
+**Fyso Canary** is a second app built from the same sources with one build-time switch, `FYSO_CHANNEL=canary` (D114). It is the integration channel for work in progress: it is built from any git ref, by default the rolling branch `canary`, and installs and runs next to the stable app on the same machine. Without the switch the build is the stable app, exactly as before. Every value that differs lives in one table, `src/shared/channel.ts`:
+
+| | Stable | Canary |
+| --- | --- | --- |
+| App id, name, executable | `dev.fyso.desktop`, Fyso, `fyso` | `dev.fyso.desktop.canary`, Fyso Canary, `fyso-canary` |
+| Packages | `Fyso-*`, `fyso_*.deb` | `Fyso-Canary-*`, `fyso-canary_*.deb` (package `fyso-canary`) |
+| Data folder (`environments.json`, Chromium profile, single-instance lock) | `Fyso` | `Fyso Canary` |
+| install.py state (`projects.txt`, lock, Dagu home) under `XDG_STATE_HOME` | `fyso` | `fyso-canary` |
+| Update feed | `desktop-preview` | `desktop-canary` |
+| Runtime bundle manifest | `fyso-runtime-current` | `fyso-runtime-canary`, only the bundle of the build's own commit |
+| Template of new environments | the runtime's revision, or `main` | the exact commit the build was made from |
+| fyso-ext-biz of a Fyso Business environment | the catalog's latest release | the catalog's extension at the `canary` ref |
+| Port blocks looked for when none is typed | 8400 to 9899 | 10400 to 11899 |
+| Icon | `build/icon.png` | `build/icon-canary.png`, with an amber "CANARY" band |
+
+The data folder is `~/Library/Application Support/Fyso Canary` on macOS, `%APPDATA%\Fyso Canary` on Windows and `$XDG_CONFIG_HOME/Fyso Canary` (`~/.config/Fyso Canary`) on Linux. `FYSO_HOME` still overrides it.
+
+Coexistence rules:
+
+- **Environments are not shared.** Each app lists only the environments it created or imported. Each install.py writes its own `projects.txt`, so neither app imports the other's environments. The macOS Swift app's legacy files sit only in the stable data folder. New environments of both apps go under `~/Fyso` by default, each in its own folder.
+- **Ports do not collide.** The two ranges do not overlap, so a stopped environment of one app never gets its block reused by the other. In both apps install.py, or the native Windows installer, still skips any block with a port already in use on the machine, and refuses a typed block that is busy.
+- **The package knows its channel.** `scripts/package.ts` writes the channel, the template commit (`git rev-parse HEAD` of the checkout) and the fyso-ext-biz ref (`FYSO_CANARY_BIZ_REF`, default `canary`) into the packaged `package.json`, where the running app reads them. A package never takes the channel from the environment.
+- **The template is pinned.** A canary build accepts only the runtime bundle built from its own commit. If `fyso-runtime-canary` points at another commit, creating an environment fails with "Unsupported Fyso runtime manifest" instead of using another template. Without a runtime for the system, install.py generates from `gh:fyso-dev/agentic-framework` at that commit (`--vcs-ref <sha>`).
+- **The Fyso Business extension follows `canary`.** A canary build installs it with `mise run ext:add biz -- --defaults --vcs-ref canary …`, the catalog's source at that ref. Like a local checkout (`FYSO_EXT_BIZ_SOURCE`, which still takes precedence), the install is not committed in the project. Later `ext:update` runs from the panel follow the catalog, as for stable.
+
+Build one locally:
+
+```sh
+FYSO_CHANNEL=canary mise -C installer/desktop run package   # "Fyso Canary" packages into .data/dist
+FYSO_CHANNEL=canary FYSO_HOME="$PWD/.data/canary-home" mise -C installer/desktop run app   # from source
+```
+
+A local package bakes the checkout's HEAD. Push that commit before creating environments with the package, because install.py can only fetch a commit that GitHub has. Its runtime manifest must also be published for that commit. A development run (`mise run app`) also reads `FYSO_CHANNEL`, `FYSO_CANARY_TEMPLATE_REF` and `FYSO_CANARY_BIZ_REF` from the environment.
+
+Publish one: run **Desktop app canary release** (`.github/workflows/desktop-canary.yml`) with the `ref` to build (default `canary`). It resolves the ref to one commit, builds the runtime bundles of that commit and points `fyso-runtime-canary` at them (`runtime-bundle.yml`). It reuses the versioned `fyso-runtime-<sha>` release when that commit already has one. Then it builds and smoke-runs every system with `desktop.yml` and `FYSO_CHANNEL=canary`, and replaces the rolling prerelease **desktop-canary**, which is never marked latest and has no permanent `desktop-v*` copy (`scripts/publish-preview.sh --canary`). Canary versions are `0.2.<run number>` of that workflow, and the installed canary compares them only with its own feed. The icon is regenerated with `python3 installer/desktop/scripts/canary-icon.py`, which is deterministic. macOS canary builds are not notarized yet, the same as stable.
+
 ## What each system needs
 
 - **Linux:** `python3 git`. Environments run unconfined by default (D103); with confinement turned on (`src/create/confinement.ts`) also `bubblewrap socat` and unprivileged user namespaces (stock Ubuntu 24.04 restricts them; the `.deb` brings its own AppArmor permission for the app, and creating an environment needs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`). The app checks before creating anything and says what is missing.
@@ -106,7 +144,7 @@ Before the create form (local and Fyso Business) the window asks for the AI engi
 ```sh
 mise trust installer/desktop
 mise -C installer/desktop run test      # unit tests and the type check
-mise -C installer/desktop run package   # this system's packages into .data/dist
+mise -C installer/desktop run package   # this system's packages into .data/dist (FYSO_CHANNEL=canary: Fyso Canary)
 mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG_STATE_HOME)
 ```
 

@@ -116,12 +116,20 @@ def install(request, events=None):
             or any(c in name + str(folder) + password for c in '\r\n\x00')
             or not re.fullmatch('[A-Za-z0-9._-]+', admin) or engine not in ['claude', 'codex', 'pi']):
         raise ValueError(msg('invalid'))
+    # A canary desktop app (D114) sends its own port range and state folder; others send neither.
+    port_range = request.get('port_range') or [8400, 9900]
+    state_name = request.get('state') or 'fyso'
+    if (not isinstance(port_range, list) or len(port_range) != 2 or not all(type(p) is int for p in port_range)
+            or not 1030 <= port_range[0] < port_range[1] <= 65540 or port_range[0] % 10
+            or not isinstance(state_name, str) or not re.fullmatch('fyso(-[a-z]+)?', state_name)):
+        raise ValueError(msg('invalid'))
+    first, end = port_range
     # Never put a WSL project on a Windows drive; Unix permissions and keys live in Linux.
     folder = folder.resolve()
     if request.get('wsl') and re.match(r'^/mnt/[a-zA-Z](?:/|$)', str(folder)):
         raise ValueError(msg('linux_folder'))
     folder.mkdir(parents=True, exist_ok=True)
-    state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'fyso/installer'
+    state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / state_name / 'installer'
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     state.chmod(0o700)
     with (state / 'lock').open('w') as lock:
@@ -131,7 +139,7 @@ def install(request, events=None):
             raise ValueError(msg('busy')) from None
         registry = state.parent / 'projects.txt'
         records = inventory(folder, registry)
-        port = int(request.get('port') or next((p for p in range(8400, 9900, 20) if free_block(p, records, request.get('excluded_ports', []))), 0))
+        port = int(request.get('port') or next((p for p in range(first, end, 20) if free_block(p, records, request.get('excluded_ports', []))), 0))
         if not free_block(port, records, request.get('excluded_ports', [])):
             raise ValueError(msg('port_busy', port=port))
         used = {r.get('project_slug') for r in records}
