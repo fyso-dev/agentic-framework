@@ -94,6 +94,13 @@ export async function service(project, action, ...args) {
   return result?.code === 0 ? json(result.stdout) : undefined;
 }
 
+/** GitHub's own gh login is local to this computer, including for remote environments. */
+export async function githubProject(project) {
+  const [command, ...argv] = nodeArgs(project, "github-project.mjs", []);
+  const result = await helper(project, command, argv, { timeout: 120000 }).catch(() => null);
+  return result?.code === 0 ? json(result.stdout) : { ok: false, error: "fetch" };
+}
+
 /** The person's session with the environment (session.mjs): status, sign-in or sign-out. */
 export async function session(project, command) {
   const [program, ...argv] = nodeArgs(project, "session.mjs", [command]);

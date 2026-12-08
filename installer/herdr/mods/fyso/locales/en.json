@@ -128,6 +128,7 @@
   "environments": "Environments",
   "spaces": "Spaces",
   "noSpaces": "No spaces yet.",
+  "otherSpaces": "Other Herdr sessions",
   "homeRunning": "Your environment is running. Review bots, workflows and processes from here.",
   "homeStopped": "Your environment is stopped. Start it to work with your bots.",
   "stack": "Status",
@@ -241,5 +242,12 @@
   "signin.sshUnavailable": "Sign-in is not available over SSH for this environment.",
   "palette.removeRemote": "Fyso: Remove remote environment",
   "palette.mode.remote": "Remove remote environment",
-  "remote.removed": "{name} removed from the remote list."
+  "remote.removed": "{name} removed from the remote list.",
+  "agentGroup.blocked": "Waiting",
+  "agentGroup.done": "Done",
+  "agentGroup.working": "Running",
+  "agentGroup.idle": "Idle",
+  "agentGroup.unknown": "Unavailable",
+  "githubProject.title": "GitHub Project",
+  "githubProject.tasks": "Tasks in progress"
 }

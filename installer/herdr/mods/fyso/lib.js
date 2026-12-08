@@ -130,6 +130,13 @@ export function inFolder(spaceFolder, folder) {
   return f === folder || f.startsWith(`${folder}/`);
 }
 
+/** Herdr spaces matching no registered Fyso environment: the fyso layout's sidebar hides these
+ *  unless it lists them on its own, so a standard hc session can otherwise disappear from view. */
+export function otherSpaces(allSpaces, projects) {
+  return allSpaces.filter((space) => !projects.some((project) =>
+    !project.distribution && (project.machine ?? null) === (space.machine || null) && inFolder(space.folder, project.folder)));
+}
+
 /** Agent statuses of the environment's spaces, most urgent first. */
 export function agentSummary(agents, spaceIds) {
   const counts = { blocked: 0, working: 0, done: 0, idle: 0 };
@@ -188,6 +195,7 @@ export function botRoster(data) {
     !/^\-|[\x00-\x1f]/.test(bot.id) && typeof bot.name === "string" && bot.name)
     .map((bot) => ({
       id: bot.id, name: bot.name,
+      ...(Number.isFinite(bot.lastActivityAt) ? { lastActivityAt: bot.lastActivityAt } : {}),
       state: bot.activity === "waiting-on-you" ? "blocked" :
         bot.busy ? "working" : bot.waitingForTeammates ? "waiting" : "idle",
       title: text(bot.title), description: text(bot.description),
@@ -554,4 +562,35 @@ export function redactText(value) {
   return String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
     .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
     .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
+}
+
+/** Original OMB client inside a real native web pane. Only public identity is persisted. */
+export function botWebPane(project, botId) {
+  if (typeof botId !== "string" || !botId || /[\/\x00-\x1f\x7f]/.test(botId)) return null;
+  const panel = project?.panelUrl;
+  if (typeof panel !== "string" || !/^https?:\/\/panel\./.test(panel)) return null;
+  const link = `openmausbot://bot/${encodeURIComponent(botId)}`;
+  return {
+    url: panel.replace(/^(https?:\/\/)panel\./, "$1omb."),
+    key: JSON.stringify([project.id, botId]),
+    script: `(() => { const mount = () => { const style = document.createElement("style"); style.id = "herdr-conversation-layout"; style.textContent = "aside[data-sidebar] { display: none !important; }"; document.documentElement.appendChild(style); }; if (document.documentElement) mount(); else document.addEventListener("DOMContentLoaded", mount, { once: true }); })(); Object.defineProperty(window, "ogb", { value: Object.freeze({ onChatLink(callback) { callback(${JSON.stringify(link)}); return () => {}; } }) });`,
+  };
+}
+
+/** Herdr's live agent states, ordered by attention; retain agents from every space. */
+export function spaceAgentGroups(live) {
+  return ["blocked", "done", "working", "idle", "unknown"].map((status) => ({
+    status,
+    members: live.filter((agent) => (["blocked", "done", "working", "idle"].includes(agent.status) ? agent.status : "unknown") === status)
+      .sort((a, b) => Math.max(b.lastUsedAt ?? 0, b.lastActivityAt ?? 0, b.since ?? 0) - Math.max(a.lastUsedAt ?? 0, a.lastActivityAt ?? 0, a.since ?? 0)),
+  })).filter((group) => group.members.length);
+}
+
+/** Bot identity and activity outlive any chat pane; opening a chat is a row action. */
+export function persistentBotAgents(project, bots) {
+  return [...new Map(bots.filter((bot) => bot.id).map((bot) => [bot.id, bot])).values()].map((bot) => ({
+    address: `fyso-${project.id}-${bot.id}`, space_name: project.name,
+    pane_name: bot.name, fysoBot: true, botName: bot.name, bot, lastActivityAt: bot.lastActivityAt,
+    status: bot.state === "waiting" ? "blocked" : bot.state === "unavailable" ? "unknown" : bot.state,
+  }));
 }

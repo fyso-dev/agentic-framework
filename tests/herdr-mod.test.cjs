@@ -275,6 +275,7 @@ for (const installed of [true, false]) test(`Home actions open a focused tab in 
     View: class {},
     Map, Set,
     appHome: () => "/app-home",
+    shared: () => ({}), setShared() {}, localStorage: { setItem() {} },
     json: JSON.parse,
     randomUUID: () => "chat-id",
     readTextFile: async (file) => {

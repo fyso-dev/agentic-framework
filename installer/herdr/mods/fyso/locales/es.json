@@ -128,6 +128,7 @@
   "environments": "Entornos",
   "spaces": "Espacios",
   "noSpaces": "Todavía no hay espacios.",
+  "otherSpaces": "Otras sesiones de Herdr",
   "homeRunning": "Tu entorno está en marcha. Revisa bots, flujos y procesos desde aquí.",
   "homeStopped": "Tu entorno está detenido. Inícialo para trabajar con tus bots.",
   "stack": "Estado",
@@ -241,5 +242,12 @@
   "signin.sshUnavailable": "El inicio de sesión no está disponible por SSH para este entorno.",
   "palette.removeRemote": "Fyso: Quitar entorno remoto",
   "palette.mode.remote": "Quitar entorno remoto",
-  "remote.removed": "{name} quitado de la lista remota."
+  "remote.removed": "{name} quitado de la lista remota.",
+  "agentGroup.blocked": "Waiting",
+  "agentGroup.done": "Done",
+  "agentGroup.working": "Running",
+  "agentGroup.idle": "Idle",
+  "agentGroup.unknown": "Sin datos",
+  "githubProject.title": "Proyecto GitHub",
+  "githubProject.tasks": "Tareas en curso"
 }

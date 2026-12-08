@@ -42,6 +42,8 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Topic | Where |
 |---|---|
 | Fyso in Herdr (D110, D111, D112, D113 testable beta) | [Agent shell integration](herdr-shell.md), [ADR 0007: gateway and per-person session](adr/0007-herdr-shell-gateway-session.md), [ADR 0008: remote environments over SSH](adr/0008-herdr-remote-environments-ssh.md) |
+| Original OMB web chat inside Herdr on macOS (prototype; local build installed; visual acceptance pending) | [ADR 0009](adr/0009-omb-original-web-chat.md): external Electron window rejected; use the private Herdr build's native web pane |
+| Native GitHub Project board (installed prototype; metadata-backed, read-only) | [Project board](herdr-github-project.md): status columns/cards, private last-good cache and stable IDs for future cross-system joins |
 | Install from the private GitHub repository: prerequisites, startup, updates and recovery | [installation.md](installation.md) |
 | Publish a running panel via Fyso Biz | [Managed panel publication brief](biz-panel-publication.md) |
 | End-user installer: verified macOS swiftDialog prototype (D35); selected Linux Qt Installer Framework direction and proposed Windows/WSL2 architecture (D38); project creation without compiling the web login, bundled macOS binary and timings (D87) | [installer.md](installer.md) |
@@ -122,6 +124,12 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-08 — **Original OMB chat must live inside Herdr.** The user rejected the external
+Electron window. Its launch dispatch was removed from the active Herdr Fyso profile. The mod
+now chooses the generic `web.open` command when the private native Herdr build provides it.
+The macOS WKWebView primitive passes compile checking and a local build; visual acceptance
+remains pending. See [ADR 0009](adr/0009-omb-original-web-chat.md).
 
 2026-12-07 — **Herdr remote environments over SSH (D113, implemented; live checks pending).** Against `~/Fyso/skalo` on a Mac mini added with `hc machine`: remote commands, files and the process-compose socket work through herdr-core (`on:`); mise is not on `hc exec`'s `PATH`; Herdr has no port forwarding, and an `ssh -L` tunnel to the loopback gateway with the environment's `Host` works; the password login read over SSH succeeds, but curl drops the `Secure` cookie over the plain tunnel. Biz-managed projects log in with fyso.biz OAuth whose callback is fixed at `auth.<domain>`, so without a public URL the shell needs a local native Biz sign-in and a bearer slot in the gateway. Critical experiment passed: a helper-registered public client got `framework_access` from fyso.biz by PKCE and loopback, and userinfo returned `sub` and the project's organization. [ADR 0008](adr/0008-herdr-remote-environments-ssh.md), [brief](herdr-shell.md#remote-environments-over-ssh-d113-proposed)
 
