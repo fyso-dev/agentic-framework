@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { projectWorkflows, redactText, workflowCanRun } from "./lib.js";
+import { projectWorkflows, redactText, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteScript, workflowCanRun } from "./lib.js";
 import { clientFromEnv, forward } from "./gateway.mjs";
 
 const require = createRequire(import.meta.url);
@@ -41,6 +41,33 @@ function redact(value) {
 
 function print(value) {
   console.log(JSON.stringify(value, (_, field) => typeof field === "string" ? redact(field) : field));
+}
+
+/**
+ * A remote environment's text redacted on its machine (D113) before it is shown here: piped through
+ * `hc exec --on <machine> --stdin` to REMOTE_PROCESS_LOG under that project's mise environment, so
+ * the remote project's own secret values are masked. Throws when that machine cannot filter it.
+ */
+function remoteRedact(text) {
+  const { machine } = JSON.parse(env.FYSO_HERDR_REMOTE);
+  if (typeof machine !== "string" || !machine || !env.FYSO_HERDR_FOLDER) return Promise.reject(new Error("remote"));
+  const argv = ["exec", "--on", machine, "--stdin", "--timeout", "60", "--", "sh", ...REMOTE_SHELL,
+    remoteScript(["mise", "exec", "--", "node", "-e", REMOTE_PROCESS_LOG], env.FYSO_HERDR_FOLDER)];
+  return new Promise((resolve, reject) => {
+    const child = spawn("hc", argv, { stdio: ["pipe", "pipe", "ignore"] });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.on("error", reject);
+    child.on("close", (status) => {
+      // An interactive remote shell may print its own noise first: the answer is the last line.
+      let data;
+      try { data = JSON.parse(stdout.split("\n").filter(Boolean).at(-1)); } catch {}
+      if (status !== 0 || !Array.isArray(data?.lines)) return reject(new Error("remote redaction"));
+      resolve(data.lines.join("\n"));
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(text);
+  });
 }
 
 /** The openmausbot CLI against the gateway's OpenMausBot host, through a loopback forwarder that adds the session. */
@@ -138,16 +165,20 @@ async function perform() {
     }
     case "log": {
       const { dagRunDetails: detail } = await dagu(run);
+      const parts = [];
       for (const node of [...(detail.nodes ?? []), detail.onFailure].filter(Boolean)) {
         const step = node.step?.name;
         if (!step) continue;
         try {
           const { content } = await dagu(run + "/steps/" + encode(step) + "/log?tail=200");
-          console.log(redact(step + "\n" + (content ?? "")));
+          parts.push(step + "\n" + (content ?? ""));
         } catch {
-          console.log(labels[0]);
+          parts.push(labels[0]);
         }
       }
+      // This computer's environment does not hold a remote project's secrets: that machine filters the log first.
+      const text = client.remote ? await remoteRedact(parts.join("\n")) : parts.join("\n");
+      if (text) console.log(redact(text));
       return;
     }
     case "process-log": {

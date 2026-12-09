@@ -1,6 +1,8 @@
 import { appHome, exec, readTextFile, writeTextFile } from "herdr";
 import { randomUUID } from "crypto";
-import { json, parseRole, projectWorkflows, redactText, REMOTE_SHELL, remoteEnv, remoteScript, workflowCanRun } from "./lib.js";
+import { json, parseRole, projectWorkflows, redactText, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteEnv, remoteScript, workflowCanRun } from "./lib.js";
+
+export { REMOTE_PROCESS_LOG };
 
 const read = (folder, file, machine) => readTextFile(`${folder}/${file}`, machine ? { on: machine } : undefined).catch(() => null);
 
@@ -130,50 +132,6 @@ export function logTab(project, name, id, unavailable, pause) {
   return ["sh", "-c", '"$@" 2>/dev/null; printf "\\n%s " "$0"; IFS= read -r _', pause,
     ...serviceArgs(project, "log", [name, id, unavailable])];
 }
-
-/**
- * A remote process log, redacted on that machine with its mise node before any line is shown or
- * leaves it: first the values of the project's secret-named environment variables (as services.mjs
- * `redact` does locally, plain, URL-encoded and base64), then the same rules as lib.js `redactText`
- * (kept as text: Herdr's QuickJS need not keep function source), so no secret reaches the terminal
- * (D113). With only a name (argv[1]) it streams `mise run logs -- <name>` (the log tab); with a
- * count and the process-compose socket too (argv[2], argv[3]) it prints `{"lines":[…]}` of that tail.
- */
-export const REMOTE_PROCESS_LOG = String.raw`
-const { spawn } = require("child_process"), { createInterface } = require("readline");
-const known = Object.entries(process.env)
-  .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && value)
-  .flatMap(([, value]) => [value, encodeURIComponent(value), Buffer.from(value).toString("base64")])
-  .sort((a, b) => b.length - a.length);
-const redactText = (value) => known.reduce((text, secret) => text.replaceAll(secret, "[redacted]"),
-  String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""))
-  .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
-  .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
-  .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
-    (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
-const [, name, count, socket] = process.argv;
-if (socket) {
-  const curl = spawn("curl", ["-fsS", "--max-time", "5", "--unix-socket", socket,
-    "http://localhost/process/logs/" + encodeURIComponent(name) + "/0/" + count], { stdio: ["ignore", "pipe", "ignore"] });
-  let out = "";
-  curl.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk; });
-  curl.on("error", () => process.exit(1));
-  curl.on("close", (code) => {
-    let data;
-    try { data = JSON.parse(out); } catch { process.exit(1); }
-    if (code !== 0 || !data) process.exit(1);
-    console.log(JSON.stringify({ lines: (data.logs ?? []).map(redactText) }));
-  });
-} else {
-  const child = spawn("mise", ["run", "logs", "--", name], { stdio: ["ignore", "pipe", "pipe"] });
-  for (const input of [child.stdout, child.stderr]) createInterface({ input }).on("line", (line) => console.log(redactText(line)));
-  const stop = () => child.kill();
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  child.on("error", () => process.exit(1));
-  child.on("close", (code) => process.exit(code ?? 1));
-}
-`;
 
 export function processLogTab(project, name, unavailable) {
   // On a remote machine the tab is a terminal of that machine's space: the logs are read and redacted there.

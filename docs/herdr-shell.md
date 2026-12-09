@@ -706,7 +706,11 @@ delivery brief.
   message tab of a remote environment run the local helper (through the tunnel) in a local companion
   space named `<environment> (local)`, never in the remote space; a process log tab is a terminal of
   the machine (`mise run logs`, each line redacted on that machine with the `redactText` rules before
-  it reaches the terminal). The palette action "Fyso: Remove remote environment" deletes the
+  it reaches the terminal). This computer's environment does not hold a remote project's secret
+  values, so the workflow log the helper reads through the gateway is piped to that machine
+  (`hc exec --on <machine> --stdin`, lib.js `REMOTE_PROCESS_LOG` under its mise environment) and
+  masked with that project's values before it is shown; when the machine cannot filter it, the tab
+  shows only "unavailable". The palette action "Fyso: Remove remote environment" deletes the
   person's list entry, revokes the grant at the extension (best effort), stops the tunnel supervisor
   and deletes the grant, jar and state files (`session.mjs forget`); the local cleanup needs no SSH
   target, so a machine gone from `hc` can still be removed, and the shell confirms only after the

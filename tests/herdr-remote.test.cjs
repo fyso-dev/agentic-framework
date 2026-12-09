@@ -569,6 +569,64 @@ process.stdout.write(JSON.stringify(body) + "\\n<<fyso-gateway>>200 " + url);
   }
 });
 
+test("a remote workflow log masks that machine's secret values before it is shown here, and fails closed", async () => {
+  const { stopTunnel } = await load("tunnel.mjs");
+  const { spawn } = require("node:child_process");
+  const dir = home();
+  const id = "r-m-log";
+  // A password that only the remote project's environment holds, on a step-log line with no label.
+  const secret = "Rem0te Pw/7+q";
+  const content = [`started with ${secret}`, `url ${encodeURIComponent(secret)}`, `b64 ${Buffer.from(secret).toString("base64")}`].join("\n");
+  const server = await listen((req, res) => {
+    const body = req.url.includes("/steps/") ? { content } : { dagRunDetails: { nodes: [{ step: { name: "build" } }] } };
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  });
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    // ssh -L stand-in: the tunnel's loopback end forwards to the fake gateway.
+    fs.writeFileSync(path.join(bin, "ssh"), `#!${process.execPath}
+const net = require("node:net");
+const [, local, , remote] = process.argv[process.argv.indexOf("-L") + 1].split(":");
+net.createServer((socket) => socket.pipe(net.connect(Number(remote), "127.0.0.1")).pipe(socket)).listen(Number(local), "127.0.0.1");
+`, { mode: 0o755 });
+    // hc exec --on stand-in: the machine's login shell, with the remote project's environment.
+    const hcArgs = path.join(dir, "hc.args");
+    fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh
+printf '%s\\n' "$@" > "${hcArgs}"
+[ -f "${path.join(dir, "hc.fail")}" ] && exit 1
+for last; do :; done
+echo motd
+FYSO_ADMIN_PASSWORD='${secret}' exec sh -c "$last"
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "mise"), '#!/bin/sh\nshift; shift\nexec "$@"\n', { mode: 0o755 });
+    const env = { ...process.env, NODE_NO_WARNINGS: "1", PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_FOLDER: dir,
+      FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: server.address().port }) };
+    delete env.FYSO_ADMIN_PASSWORD;
+    const log = () => new Promise((resolve) => {
+      const child = spawn(process.execPath, [path.join(modDir, "services.mjs"), "log", "flow", "run-1", "unavailable"], { env });
+      let stdout = "";
+      child.stdout.on("data", (chunk) => { stdout += chunk; });
+      child.once("close", (status) => resolve({ status, stdout }));
+    });
+    const shown = await log();
+    assert.equal(shown.status, 0, shown.stdout);
+    assert.equal(shown.stdout, "build\nstarted with [redacted]\nurl [redacted]\nb64 [redacted]\n");
+    const args = fs.readFileSync(hcArgs, "utf8").split("\n");
+    assert.deepEqual(args.slice(0, 4), ["exec", "--on", "m", "--stdin"]);
+    // The machine cannot filter it: nothing of the log is shown.
+    fs.writeFileSync(path.join(dir, "hc.fail"), "");
+    const refused = await log();
+    assert.notEqual(refused.status, 0);
+    assert.equal(refused.stdout, "unavailable\n");
+  } finally {
+    stopTunnel({ home: dir, id });
+    server.close();
+    finish(dir);
+  }
+});
+
 test("a remote environment's workflow start is checked against that machine's inventory, not this computer's", () => {
   const services = fs.readFileSync(path.join(modDir, "services.mjs"), "utf8");
   assert.match(services, /!client\.remote &&\s*!inventory\(\)/);
@@ -816,8 +874,8 @@ test("redaction keeps escaped quotes and backslashes inside the redacted value",
 });
 
 test("a remote process log tab redacts each line on the remote machine", async () => {
-  // project.js imports "herdr"; the script is a String.raw literal, so its source text is its value.
-  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "project.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
+  // The script is a String.raw literal (lib.js), so its source text is its value.
+  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "lib.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
   const dir = home();
   try {
     const bin = path.join(dir, "bin");
@@ -844,7 +902,7 @@ test("a remote process log tab redacts each line on the remote machine", async (
 });
 
 test("a remote process log masks the project's secret values on that machine, even on a line with no label", async () => {
-  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "project.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
+  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "lib.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
   const dir = home();
   try {
     const bin = path.join(dir, "bin");
