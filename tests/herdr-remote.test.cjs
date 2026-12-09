@@ -1653,6 +1653,64 @@ test("a message sent from a tab opened before the removal (services.mjs) starts 
   }
 });
 
+test("a message tab kept open across a removal and re-adding never sends with the new session", async () => {
+  const { spawn } = require("node:child_process");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  const server = await listen((req, res) => {
+    requests.push({ url: req.url, cookie: req.headers.cookie });
+    res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+  });
+  try {
+    const id = "l-m-26";
+    const session = sessionFiles(dir, id);
+    const port = server.address().port;
+    const lifetime = (life, value) => {
+      fs.mkdirSync(session.dir, { recursive: true });
+      fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: life, life }));
+      fs.writeFileSync(session.jar, `omb.skalo.localhost\tFALSE\t/\tFALSE\t0\tfyso_session\t${value}\n`, { mode: 0o600 });
+    };
+    lifetime("first", "old");
+    // The openmausbot CLI: one request to the loopback forwarder with its token, then a reply.
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "openmausbot"), `#!${process.execPath}\n` +
+      "const url = process.argv[process.argv.indexOf('--url') + 1];\n" +
+      "fetch(url + '/api/runs', { method: 'POST', headers: { authorization: 'Bearer ' + process.env.OPENMAUSBOT_TOKEN } })\n" +
+      "  .then((answer) => { console.log(JSON.stringify({ reply: { text: 'status ' + answer.status } })); process.exit(answer.ok ? 0 : 1); });\n", { mode: 0o755 });
+    const env = { ...process.env, NODE_NO_WARNINGS: "1", PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+      FYSO_HERDR_PANEL: `http://panel.skalo.localhost:${port}` };
+    const open = () => {
+      const child = spawn(process.execPath, [path.join(modDir, "services.mjs"), "message", "bot-1", "", "unavailable"], { env });
+      const run = { stdout: "", child };
+      child.stdout.on("data", (chunk) => { run.stdout += chunk; });
+      run.done = new Promise((resolve) => child.once("close", (code) => resolve(code)));
+      return run;
+    };
+    // The tab opens (project.js messageTab starts the helper) and waits for the person's message.
+    const tab = open();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    // Added again (main.js deletes the removed mark) and signed in: a new lifetime and session.
+    fs.rmSync(session.removed);
+    lifetime("second", "new");
+    tab.child.stdin.end("hello\n");
+    assert.notEqual(await tab.done, 0);
+    assert.match(tab.stdout, /unavailable/);
+    assert.deepEqual(requests, [], "the tab of the removed environment sent nothing");
+    // A tab opened in the new lifetime sends with its session.
+    const fresh = open();
+    fresh.child.stdin.end("hello\n");
+    assert.equal(await fresh.done, 0, fresh.stdout);
+    assert.deepEqual(requests, [{ url: "/api/runs", cookie: "fyso_session=new" }]);
+  } finally {
+    server.close();
+    finish(dir);
+  }
+});
+
 test("a tunnel that comes up after the removal stopped it is stopped again and not used", async () => {
   const { spawn } = require("node:child_process");
   const { gateway, sessionFiles } = await load("gateway.mjs");

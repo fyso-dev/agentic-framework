@@ -252,6 +252,11 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     raw,
     revoker,
     admitted,
+    /**
+     * Whether this is still the environment of an established lifetime, the one the client was made
+     * for: a client made before any state existed (or after a removal) has none to hold, so it refuses.
+     */
+    current: () => born !== undefined && admitted(),
     grant: () => grantFiles(home, id),
     async bearer() { const token = await accessToken({ transport: raw, files: grantFiles(home, id) }); return token; },
     tunnelPort: () => openTunnel(),
@@ -338,9 +343,10 @@ export function cookieHeader(jarText, url, now = Date.now()) {
  * A loopback forwarder to one gateway host, for programs that only speak Bearer (the
  * `openmausbot` CLI): it accepts only `Authorization: Bearer <token>` (a fresh random one),
  * drops it and any cookie, adds the session's cookies read from the jar on each request and
- * streams the answer back without Set-Cookie. Listens on 127.0.0.1 only.
+ * streams the answer back without Set-Cookie. Listens on 127.0.0.1 only. `admit`, asked before
+ * each request, refuses every request once it answers false.
  */
-export function forward({ target, jar, connect = null, bearer = null }) {
+export function forward({ target, jar, connect = null, bearer = null, admit = () => true }) {
   const upstream = new URL(target);
   const token = randomBytes(24).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
@@ -352,6 +358,11 @@ export function forward({ target, jar, connect = null, bearer = null }) {
     const given = Buffer.from(String(req.headers.authorization ?? ""));
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
       res.writeHead(401, { "Content-Type": "application/json" }).end('{"error":"unauthorized"}');
+      return;
+    }
+    // Checked on every request: the environment removed (or added again) meanwhile sends nothing.
+    if (!admit()) {
+      res.writeHead(410, { "Content-Type": "application/json" }).end('{"error":"removed"}');
       return;
     }
     const headers = { ...req.headers };

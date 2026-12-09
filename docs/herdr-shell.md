@@ -722,7 +722,10 @@ delivery brief.
   removal and new when the environment is added again. Every helper's gateway client (sessions,
   services, message tabs) opens the tunnel and writes the cookie jar only while there is no
   removed mark and the `life` is the one it started with (the jar write under the grant lock); the
-  only exception is the removal's own revocation. Paths that enable an environment, write its
+  only exception is the removal's own revocation. A message tab starts its helper when it opens (it
+  reads the message itself), so it holds the `life` of that moment; it sends only while that `life`
+  is still current, checked before the run and on every request its loopback forwarder relays, so a
+  tab left open across a removal and re-adding never sends with the new session. Paths that enable an environment, write its
   session or open its tunnel, each tested as "started before the removal, finished after": sign-in
   waiting for the jar lock, for discovery or for the browser; status read; tunnel opening in the
   shared gateway client; cookie write. Tests: `tests/herdr-remote.test.cjs`.

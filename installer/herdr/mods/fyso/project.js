@@ -159,8 +159,13 @@ export function processLogTab(project, name, unavailable) {
   return serviceArgs(project, "process-log", [name, "", unavailable]);
 }
 
+/**
+ * The helper starts when the tab opens and reads the message itself (services.mjs `message`), so it
+ * holds the environment's lifetime from then: a tab opened before a removal never sends with the
+ * session of the same environment added again.
+ */
 export function messageTab(project, id, prompt, unavailable, pause) {
-  return ["sh", "-c", 'printf "%s " "$0"; if IFS= read -r message; then pause=$1; shift; printf "%s" "$message" | "$@" 2>/dev/null; printf "\\n%s " "$pause"; IFS= read -r _; fi',
+  return ["sh", "-c", 'printf "%s " "$0"; pause=$1; shift; "$@" 2>/dev/null; printf "\\n%s " "$pause"; IFS= read -r _',
     prompt, pause, ...serviceArgs(project, "message", [id, "", unavailable])];
 }
 

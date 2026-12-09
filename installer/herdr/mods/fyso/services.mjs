@@ -45,7 +45,7 @@ function print(value) {
 
 /** The openmausbot CLI against the gateway's OpenMausBot host, through a loopback forwarder that adds the session. */
 async function omb(args, input) {
-  const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar,
+  const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar, admit: client.current,
     ...(client.remote ? { connect: { port: await client.tunnelPort() }, bearer: () => client.bearer() } : {}) });
   try {
     return await new Promise((resolve) => {
@@ -182,8 +182,17 @@ async function perform() {
     }
     case "message": {
       if (!name || /^[\x00-\x1f-]|[\x00-\x1f]/.test(name)) throw new Error("bot id");
-      const message = readFileSync(0, "utf8").trim();
+      // Started when the tab opened (project.js `messageTab`): the client already holds the
+      // environment's lifetime from then (gateway.mjs `born`). One line is the message.
+      const lines = createInterface({ input: process.stdin });
+      const message = (await new Promise((done) => {
+        lines.once("line", done);
+        lines.once("close", () => done(""));
+      })).trim();
+      lines.close();
       if (!message) return;
+      // Sent only while it is still the environment the tab was opened for (removed or added again: refused).
+      if (!client.current()) throw new Error("removed");
       const result = await omb(["run", "--bot", name, "-", "--timeout", "30m", "--on-input", "exit", "--on-timeout", "leave"], message);
       if (result.status !== 0 && !result.stdout) throw new Error("message");
       const reply = JSON.parse(result.stdout);
