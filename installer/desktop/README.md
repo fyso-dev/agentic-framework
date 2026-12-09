@@ -196,6 +196,10 @@ Chromium sandbox.
 - **Create an environment from Fyso Business** signs in, selects the organization, creates the
   environment, verifies its grant and access, signs in to the panel, updates the Biz extension,
   runs its scheduled workflows and checks, then exercises Stop and Start.
+- **Biz session recovery** provisions a disposable environment, automates browser authorization and
+  verifies the Electron panel session survives both an app relaunch and a stack restart.
+  It then removes only the test panel's Biz cookie and reconnects from the panel login form.
+  Run it with `--grep @biz-session-recovery` and omit `--workbench` to run without manual input.
 
 The Biz case starts its own fake Biz on a free loopback port by default. It needs no Docker or
 Biz account. It uses a Pi test credential inside the disposable fixture and makes no model calls.

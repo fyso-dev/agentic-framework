@@ -208,15 +208,15 @@ async function main(): Promise<void> {
   let trayModel = "";
   const clipboardClear = new ClipboardClear(clipboard);
   // The page the browser shows after a Fyso Business sign-in returns to the app.
-  const bizReturnPage = (ok: boolean) =>
-    `<!doctype html><meta charset="utf-8"><title>${escapeHtml(t("app.title"))}</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? "biz.page_done" : "biz.page_failed"))}</p></body>`;
+  const bizReturnPage = (ok: boolean, completed = "biz.page_done") =>
+    `<!doctype html><meta charset="utf-8"><title>${escapeHtml(t("app.title"))}</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? completed : "biz.page_failed"))}</p></body>`;
   const panels = new PanelWindows({
     window: () => {
       if (!window) createWindow();
       return window!;
     },
     appTitle: () => t("app.title"),
-    loopbackPage: bizReturnPage,
+    loopbackPage: (ok) => bizReturnPage(ok, "biz.page_received"),
     preload: join(root, "src", "preload", "panel-preload.cjs"),
     background: () => (nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6"),
   });
