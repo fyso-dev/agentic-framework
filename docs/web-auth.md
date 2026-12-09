@@ -156,8 +156,15 @@ routes inside the extension's prefix and fails closed without the extension. Thr
 own entry points (`tests/auth-mode-clients.test.cjs`): the Herdr helper `session.mjs` and the
 Desktop sign-in modules sign in locally with the password in a local environment, and in a
 managed one never read it, show the Biz identity with email, open OpenMausBot as the same
-subject, and require a new sign-in to switch account. Not verified here: the packaged Electron
-window and a real Fyso Biz (the extension's side of this contract lives in fyso-ext-biz).
+subject, and require a new sign-in to switch account. Both clients also sign in without a pending
+grant, through the browser hand-off and the extension's callback (`finishBizCallback` in
+`panel-biz-session.ts`, which `panel-windows.ts` and the Herdr cookie jar share): an existing Admin
+cookie is refused, and the person's Biz sign-in opens `/api/session` and OpenMausBot as the same
+subject, then switches account. The extension in these tests is a fake that follows this contract.
+Not verified here: the packaged Electron window, and the configuration fyso-ext-biz generates.
+That repo has to ship the extension's side (`FYSO_AUTH_MODE = "managed"` in its conf.d file
+when it manages an organization, plus `session.caddy` and `session-end.caddy`). Until it does, a
+Biz environment stays in local mode.
 
 ## User-visible flow
 

@@ -19,7 +19,7 @@ import { stopTunnel } from "./tunnel.mjs";
 import { discover, forgetGrant, logout, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
 import { accessState, REMOTE_SHELL, remoteScript } from "./lib.js";
 import { signInToPanel } from "./shared/panel-sign-in.ts";
-import { bizPanelSession } from "./shared/panel-biz-session.ts";
+import { bizPanelSession, finishBizCallback } from "./shared/panel-biz-session.ts";
 import { loopback } from "./shared/loopback.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -86,6 +86,22 @@ async function webLogin() {
   });
 }
 
+/** The jar's cookies the panel host receives, in the shape the shared sign-in code reads. Values stay in memory. */
+function panelCookies() {
+  let text = "";
+  try { text = readFileSync(client.files.jar, "utf8"); } catch {}
+  const host = new URL(panel).hostname.toLowerCase();
+  return text.split(/\r?\n/).flatMap((line) => {
+    if (line.startsWith("#HttpOnly_")) line = line.slice("#HttpOnly_".length);
+    else if (!line || line.startsWith("#")) return [];
+    const [domain = "", sub, path, , , name, value = ""] = line.split("\t");
+    const bare = domain.replace(/^\./, "").toLowerCase();
+    const hostOnly = sub !== "TRUE";
+    if (!name || !(host === bare || (!hostOnly && host.endsWith(`.${bare}`)))) return [];
+    return [{ name, value, path, hostOnly, domain }];
+  });
+}
+
 /** A bearer session (native sign-in over SSH): the extension's token, no cookies, no Biz profile. */
 async function bearerStatus(saved) {
   const access = await client.request("GET", "/api/panel-access");
@@ -143,7 +159,7 @@ async function status() {
       if (auth?.authenticated) person = { name: auth.name || auth.username, email: auth.email || null, user: auth.username };
     } catch {}
   }
-  const bizSession = client.hasCookie("fyso_biz_profile") || client.hasCookie("__Host-fyso_biz_profile");
+  const bizSession = ["fyso_biz_profile", "__Host-fyso_biz_profile", "__Secure-fyso_biz_profile"].some((name) => client.hasCookie(name));
   client.writeState({ state, signedOut, bizSession: bizSession || (saved.bizSession === true && state !== "signed-out") });
   return { ...describe(state, data), person };
 }
@@ -184,6 +200,11 @@ async function establish() {
       const answer = await client.url(method, url, { follow: true });
       return { status: answer.status, body: answer.body };
     },
+    // The browser hand-off ends at the extension's callback, in this jar (written: establish runs in writing()).
+    finishCallback: (url) => finishBizCallback(url, panel, web === "managed", {
+      cookies: async () => panelCookies(),
+      get: async (callback) => (await client.url("GET", callback, { follow: true })).status,
+    }),
     loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
     openBrowser,
   });

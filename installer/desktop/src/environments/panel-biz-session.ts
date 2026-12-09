@@ -44,6 +44,45 @@ export type BizSessionDeps = {
 
 const ok = (status: number) => status >= 200 && status < 300;
 
+/** A cookie the panel origin receives, as the window's session lists it (Electron's, or a curl jar line). */
+export type PanelCookie = {
+  readonly name: string;
+  readonly value: string;
+  readonly path?: string;
+  readonly hostOnly?: boolean;
+  readonly domain?: string;
+};
+
+/**
+ * The extension's panel session cookie among those the panel origin receives: host-only on the
+ * panel (`__Host-` over https). A managed environment's session (D115) covers every host of the
+ * environment, so OpenMausBot gets it too: a cookie for the environment's domain (`__Secure-` over
+ * https) counts as well.
+ */
+export function bizSessionCookie(cookies: readonly PanelCookie[], panelUrl: string, managed: boolean): string | undefined {
+  const panel = new URL(panelUrl);
+  const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+  const names = managed ? [name, name.replace(/^__Host-/, "__Secure-")] : [name];
+  const domain = panel.hostname.slice("panel.".length);
+  return cookies.find((cookie) => names.includes(cookie.name) && cookie.path === "/"
+    && (cookie.hostOnly || (managed && cookie.domain?.replace(/^\./, "") === domain)))?.value;
+}
+
+/**
+ * The `finishCallback` of BizSessionDeps for a client that lists its cookies: completes the
+ * extension's callback in the panel session and checks that it replaced the session cookie.
+ * Shared by the desktop panel window and the Herdr shell's cookie jar.
+ */
+export async function finishBizCallback(
+  url: string, panelUrl: string, managed: boolean,
+  deps: { readonly cookies: () => Promise<readonly PanelCookie[]>; readonly get: (url: string) => Promise<number> },
+): Promise<{ readonly status: number; readonly cookieChanged: boolean }> {
+  const before = bizSessionCookie(await deps.cookies(), panelUrl, managed);
+  const status = await deps.get(url);
+  const after = ok(status) ? bizSessionCookie(await deps.cookies(), panelUrl, managed) : undefined;
+  return { status, cookieChanged: Boolean(after && after !== before) };
+}
+
 /** The profile sign-in form targets this route on the panel's own origin. */
 export function isBizProfileLogin(url: string, panelUrl: string): boolean {
   if (!URL.canParse(url)) return false;

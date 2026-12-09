@@ -6,6 +6,7 @@
 // caddy binary; callers skip without one.
 const fs=require('node:fs'), os=require('node:os'), path=require('node:path'), http=require('node:http'), net=require('node:net');
 const {spawn,spawnSync}=require('node:child_process');
+const crypto=require('node:crypto');
 const template=path.resolve(__dirname,'../template');
 const caddy=process.env.FYSO_TEST_CADDY||'caddy';
 const available=spawnSync(caddy,['version'],{encoding:'utf8'}).status===0;
@@ -28,13 +29,15 @@ const PEOPLE={
 /**
  * Runs `fn({port, seen, panel, omb, auth, state})` against a gateway in `mode` (null = unset),
  * with the `biz` extension's gateway files when `extension`. `state.claim` is the person a
- * pending grant signs in (the claim of panel-biz-session.ts), or null.
+ * pending grant signs in (the claim of panel-biz-session.ts), or null; `state.browser` is the person
+ * who signs in to Biz in the browser during the loopback hand-off (the code the callback redeems).
  */
-async function gateway({mode,extension,claim=null},fn) {
+async function gateway({mode,extension,claim=null,browser=null},fn) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-auth-mode-'));
   const put=(file,text)=>{const p=path.join(root,file);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,text);};
   const seen={login:[],ext:[]};
-  const state={claim};
+  const state={claim,browser};
+  const handoffs=new Map();
   const port=await freePort(), admin=await freePort();
   const login=await listen((req,res)=>{
     seen.login.push(`${req.method} ${req.url}`);
@@ -65,7 +68,7 @@ async function gateway({mode,extension,claim=null},fn) {
     const who=profile(req.headers.cookie);
     const json=(status,value,headers={})=>{res.writeHead(status,{'content-type':'application/json',...headers});res.end(JSON.stringify(value));};
     if (!extension&&req.url.startsWith('/profile/')) {res.writeHead(404);return res.end();}
-    if (req.url==='/session/check') {
+    if (req.url.split('?')[0]==='/session/check') {
       if (PEOPLE[who]) res.writeHead(200,PEOPLE[who]);
       else if (/^\/api\/ext\/biz\/profile\/(status|handoff)/.test(uri)||uri.startsWith('/extensions/biz/')) res.writeHead(200,{'X-Fyso-Session-Public':'biz'});
       else if (uri==='/api/claims-other') res.writeHead(200,{'X-Fyso-Session-Public':'other'});
@@ -73,7 +76,7 @@ async function gateway({mode,extension,claim=null},fn) {
       else res.writeHead(302,{Location:'/extensions/biz/sign-in'});
       return res.end();
     }
-    if (req.url==='/native/check') {
+    if (req.url.split('?')[0]==='/native/check') {
       if (req.headers.authorization==='Bearer good-token') res.writeHead(200,PEOPLE.ana);
       else res.writeHead(401);
       return res.end();
@@ -83,6 +86,19 @@ async function gateway({mode,extension,claim=null},fn) {
     if (req.url==='/profile/handoff/claim'&&req.method==='POST') {
       if (!state.claim) {res.writeHead(404);return res.end();}
       res.writeHead(204,{'Set-Cookie':`fyso_biz_profile=${state.claim}; Domain=t.localhost; Path=/; HttpOnly`});state.claim=null;return res.end();
+    }
+    // The browser hand-off (fyso-ext-biz docs/integration.md): the sign-in address with a loopback
+    // redirect, then the callback that redeems the code for the person who signed in to Biz.
+    if (req.url.startsWith('/profile/handoff?')&&req.method==='POST') {
+      const redirect=new URL(req.url,'http://ext').searchParams.get('redirect_uri');
+      const id=crypto.randomBytes(8).toString('hex');handoffs.set(id,redirect);
+      return json(200,{url:`https://biz.test/oauth/authorize?redirect_uri=${encodeURIComponent(redirect)}&state=${id}`,state:id});
+    }
+    if (req.url.startsWith('/profile/callback?')) {
+      const q=new URL(req.url,'http://ext').searchParams;
+      if (!handoffs.has(q.get('state'))||q.get('code')!==`code-${q.get('state')}`||!PEOPLE[state.browser]) {res.writeHead(400);return res.end();}
+      handoffs.delete(q.get('state'));
+      res.writeHead(302,{Location:'/','Set-Cookie':`fyso_biz_profile=${state.browser}; Domain=t.localhost; Path=/; HttpOnly`});return res.end();
     }
     if (req.url==='/profile/access') return PEOPLE[who]?json(200,{capabilities:['app:panel']}):json(401,{state:'sign-in'});
     if (req.url==='/profile/sign-in') {res.writeHead(200,{'content-type':'text/html'});return res.end('biz sign-in');}

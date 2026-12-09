@@ -13,7 +13,7 @@
 // password login, whatever the registry remembers about it.
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
 import { loopback } from "../biz/loopback.ts";
-import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
+import { bizPanelSession, finishBizCallback, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 
@@ -166,23 +166,15 @@ export class PanelWindows {
         const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
         return { status: response.status, body: await response.text() };
       },
-      finishCallback: async (url) => {
-        const panel = new URL(target.panelUrl);
-        const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
-        // A managed environment's session (D115) covers every host of the environment, so OpenMausBot
-        // gets it too: a cookie for the environment's domain counts as well as a host-only one.
-        const domain = panel.hostname.slice("panel.".length);
-        const names = [name, ...(this.#managed.has(target.panelUrl) ? [name.replace(/^__Host-/, "__Secure-")] : [])];
-        const sessionCookie = async () =>
-          (await ses.cookies.get({ url: panel.origin })).find((cookie) => names.includes(cookie.name) && cookie.path === "/"
-            && (cookie.hostOnly || (this.#managed.has(target.panelUrl) && cookie.domain?.replace(/^\./, "") === domain)))?.value;
-        const before = await sessionCookie();
-        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
-        await response.body?.cancel().catch(() => {});
-        if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
-        const after = response.ok ? await sessionCookie() : undefined;
-        return { status: response.status, cookieChanged: Boolean(after && after !== before) };
-      },
+      finishCallback: (url) => finishBizCallback(url, target.panelUrl, this.#managed.has(target.panelUrl), {
+        cookies: () => ses.cookies.get({ url: new URL(target.panelUrl).origin }),
+        get: async (callback) => {
+          const response = await ses.fetch(callback, { credentials: "include", bypassCustomProtocolHandlers: true });
+          await response.body?.cancel().catch(() => {});
+          if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
+          return response.status;
+        },
+      }),
       loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
       openBrowser: (url) => shell.openExternal(url),
     }, { reauthorize }).finally(() => this.#bizSignIns.delete(target.panelUrl));
