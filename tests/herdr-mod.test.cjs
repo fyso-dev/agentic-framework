@@ -338,12 +338,13 @@ for (const installed of [true, false]) test(`Home actions open a focused tab in 
   assert.equal(notices.at(-1).title, "access.locked");
 });
 
-test("opening a new remote environment starts its agent only with framework:shell, and Home always", async () => {
+test("opening a new remote environment starts a terminal only with framework:shell; without it Home opens as a window", async () => {
   const vm = require("node:vm");
   const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
   for (const capabilities of [["app:panel"], ["app:panel", "framework:shell"]]) {
     const commands = [];
+    const overlays = [];
     const notices = [];
     const project = { id: "r", folder: "/remote", name: "Remote", machine: "box", engine: "claude", state: "running" };
     const created = [];
@@ -352,32 +353,47 @@ test("opening a new remote environment starts its agent only with framework:shel
       Map, Set,
       appHome: () => "/app-home",
       spaces: () => created,
-      panes: () => created.flatMap((space) => space.tabs).map((tab) => ({ tab: tab.id, mod: "fyso" })),
+      panes: () => created.flatMap((space) => space.tabs).filter((tab) => tab.mod).map((tab) => ({ tab: tab.id, mod: tab.mod })),
       notify: (notice) => notices.push(notice),
+      openOverlay: (spec) => overlays.push(spec),
+      closeOverlay: () => {},
       run(name, args) {
         commands.push({ name, args });
-        if (name === "space.new") created.push({ id: "space-r", name: args.name, folder: args.folder, machine: args.machine, tabs: [] });
-        if (name === "tab.new") created[0].tabs.push({ id: "home", index: 1 });
+        // Herdr's space.new always starts a terminal: the given argv, else the machine's shell.
+        if (name === "space.new") {
+          created.push({ id: "space-r", name: args.name, folder: args.folder, machine: args.machine,
+            tabs: [{ id: "terminal", index: 1, terminal: args.argv ?? ["$SHELL"] }] });
+        }
+        if (name === "tab.new") created[0].tabs.push({ id: "home", index: 2, mod: args.mod });
       },
     });
     const view = new Fyso();
     view.projectSpaces = () => created;
     view.t = (key) => key;
     view.accessOf = () => ({ state: "signed-in", capabilities, policy: {} });
+    view.ensureAccess = async () => null;
     const pending = [];
     const cx = { spawn: (job) => pending.push(job(cx)), sleep: async () => {} };
     view.openProject(cx, project);
     while (pending.length) await Promise.all(pending.splice(0));
-    const space = commands.find(({ name }) => name === "space.new").args;
-    assert.equal(space.machine, "box");
     if (capabilities.includes("framework:shell")) {
+      const space = commands.find(({ name }) => name === "space.new").args;
+      assert.equal(space.machine, "box");
       assert.deepEqual(Array.from(space.argv), ["mise", "exec", "--", "claude"]);
+      const home = commands.find(({ name }) => name === "tab.new").args;
+      assert.equal(home.mod, "fyso");
+      assert.equal(home.props.part, "home");
+      assert.deepEqual(overlays, []);
     } else {
-      assert.equal("argv" in space, false);
+      // No space, tab or terminal on the machine: Home is the mod's own view, in a window.
+      assert.deepEqual(commands, []);
+      assert.equal(created.length, 0);
+      assert.equal(overlays.length, 1);
+      assert.equal(overlays[0].mod, "fyso");
+      assert.equal(overlays[0].props.part, "home");
+      assert.equal(overlays[0].props.projectId, "r");
+      assert.equal("spaceId" in overlays[0].props, false);
     }
-    const home = commands.find(({ name }) => name === "tab.new").args;
-    assert.equal(home.mod, "fyso");
-    assert.equal(home.props.part, "home");
     assert.deepEqual(notices, []);
   }
 });

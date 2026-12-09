@@ -273,7 +273,7 @@ export default class Fyso extends View {
   // ---- data ---------------------------------------------------------------------------
 
   async reload(focused = false, cx = null) {
-    if (this.part === "home") {
+    if (this.part === "home" && this.spaceId) {
       const focused = this.focusedSpace();
       if (focused?.id !== this.spaceId || !this.homeTab(focused)?.active) return;
     }
@@ -405,7 +405,7 @@ export default class Fyso extends View {
     const page = pageById(route.id);
     if (!page?.load || !page.access(this, project)) return;
     const focused = this.focusedSpace();
-    if (focused?.id !== this.spaceId || !this.homeTab(focused)?.active) return;
+    if (this.spaceId && (focused?.id !== this.spaceId || !this.homeTab(focused)?.active)) return;
     await page.load(this, project, this.pageState(page.id), cx).catch(() => null);
   }
 
@@ -752,18 +752,18 @@ export default class Fyso extends View {
       space.folder === project.folder && space.name === project.name);
     const existing = named();
     if (existing) return existing;
+    // Herdr's space.new always starts a terminal on the space's machine (the agent, else its shell):
+    // only with the policy's `framework:shell`. Without it Home opens as a window (openProject).
+    if (!this.hostAllows(project, "shell")) return null;
     if (!spacesOpening.has(project.id)) {
-      // The space always opens (Home needs it); its coding agent only with the policy's `framework:shell`.
-      const agent = this.hostAllows(project, "shell");
       const engine = { claude: "claude", codex: "codex", pi: "pi" }[project.engine];
-      if (agent && !engine) {
+      if (!engine) {
         notify({ title: this.t("engineUnknown", project), level: "error" });
         return null;
       }
       spacesOpening.add(project.id);
       try {
-        run("space.new", { name: project.name, folder: project.folder, machine: project.machine ?? "",
-          ...(agent ? { argv: withProjectEnv([engine]) } : {}) });
+        run("space.new", { name: project.name, folder: project.folder, machine: project.machine ?? "", argv: withProjectEnv([engine]) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const created = named();
           if (created) return created;
@@ -783,7 +783,15 @@ export default class Fyso extends View {
 
   openProject(cx, project) {
     cx.spawn(async (cx) => {
+      if (project.state === "running") await this.ensureAccess(project, false, cx);
       const space = this.projectSpaces(project).find((item) => item.active) ?? await this.projectSpace(cx, project);
+      if (!space && !this.hostAllows(project, "shell")) {
+        // No space without a terminal: Home opens as a window of the mod, with no terminal or agent.
+        openOverlay({ mod: "fyso", kind: "window", key: `fyso-home-${project.id}`, width: 0.8, height: 0.85,
+          props: { part: "home", projectId: project.id } });
+        if (this.overlay) closeOverlay(this.overlay);
+        return;
+      }
       if (!space) {
         notify({ title: this.t("spaceFailed", project), level: "error" });
         return;
@@ -864,6 +872,7 @@ export default class Fyso extends View {
           await cx.sleep(100);
         }
       }
+      if (!space && !this.hostAllows(project, "shell")) return this.lockedNotice("framework:shell");
       notify({ title: this.t("tabFailed", project), level: "error" });
     });
   }
