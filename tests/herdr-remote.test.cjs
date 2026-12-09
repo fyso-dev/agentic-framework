@@ -92,6 +92,34 @@ test("tunnel supervisor: restarts ssh when it drops, picks a new port when it di
   }
 });
 
+test("a supervisor that starts before ensureTunnel records it publishes its port only after that record", async () => {
+  const { supervise, tunnelFiles, readTunnel } = await load("tunnel.mjs");
+  const dir = home();
+  try {
+    const files = tunnelFiles(dir, "env-7");
+    fs.mkdirSync(files.dir, { recursive: true });
+    const ssh = fakeSsh();
+    let ticks = 0;
+    const deps = { spawn: ssh.spawn, now: () => Date.now(), freePort: async () => 51020,
+      sleep: (ms) => ms === 10000 ? new Promise(() => {}) : new Promise((r) => { ticks += 1; setImmediate(r); }) };
+    let stop = false;
+    const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
+    // The supervisor is up first: it neither starts ssh nor writes a port while unrecorded.
+    await until(() => ticks >= 5);
+    assert.equal(ssh.children.length, 0);
+    assert.equal(readTunnel(files), null);
+    // ensureTunnel records it now (port null), as the parent does after spawning.
+    fs.writeFileSync(files.state, JSON.stringify({ pid: process.pid, port: null, target: "u@h", remotePort: 8500, startedAt: Date.now() }));
+    await until(() => ssh.children.length === 1);
+    assert.equal(readTunnel(files).port, 51020);
+    stop = true;
+    ssh.children[0].emit("exit", 255);
+    await done;
+  } finally {
+    finish(dir);
+  }
+});
+
 test("ensureTunnel reuses a live supervisor, starts a detached one otherwise, and reports failure", async () => {
   const { ensureTunnel, tunnelFiles } = await load("tunnel.mjs");
   const dir = home();
@@ -519,6 +547,26 @@ test("tunnel supervisor: stops when another supervisor took the state over", asy
   }
 });
 
+// Values whose escaped quotes and backslashes must not end the redacted field early.
+const ESCAPED_SECRETS = [
+  String.raw`{"password":"ab\"cd-leak","user":"a"}`,
+  String.raw`{"password":"ab\\","token":"t\\\"x-leak"}`,
+  String.raw`log {\"password\":\"ab\\\"cd-leak\",\"user\":1}`,
+  String.raw`log {\"secret\":\"a\\\\\",\"api_key\":\"k\\\\\\\"leak\"}`,
+  String.raw`password='a\'b-leak' next`,
+];
+
+test("redaction keeps escaped quotes and backslashes inside the redacted value", async () => {
+  const { redactText } = await load("lib.js");
+  assert.deepEqual(ESCAPED_SECRETS.map(redactText), [
+    String.raw`{"password":"[redacted]","user":"a"}`,
+    String.raw`{"password":"[redacted]","token":"[redacted]"}`,
+    String.raw`log {\"password\":\"[redacted]\",\"user\":1}`,
+    String.raw`log {\"secret\":\"[redacted]\",\"api_key\":\"[redacted]\"}`,
+    String.raw`password='[redacted]' next`,
+  ]);
+});
+
 test("a remote process log tab redacts each line on the remote machine", async () => {
   // project.js imports "herdr"; the script is a String.raw literal, so its source text is its value.
   const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "project.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
@@ -528,7 +576,9 @@ test("a remote process log tab redacts each line on the remote machine", async (
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, "mise"), '#!/bin/sh\necho "args $*"\necho "login password=hunter2 Authorization: Bearer abc.def"\necho "token: s3cr3t" >&2\n'
       + 'echo \'{"user":"a","password":"pw-json-1"} {\\"password\\":\\"pw-json-2\\"}\'\n'
-      + 'echo "Cookie: sid=ck-1; other=ck-2"\necho "< Set-Cookie: fyso_session=ck-3; Path=/; HttpOnly"\n', { mode: 0o755 });
+      + 'echo "Cookie: sid=ck-1; other=ck-2"\necho "< Set-Cookie: fyso_session=ck-3; Path=/; HttpOnly"\n'
+      + `cat "${path.join(dir, "escaped.log")}"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, "escaped.log"), ESCAPED_SECRETS.join("\n") + "\n");
     const { spawnSync } = require("node:child_process");
     const run = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
@@ -539,7 +589,7 @@ test("a remote process log tab redacts each line on the remote machine", async (
     assert.match(run.stdout, /"password":"\[redacted\]"/);
     assert.match(run.stdout, /Cookie: \[redacted\]/);
     assert.match(run.stdout, /Set-Cookie: \[redacted\]/);
-    assert.doesNotMatch(run.stdout, /hunter2|abc\.def|s3cr3t|pw-json|ck-\d/);
+    assert.doesNotMatch(run.stdout, /hunter2|abc\.def|s3cr3t|pw-json|ck-\d|leak/);
   } finally {
     finish(dir);
   }
@@ -683,13 +733,13 @@ test("a `~` remote folder keeps its id when the machine's home is no longer know
   const { addRemote, parseRemoteList, serializeRemoteList, resolveRemoteList, remoteFolder, removeRemote, remoteId } = await load("lib.js");
   const list = addRemote(addRemote([], "m", "~/a"), "m", "/srv/b");
   // While the machine answers, the expansion is recorded and survives a write and a read.
-  const resolved = resolveRemoteList(list, { m: "/home/u" });
+  const resolved = resolveRemoteList(list, { m: "/srv/users/u" });
   assert.notEqual(resolved, list);
-  assert.equal(resolveRemoteList(resolved, { m: "/home/u" }), resolved);
+  assert.equal(resolveRemoteList(resolved, { m: "/srv/users/u" }), resolved);
   const stored = parseRemoteList(serializeRemoteList(resolved));
-  assert.deepEqual(stored[0], { machine: "m", folder: "~/a", resolved: "/home/u/a" });
+  assert.deepEqual(stored[0], { machine: "m", folder: "~/a", resolved: "/srv/users/u/a" });
   // After a restart, with the machine gone from hc, the id is the one the session was saved under.
-  const id = remoteId("m", "/home/u/a");
+  const id = remoteId("m", "/srv/users/u/a");
   assert.equal(remoteId("m", remoteFolder(stored[0], {})), id);
   assert.deepEqual(removeRemote(stored, id, {}), [{ machine: "m", folder: "/srv/b" }]);
   // Only `~` entries carry a resolved folder; a bogus one is dropped.
@@ -697,6 +747,41 @@ test("a `~` remote folder keeps its id when the machine's home is no longer know
     [{ machine: "m", folder: "/x" }, { machine: "m", folder: "~/z" }]);
   const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
   assert.match(main, /resolveRemoteList\(list, cache\.homes\)/);
+});
+
+test("a refresh waiting on SSH does not write back an environment removed meanwhile", async () => {
+  const { addRemote, parseRemoteList, serializeRemoteList, resolveRemoteList, removeRemote, remoteId, serialized } = await load("lib.js");
+  let file = serializeRemoteList(addRemote(addRemote([], "m", "~/a"), "m", "/srv/b"));
+  const lock = serialized();
+  let answer;
+  const ssh = new Promise((resolve) => { answer = resolve; });
+  // The refresh as main.js runs it: SSH first, then the list re-read and written inside the lock.
+  const refresh = (async () => {
+    const homes = await ssh;
+    return lock(async () => {
+      const list = parseRemoteList(file);
+      const next = resolveRemoteList(list, homes);
+      await new Promise((r) => setImmediate(r));
+      if (next !== list) file = serializeRemoteList(next);
+    });
+  })();
+  // The removal is confirmed while the refresh still waits on SSH.
+  const removed = await lock(async () => {
+    const current = parseRemoteList(file);
+    file = serializeRemoteList(removeRemote(current, remoteId("m", "/srv/b"), {}));
+    return parseRemoteList(file).length === current.length - 1;
+  });
+  assert.equal(removed, true);
+  // A removal queued behind a slow refresh applies to the list that refresh wrote.
+  answer({ m: "/srv/users/u" });
+  await new Promise((r) => setImmediate(r));
+  const later = lock(async () => { file = serializeRemoteList(removeRemote(parseRemoteList(file), remoteId("m", "/srv/users/u/a"), {})); });
+  await Promise.all([refresh, later]);
+  assert.deepEqual(parseRemoteList(file), []);
+  // main.js reads the list inside the lock for every edit: resolution, addition and removal.
+  const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
+  assert.equal((main.match(/lockRemoteList\(async \(\) => \{\s*const (?:list|current) = parseRemoteList\(await readTextFile\(this\.remoteListPath\)/g) ?? []).length, 3);
+  assert.equal((main.match(/readTextFile\(this\.remoteListPath\)/g) ?? []).length, 4);
 });
 
 test("removing a remote environment keeps the entry on a failed cleanup and confirms only after a valid read-back", () => {

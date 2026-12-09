@@ -574,6 +574,16 @@ export function sameSite(url, panelUrl) {
   }
 }
 
+/** A lock: each task passed to the returned function starts after the previous one settles. */
+export function serialized() {
+  let queue = Promise.resolve();
+  return (task) => {
+    const result = queue.then(task);
+    queue = result.catch(() => null);
+    return result;
+  };
+}
+
 /** A log line with control characters, bearer tokens and `password=`-style values removed. */
 export function redactText(value) {
   // Bearer/Basic credentials, Cookie and Set-Cookie headers, and secret-named keys: plain
@@ -581,6 +591,6 @@ export function redactText(value) {
   return String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
     .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
     .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
-    .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(\\?["'])(?:(?!\4).)*\4|\[[^\]]*\]|[^\s,;}]+)/gi,
+    .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
       (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
 }

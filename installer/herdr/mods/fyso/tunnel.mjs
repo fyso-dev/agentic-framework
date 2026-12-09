@@ -111,10 +111,17 @@ const realDeps = {
  * ssh dies at once (the port was taken), and stop when nobody has asked for the tunnel for IDLE_MS
  * or `stopped()` says so. Returns when it stops.
  */
-export async function supervise({ files, target, remotePort, stopped = () => false, idleMs = IDLE_MS, onChild = () => {} }, deps = realDeps) {
-  // A late start never takes over: the state belongs to whoever ensureTunnel recorded, when alive.
-  const current = readTunnel(files);
-  if (current && current.pid !== process.pid && (deps.alive ?? realDeps.alive)(current.pid)) return;
+export async function supervise({ files, target, remotePort, stopped = () => false, idleMs = IDLE_MS, registerMs = 10_000, onChild = () => {} }, deps = realDeps) {
+  // Publish the port only after ensureTunnel has recorded this supervisor (port null): a port written
+  // first would be overwritten by that record. A late start never takes over: the state belongs to
+  // whoever ensureTunnel recorded, when alive. Without a record in time (its caller died), go on.
+  for (let waited = 0; ; waited += 50) {
+    const current = readTunnel(files);
+    if (current?.pid === process.pid) break;
+    if (current && (deps.alive ?? realDeps.alive)(current.pid)) return;
+    if (waited >= registerMs || stopped()) break;
+    await (deps.sleep ?? realDeps.sleep)(50);
+  }
   const identity = (deps.identity ?? (() => null))(process.pid);
   let localPort = await deps.freePort();
   let pause = 1000;

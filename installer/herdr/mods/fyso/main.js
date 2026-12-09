@@ -12,7 +12,7 @@ import {
   inFolder, initials, json, language, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
-  addRemote, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList,
+  addRemote, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList, serialized,
 } from "./lib.js";
 import { api, copyText, hostExec, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
@@ -40,6 +40,9 @@ const spacesOpening = new Set();
 const detailCache = new Map();
 // Environment folder -> { value, until, pending, generation }: the person's access (session.mjs status).
 const accessCache = new Map();
+// Edits of the remote environment list run one at a time, each on the list read inside its turn:
+// a refresh that waited on SSH never writes back an entry removed meanwhile.
+const lockRemoteList = serialized();
 // States where the gateway lets the person in: everything else is a denial (fail closed).
 const OPEN_STATES = new Set(["signed-in", "unmanaged"]);
 
@@ -337,7 +340,6 @@ export default class Fyso extends View {
     cache.at = Date.now();
     const listed = await exec("hc", ["machine", "ls", "--json"]).catch(() => null);
     cache.machines = listed?.code === 0 ? parseMachines(listed.stdout) : [];
-    const list = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
     const script = 'printf "%s\\n" "$HOME"; cat "${FYSO_HOME:-$HOME/Library/Application Support/Fyso}/environments.json" 2>/dev/null || cat "${XDG_CONFIG_HOME:-$HOME/.config}/Fyso/environments.json" 2>/dev/null; true';
     await Promise.all(cache.machines.filter((m) => m.operable && m.state === "connected").map(async (m) => {
       const result = await exec("sh", ["-c", script], { on: m.name, timeout: 15000 }).catch(() => null);
@@ -348,8 +350,12 @@ export default class Fyso extends View {
       if (text) cache.registries[m.name] = text; else delete cache.registries[m.name];
     }));
     // Record each `~` folder's expansion while its machine answers: the id stays the same later.
-    const resolved = resolveRemoteList(list, cache.homes);
-    if (resolved !== list) await writeTextFile(this.remoteListPath, serializeRemoteList(resolved), null).catch(() => null);
+    const resolved = await lockRemoteList(async () => {
+      const list = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+      const next = resolveRemoteList(list, cache.homes);
+      if (next !== list) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+      return next;
+    });
     const folders = resolved.map((entry) => ({ machine: entry.machine, folder: remoteFolder(entry, cache.homes) }));
     cache.environments = remoteEnvironments(folders, cache.registries, cache.machines);
     this.remoteListIds = folders.map(({ machine, folder }) => remoteId(machine, folder));
@@ -361,11 +367,15 @@ export default class Fyso extends View {
     const cache = this.remoteCache;
     const info = cache?.machines.find(({ name }) => name === machine);
     if (!info?.operable) return notify({ title: this.t("remote.notOperable", { name: machine }), level: "error" });
-    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const next = addRemote(current, machine, folder.trim());
-    if (next.length === current.length) return notify({ title: this.t("remote.exists"), level: "info" });
-    await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
-    await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    const added = await lockRemoteList(async () => {
+      const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+      const next = addRemote(current, machine, folder.trim());
+      if (next.length === current.length) return false;
+      await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
+      await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+      return true;
+    });
+    if (!added) return notify({ title: this.t("remote.exists"), level: "info" });
     if (cache) cache.at = 0;
     notify({ title: this.t("remote.added", { name: machine }), level: "success" });
   }
@@ -861,12 +871,14 @@ export default class Fyso extends View {
       const forgotten = (await session(project, "forget").catch(() => null))?.result === "forgotten";
       if (forgotten) {
         const homes = this.remoteCache?.homes ?? {};
-        const current = parseRemoteList(await readTextFile(this.remoteListPath));
-        const next = removeRemote(current, project.id, homes);
-        if (next.length !== current.length) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
-        const text = await readTextFile(this.remoteListPath);
-        const after = parseRemoteList(text);
-        ok = json(text) !== null && removeRemote(after, project.id, homes).length === after.length;
+        ok = await lockRemoteList(async () => {
+          const current = parseRemoteList(await readTextFile(this.remoteListPath));
+          const next = removeRemote(current, project.id, homes);
+          if (next.length !== current.length) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
+          const text = await readTextFile(this.remoteListPath);
+          const after = parseRemoteList(text);
+          return json(text) !== null && removeRemote(after, project.id, homes).length === after.length;
+        });
       }
     } catch {
       ok = false;
