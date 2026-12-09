@@ -753,14 +753,17 @@ export default class Fyso extends View {
     const existing = named();
     if (existing) return existing;
     if (!spacesOpening.has(project.id)) {
+      // The space always opens (Home needs it); its coding agent only with the policy's `framework:shell`.
+      const agent = this.hostAllows(project, "shell");
       const engine = { claude: "claude", codex: "codex", pi: "pi" }[project.engine];
-      if (!engine) {
+      if (agent && !engine) {
         notify({ title: this.t("engineUnknown", project), level: "error" });
         return null;
       }
       spacesOpening.add(project.id);
       try {
-        run("space.new", { name: project.name, folder: project.folder, machine: project.machine ?? "", argv: withProjectEnv([engine]) });
+        run("space.new", { name: project.name, folder: project.folder, machine: project.machine ?? "",
+          ...(agent ? { argv: withProjectEnv([engine]) } : {}) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const created = named();
           if (created) return created;

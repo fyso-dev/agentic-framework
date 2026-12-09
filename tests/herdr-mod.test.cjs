@@ -338,6 +338,50 @@ for (const installed of [true, false]) test(`Home actions open a focused tab in 
   assert.equal(notices.at(-1).title, "access.locked");
 });
 
+test("opening a new remote environment starts its agent only with framework:shell, and Home always", async () => {
+  const vm = require("node:vm");
+  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+    .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
+  for (const capabilities of [["app:panel"], ["app:panel", "framework:shell"]]) {
+    const commands = [];
+    const notices = [];
+    const project = { id: "r", folder: "/remote", name: "Remote", machine: "box", engine: "claude", state: "running" };
+    const created = [];
+    const Fyso = vm.runInNewContext(sources.join("\n") + "\nFyso", {
+      View: class {},
+      Map, Set,
+      appHome: () => "/app-home",
+      spaces: () => created,
+      panes: () => created.flatMap((space) => space.tabs).map((tab) => ({ tab: tab.id, mod: "fyso" })),
+      notify: (notice) => notices.push(notice),
+      run(name, args) {
+        commands.push({ name, args });
+        if (name === "space.new") created.push({ id: "space-r", name: args.name, folder: args.folder, machine: args.machine, tabs: [] });
+        if (name === "tab.new") created[0].tabs.push({ id: "home", index: 1 });
+      },
+    });
+    const view = new Fyso();
+    view.projectSpaces = () => created;
+    view.t = (key) => key;
+    view.accessOf = () => ({ state: "signed-in", capabilities, policy: {} });
+    const pending = [];
+    const cx = { spawn: (job) => pending.push(job(cx)), sleep: async () => {} };
+    view.openProject(cx, project);
+    while (pending.length) await Promise.all(pending.splice(0));
+    const space = commands.find(({ name }) => name === "space.new").args;
+    assert.equal(space.machine, "box");
+    if (capabilities.includes("framework:shell")) {
+      assert.deepEqual(Array.from(space.argv), ["mise", "exec", "--", "claude"]);
+    } else {
+      assert.equal("argv" in space, false);
+    }
+    const home = commands.find(({ name }) => name === "tab.new").args;
+    assert.equal(home.mod, "fyso");
+    assert.equal(home.props.part, "home");
+    assert.deepEqual(notices, []);
+  }
+});
+
 test("design data: roster identity, usage days, elapsed time, chips and palette filter", async () => {
   const lib = await load();
   const [bot] = lib.botRoster({ bots: [{ id: "a", name: "Chief", title: "", description: "Does things", color: "chrome",
