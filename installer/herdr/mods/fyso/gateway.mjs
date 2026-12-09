@@ -371,6 +371,11 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
     let text = "";
     try { text = readFileSync(jar, "utf8"); } catch {}
     const token = bearer ? await bearer().catch(() => null) : null;
+    // Asked again after the token wait: a removal that started meanwhile sends nothing either.
+    if (!admit()) {
+      res.writeHead(410, { "Content-Type": "application/json" }).end('{"error":"removed"}');
+      return;
+    }
     if (token) headers.authorization = `Bearer ${token}`;
     else {
       const cookies = cookieHeader(text, `${connect ? "https:" : upstream.protocol}//${upstream.host}${req.url ?? "/"}`);

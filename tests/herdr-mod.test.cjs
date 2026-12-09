@@ -628,6 +628,28 @@ test("forwarder: only its own bearer passes, the session cookie is added and Set
   }
 });
 
+test("forwarder: a removal that starts while the token renews sends nothing and answers 410", async () => {
+  const { forward } = await gatewayModule();
+  const http = require("node:http");
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fyso-forward-"));
+  let reached = 0;
+  const server = http.createServer((req, res) => { reached += 1; res.end("sent"); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let alive = true;
+  const relay = await forward({ target: `http://omb.fixture.localhost:${server.address().port}`, jar: path.join(dir, "jar"),
+    admit: () => alive, bearer: async () => { alive = false; return "fresh"; } });
+  try {
+    const answer = await fetch(`${relay.url}/api/bots`, { headers: { authorization: `Bearer ${relay.token}` } });
+    assert.equal(answer.status, 410);
+    assert.equal(reached, 0);
+  } finally {
+    relay.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("no direct service ports: the mod reaches Dagu, OpenMausBot and the setup glue only through the gateway", () => {
   for (const file of ["services.mjs", "project.js", "main.js", "session.mjs"]) {
     const text = fs.readFileSync(path.join(modDir, file), "utf8");
