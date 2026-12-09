@@ -705,8 +705,12 @@ delivery brief.
 - **Local tabs and removal (added after the first commit):** the workflow-run log tab and the bot
   message tab of a remote environment run the local helper (through the tunnel) in a local companion
   space named `<environment> (local)`, never in the remote space; a process log tab is a terminal of
-  the machine (`mise run logs`, each line redacted on that machine with the `redactText` rules before
-  it reaches the terminal). This computer's environment does not hold a remote project's secret
+  the machine (`mise run logs`, redacted on that machine before it reaches the terminal). One secret
+  filter, lib.js `REDACTOR`, serves the remote script, `services.mjs` and `project.js`: it masks the
+  project's secret values on the whole text before any split into lines (plain, URL-encoded, base64
+  and JSON-escaped, plus each line of a multiline value such as a PEM key), then the label rules
+  (Bearer/Basic, cookies, secret-named keys); a stream holds back whole lines and at least the
+  longest known value, so a value split between chunks is still masked. This computer's environment does not hold a remote project's secret
   values, so the workflow log the helper reads through the gateway is piped to that machine
   (`hc exec --on <machine> --stdin`, lib.js `REMOTE_PROCESS_LOG` under its mise environment) and
   masked with that project's values before it is shown; when the machine cannot filter it, the tab

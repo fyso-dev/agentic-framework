@@ -195,7 +195,9 @@ export async function processLogs(project, name, limit = 400) {
     const result = await hostExec(project, "mise", ["exec", "--", "node", "-e", REMOTE_PROCESS_LOG, name, String(count), project.socket],
       { cwd: project.folder, timeout: 20000 }).catch(() => null);
     const data = result?.code === 0 ? json(result.stdout.split("\n").filter(Boolean).at(-1)) : null;
-    return data ? { lines: (data.lines ?? []).map((line) => redactText(line)) } : undefined;
+    // Filtered here again with the same REDACTOR rules, on the whole text (a value may span lines).
+    const text = data ? redactText((data.lines ?? []).map(String).join("\n")) : null;
+    return typeof text === "string" ? { lines: text.split("\n") } : undefined;
   }
   return service(project, "proc-logs", name, String(limit), project.socket);
 }

@@ -445,27 +445,102 @@ export function expandHome(folder, home) {
 export const REMOTE_SHELL = ["-c", 'exec "${SHELL:-/bin/sh}" -ilc "$1"', "sh"];
 
 /**
- * A remote process log, redacted on that machine with its mise node before any line is shown or
- * leaves it: first the values of the project's secret-named environment variables (as services.mjs
- * `redact` does locally, plain, URL-encoded and base64), then the same rules as lib.js `redactText`
- * (kept as text: Herdr's QuickJS need not keep function source), so no secret reaches the terminal
- * (D113). With only a name (argv[1]) it streams `mise run logs -- <name>` (the log tab); with a
- * count and the process-compose socket too (argv[2], argv[3]) it prints `{"lines":[…]}` of that tail;
- * with no argument it prints `{"lines":[…]}` of its stdin (a remote workflow log read through the
- * gateway, services.mjs `log`). Shared by project.js and services.mjs.
+ * The one secret filter of the Herdr mod (D113), kept as source text because it runs in three
+ * places: on a remote machine inside REMOTE_PROCESS_LOG, in services.mjs (local logs, workflow logs,
+ * bot replies) and through `redactText` (project.js). Herdr's QuickJS need not keep function source,
+ * so the text is the single definition and the callers instantiate it (`loadRedactor`).
+ *
+ * `redactor(values)` masks:
+ *  - each known secret value on the whole text, before any split into lines, in its plain,
+ *    URL-encoded, base64 and JSON-escaped forms (once and twice escaped), and then each line of a
+ *    multiline value on its own as a fallback (a PEM key re-indented or with other line endings);
+ *  - Bearer/Basic credentials, Cookie and Set-Cookie headers, and secret-named keys: plain
+ *    (`password=…`, `token: …`) or quoted JSON (`"password":"…"`, escaped `\"password\":\"…\"`).
+ * `text(value)` filters a complete text; `stream()` returns `{ push(chunk), end() }` for a stream:
+ * it emits only whole lines and holds back at least the longest known value, so a value split
+ * between chunks is still masked. `envSecrets(env)` are the values of secret-named variables.
  */
-export const REMOTE_PROCESS_LOG = String.raw`
-const { spawn } = require("child_process"), { createInterface } = require("readline");
-const known = Object.entries(process.env)
-  .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && value)
-  .flatMap(([, value]) => [value, encodeURIComponent(value), Buffer.from(value).toString("base64")])
-  .sort((a, b) => b.length - a.length);
-const redactText = (value) => known.reduce((text, secret) => text.replaceAll(secret, "[redacted]"),
-  String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""))
-  .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
-  .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
-  .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
-    (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
+export const REDACTOR = String.raw`
+function envSecrets(env) {
+  return Object.entries(env || {})
+    .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && typeof value === "string" && value)
+    .map(([, value]) => value);
+}
+function redactor(values) {
+  const base64 = (value) => typeof Buffer !== "undefined" ? Buffer.from(value).toString("base64") : null;
+  const escaped = (value) => JSON.stringify(value).slice(1, -1);
+  const known = [...new Set((values || []).filter((value) => typeof value === "string" && value).flatMap((value) => [
+    value, encodeURIComponent(value), base64(value), escaped(value), escaped(escaped(value)),
+    ...value.split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => line.length >= 4),
+  ]).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const longest = known.length ? known[0].length : 0;
+  const mask = (text) => known.reduce((out, secret) => out.split(secret).join("[redacted]"), text);
+  const text = (value) => mask(mask(String(value)).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""))
+    .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
+    .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
+    .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
+      (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
+  // The end of the text that may be emitted now: at a line break, at least the longest known value
+  // before the end, and never inside a known value (a multiline one is held back whole).
+  const cutAt = (buffer) => {
+    let cut = buffer.lastIndexOf("\n", buffer.length - longest - 1) + 1;
+    for (let moved = true; moved && cut > 0;) {
+      moved = false;
+      for (const secret of known) {
+        for (let at = buffer.indexOf(secret); at !== -1 && at < cut; at = buffer.indexOf(secret, at + 1)) {
+          if (at + secret.length > cut) { cut = at === 0 ? 0 : buffer.lastIndexOf("\n", at - 1) + 1; moved = true; break; }
+        }
+        if (moved) break;
+      }
+    }
+    return cut;
+  };
+  const stream = () => {
+    let buffer = "";
+    return {
+      push(chunk) {
+        buffer += String(chunk);
+        const cut = cutAt(buffer);
+        const head = buffer.slice(0, cut);
+        buffer = buffer.slice(cut);
+        return head ? text(head) : "";
+      },
+      end() {
+        const rest = buffer;
+        buffer = "";
+        return rest ? text(rest) : "";
+      },
+    };
+  };
+  return { text, stream };
+}
+`;
+
+let compiled;
+/** The REDACTOR functions, compiled once; `null` where the runtime cannot compile source text. */
+export function loadRedactor() {
+  if (compiled === undefined) {
+    try {
+      compiled = new Function(`${REDACTOR}\nreturn { envSecrets, redactor };`)();
+    } catch {
+      compiled = null;
+    }
+  }
+  return compiled;
+}
+
+/**
+ * A remote process log, redacted on that machine with its mise node (REDACTOR with the project's
+ * secret-named environment variables) before any text is shown or leaves it, so no secret reaches
+ * the terminal (D113). With only a name (argv[1]) it streams `mise run logs -- <name>` (the log
+ * tab); with a count and the process-compose socket too (argv[2], argv[3]) it prints `{"lines":[…]}`
+ * of that tail; with no argument it prints `{"lines":[…]}` of its stdin (a remote workflow log read
+ * through the gateway, services.mjs `log`). Shared by project.js and services.mjs.
+ */
+export const REMOTE_PROCESS_LOG = REDACTOR + String.raw`
+const { spawn } = require("child_process");
+const filter = redactor(envSecrets(process.env));
+const redactLines = (lines) => filter.text(lines.join("\n")).split("\n");
 const [, name, count, socket] = process.argv;
 if (socket) {
   const curl = spawn("curl", ["-fsS", "--max-time", "5", "--unix-socket", socket,
@@ -477,15 +552,19 @@ if (socket) {
     let data;
     try { data = JSON.parse(out); } catch { process.exit(1); }
     if (code !== 0 || !data) process.exit(1);
-    console.log(JSON.stringify({ lines: (data.logs ?? []).map(redactText) }));
+    console.log(JSON.stringify({ lines: redactLines((data.logs ?? []).map(String)) }));
   });
 } else if (!name) {
   let input = "";
   process.stdin.setEncoding("utf8").on("data", (chunk) => { input += chunk; });
-  process.stdin.on("end", () => console.log(JSON.stringify({ lines: input.split("\n").map(redactText) })));
+  process.stdin.on("end", () => console.log(JSON.stringify({ lines: filter.text(input).split("\n") })));
 } else {
   const child = spawn("mise", ["run", "logs", "--", name], { stdio: ["ignore", "pipe", "pipe"] });
-  for (const input of [child.stdout, child.stderr]) createInterface({ input }).on("line", (line) => console.log(redactText(line)));
+  for (const input of [child.stdout, child.stderr]) {
+    const lines = filter.stream();
+    input.setEncoding("utf8").on("data", (chunk) => process.stdout.write(lines.push(chunk)));
+    input.on("end", () => process.stdout.write(lines.end()));
+  }
   const stop = () => child.kill();
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -634,13 +713,11 @@ export function serialized() {
   };
 }
 
-/** A log line with control characters, bearer tokens and `password=`-style values removed. */
+/**
+ * Text through the REDACTOR rules (no known values: this process does not hold a project's
+ * secrets). `null` where the runtime cannot compile REDACTOR: callers then show nothing.
+ */
 export function redactText(value) {
-  // Bearer/Basic credentials, Cookie and Set-Cookie headers, and secret-named keys: plain
-  // (`password=…`, `token: …`) or quoted JSON (`"password":"…"`, escaped `\"password\":\"…\"`).
-  return String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
-    .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
-    .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
-    .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
-      (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
+  const shared = loadRedactor();
+  return shared ? shared.redactor([]).text(value) : null;
 }

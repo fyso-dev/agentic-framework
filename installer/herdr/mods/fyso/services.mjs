@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { projectWorkflows, redactText, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteScript, workflowCanRun } from "./lib.js";
+import { loadRedactor, projectWorkflows, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteScript, workflowCanRun } from "./lib.js";
 import { clientFromEnv, forward } from "./gateway.mjs";
 
 const require = createRequire(import.meta.url);
@@ -27,17 +27,10 @@ async function dagu(path, method = "GET") {
   return JSON.parse(answer.body);
 }
 
-const secrets = Object.entries(env)
-  .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && value)
-  .flatMap(([, value]) => [value, encode(value), Buffer.from(value).toString("base64")])
-  .sort((a, b) => b.length - a.length);
-
-/** This environment's secret values, then the shared filter (lib.js redactText: quoted JSON keys too). */
-function redact(value) {
-  value = String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
-  for (const secret of secrets) value = value.replaceAll(secret, "[redacted]");
-  return redactText(value);
-}
+// The shared filter (lib.js REDACTOR) with this environment's secret values.
+const { envSecrets, redactor } = loadRedactor();
+const filter = redactor(envSecrets(env));
+const redact = (value) => filter.text(value);
 
 function print(value) {
   console.log(JSON.stringify(value, (_, field) => typeof field === "string" ? redact(field) : field));
@@ -184,7 +177,9 @@ async function perform() {
     case "process-log": {
       const child = spawn("mise", ["run", "logs", "--", name], { stdio: ["ignore", "pipe", "pipe"] });
       for (const input of [child.stdout, child.stderr]) {
-        createInterface({ input }).on("line", (line) => console.log(redact(line)));
+        const lines = filter.stream();
+        input.setEncoding("utf8").on("data", (chunk) => process.stdout.write(lines.push(chunk)));
+        input.on("end", () => process.stdout.write(lines.end()));
       }
       const stop = () => child.kill();
       process.once("SIGINT", stop);
@@ -274,7 +269,8 @@ async function perform() {
       const limit = Math.max(1, Math.min(2000, Number(id) || 200));
       const text = execFileSync("curl", ["-fsS", "--max-time", "5", "--unix-socket", socket,
         `http://localhost/process/logs/${encode(name)}/0/${limit}`], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
-      return { lines: (JSON.parse(text).logs ?? []).map((line) => String(line)) };
+      // Redacted as one text before `print`: a value may span lines.
+      return { lines: redact((JSON.parse(text).logs ?? []).map(String).join("\n")).split("\n") };
     }
     default: throw new Error("operation");
   }

@@ -874,8 +874,7 @@ test("redaction keeps escaped quotes and backslashes inside the redacted value",
 });
 
 test("a remote process log tab redacts each line on the remote machine", async () => {
-  // The script is a String.raw literal (lib.js), so its source text is its value.
-  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "lib.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
+  const { REMOTE_PROCESS_LOG } = await load("lib.js");
   const dir = home();
   try {
     const bin = path.join(dir, "bin");
@@ -902,7 +901,7 @@ test("a remote process log tab redacts each line on the remote machine", async (
 });
 
 test("a remote process log masks the project's secret values on that machine, even on a line with no label", async () => {
-  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "lib.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
+  const { REMOTE_PROCESS_LOG } = await load("lib.js");
   const dir = home();
   try {
     const bin = path.join(dir, "bin");
@@ -926,6 +925,97 @@ test("a remote process log masks the project's secret values on that machine, ev
   } finally {
     finish(dir);
   }
+});
+
+// ---- the shared secret filter (lib.js REDACTOR): one helper for the remote script, services.mjs and project.js --
+
+const PEM = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIBAQC7leakleak01\n-----END PRIVATE KEY-----";
+
+test("the shared filter masks a multiline value whole, each of its lines, a value with no label and a JSON-escaped quote", async () => {
+  const { envSecrets, redactor } = (await load("lib.js")).loadRedactor();
+  const filter = redactor(envSecrets({ DEPLOY_KEY: PEM, FYSO_TOKEN: 'ab"cd-quoted', HOME: "/not/secret", PATH: "x" }));
+  // The whole PEM, before any split into lines.
+  assert.equal(filter.text(`key:\n${PEM}\nnext`), "key:\n[redacted]\nnext");
+  // Re-indented (other line breaks and spaces): each line on its own.
+  const shown = filter.text(PEM.split("\n").map((line) => `  ${line}`).join("\r\n"));
+  assert.doesNotMatch(shown, /MIIEvQ|BKcwgg|leak/);
+  // A value on a line with no secret-named label.
+  assert.equal(filter.text("connecting as ab\"cd-quoted now"), "connecting as [redacted] now");
+  // The same value inside a JSON string (escaped quote), once and twice escaped.
+  assert.equal(filter.text(JSON.stringify({ note: 'ab"cd-quoted' })), '{"note":"[redacted]"}');
+  assert.doesNotMatch(filter.text(JSON.stringify(JSON.stringify({ note: 'ab"cd-quoted' }))), /cd-quoted/);
+  // Variables that are not secret-named are not values to mask.
+  assert.equal(filter.text("/not/secret"), "/not/secret");
+});
+
+test("the shared filter's stream masks a value split between chunks and emits whole lines", async () => {
+  const { redactor } = (await load("lib.js")).loadRedactor();
+  const text = `boot\nloaded ${PEM}\nready Adm1n-Pw-77\ndone\n`;
+  for (const size of [1, 3, 7, 16, 40]) {
+    const stream = redactor([PEM, "Adm1n-Pw-77"]).stream();
+    let out = "";
+    for (let at = 0; at < text.length; at += size) out += stream.push(text.slice(at, at + size));
+    out += stream.end();
+    assert.equal(out, "boot\nloaded [redacted]\nready [redacted]\ndone\n", `chunks of ${size}`);
+  }
+});
+
+test("a remote process log masks a multiline value split between chunks, in the stream, the tail and stdin", async () => {
+  const { REMOTE_PROCESS_LOG } = await load("lib.js");
+  const dir = home();
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    const log = `boot\nloaded ${PEM}\nready\n`;
+    // `mise run logs` writes the key in pieces, so it reaches the filter split across chunks.
+    const pieces = log.match(/[\s\S]{1,9}/g);
+    fs.writeFileSync(path.join(dir, "pieces.json"), JSON.stringify(pieces));
+    fs.writeFileSync(path.join(bin, "mise"), `#!${process.execPath}
+const pieces = require(${JSON.stringify(path.join(dir, "pieces.json"))});
+(function next(i) { if (i < pieces.length) process.stdout.write(pieces[i], () => setTimeout(next, 5, i + 1)); })(0);
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\ncat "${path.join(dir, "tail.json")}"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, "tail.json"), JSON.stringify({ logs: log.trimEnd().split("\n") }));
+    const { spawnSync } = require("node:child_process");
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, DEPLOY_PRIVATE_KEY: PEM };
+    const stream = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy"], { env, encoding: "utf8" });
+    assert.equal(stream.status, 0, stream.stderr);
+    assert.equal(stream.stdout, "boot\nloaded [redacted]\nready\n");
+    const tail = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy", "50", "/run/pc.sock"], { env, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(tail.stdout), { lines: ["boot", "loaded [redacted]", "ready"] });
+    const piped = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG], { env, input: log, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(piped.stdout), { lines: ["boot", "loaded [redacted]", "ready", ""] });
+  } finally {
+    finish(dir);
+  }
+});
+
+test("services.mjs streams a local process log through the shared filter, split chunks included", async () => {
+  const dir = home();
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    const pieces = `boot\nloaded ${PEM}\nurl ab"cd-quoted\n`.match(/[\s\S]{1,5}/g);
+    fs.writeFileSync(path.join(dir, "pieces.json"), JSON.stringify(pieces));
+    fs.writeFileSync(path.join(bin, "mise"), `#!${process.execPath}
+const pieces = require(${JSON.stringify(path.join(dir, "pieces.json"))});
+(function next(i) { if (i < pieces.length) process.stderr.write(pieces[i], () => setTimeout(next, 5, i + 1)); })(0);
+`, { mode: 0o755 });
+    const { spawnSync } = require("node:child_process");
+    const run = spawnSync(process.execPath, [path.join(modDir, "services.mjs"), "process-log", "caddy", "", "unavailable"], {
+      env: { PATH: `${bin}:${process.env.PATH}`, NODE_NO_WARNINGS: "1", FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: "env-plog",
+        FYSO_HERDR_PANEL: "https://panel.skalo.example", SSH_PRIVATE_KEY: PEM, FYSO_TOKEN: 'ab"cd-quoted' }, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "boot\nloaded [redacted]\nurl [redacted]\n");
+  } finally {
+    finish(dir);
+  }
+});
+
+test("project.js filters a remote tail again with the shared rules, on the whole text", async () => {
+  const { redactText } = await load("lib.js");
+  assert.equal(redactText("a\x1b[31mred\x1b[0m password=hunter2\nAuthorization: Bearer abc.def"),
+    "ared password=[redacted]\nAuthorization: Bearer [redacted]");
 });
 
 function runSession(command, env) {
