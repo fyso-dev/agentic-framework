@@ -8,7 +8,7 @@
 //
 //   node tunnel.mjs serve <home> <id> <target> <remote port>     (started by ensureTunnel)
 //   node tunnel.mjs stop <home> <id>
-import { spawn as nodeSpawn } from "node:child_process";
+import { execFileSync, spawn as nodeSpawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { join } from "node:path";
@@ -61,8 +61,35 @@ export function releaseTunnel(files, pid = process.pid) {
   if (ownsTunnel(files, pid)) rmSync(files.state, { force: true });
 }
 
+/**
+ * A process's start time and command line (`ps`), or null when it is gone. Recorded with the
+ * supervisor's pid, it tells a reused pid apart from the supervisor before anything signals it.
+ */
+export function processIdentity(pid) {
+  if (!Number.isInteger(pid) || pid < 1) return null;
+  try {
+    const out = execFileSync("ps", ["-o", "lstart=", "-o", "command=", "-p", String(pid)],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `state.pid` is still the supervisor that recorded it: same start time and command line. */
+function isSupervisor(state, deps) {
+  return Boolean(state?.identity) && Number.isInteger(state.pid) && (deps.identity ?? processIdentity)(state.pid) === state.identity;
+}
+
+/** Sends SIGTERM to the recorded supervisor only after checking it is that supervisor. */
+function signalSupervisor(state, deps = realDeps) {
+  if (!isSupervisor(state, deps)) return false;
+  try { process.kill(state.pid, "SIGTERM"); return true; } catch { return false; }
+}
+
 const realDeps = {
   spawn: nodeSpawn,
+  identity: processIdentity,
   alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } },
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => Date.now(),
@@ -85,6 +112,10 @@ const realDeps = {
  * or `stopped()` says so. Returns when it stops.
  */
 export async function supervise({ files, target, remotePort, stopped = () => false, idleMs = IDLE_MS, onChild = () => {} }, deps = realDeps) {
+  // A late start never takes over: the state belongs to whoever ensureTunnel recorded, when alive.
+  const current = readTunnel(files);
+  if (current && current.pid !== process.pid && (deps.alive ?? realDeps.alive)(current.pid)) return;
+  const identity = (deps.identity ?? (() => null))(process.pid);
   let localPort = await deps.freePort();
   let pause = 1000;
   for (let run = 0; ; run += 1) {
@@ -92,7 +123,7 @@ export async function supervise({ files, target, remotePort, stopped = () => fal
     // After the first run, a state file that is not ours means another supervisor owns the tunnel.
     if (run > 0 && !ownsTunnel(files)) return;
     const startedAt = deps.now();
-    writeTunnel(files, { pid: process.pid, port: localPort, target, remotePort, startedAt });
+    writeTunnel(files, { pid: process.pid, ...(identity ? { identity } : {}), port: localPort, target, remotePort, startedAt });
     const child = deps.spawn("ssh", tunnelArgv({ target, localPort, remotePort }), { stdio: "ignore" });
     onChild(child);
     const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); });
@@ -120,16 +151,18 @@ export async function supervise({ files, target, remotePort, stopped = () => fal
 }
 
 /** The local port of this environment's tunnel, starting its supervisor when none is alive. */
-export async function ensureTunnel({ home, id, target, remotePort, script = fileURLToPath(import.meta.url), waitMs = 20_000, publishMs = 5000 }, deps = realDeps) {
+export async function ensureTunnel({ home, id, target, remotePort, script = fileURLToPath(import.meta.url), waitMs = 20_000 }, deps = realDeps) {
   const files = tunnelFiles(home, id);
   tunnelArgv({ target, localPort: 1, remotePort }); // validates both
   ensureDir(files.dir);
-  const usable = (state) => state && state.target === target && state.remotePort === remotePort && deps.alive(state.pid);
+  // A recorded identity must still match: a reused pid is not the supervisor.
+  const usable = (state) => state && state.target === target && state.remotePort === remotePort && deps.alive(state.pid)
+    && (!state.identity || isSupervisor(state, deps));
   const touch = () => { try { const t = new Date(); utimesSync(files.state, t, t); } catch {} };
   const ready = async (limit) => {
     for (let waited = 0; waited <= limit; waited += 250) {
       const state = readTunnel(files);
-      if (usable(state) && await deps.reachable(state.port)) { touch(); return state.port; }
+      if (usable(state) && state.port && await deps.reachable(state.port)) { touch(); return state.port; }
       if (waited < limit) await deps.sleep(250);
     }
     return null;
@@ -137,7 +170,7 @@ export async function ensureTunnel({ home, id, target, remotePort, script = file
   const first = readTunnel(files);
   if (usable(first)) {
     // A supervisor between two ssh runs answers within a few seconds.
-    const port = await ready(first && await deps.reachable(first.port) ? 0 : 6000);
+    const port = await ready(first.port && await deps.reachable(first.port) ? 0 : 6000);
     if (port) return port;
   }
   // One caller starts the supervisor; the others wait for it.
@@ -153,14 +186,18 @@ export async function ensureTunnel({ home, id, target, remotePort, script = file
     try {
       const again = readTunnel(files);
       if (!usable(again)) {
-        if (again && deps.alive(again.pid)) { try { process.kill(again.pid, "SIGTERM"); } catch {} }
+        if (again) signalSupervisor(again, deps);
         rmSync(files.state, { force: true });
         const child = deps.spawn(process.execPath, [script, "serve", home, id, target, String(remotePort)],
           { detached: true, stdio: "ignore", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
         child.unref?.();
-        // Keep the lock until the new supervisor has published its state: a caller arriving now
-        // then sees it alive and waits for it instead of starting a second one.
-        for (let waited = 0; waited < publishMs && !usable(readTunnel(files)); waited += 50) await deps.sleep(50);
+        // Record the new supervisor under the lock, before releasing it: a caller arriving now sees
+        // it alive and waits for it however long it takes to start, instead of starting a second
+        // one. The supervisor keeps this state (same pid) and rewrites it with its port.
+        if (Number.isInteger(child.pid)) {
+          const identity = deps.identity?.(child.pid);
+          writeTunnel(files, { pid: child.pid, ...(identity ? { identity } : {}), port: null, target, remotePort, startedAt: deps.now() });
+        }
       }
     } finally {
       try { rmdirSync(files.lock); } catch {}
@@ -171,11 +208,12 @@ export async function ensureTunnel({ home, id, target, remotePort, script = file
   return port;
 }
 
-export function stopTunnel({ home, id }) {
+export function stopTunnel({ home, id }, deps = realDeps) {
   const files = tunnelFiles(home, id);
   const state = readTunnel(files);
   rmSync(files.state, { force: true });
-  if (state?.pid) { try { process.kill(state.pid, "SIGTERM"); } catch {} }
+  // Only the supervisor that wrote the state is signalled: a pid reused after a restart is left alone.
+  if (state) signalSupervisor(state, deps);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

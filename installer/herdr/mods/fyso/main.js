@@ -12,7 +12,7 @@ import {
   inFolder, initials, json, language, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
-  addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteId, removeRemote, sameSite, serializeRemoteList,
+  addRemote, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList,
 } from "./lib.js";
 import { api, copyText, hostExec, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
@@ -347,11 +347,12 @@ export default class Fyso extends View {
       const text = result.stdout.slice(at + 1).trim();
       if (text) cache.registries[m.name] = text; else delete cache.registries[m.name];
     }));
-    const home = (machine) => cache.homes[machine];
-    cache.environments = remoteEnvironments(
-      list.map(({ machine, folder }) => ({ machine, folder: expandHome(folder, home(machine)) })),
-      cache.registries, cache.machines);
-    this.remoteListIds = list.map(({ machine, folder }) => remoteId(machine, expandHome(folder, home(machine))));
+    // Record each `~` folder's expansion while its machine answers: the id stays the same later.
+    const resolved = resolveRemoteList(list, cache.homes);
+    if (resolved !== list) await writeTextFile(this.remoteListPath, serializeRemoteList(resolved), null).catch(() => null);
+    const folders = resolved.map((entry) => ({ machine: entry.machine, folder: remoteFolder(entry, cache.homes) }));
+    cache.environments = remoteEnvironments(folders, cache.registries, cache.machines);
+    this.remoteListIds = folders.map(({ machine, folder }) => remoteId(machine, folder));
     return cache.environments;
   }
 
@@ -847,24 +848,32 @@ export default class Fyso extends View {
     return find();
   }
 
-  /** Forgets a remote environment: its list entry, tunnel, grant, jar and state. */
+  /**
+   * Forgets a remote environment: its tunnel, grant, jar and state, then its list entry. The entry
+   * stays when the cleanup or a read or write of the list fails; success is confirmed only after the
+   * list is read back without it.
+   */
   async removeRemoteEnvironment(project) {
     if (!project?.machine) return;
-    // The helper's cleanup needs no SSH target: a machine gone from `hc` is still forgotten.
-    const forgotten = (await session(project, "forget").catch(() => null))?.result === "forgotten";
-    const homes = this.remoteCache?.homes ?? {};
-    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const next = removeRemote(current, project.id, homes);
-    if (next.length !== current.length) {
-      await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    let ok = false;
+    try {
+      // The helper's cleanup needs no SSH target: a machine gone from `hc` is still forgotten.
+      const forgotten = (await session(project, "forget").catch(() => null))?.result === "forgotten";
+      if (forgotten) {
+        const homes = this.remoteCache?.homes ?? {};
+        const current = parseRemoteList(await readTextFile(this.remoteListPath));
+        const next = removeRemote(current, project.id, homes);
+        if (next.length !== current.length) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
+        const text = await readTextFile(this.remoteListPath);
+        const after = parseRemoteList(text);
+        ok = json(text) !== null && removeRemote(after, project.id, homes).length === after.length;
+      }
+    } catch {
+      ok = false;
     }
-    // Confirm only what is verified: the files are gone and the list read back has no entry.
-    const after = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const listed = removeRemote(after, project.id, homes).length !== after.length;
     accessCache.delete(projectKey(project));
     detailCache.delete(projectKey(project));
     if (this.remoteCache) this.remoteCache.at = 0;
-    const ok = forgotten && !listed;
     notify({ title: this.t(ok ? "remote.removed" : "remote.removeFailed", { name: project.name }), level: ok ? "success" : "error" });
   }
 

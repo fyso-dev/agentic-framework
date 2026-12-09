@@ -429,7 +429,7 @@ test("removing a remote environment: list entry gone, tunnel stopped, grant, jar
 
   const { spawn } = require("node:child_process");
   const { grantFiles, writeGrant } = await load("native-auth.mjs");
-  const { tunnelFiles } = await load("tunnel.mjs");
+  const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
   const { sessionFiles } = await load("gateway.mjs");
   const dir = home();
   const seen = [];
@@ -446,7 +446,7 @@ test("removing a remote environment: list entry gone, tunnel stopped, grant, jar
     fs.writeFileSync(session.state, "{}");
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
     const exited = new Promise((resolve) => supervisor.once("exit", resolve));
     const child = spawn(process.execPath, ["--experimental-strip-types", path.join(modDir, "session.mjs"), "forget"], {
       env: { ...process.env, NODE_NO_WARNINGS: "1", FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
@@ -479,7 +479,7 @@ test("ensureTunnel: concurrent callers start one supervisor; only the owner dele
     const spawns = [];
     let pending = false;
     const deps = {
-      spawn: (command, argv) => { spawns.push(argv); pending = true; return { unref() {} }; },
+      spawn: (command, argv) => { spawns.push(argv); pending = true; return { pid: 777, unref() {} }; },
       // The detached supervisor publishes its state a moment after it starts.
       sleep: async () => {
         if (pending) { pending = false; fs.writeFileSync(files.state, JSON.stringify({ pid: 777, port: 53000, target: "u@h", remotePort: 8500 })); }
@@ -526,7 +526,9 @@ test("a remote process log tab redacts each line on the remote machine", async (
   try {
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "mise"), '#!/bin/sh\necho "args $*"\necho "login password=hunter2 Authorization: Bearer abc.def"\necho "token: s3cr3t" >&2\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "mise"), '#!/bin/sh\necho "args $*"\necho "login password=hunter2 Authorization: Bearer abc.def"\necho "token: s3cr3t" >&2\n'
+      + 'echo \'{"user":"a","password":"pw-json-1"} {\\"password\\":\\"pw-json-2\\"}\'\n'
+      + 'echo "Cookie: sid=ck-1; other=ck-2"\necho "< Set-Cookie: fyso_session=ck-3; Path=/; HttpOnly"\n', { mode: 0o755 });
     const { spawnSync } = require("node:child_process");
     const run = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
@@ -534,7 +536,10 @@ test("a remote process log tab redacts each line on the remote machine", async (
     assert.match(run.stdout, /password=\[redacted\]/);
     assert.match(run.stdout, /Bearer \[redacted\]/);
     assert.match(run.stdout, /token=\[redacted\]/);
-    assert.doesNotMatch(run.stdout, /hunter2|abc\.def|s3cr3t/);
+    assert.match(run.stdout, /"password":"\[redacted\]"/);
+    assert.match(run.stdout, /Cookie: \[redacted\]/);
+    assert.match(run.stdout, /Set-Cookie: \[redacted\]/);
+    assert.doesNotMatch(run.stdout, /hunter2|abc\.def|s3cr3t|pw-json|ck-\d/);
   } finally {
     finish(dir);
   }
@@ -609,4 +614,97 @@ test("a remote password login sends the remote project's admin user with its pas
     server.close();
     finish(dir);
   }
+});
+
+// ---- review fixes (2): supervisor identity, `~` ids, removal errors ------------------------------
+
+test("ensureTunnel records the new supervisor under the lock: a slow start is waited for, not duplicated", async () => {
+  const { ensureTunnel, supervise, tunnelFiles, readTunnel } = await load("tunnel.mjs");
+  const dir = home();
+  try {
+    const files = tunnelFiles(dir, "env-5");
+    const spawns = [];
+    let clock = Date.now();
+    const deps = {
+      spawn: (command, argv) => { spawns.push(argv); return { pid: 9001, unref() {} }; },
+      identity: (pid) => pid === 9001 ? "start-9001 node tunnel.mjs serve" : null,
+      // The supervisor never publishes its port while the callers wait (it takes longer than they do).
+      sleep: async (ms) => { clock += ms; await new Promise((r) => setImmediate(r)); },
+      alive: (pid) => pid === 9001, now: () => clock, reachable: async () => false,
+    };
+    const base = { home: dir, id: "env-5", target: "u@h", remotePort: 8500, script: "/x/tunnel.mjs", waitMs: 500 };
+    await assert.rejects(ensureTunnel(base, deps), { reason: "ssh" });
+    assert.deepEqual(readTunnel(files), { pid: 9001, identity: "start-9001 node tunnel.mjs serve", port: null, target: "u@h", remotePort: 8500, startedAt: readTunnel(files).startedAt });
+    // A second caller, long after the first one gave up, sees the recorded supervisor and waits for it.
+    await assert.rejects(ensureTunnel(base, deps), { reason: "ssh" });
+    assert.equal(spawns.length, 1);
+    // A supervisor started late (another pid) does not overwrite the state of the live one.
+    const ssh = fakeSsh();
+    await supervise({ files, target: "u@h", remotePort: 8500 }, { ...ssh, alive: (pid) => pid === 9001, freePort: async () => 1, now: () => clock, sleep: async () => {} });
+    assert.equal(ssh.children.length, 0);
+    assert.equal(readTunnel(files).pid, 9001);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("stopTunnel signals the supervisor only when its pid still has the recorded start time and command", async () => {
+  const { spawn } = require("node:child_process");
+  const { stopTunnel, tunnelFiles, processIdentity } = await load("tunnel.mjs");
+  const dir = home();
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  try {
+    const files = tunnelFiles(dir, "env-6");
+    fs.mkdirSync(files.dir, { recursive: true });
+    // The pid was reused by an unrelated process: its identity differs, so it is left alone.
+    fs.writeFileSync(files.state, JSON.stringify({ pid: other.pid, identity: "Mon Jan  1 00:00:00 2024 node tunnel.mjs serve", port: 1, target: "u@h", remotePort: 8500 }));
+    stopTunnel({ home: dir, id: "env-6" });
+    assert.equal(fs.existsSync(files.state), false);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(other.exitCode, null);
+    assert.equal(other.signalCode, null);
+    // A state without a recorded identity is never signalled either.
+    fs.writeFileSync(files.state, JSON.stringify({ pid: other.pid, port: 1, target: "u@h", remotePort: 8500 }));
+    stopTunnel({ home: dir, id: "env-6" });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(other.signalCode, null);
+    // The recorded identity matches: the supervisor is stopped.
+    const exited = new Promise((resolve) => other.once("exit", (code, signal) => resolve(signal)));
+    fs.writeFileSync(files.state, JSON.stringify({ pid: other.pid, identity: processIdentity(other.pid), port: 1, target: "u@h", remotePort: 8500 }));
+    stopTunnel({ home: dir, id: "env-6" });
+    assert.equal(await exited, "SIGTERM");
+  } finally {
+    other.kill();
+    finish(dir);
+  }
+});
+
+test("a `~` remote folder keeps its id when the machine's home is no longer known", async () => {
+  const { addRemote, parseRemoteList, serializeRemoteList, resolveRemoteList, remoteFolder, removeRemote, remoteId } = await load("lib.js");
+  const list = addRemote(addRemote([], "m", "~/a"), "m", "/srv/b");
+  // While the machine answers, the expansion is recorded and survives a write and a read.
+  const resolved = resolveRemoteList(list, { m: "/home/u" });
+  assert.notEqual(resolved, list);
+  assert.equal(resolveRemoteList(resolved, { m: "/home/u" }), resolved);
+  const stored = parseRemoteList(serializeRemoteList(resolved));
+  assert.deepEqual(stored[0], { machine: "m", folder: "~/a", resolved: "/home/u/a" });
+  // After a restart, with the machine gone from hc, the id is the one the session was saved under.
+  const id = remoteId("m", "/home/u/a");
+  assert.equal(remoteId("m", remoteFolder(stored[0], {})), id);
+  assert.deepEqual(removeRemote(stored, id, {}), [{ machine: "m", folder: "/srv/b" }]);
+  // Only `~` entries carry a resolved folder; a bogus one is dropped.
+  assert.deepEqual(parseRemoteList(JSON.stringify({ environments: [{ machine: "m", folder: "/x", resolved: "/y" }, { machine: "m", folder: "~/z", resolved: "rel" }] })),
+    [{ machine: "m", folder: "/x" }, { machine: "m", folder: "~/z" }]);
+  const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
+  assert.match(main, /resolveRemoteList\(list, cache\.homes\)/);
+});
+
+test("removing a remote environment keeps the entry on a failed cleanup and confirms only after a valid read-back", () => {
+  const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
+  const body = main.slice(main.indexOf("async removeRemoteEnvironment("), main.indexOf("stateOf(project) {"));
+  // List reads and writes are not turned into an empty list or ignored: an error reaches the catch.
+  assert.doesNotMatch(body, /readTextFile\([^)]*\)\.catch|writeTextFile\([^)]*\)\.catch/);
+  assert.match(body, /if \(forgotten\) \{/);
+  assert.match(body, /json\(text\) !== null/);
+  assert.match(body, /catch \{\s*ok = false;/);
 });

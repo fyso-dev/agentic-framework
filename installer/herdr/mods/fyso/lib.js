@@ -480,7 +480,10 @@ export function parseRemoteList(text) {
     const id = remoteId(entry.machine, folder);
     if (seen.has(id)) continue;
     seen.add(id);
-    out.push({ machine: entry.machine, folder });
+    // `resolved`: the `~` folder as expanded the last time the machine's home was known.
+    const resolved = typeof entry.resolved === "string" ? entry.resolved.replace(/\/+$/, "") : "";
+    const keep = folder.startsWith("~") && resolved.startsWith("/") && !resolved.includes("\0");
+    out.push(keep ? { machine: entry.machine, folder, resolved } : { machine: entry.machine, folder });
   }
   return out;
 }
@@ -489,9 +492,31 @@ export function serializeRemoteList(list) {
   return JSON.stringify({ version: 1, environments: parseRemoteList(JSON.stringify({ environments: list })) }, null, 2) + "\n";
 }
 
-/** The list without the entry whose environment id is `id` (`~` expanded with each machine's home). */
+/**
+ * An entry's absolute folder: `~` expanded with the machine's home when known, else the expansion
+ * persisted earlier, so the environment keeps its id (and its grant, jar and state) when the
+ * machine is gone from `hc`.
+ */
+export function remoteFolder({ machine, folder, resolved }, homes = {}) {
+  return homes[machine] ? expandHome(folder, homes[machine]) : resolved ?? folder;
+}
+
+/** The list with each `~` entry's current expansion recorded; the same array when nothing changed. */
+export function resolveRemoteList(list, homes = {}) {
+  let changed = false;
+  const next = list.map((entry) => {
+    if (!entry.folder.startsWith("~") || !homes[entry.machine]) return entry;
+    const resolved = expandHome(entry.folder, homes[entry.machine]);
+    if (resolved === entry.resolved) return entry;
+    changed = true;
+    return { ...entry, resolved };
+  });
+  return changed ? next : list;
+}
+
+/** The list without the entry whose environment id is `id` (see `remoteFolder`). */
 export function removeRemote(list, id, homes = {}) {
-  return list.filter(({ machine, folder }) => remoteId(machine, expandHome(folder, homes[machine])) !== id);
+  return list.filter((entry) => remoteId(entry.machine, remoteFolder(entry, homes)) !== id);
 }
 
 export function addRemote(list, machine, folder) {
@@ -551,7 +576,11 @@ export function sameSite(url, panelUrl) {
 
 /** A log line with control characters, bearer tokens and `password=`-style values removed. */
 export function redactText(value) {
+  // Bearer/Basic credentials, Cookie and Set-Cookie headers, and secret-named keys: plain
+  // (`password=…`, `token: …`) or quoted JSON (`"password":"…"`, escaped `\"password\":\"…\"`).
   return String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
     .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
-    .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
+    .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
+    .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(\\?["'])(?:(?!\4).)*\4|\[[^\]]*\]|[^\s,;}]+)/gi,
+      (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
 }
