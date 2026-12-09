@@ -168,7 +168,7 @@ async function status() {
 
 async function readStatus() {
   const saved = client.readState();
-  const signedOut = saved.signedOut === true;
+  let signedOut = saved.signedOut === true;
   if (remote && readGrant(client.grant())) return bearerStatus(saved);
   if (remote && !signedOut && (await discover(client.raw)).kind === "ok") {
     // Native sign-in is how this environment is entered over SSH; nothing silent to try.
@@ -178,8 +178,15 @@ async function readStatus() {
   let access = await client.request("GET", "/api/panel-access");
   // The web login expired or never happened: sign in again silently, unless the person signed out.
   if (!signedOut && (access.status === 401 || (access.status >= 300 && access.status < 400))) {
-    await client.writing(webLogin);
-    access = await client.request("GET", "/api/panel-access");
+    // A sign-out that started before this read holds the jar lock until it has written its state:
+    // read the state again under the lock, so this read never signs back in after it.
+    const relogged = await client.writing(async () => {
+      if (cancelled() || client.readState().signedOut === true) return false;
+      await webLogin();
+      return true;
+    });
+    if (relogged) access = await client.request("GET", "/api/panel-access");
+    else signedOut = true;
   }
   let data = null;
   try { data = access.status === 200 ? JSON.parse(access.body) : null; } catch {}

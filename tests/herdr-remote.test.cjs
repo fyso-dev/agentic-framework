@@ -1039,6 +1039,69 @@ test("signing out of a password remote environment while a status read is in fli
   }
 });
 
+test("a status read that starts while a remote sign-out is ending the session does not sign back in", async () => {
+  const { spawn } = require("node:child_process");
+  const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const server = await listen(async (req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (req.url === "/api/panel-access") return res.writeHead(401).end();
+    if (req.method === "POST" && req.url === "/api/user/login") {
+      return res.writeHead(200, { "Set-Cookie": "fyso_session=s3; Path=/; HttpOnly", "Content-Type": "application/json" }).end("{}");
+    }
+    // The gateway is still processing the logout when the status read starts.
+    if (req.method === "POST" && req.url === "/api/session/logout") { await held; return res.writeHead(200).end("{}"); }
+    res.writeHead(404).end();
+  });
+  const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  const wait = async (condition, ms = 15_000) => {
+    for (const start = Date.now(); !condition(); ) {
+      if (Date.now() - start > ms) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  try {
+    const id = "r-m-8";
+    const tunnel = tunnelFiles(dir, id);
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.jar, "# jar\n");
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", signedOut: false }));
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls.log");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\necho hc >> "${calls}"\necho ops\necho pw-remote\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\necho ssh >> "${calls}"\nexit 255\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_FOLDER: "/srv/skalo",
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const signingOut = runSession("sign-out", env);
+    await wait(() => requests.includes("POST /api/session/logout"));
+    // Started after the logout cleared the pending marks: it still reads the old, signed-in state.
+    const reading = runSession("status", env);
+    await wait(() => requests.includes("GET /api/panel-access"));
+    release();
+    const out = await signingOut;
+    assert.match(out.stdout, /"result":"signed-out"/, out.stderr);
+    const run = await reading;
+    assert.match(run.stdout, /"state":"signed-out"/, run.stderr);
+    assert.equal(fs.existsSync(calls), false, "no password read and no new tunnel");
+    assert.ok(!requests.some((r) => r.includes("/api/user/login")), "no login was sent");
+    assert.equal(fs.existsSync(session.jar) && fs.readFileSync(session.jar, "utf8").includes("fyso_session"), false, "no cookie restored");
+    assert.deepEqual(JSON.parse(fs.readFileSync(session.state, "utf8")), { state: "signed-out", signedOut: true, bizSession: false });
+  } finally {
+    release();
+    supervisor.kill();
+    server.close();
+    finish(dir);
+  }
+});
+
 // ---- review fixes (2): supervisor identity, `~` ids, removal errors ------------------------------
 
 test("ensureTunnel records the new supervisor under the lock: a slow start is waited for, not duplicated", async () => {
