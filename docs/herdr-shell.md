@@ -710,7 +710,9 @@ delivery brief.
   person's list entry, revokes the grant at the extension (best effort), stops the tunnel supervisor
   and deletes the grant, jar and state files (`session.mjs forget`); the local cleanup needs no SSH
   target, so a machine gone from `hc` can still be removed, and the shell confirms only after the
-  files are gone and the list read back has no entry. Tests: `tests/herdr-remote.test.cjs`.
+  files are gone and the list read back has no entry. A sign-in or status read of that environment
+  still running in another helper holds a pending mark that the removal deletes: from then on it opens
+  no tunnel, reads no password, sends no login and writes no state. Tests: `tests/herdr-remote.test.cjs`.
 - **Not done in this beta:** herdr-chat for a remote bot (the message tab is used instead);
   an extension's Herdr view for a remote environment; opening the remote panel without a public URL
   (the shell says so); registry entries read from a machine cannot be removed from the shell (only

@@ -14,8 +14,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clientFromEnv, sessionFiles } from "./gateway.mjs";
-import { stopTunnel } from "./tunnel.mjs";
-import { discover, forgetGrant, grantFiles, logout, markPending, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
+import { ensureTunnel, stopTunnel } from "./tunnel.mjs";
+import { discover, forgetGrant, grantFiles, logout, markPending, readGrant, signIn as nativeSignIn, withGrantLock } from "./native-auth.mjs";
 import { accessState, REMOTE_SHELL, remoteScript } from "./lib.js";
 import { signInToPanel } from "./shared/panel-sign-in.ts";
 import { bizPanelSession } from "./shared/panel-biz-session.ts";
@@ -50,6 +50,7 @@ let remoteUser = null;
  * to the remote project, not to this computer. Only the command goes in argv; the values come back on stdout.
  */
 function password() {
+  if (cancelled()) return Promise.resolve({ kind: "failed" });
   const script = 'printf "%s\\n" "$FYSO_ADMIN_USER"; exec mise run -q web-auth:password';
   const [program, ...args] = remote
     ? ["hc", "exec", "--on", remote.machine, "--timeout", "60", "--", "sh", ...REMOTE_SHELL,
@@ -80,9 +81,20 @@ function openBrowser(url) {
   return new Promise((resolve, reject) => execFile(command, [url], (error) => (error ? reject(error) : resolve())));
 }
 
+/**
+ * The pending mark (native-auth.mjs `markPending`) of this helper's work on a remote environment:
+ * a sign-in, and the status read it is followed by or that runs on its own. `forget` and sign-out
+ * delete every mark of the environment, so once it is gone this process opens no tunnel, reads no
+ * password and persists nothing more for the environment.
+ */
+let attempt = null;
+const cancelled = () => attempt !== null && !existsSync(attempt);
+
 // A remote environment whose machine is gone from `hc` has no SSH target: only `forget` works then.
 let client = null;
-try { client = clientFromEnv(env); } catch {}
+try {
+  client = clientFromEnv(env, { tunnel: (options) => (cancelled() ? Promise.reject(new Error("cancelled")) : ensureTunnel(options)) });
+} catch {}
 const panel = client?.origin;
 const remote = client?.remote ? JSON.parse(env.FYSO_HERDR_REMOTE) : null;
 
@@ -110,7 +122,7 @@ async function bearerStatus(saved) {
   if (access.status === 401) forgetGrant(client.grant());
   const state = access.status === 401 ? "expired"
     : accessState({ access: { status: access.status, data }, biz: { connected: true }, previous: saved.state, hadBizCookie: false, signedOut: false });
-  client.writeState({ ...saved, state, signedOut: false });
+  await saveState({ ...saved, state, signedOut: false });
   return describe(state, data);
 }
 
@@ -124,13 +136,43 @@ function describe(state, data) {
   };
 }
 
+/**
+ * Writes the environment's state unless its remote work was cancelled. Under the grant lock, so a
+ * `forget` either cancelled the mark first (nothing is written) or deletes this state after.
+ */
+async function saveState(state) {
+  if (!remote) return client.writeState(state);
+  await withGrantLock(client.grant(), async () => { if (!cancelled()) client.writeState(state); });
+}
+
+/**
+ * A remote status read cancelled by `forget` or sign-out. Every request it sent has finished, so
+ * whatever they left is on disk now. `forget` deletes the state before the jar and the tunnel: a
+ * state still there means its own cleanup has not run yet; a state gone means it may have, so the
+ * jar and tunnel a late request brought back are removed here.
+ */
+function dropped() {
+  if (!existsSync(client.files.state)) {
+    client.forget();
+    stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
+  }
+  return describe("signed-out", null);
+}
+
 async function status() {
+  if (!remote) return readStatus();
+  attempt ??= markPending(client.grant());
+  const answer = await readStatus();
+  return cancelled() ? dropped() : answer;
+}
+
+async function readStatus() {
   const saved = client.readState();
   const signedOut = saved.signedOut === true;
   if (remote && readGrant(client.grant())) return bearerStatus(saved);
   if (remote && !signedOut && (await discover(client.raw)).kind === "ok") {
     // Native sign-in is how this environment is entered over SSH; nothing silent to try.
-    client.writeState({ ...saved, state: "signed-out", signedOut: false });
+    await saveState({ ...saved, state: "signed-out", signedOut: false });
     return describe("signed-out", null);
   }
   let access = await client.request("GET", "/api/panel-access");
@@ -158,13 +200,14 @@ async function status() {
     } catch {}
   }
   const bizSession = client.hasCookie("fyso_biz_profile") || client.hasCookie("__Host-fyso_biz_profile");
-  client.writeState({ state, signedOut, bizSession: bizSession || (saved.bizSession === true && state !== "signed-out") });
+  await saveState({ state, signedOut, bizSession: bizSession || (saved.bizSession === true && state !== "signed-out") });
   return { ...describe(state, data), person };
 }
 
 async function signIn() {
   const outcome = await client.writing(establish);
-  // A removed environment gets no status: it would write its state and open its tunnel again.
+  // A removed environment gets no status: it would write its state and open its tunnel again. The
+  // status that follows a sign-in keeps the sign-in's pending mark, so a removal in between cancels it too.
   return outcome.result && outcome.result !== "removed" ? { ...outcome, ...(await status()) } : outcome;
 }
 
@@ -172,9 +215,10 @@ async function signIn() {
  * Over SSH: native sign-in when the environment offers it, else the project's password; else nothing.
  * The pending mark is taken before the first request, so a `forget` (or sign-out) at any point
  * cancels this attempt: no browser, no grant, no jar or state, no tunnel left for the environment.
+ * It is removed when the helper exits, after the status read that follows.
  */
 async function establishRemote() {
-  const mark = markPending(client.grant());
+  const mark = attempt = markPending(client.grant());
   const removed = () => {
     if (existsSync(mark)) return null;
     client.forget();
@@ -182,32 +226,28 @@ async function establishRemote() {
     stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
     return { result: "removed" };
   };
-  try {
-    client.writeState({ ...client.readState(), signedOut: false });
-    const found = await discover(client.raw);
-    const early = removed();
-    if (early) return early;
-    if (found.kind === "unavailable") return { result: "unreachable" };
-    if (found.kind === "ok") {
-      const outcome = await nativeSignIn({
-        transport: client.raw, doc: found.doc, files: client.grant(), openBrowser, mark,
-        loopback: (state) => loopback({ state, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
-      });
-      client.forget();
-      const gone = removed();
-      if (gone) return gone;
-      return { result: outcome === "signed-in" ? "signed-in" : outcome === "unavailable" ? "unreachable" : "failed" };
-    }
-    // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
-    const web = await webLogin();
+  client.writeState({ ...client.readState(), signedOut: false });
+  const found = await discover(client.raw);
+  const early = removed();
+  if (early) return early;
+  if (found.kind === "unavailable") return { result: "unreachable" };
+  if (found.kind === "ok") {
+    const outcome = await nativeSignIn({
+      transport: client.raw, doc: found.doc, files: client.grant(), openBrowser, mark,
+      loopback: (state) => loopback({ state, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
+    });
+    client.forget();
     const gone = removed();
     if (gone) return gone;
-    if (web === "unreachable") return { result: "unreachable" };
-    if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };
-    return { result: web };
-  } finally {
-    rmSync(mark, { force: true });
+    return { result: outcome === "signed-in" ? "signed-in" : outcome === "unavailable" ? "unreachable" : "failed" };
   }
+  // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
+  const web = await webLogin();
+  const gone = removed();
+  if (gone) return gone;
+  if (web === "unreachable") return { result: "unreachable" };
+  if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };
+  return { result: web };
 }
 
 async function establish() {
@@ -253,9 +293,10 @@ async function forget() {
   // Under the grant lock, so a renewal in flight cannot write the grant back after it is gone, and a
   // sign-in still waiting for the browser (another process) discards its grant when it completes.
   try { await logout({ transport: remote ? client.raw : null, files: grant }); } catch { forgetGrant(grant); }
-  if (env.FYSO_HERDR_REMOTE) stopTunnel({ home, id });
-  rmSync(session.jar, { force: true });
+  // State first, then jar and tunnel: a status read cancelled meanwhile relies on this order (`dropped`).
   rmSync(session.state, { force: true });
+  rmSync(session.jar, { force: true });
+  if (env.FYSO_HERDR_REMOTE) stopTunnel({ home, id });
   const left = [grant.file, session.jar, session.state].some((file) => existsSync(file));
   return { result: left ? "failed" : "forgotten" };
 }
@@ -268,4 +309,6 @@ try {
 } catch {
   console.log(JSON.stringify({ state: "unreachable", result: "failed" }));
   process.exitCode = 1;
+} finally {
+  if (attempt) rmSync(attempt, { force: true });
 }

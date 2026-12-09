@@ -339,12 +339,12 @@ export function forward({ target, jar, connect = null, bearer = null }) {
 }
 
 /** The client a helper process uses: this environment's gateway, over its SSH tunnel when FYSO_HERDR_REMOTE says so. */
-export function clientFromEnv(env = process.env) {
+export function clientFromEnv(env = process.env, { tunnel = ensureTunnel } = {}) {
   let remote = null;
   if (env.FYSO_HERDR_REMOTE) {
     const value = JSON.parse(env.FYSO_HERDR_REMOTE);
     if (typeof value?.target !== "string" || !Number.isInteger(value.port)) throw new Error("remote");
     remote = { machine: typeof value.machine === "string" ? value.machine : null, target: value.target, port: value.port };
   }
-  return gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL, remote });
+  return gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL, remote, tunnel });
 }

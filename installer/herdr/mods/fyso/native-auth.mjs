@@ -188,7 +188,7 @@ export async function signIn({ transport, doc, files, loopback, openBrowser, mar
  * Runs `task` holding this environment's grant lock (`<grant>.lock`, a directory: atomic across the
  * helper processes). A lock left by a crashed process is taken over after a minute.
  */
-async function withGrantLock(files, task, { wait = 100, stale = 60_000 } = {}) {
+export async function withGrantLock(files, task, { wait = 100, stale = 60_000 } = {}) {
   const lock = `${files.file}.lock`;
   mkdirSync(files.dir, { recursive: true, mode: 0o700 });
   for (;;) {
