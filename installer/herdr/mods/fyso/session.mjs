@@ -271,8 +271,13 @@ async function signOut() {
   return client.writing(end);
 }
 
+/**
+ * Over SSH, `logout` runs for every environment, with or without a grant: under the grant lock it
+ * deletes the pending marks, so a status read in flight (password environments included) sends no
+ * login and writes no state after this (`saveState` checks the mark under the same lock).
+ */
 async function end() {
-  if (remote && readGrant(client.grant())) await logout({ transport: client.raw, files: client.grant() });
+  if (remote) await logout({ transport: client.raw, files: client.grant() });
   if (!remote) await client.request("POST", "/api/ext/biz/profile/logout");
   await client.request("POST", "/api/session/logout");
   client.forget();
