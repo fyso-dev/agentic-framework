@@ -143,10 +143,12 @@ function tokens(answer, previous, now) {
 /**
  * The whole sign-in: loopback listener, system browser, code, token at the extension, grant file.
  * `loopback({state})` is shared/loopback.ts; `openBrowser(url)` opens the system browser.
+ * `current()` is the caller's own check that the session it started for is still the one (its
+ * generation), asked with the mark, under the grant lock, before the grant is written.
  * Returns "signed-in" | "unavailable" | "failed" | "denied" | "timeout" | "cancelled". A `mark` from
  * `markPending` stays the caller's to remove; without one, signIn takes and removes its own.
  */
-export async function signIn({ transport, doc, files, loopback, openBrowser, mark: given = null, now = Date.now, random = randomBytes }) {
+export async function signIn({ transport, doc, files, loopback, openBrowser, mark: given = null, current = () => true, now = Date.now, random = randomBytes }) {
   const secrets = pkce(random);
   const mark = given ?? markPending(files, random);
   try {
@@ -172,7 +174,7 @@ export async function signIn({ transport, doc, files, loopback, openBrowser, mar
     if (!grant) return answer.status === 0 ? "unavailable" : "failed";
     // Under the grant lock, so a logout either removed the mark first or deletes this grant after.
     return await withGrantLock(files, async () => {
-      if (existsSync(mark)) { writeGrant(files, grant); return "signed-in"; }
+      if (existsSync(mark) && current()) { writeGrant(files, grant); return "signed-in"; }
       // Signed out or removed while the browser was open: revoke the token nobody will hold.
       if (safePath(grant.logout_path)) {
         await transport("POST", grant.logout_path, { headers: { Authorization: `Bearer ${grant.access_token}` }, body: "{}" }).catch(() => null);

@@ -10,6 +10,7 @@
 // with FYSO_HERDR_HOME (the Herdr app home), FYSO_HERDR_ENV (the environment id) and
 // FYSO_HERDR_PANEL (its panel URL). Prints one JSON line; never a cookie or a password.
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,10 +91,22 @@ function openBrowser(url) {
 let attempt = null;
 const cancelled = () => attempt !== null && !existsSync(attempt);
 
+/**
+ * The session's generation (`epoch` in the environment's state file). Every sign-in, sign-out and
+ * removal replaces it: a sign-in and a sign-out write a new random one, a removal deletes the state
+ * with it. Random, not a counter, so a state deleted and created again never repeats a value an old
+ * operation still holds. An operation takes it once when it starts (`capture`) and writes state,
+ * jar or grant only while it is still the same (`current`), under the grant lock; a result that
+ * comes back after it changed is dropped, even a successful one. `null`: this process was cancelled.
+ */
+let epoch;
+const newEpoch = () => randomBytes(12).toString("hex");
+const stale = () => epoch !== undefined && (epoch === null || cancelled() || client.readState().epoch !== epoch);
+
 // A remote environment whose machine is gone from `hc` has no SSH target: only `forget` works then.
 let client = null;
 try {
-  client = clientFromEnv(env, { tunnel: (options) => (cancelled() ? Promise.reject(new Error("cancelled")) : ensureTunnel(options)) });
+  client = clientFromEnv(env, { tunnel: (options) => (cancelled() || stale() ? Promise.reject(new Error("cancelled")) : ensureTunnel(options)) });
 } catch {}
 const panel = client?.origin;
 const remote = client?.remote ? JSON.parse(env.FYSO_HERDR_REMOTE) : null;
@@ -119,7 +132,7 @@ async function bearerStatus(saved) {
   let data = null;
   try { data = access.status === 200 ? JSON.parse(access.body) : null; } catch {}
   // A grant the extension no longer honours is gone (revoked or expired for good).
-  if (access.status === 401) forgetGrant(client.grant());
+  if (access.status === 401) await withGrantLock(client.grant(), async () => { if (!stale()) forgetGrant(client.grant()); });
   const state = access.status === 401 ? "expired"
     : accessState({ access: { status: access.status, data }, biz: { connected: true }, previous: saved.state, hadBizCookie: false, signedOut: false });
   await saveState({ ...saved, state, signedOut: false });
@@ -137,22 +150,46 @@ function describe(state, data) {
 }
 
 /**
- * Writes the environment's state unless its remote work was cancelled. Under the grant lock, so a
- * `forget` either cancelled the mark first (nothing is written) or deletes this state after.
+ * Takes the session's generation when an operation starts (once per process: the status read that
+ * follows a sign-in keeps the sign-in's). A state without one gets one, so a removal that deletes
+ * the state afterwards still changes it.
  */
-async function saveState(state) {
-  if (!remote) return client.writeState(state);
-  await withGrantLock(client.grant(), async () => { if (!cancelled()) client.writeState(state); });
+async function capture() {
+  if (epoch !== undefined) return;
+  await withGrantLock(client.grant(), async () => {
+    if (cancelled()) { epoch = null; return; }
+    const saved = client.readState();
+    if (typeof saved.epoch !== "string") { saved.epoch = newEpoch(); client.writeState(saved); }
+    epoch = saved.epoch;
+  });
+}
+
+/** A sign-in or sign-out: a new generation, so every operation already running drops its result. */
+async function advance(state) {
+  await withGrantLock(client.grant(), async () => {
+    epoch = newEpoch();
+    client.writeState({ ...state(client.readState()), epoch });
+  });
 }
 
 /**
- * A remote status read cancelled by `forget` or sign-out. Every request it sent has finished, so
- * whatever they left is on disk now. `forget` deletes the state before the jar and the tunnel: a
- * state still there means its own cleanup has not run yet; a state gone means it may have, so the
- * jar and tunnel a late request brought back are removed here.
+ * Writes the environment's state only while the generation this process took is still the current
+ * one (and its remote work was not cancelled). Under the grant lock, so a sign-in, sign-out or
+ * `forget` either changed it first (nothing is written) or replaces or deletes this state after.
+ */
+async function saveState(state) {
+  await withGrantLock(client.grant(), async () => { if (!stale()) client.writeState({ ...state, epoch }); });
+}
+
+/**
+ * A status read whose generation changed (a sign-in, sign-out or `forget` meanwhile). Every request
+ * it sent has finished, so whatever they left is on disk now. `forget` deletes the state before the
+ * jar and the tunnel: a state still there means its own cleanup has not run yet (or it was a sign-in
+ * or sign-out, which own the jar); a state gone means it may have, so the jar and tunnel a late
+ * request brought back are removed here.
  */
 function dropped() {
-  if (!existsSync(client.files.state)) {
+  if (remote && !existsSync(client.files.state)) {
     client.forget();
     stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
   }
@@ -160,10 +197,11 @@ function dropped() {
 }
 
 async function status() {
-  if (!remote) return readStatus();
-  attempt ??= markPending(client.grant());
+  if (remote) attempt ??= markPending(client.grant());
+  await capture();
+  if (stale()) return dropped();
   const answer = await readStatus();
-  return cancelled() ? dropped() : answer;
+  return stale() ? dropped() : answer;
 }
 
 async function readStatus() {
@@ -181,7 +219,7 @@ async function readStatus() {
     // A sign-out that started before this read holds the jar lock until it has written its state:
     // read the state again under the lock, so this read never signs back in after it.
     const relogged = await client.writing(async () => {
-      if (cancelled() || client.readState().signedOut === true) return false;
+      if (stale() || client.readState().signedOut === true) return false;
       await webLogin();
       return true;
     });
@@ -227,20 +265,20 @@ async function signIn() {
 async function establishRemote() {
   const mark = attempt = markPending(client.grant());
   const removed = () => {
-    if (existsSync(mark)) return null;
+    if (existsSync(mark) && !stale()) return null;
     client.forget();
     rmSync(client.files.state, { force: true });
     stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
     return { result: "removed" };
   };
-  client.writeState({ ...client.readState(), signedOut: false });
+  await advance((saved) => ({ ...saved, signedOut: false }));
   const found = await discover(client.raw);
   const early = removed();
   if (early) return early;
   if (found.kind === "unavailable") return { result: "unreachable" };
   if (found.kind === "ok") {
     const outcome = await nativeSignIn({
-      transport: client.raw, doc: found.doc, files: client.grant(), openBrowser, mark,
+      transport: client.raw, doc: found.doc, files: client.grant(), openBrowser, mark, current: () => !stale(),
       loopback: (state) => loopback({ state, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
     });
     client.forget();
@@ -259,7 +297,7 @@ async function establishRemote() {
 
 async function establish() {
   if (remote) return establishRemote();
-  client.writeState({ ...client.readState(), signedOut: false });
+  await advance((saved) => ({ ...saved, signedOut: false }));
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: web };
@@ -279,16 +317,17 @@ async function signOut() {
 }
 
 /**
- * Over SSH, `logout` runs for every environment, with or without a grant: under the grant lock it
- * deletes the pending marks, so a status read in flight (password environments included) sends no
- * login and writes no state after this (`saveState` checks the mark under the same lock).
+ * The signed-out state and its new generation come first: a status read already in flight drops
+ * whatever it gets back (a late 204 included), and one that starts later reads `signedOut` and sends
+ * no login. Over SSH, `logout` also runs for every environment, with or without a grant: under the
+ * grant lock it deletes the pending marks of the sign-ins and reads in flight.
  */
 async function end() {
+  await advance(() => ({ state: "signed-out", signedOut: true, bizSession: false }));
   if (remote) await logout({ transport: client.raw, files: client.grant() });
   if (!remote) await client.request("POST", "/api/ext/biz/profile/logout");
   await client.request("POST", "/api/session/logout");
   client.forget();
-  client.writeState({ state: "signed-out", signedOut: true, bizSession: false });
   return { result: "signed-out" };
 }
 
@@ -305,8 +344,9 @@ async function forget() {
   // Under the grant lock, so a renewal in flight cannot write the grant back after it is gone, and a
   // sign-in still waiting for the browser (another process) discards its grant when it completes.
   try { await logout({ transport: remote ? client.raw : null, files: grant }); } catch { forgetGrant(grant); }
-  // State first, then jar and tunnel: a status read cancelled meanwhile relies on this order (`dropped`).
-  rmSync(session.state, { force: true });
+  // State first (and with it the generation, under the grant lock), then jar and tunnel: a status
+  // read cancelled meanwhile relies on this order (`dropped`).
+  try { await withGrantLock(grant, async () => rmSync(session.state, { force: true })); } catch { rmSync(session.state, { force: true }); }
   rmSync(session.jar, { force: true });
   if (env.FYSO_HERDR_REMOTE) stopTunnel({ home, id });
   const left = [grant.file, session.jar, session.state].some((file) => existsSync(file));

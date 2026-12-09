@@ -609,12 +609,13 @@ export default class Fyso extends View {
 
   signOut(cx, project, then) {
     const entry = accessCache.get(projectKey(project));
-    if (entry) entry.generation += 1;
+    const generation = entry ? ++entry.generation : 0;
     this.accountOpen = false;
     cx.spawn(async (cx) => {
       await session(project, "sign-out");
       detailCache.delete(projectKey(project));
-      if (entry) {
+      // A sign-in started meanwhile owns the entry now: this late answer does not overwrite it.
+      if (entry && generation === entry.generation) {
         entry.value = { state: "signed-out" };
         entry.until = 0;
       }
@@ -897,6 +898,9 @@ export default class Fyso extends View {
     } catch {
       ok = false;
     }
+    // A status read or sign-in of this environment still running finds its generation changed.
+    const entry = accessCache.get(projectKey(project));
+    if (entry) { entry.generation += 1; entry.signingIn = false; }
     accessCache.delete(projectKey(project));
     detailCache.delete(projectKey(project));
     if (this.remoteCache) this.remoteCache.at = 0;

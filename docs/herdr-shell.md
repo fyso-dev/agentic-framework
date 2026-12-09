@@ -713,6 +713,14 @@ delivery brief.
   files are gone and the list read back has no entry. A sign-in or status read of that environment
   still running in another helper holds a pending mark that the removal deletes: from then on it opens
   no tunnel, reads no password, sends no login and writes no state. Tests: `tests/herdr-remote.test.cjs`.
+- **Session generation:** the environment's state file carries an `epoch`, replaced by every
+  sign-in and sign-out (a new random value) and removed with the state by a removal. Each helper
+  operation (status read, sign-in with its code exchange) takes it when it starts and writes state,
+  jar or grant only while it is unchanged, under the grant lock; a result that arrives after a
+  change is dropped, even a successful one (a late `204` after a sign-out, a code exchange that ends
+  after a removal). Random rather than a counter, so a state deleted and created again never repeats
+  a value an old operation still holds. The shell's in-memory access cache keeps its own generation
+  the same way. Tests: `tests/herdr-remote.test.cjs`.
 - **Not done in this beta:** herdr-chat for a remote bot (the message tab is used instead);
   an extension's Herdr view for a remote environment; opening the remote panel without a public URL
   (the shell says so); registry entries read from a machine cannot be removed from the shell (only

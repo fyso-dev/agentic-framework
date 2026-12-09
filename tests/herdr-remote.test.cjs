@@ -1028,7 +1028,9 @@ test("signing out of a password remote environment while a status read is in fli
     assert.equal(fs.existsSync(calls), false, "no password read and no new tunnel");
     assert.ok(!requests.some((r) => r.includes("/api/user/login")), "no login was sent");
     assert.equal(fs.existsSync(session.jar) && fs.readFileSync(session.jar, "utf8").includes("fyso_session"), false, "no cookie restored");
-    assert.deepEqual(JSON.parse(fs.readFileSync(session.state, "utf8")), { state: "signed-out", signedOut: true, bizSession: false });
+    const { epoch, ...saved } = JSON.parse(fs.readFileSync(session.state, "utf8"));
+    assert.deepEqual(saved, { state: "signed-out", signedOut: true, bizSession: false });
+    assert.match(epoch, /^[0-9a-f]{24}$/);
     const grant = grantFiles(dir, id);
     assert.deepEqual(fs.existsSync(grant.dir) ? fs.readdirSync(grant.dir).filter((name) => name.includes(".pending-")) : [], []);
   } finally {
@@ -1093,7 +1095,9 @@ test("a status read that starts while a remote sign-out is ending the session do
     assert.equal(fs.existsSync(calls), false, "no password read and no new tunnel");
     assert.ok(!requests.some((r) => r.includes("/api/user/login")), "no login was sent");
     assert.equal(fs.existsSync(session.jar) && fs.readFileSync(session.jar, "utf8").includes("fyso_session"), false, "no cookie restored");
-    assert.deepEqual(JSON.parse(fs.readFileSync(session.state, "utf8")), { state: "signed-out", signedOut: true, bizSession: false });
+    const { epoch, ...saved } = JSON.parse(fs.readFileSync(session.state, "utf8"));
+    assert.deepEqual(saved, { state: "signed-out", signedOut: true, bizSession: false });
+    assert.match(epoch, /^[0-9a-f]{24}$/);
   } finally {
     release();
     supervisor.kill();
@@ -1241,4 +1245,129 @@ test("removing a remote environment keeps the entry on a failed cleanup and conf
   assert.match(body, /if \(forgotten\) \{/);
   assert.match(body, /json\(text\) !== null/);
   assert.match(body, /catch \{\s*ok = false;/);
+});
+
+// ---- review fixes (3): the session's generation ------------------------------------------------
+
+const waitFor = async (condition, ms = 15_000) => {
+  for (const start = Date.now(); !condition(); ) {
+    if (Date.now() - start > ms) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+
+test("a status read that gets a late 204 after the sign-out does not undo it, and the next read signs nobody back in", async () => {
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const server = await listen(async (req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (req.url === "/api/panel-access") {
+      // The first read answers only after the sign-out finished: a late 204.
+      if (requests.filter((r) => r.endsWith("/api/panel-access")).length === 1) { await held; return res.writeHead(204).end(); }
+      return res.writeHead(401).end();
+    }
+    if (req.method === "POST" && req.url === "/api/user/login") {
+      return res.writeHead(200, { "Set-Cookie": "fyso_session=s4; Path=/; HttpOnly", "Content-Type": "application/json" }).end("{}");
+    }
+    if (req.method === "POST") return res.writeHead(200).end("{}");
+    res.writeHead(404).end();
+  });
+  try {
+    const id = "l-9";
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.jar, "# jar\n");
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", signedOut: false }));
+    // A silent re-login reads the password with mise: any call is logged.
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls.log");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "mise"), `#!/bin/sh\necho mise >> "${calls}"\necho pw-local\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_ADMIN_USER: "admin",
+      FYSO_HERDR_PANEL: `http://panel.fixture.localhost:${server.address().port}`, FYSO_HERDR_REMOTE: "" };
+    const reading = runSession("status", env);
+    await waitFor(() => requests.includes("GET /api/panel-access"));
+    const out = await runSession("sign-out", env);
+    assert.match(out.stdout, /"result":"signed-out"/, out.stderr);
+    release();
+    const run = await reading;
+    assert.match(run.stdout, /"state":"signed-out"/, run.stderr);
+    const after = JSON.parse(fs.readFileSync(session.state, "utf8"));
+    assert.equal(after.signedOut, true, "the late answer did not overwrite the sign-out");
+    // The next read finds the web login gone and stays signed out: no password, login or cookie.
+    const next = await runSession("status", env);
+    assert.match(next.stdout, /"state":"signed-out"/, next.stderr);
+    assert.equal(fs.existsSync(calls), false, "no password read");
+    assert.ok(!requests.some((r) => r.includes("/api/user/login")), "no login was sent");
+    assert.equal(fs.existsSync(session.jar) && fs.readFileSync(session.jar, "utf8").includes("fyso_session"), false, "no cookie restored");
+    assert.equal(JSON.parse(fs.readFileSync(session.state, "utf8")).signedOut, true);
+  } finally {
+    release();
+    server.close();
+    finish(dir);
+  }
+});
+
+test("a native code exchange that finishes after the environment was removed brings back no grant, state, jar or tunnel", async () => {
+  const { spawn } = require("node:child_process");
+  const { grantFiles } = await load("native-auth.mjs");
+  const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const server = await listen(async (req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (req.url === "/.well-known/fyso-native-sign-in") return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(discovery));
+    if (req.method === "POST" && req.url === discovery.token_path) {
+      // The extension answers the exchange only after the removal finished.
+      await held;
+      return res.writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ access_token: "late-access", token_type: "Bearer", expires_in: 3600, refresh_token: "late-refresh" }));
+    }
+    res.writeHead(404).end();
+  });
+  const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  try {
+    const id = "r-m-10";
+    const tunnel = tunnelFiles(dir, id);
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    // The system browser: the identity provider sends the code straight back to the loopback redirect.
+    const bin = path.join(dir, "bin");
+    const browser = path.join(dir, "browser.cjs");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(browser, `const u = new URL(process.argv[2]);
+const back = new URL(u.searchParams.get("redirect_uri"));
+back.searchParams.set("code", "the-code");
+back.searchParams.set("state", u.searchParams.get("state"));
+require("node:http").get(back, (r) => r.resume());
+`);
+    for (const name of ["open", "xdg-open"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n"${process.execPath}" "${browser}" "$1"\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const signing = runSession("sign-in", env);
+    await waitFor(() => requests.includes(`POST ${discovery.token_path}`));
+    const exited = new Promise((resolve) => supervisor.once("exit", resolve));
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    await exited;
+    release();
+    const run = await signing;
+    assert.match(run.stdout, /"result":"removed"/, run.stderr);
+    const grant = grantFiles(dir, id);
+    const session = sessionFiles(dir, id);
+    for (const file of [grant.file, session.jar, session.state, tunnel.state]) assert.equal(fs.existsSync(file), false, file);
+    assert.deepEqual(fs.existsSync(grant.dir) ? fs.readdirSync(grant.dir) : [], []);
+    assert.ok(!requests.includes("GET /api/panel-access"), "no status read followed");
+  } finally {
+    release();
+    supervisor.kill();
+    server.close();
+    finish(dir);
+  }
 });
