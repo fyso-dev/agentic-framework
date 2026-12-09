@@ -41,7 +41,7 @@ So the transport works; the identity step does not, for Biz-managed projects, wi
    the person's login shell, not assumed on `PATH`.
 3. **The gateway is reached through one SSH tunnel per environment, kept by the helper.** Herdr
    has no port forwarding, so the Node helper keeps `ssh -N -L 127.0.0.1:<ephemeral>:127.0.0.1:<gateway port>`
-   to the machine's SSH target (`BatchMode`, `ExitOnForwardFailure`, keep-alives), restarts it when
+   to the machine's SSH target (`BatchMode`, `ExitOnForwardFailure`, keep-alives, its own connection: `ControlMaster=no`, `ControlPath=none`), restarts it when
    it drops, and sends every request to the local end with the environment's `Host`. The tunnel
    binds loopback only. The caller that starts a supervisor records its pid and identity (`ps`
    start time and command line) under the start lock, so a slow start is waited for instead of

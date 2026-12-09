@@ -173,11 +173,16 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
    * the tunnel's loopback end. A bearer grant (native sign-in) replaces the cookie session.
    */
   async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false, revoking = false } = {}) {
-    let local;
-    try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "", url }; }
     // Every request (the first, a retry after a 401, one after a renewal) is checked right before it
     // leaves: a removal that starts meanwhile sends nothing more. Only `forget`'s revocation passes.
-    const send = (target, state) => new Promise((resolve) => {
+    // The tunnel's port is asked for again each time too: after a reconnect the supervisor publishes
+    // a new one, and the old one may by then belong to another process that must not get a credential.
+    const send = async (target, state) => {
+      let local;
+      try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "" }; }
+      return deliver(target, state, local);
+    };
+    const deliver = (target, state, local) => new Promise((resolve) => {
       if (!revoking && !admitted()) return resolve({ status: 0, body: "" });
       const address = new URL(target);
       const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
@@ -347,7 +352,9 @@ export function cookieHeader(jarText, url, now = Date.now()) {
  * `openmausbot` CLI): it accepts only `Authorization: Bearer <token>` (a fresh random one),
  * drops it and any cookie, adds the session's cookies read from the jar on each request and
  * streams the answer back without Set-Cookie. Listens on 127.0.0.1 only. `admit`, asked before
- * each request, refuses every request once it answers false.
+ * each request, refuses every request once it answers false. `connect.port` (a remote
+ * environment's tunnel) is a function asked before each request: a reconnected tunnel listens on
+ * a new port, and the old one may belong to another process by then.
  */
 export function forward({ target, jar, connect = null, bearer = null, admit = () => true }) {
   const upstream = new URL(target);
@@ -384,7 +391,15 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
       const cookies = cookieHeader(text, `${connect ? "https:" : upstream.protocol}//${upstream.host}${req.url ?? "/"}`);
       if (cookies) headers.cookie = cookies;
     }
-    const out = send({ host: address, port: connect ? connect.port : upstream.port || (upstream.protocol === "https:" ? 443 : 80),
+    let port = null;
+    if (connect) {
+      try { port = await connect.port(); } catch {}
+      if (!Number.isInteger(port) || !admit()) {
+        res.writeHead(502, { "Content-Type": "application/json" }).end('{"error":"tunnel"}');
+        return;
+      }
+    }
+    const out = send({ host: address, port: connect ? port : upstream.port || (upstream.protocol === "https:" ? 443 : 80),
       servername: upstream.hostname, method: req.method, path: req.url, headers }, (answer) => {
       const back = { ...answer.headers };
       delete back["set-cookie"];

@@ -32,7 +32,7 @@ export function tunnelFiles(home, id) {
 
 /**
  * The ssh argv: loopback-only local end, no prompts, fail when the forward cannot be made, keep-alives,
- * and `-v` so its stderr says when it listens on the local end (see `forwardListening`).
+ * no connection sharing, and `-v` so its stderr says when it listens on the local end (see `forwardListening`).
  */
 export function tunnelArgv({ target, localPort, remotePort }) {
   if (!TARGET.test(target ?? "") || target.startsWith("-")) throw new Error("ssh target");
@@ -40,6 +40,10 @@ export function tunnelArgv({ target, localPort, remotePort }) {
   return ["-N", "-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`, "-v",
     "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=15",
     "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new",
+    // A dedicated ssh, never a multiplexed one: with `ControlMaster auto` and a live master, ssh hands
+    // the forward to that master and never logs the readiness lines `forwardListening` waits for. The
+    // alias and the rest of its ssh_config still apply.
+    "-o", "ControlMaster=no", "-o", "ControlPath=none",
     "--", target];
 }
 

@@ -686,7 +686,7 @@ delivery brief.
     operable); `on: <machine>` on the probe, files, `knownAgents`, start/stop, restart, process logs,
     roles, inventory and `space.new`, with remote commands in the machine's `$SHELL -ilc`;
     `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<gateway port>`,
-    BatchMode, ExitOnForwardFailure, keep-alives, restart on drop, idle exit after 15 min; the start
+    BatchMode, ExitOnForwardFailure, keep-alives, no shared ControlMaster connection, restart on drop, idle exit after 15 min; the start
     lock is held until the new supervisor publishes its state, and a supervisor rewrites or deletes
     that state only while it owns it; the local port is published only after that ssh (`-v`) reports
     "Local forwarding listening on 127.0.0.1 port <n>" *and then* "Entering interactive session."

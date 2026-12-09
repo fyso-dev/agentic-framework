@@ -24,7 +24,7 @@ test("tunnel argv: loopback-only forward, no prompts, fail on forward error, kee
   const { tunnelArgv } = await load("tunnel.mjs");
   const argv = tunnelArgv({ target: "skalo@mac-mini.tail.ts.net", localPort: 50123, remotePort: 8500 });
   assert.deepEqual(argv.slice(0, 3), ["-N", "-L", "127.0.0.1:50123:127.0.0.1:8500"]);
-  for (const option of ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=15"]) assert.ok(argv.includes(option), option);
+  for (const option of ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ControlMaster=no", "ControlPath=none"]) assert.ok(argv.includes(option), option);
   assert.deepEqual(argv.slice(-2), ["--", "skalo@mac-mini.tail.ts.net"]);
   assert.throws(() => tunnelArgv({ target: "-oProxyCommand=x", localPort: 1, remotePort: 2 }));
   assert.throws(() => tunnelArgv({ target: "a b", localPort: 1, remotePort: 2 }));
@@ -384,6 +384,67 @@ test("remote gateway: a bearer grant replaces cookies, refreshes on 401 and keep
     assert.equal(mode(files.file), 0o600);
   } finally {
     server.close();
+    finish(dir);
+  }
+});
+
+test("remote gateway: the tunnel's current port is asked for before every send, a retry after renewal included", async () => {
+  const { gateway } = await load("gateway.mjs");
+  const { grantFiles, writeGrant } = await load("native-auth.mjs");
+  const dir = home();
+  const seen = [];
+  const handler = (name) => (req, res) => {
+    req.resume();
+    req.on("end", () => {
+      seen.push([name, req.url, req.headers.authorization]);
+      if (req.url === "/extensions/biz/native/token") {
+        return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ access_token: "new-access", token_type: "Bearer", expires_in: 3600, refresh_token: "new-refresh" }));
+      }
+      res.writeHead(req.headers.authorization === "Bearer new-access" ? 200 : 401).end("{}");
+    });
+  };
+  const before = await listen(handler("before"));
+  const after = await listen(handler("after"));
+  try {
+    writeGrant(grantFiles(dir, "env-p"), { access_token: "old-access", refresh_token: "old-refresh", expires_at: Date.now() + 3600_000,
+      token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
+    // The tunnel reconnects on another port right after the first request.
+    const ports = [before.address().port];
+    const client = gateway({ home: dir, id: "env-p", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: async () => ports.shift() ?? after.address().port });
+    assert.equal((await client.request("GET", "/api/panel-access")).status, 200);
+    assert.deepEqual(seen, [
+      ["before", "/api/panel-access", "Bearer old-access"],
+      ["after", "/extensions/biz/native/token", undefined],
+      ["after", "/api/panel-access", "Bearer new-access"],
+    ]);
+  } finally {
+    before.close();
+    after.close();
+    finish(dir);
+  }
+});
+
+test("remote forwarder: the tunnel's port is asked for on every request; none means no request leaves", async () => {
+  const { forward } = await load("gateway.mjs");
+  const dir = home();
+  const seen = [];
+  const handler = (name) => (req, res) => { req.resume(); req.on("end", () => { seen.push([name, req.headers.authorization]); res.writeHead(200).end("{}"); }); };
+  const before = await listen(handler("before"));
+  const after = await listen(handler("after"));
+  const ports = [before.address().port, after.address().port, null];
+  const relay = await forward({ target: "https://omb.skalo.example", jar: path.join(dir, "jar"),
+    connect: { port: async () => ports.shift() }, bearer: async () => "grant-token" });
+  try {
+    const call = () => fetch(`${relay.url}/api/x`, { headers: { Authorization: `Bearer ${relay.token}` } }).then((r) => r.status);
+    assert.equal(await call(), 200);
+    assert.equal(await call(), 200);
+    assert.equal(await call(), 502);
+    assert.deepEqual(seen, [["before", "Bearer grant-token"], ["after", "Bearer grant-token"]]);
+  } finally {
+    relay.close();
+    before.close();
+    after.close();
     finish(dir);
   }
 });
