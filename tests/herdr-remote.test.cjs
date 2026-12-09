@@ -424,6 +424,39 @@ test("native logout: a renewal in flight cannot restore the grant, and the renew
   }
 });
 
+test("native logout during a pending sign-in: the exchange that completes later does not bring the grant back", async () => {
+  const { signIn, grantFiles, readGrant, logout } = await load("native-auth.mjs");
+  const dir = home();
+  try {
+    const files = grantFiles(dir, "env-9");
+    const calls = [];
+    const transport = async (method, p, { headers } = {}) => {
+      calls.push({ path: p, headers });
+      if (p === discovery.token_path) return { status: 200, body: JSON.stringify({ access_token: "late-access", token_type: "Bearer", expires_in: 3600 }) };
+      return { status: 204, body: "" };
+    };
+    let callback;
+    const waiting = new Promise((resolve) => { callback = resolve; });
+    let listening;
+    const opened = new Promise((resolve) => { listening = resolve; });
+    const pending = signIn({ transport, doc: discovery, files, openBrowser: async () => listening(),
+      loopback: async () => ({ redirectUri: "http://127.0.0.1:1/callback", cancel() {}, result: waiting }) });
+    await opened;
+    // The environment is removed while the browser is still open (session.mjs forget, no transport).
+    await logout({ transport: null, files });
+    callback({ kind: "code", code: "the-code" });
+    assert.equal(await pending, "cancelled");
+    assert.equal(readGrant(files), null);
+    assert.equal(fs.existsSync(files.file), false);
+    // The orphan token is revoked at the extension, and no mark or lock is left behind.
+    assert.deepEqual(calls.map((c) => c.path), [discovery.token_path, discovery.logout_path]);
+    assert.equal(calls[1].headers.Authorization, "Bearer late-access");
+    assert.deepEqual(fs.readdirSync(files.dir), []);
+  } finally {
+    finish(dir);
+  }
+});
+
 test("a workflow log printed by services.mjs redacts secret-named keys in JSON", async () => {
   const dir = home();
   try {

@@ -10,8 +10,8 @@
 // body (the code, the verifier, a refresh token) is never in argv. The grant is one file per
 // environment under the Herdr app home: `data/fyso/grants/<env-id>.json`, folder 0700, file 0600.
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const DISCOVERY_PATH = "/.well-known/fyso-native-sign-in";
@@ -43,6 +43,26 @@ export function writeGrant(files, grant) {
 
 export function forgetGrant(files) {
   rmSync(files.file, { force: true });
+}
+
+/**
+ * A sign-in in progress marks itself with `<grant>.pending-<nonce>` and writes its grant only while
+ * the mark is still there. `logout` deletes every mark of the environment, so a sign-in still
+ * waiting for the browser when the environment is signed out or removed discards its grant.
+ */
+const pendingPrefix = (files) => `${basename(files.file)}.pending-`;
+
+function markPending(files, random) {
+  mkdirSync(files.dir, { recursive: true, mode: 0o700 });
+  const mark = join(files.dir, pendingPrefix(files) + random(12).toString("hex"));
+  writeFileSync(mark, "", { mode: 0o600 });
+  return mark;
+}
+
+function cancelPending(files) {
+  let names = [];
+  try { names = readdirSync(files.dir); } catch {}
+  for (const name of names) if (name.startsWith(pendingPrefix(files))) rmSync(join(files.dir, name), { force: true });
 }
 
 /** PKCE (RFC 7636) S256 verifier, challenge and an OAuth state. */
@@ -126,23 +146,35 @@ function tokens(answer, previous, now) {
  */
 export async function signIn({ transport, doc, files, loopback, openBrowser, now = Date.now, random = randomBytes }) {
   const secrets = pkce(random);
-  const listener = await loopback(() => secrets.state);
-  let outcome;
+  const mark = markPending(files, random);
   try {
-    await openBrowser(authorizeUrl(doc, { redirectUri: listener.redirectUri, state: secrets.state, challenge: secrets.challenge }));
-    outcome = await listener.result;
-  } catch {
-    listener.cancel();
-    return "failed";
+    const listener = await loopback(() => secrets.state);
+    let outcome;
+    try {
+      await openBrowser(authorizeUrl(doc, { redirectUri: listener.redirectUri, state: secrets.state, challenge: secrets.challenge }));
+      outcome = await listener.result;
+    } catch {
+      listener.cancel();
+      return "failed";
+    }
+    if (outcome.kind !== "code") return { denied: "denied", timeout: "timeout", cancelled: "cancelled" }[outcome.reason] ?? "failed";
+    const answer = await transport("POST", doc.token_path, {
+      body: JSON.stringify({ code: outcome.code, code_verifier: secrets.verifier, redirect_uri: listener.redirectUri }),
+    }).catch(() => ({ status: 0, body: "" }));
+    const grant = tokens(answer, { token_path: doc.token_path, logout_path: doc.logout_path }, now());
+    if (!grant) return answer.status === 0 ? "unavailable" : "failed";
+    // Under the grant lock, so a logout either removed the mark first or deletes this grant after.
+    return await withGrantLock(files, async () => {
+      if (existsSync(mark)) { writeGrant(files, grant); return "signed-in"; }
+      // Signed out or removed while the browser was open: revoke the token nobody will hold.
+      if (safePath(grant.logout_path)) {
+        await transport("POST", grant.logout_path, { headers: { Authorization: `Bearer ${grant.access_token}` }, body: "{}" }).catch(() => null);
+      }
+      return "cancelled";
+    });
+  } finally {
+    rmSync(mark, { force: true });
   }
-  if (outcome.kind !== "code") return { denied: "denied", timeout: "timeout", cancelled: "cancelled" }[outcome.reason] ?? "failed";
-  const answer = await transport("POST", doc.token_path, {
-    body: JSON.stringify({ code: outcome.code, code_verifier: secrets.verifier, redirect_uri: listener.redirectUri }),
-  }).catch(() => ({ status: 0, body: "" }));
-  const grant = tokens(answer, { token_path: doc.token_path, logout_path: doc.logout_path }, now());
-  if (!grant) return answer.status === 0 ? "unavailable" : "failed";
-  writeGrant(files, grant);
-  return "signed-in";
 }
 
 /**
@@ -205,10 +237,12 @@ export async function accessToken({ transport, files, now = Date.now }) {
 /**
  * Revokes the token at the extension (best effort, skipped without a `transport`) and deletes the
  * grant. It holds the same lock as `refresh`, so a renewal in flight finishes first and its pair is
- * the one revoked and deleted; a renewal that starts later finds no grant.
+ * the one revoked and deleted; a renewal that starts later finds no grant. It also cancels any
+ * sign-in still waiting for the browser: its exchange finishes without writing a grant.
  */
 export async function logout({ transport, files }) {
   return withGrantLock(files, async () => {
+    cancelPending(files);
     const grant = readGrant(files);
     if (transport && grant && safePath(grant.logout_path)) {
       await transport("POST", grant.logout_path, { headers: { Authorization: `Bearer ${grant.access_token}` }, body: "{}" }).catch(() => null);
