@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { browserUrl, forceReload, openEnvironment, selectable, TOOLBAR_HEIGHT, type ReloadContents } from "../../src/main/panel-toolbar.ts";
+import { browserUrl, forceReload, latestSwitch, loadFresh, openEnvironment, selectable, TOOLBAR_HEIGHT, type ReloadContents } from "../../src/main/panel-toolbar.ts";
+import { panelSelection } from "../../src/renderer/panel-selector.js";
 import type { EnvironmentView, RunState, Snapshot } from "../../src/shared/api.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -38,6 +39,13 @@ test("force reload of a blank panel loads its own address without the cache", as
     assert.equal(await forceReload(blank, "http://panel.demo-20000.localhost:20000/"), "loaded");
     assert.deepEqual(blank.calls, ['loadURL http://panel.demo-20000.localhost:20000/ {"extraHeaders":"Cache-Control: no-cache\\nPragma: no-cache\\n"}']);
   }
+});
+
+test("a reload pressed while a panel opens loads that environment's address without the cache", async () => {
+  // The page on screen is still A's; B is the one opening.
+  const shown = contents("http://panel.a-20000.localhost:20000/runs");
+  await loadFresh(shown, "http://panel.b-20020.localhost:20020/");
+  assert.deepEqual(shown.calls, ['loadURL http://panel.b-20020.localhost:20020/ {"extraHeaders":"Cache-Control: no-cache\\nPragma: no-cache\\n"}']);
 });
 
 test("force reload does nothing on a closed panel", async () => {
@@ -130,4 +138,64 @@ test("the toolbar's three controls live in the existing top bar, and every call 
   const channels = [...preload.matchAll(/invoke\("([^"]+)"/g)].map((m) => m[1]!);
   for (const channel of ["fyso:panel-toolbar", "fyso:reload-panel", "fyso:open-panel-in-browser", "fyso:switch-panel"]) assert.ok(channels.includes(channel), channel);
   for (const channel of channels) assert.ok(main.includes(`ipcMain.handle("${channel}"`), `no handler for ${channel}`);
+});
+
+/** A promise settled from outside, to hold a switch while it signs in. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+test("the selector stays usable while a panel opens, and the latest choice wins", async () => {
+  const switches: { id: string; done: ReturnType<typeof deferred<boolean>> }[] = [];
+  const selection = panelSelection((id) => {
+    const done = deferred<boolean>();
+    switches.push({ id, done });
+    return done.promise;
+  });
+  assert.equal(selection.shown("a"), "a");
+  const toB = selection.choose("b", "a");
+  assert.equal(selection.shown("a"), "b", "while B opens, the selector names B");
+  assert.equal(await Promise.race([selection.choose("b", "a"), "not settled"]), false, "B again: no second switch");
+  // Back to A before B finished: A is switched to again, so it wins over B.
+  const toA = selection.choose("a", "a");
+  assert.equal(selection.shown("a"), "a");
+  assert.deepEqual(switches.map((s) => s.id), ["b", "a"]);
+  switches[0]!.done.resolve(false);
+  await toB;
+  assert.equal(selection.shown("a"), "a", "the older switch ending does not undo the latest choice");
+  switches[1]!.done.resolve(true);
+  assert.equal(await toA, true);
+  assert.equal(selection.shown("a"), "a");
+  // Nothing under way: choosing the panel on screen does nothing.
+  assert.equal(await selection.choose("a", "a"), false);
+  assert.equal(switches.length, 2);
+});
+
+test("only the latest switch opens its panel, even when an earlier one is still starting", async () => {
+  const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
+  const starting = deferred<void>();
+  const start = app.deps.start;
+  app.deps.start = async (id) => {
+    await starting.promise;
+    await start(id);
+  };
+  const switchTo = latestSwitch(app.deps);
+  const toB = switchTo("b");
+  assert.equal(await switchTo("a"), true);
+  starting.resolve();
+  assert.equal(await toB, false, "B was started, but A was chosen after it");
+  assert.deepEqual(app.opened, ["a"]);
+  assert.deepEqual(app.started, ["b"]);
+});
+
+test("the selector gets the first snapshot too, not only later registry updates", async () => {
+  const app = await readFile(join(root, "src", "renderer", "app.js"), "utf8");
+  // render() takes both the first snapshot and every update (fyso.onSnapshot(render)).
+  const render = /\nfunction render\(snapshot\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(render, /toolbarEnvironments = snapshot\.environments;\s*renderPanelEnvironments\(\);/);
+  assert.match(app, /fyso\.onSnapshot\(render\);/);
+  assert.match(app, /render\(first\);/);
+  assert.equal(app.match(/\n\s+toolbarEnvironments = /g)?.length, 1, "one place feeds the selector");
 });

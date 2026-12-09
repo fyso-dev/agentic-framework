@@ -3,6 +3,7 @@
 // page, so nothing strips TypeScript types here); tsc checks it through these JSDoc types.
 // @ts-expect-error served by main.ts's app:// handler from node_modules/i18next
 import i18nextModule from "./vendor/i18next.js";
+import { panelSelection } from "./panel-selector.js";
 
 /** @typedef {import("../shared/api.ts").Snapshot} Snapshot */
 /** @typedef {import("../shared/api.ts").EnvironmentView} EnvironmentView */
@@ -52,6 +53,7 @@ const panelOpening = byId("panel-opening");
 let panelToolbar = { visible: false, current: null, embedded: false, opening: false };
 /** @type {readonly EnvironmentView[]} */
 let toolbarEnvironments = [];
+const selection = panelSelection((id) => fyso.switchPanel(id));
 
 function renderPanelEnvironments() {
   const options = toolbarEnvironments.map((e) => {
@@ -61,7 +63,7 @@ function renderPanelEnvironments() {
     return option;
   });
   panelEnvironment.replaceChildren(...options);
-  panelEnvironment.value = panelToolbar.current ?? "";
+  panelEnvironment.value = selection.shown(panelToolbar.current);
 }
 
 /** @param {import("../shared/api.ts").PanelToolbar} toolbar */
@@ -76,12 +78,8 @@ function showPanelToolbar(toolbar) {
 }
 fyso.onPanelToolbar(showPanelToolbar);
 void fyso.panelToolbar().then((toolbar) => toolbar && showPanelToolbar(toolbar));
-fyso.onSnapshot((snapshot) => {
-  toolbarEnvironments = snapshot.environments;
-  renderPanelEnvironments();
-});
 /**
- * @param {HTMLButtonElement | HTMLSelectElement} control
+ * @param {HTMLButtonElement} control
  * @param {() => Promise<unknown>} action
  */
 function busyWhile(control, action) {
@@ -91,11 +89,9 @@ function busyWhile(control, action) {
 returnToPanel.addEventListener("click", () => busyWhile(returnToPanel, () => fyso.returnToPanel()));
 reloadPanel.addEventListener("click", () => busyWhile(reloadPanel, () => fyso.reloadPanel()));
 openInBrowser.addEventListener("click", () => busyWhile(openInBrowser, () => fyso.openPanelInBrowser()));
+// The selector stays usable while another panel signs in: the latest choice wins.
 panelEnvironment.addEventListener("change", () => {
-  const id = panelEnvironment.value;
-  if (!id || id === panelToolbar.current) return;
-  // Until the other panel shows, the selector keeps naming the one on screen.
-  busyWhile(panelEnvironment, () => fyso.switchPanel(id).finally(() => renderPanelEnvironments()));
+  void selection.choose(panelEnvironment.value, panelToolbar.current).finally(() => renderPanelEnvironments());
 });
 
 /** @type {"list" | "new"} */
@@ -356,6 +352,9 @@ function copyText(copy) {
 /** @param {Snapshot} snapshot */
 function render(snapshot) {
   lastSnapshot = snapshot;
+  // The first snapshot and every later one feed the toolbar's selector too.
+  toolbarEnvironments = snapshot.environments;
+  renderPanelEnvironments();
   environments = snapshot.environments;
   notice.hidden = snapshot.traySupported && !snapshot.error;
   notice.textContent = snapshot.error ? `${t("error.registry")} ${snapshot.error}` : t("tray.unavailable");

@@ -26,8 +26,16 @@ export async function forceReload(contents: ReloadContents, panelUrl: string): P
     contents.reloadIgnoringCache();
     return "reloaded";
   }
-  await contents.loadURL(panelUrl, { extraHeaders: "Cache-Control: no-cache\nPragma: no-cache\n" });
+  await loadFresh(contents, panelUrl);
   return "loaded";
+}
+
+/**
+ * Load a panel's address without the HTTP cache: a reload asked for while the panel was still
+ * signing in (panel-windows.ts) loads the selected environment this way, not the page on screen.
+ */
+export function loadFresh(contents: Pick<ReloadContents, "loadURL">, panelUrl: string): Promise<unknown> {
+  return contents.loadURL(panelUrl, { extraHeaders: "Cache-Control: no-cache\nPragma: no-cache\n" });
 }
 
 /** The panel address to give to the system browser, only http(s). */
@@ -47,6 +55,8 @@ export type OpenEnvironment = {
   start(id: string): Promise<void>;
   refresh(): Promise<Snapshot>;
   openPanel(id: string): Promise<void>;
+  /** False once a later switch started: then this one does not open its panel. */
+  latest?: () => boolean;
 };
 
 /**
@@ -59,6 +69,19 @@ export async function openEnvironment(id: unknown, deps: OpenEnvironment): Promi
   if (!found || found.state === "missing") return false;
   if (found.state !== "running") await deps.start(id);
   if ((await deps.refresh()).environments.find((e) => e.id === id)?.state !== "running") return false;
+  if (deps.latest && !deps.latest()) return false;
   await deps.openPanel(id);
   return true;
+}
+
+/**
+ * The switches of one window: the toolbar's selector and the panel's switcher share it, so the
+ * latest choice wins even when an earlier one is still starting its environment.
+ */
+export function latestSwitch(deps: Omit<OpenEnvironment, "latest">): (id: unknown) => Promise<boolean> {
+  let turn = 0;
+  return (id) => {
+    const mine = ++turn;
+    return openEnvironment(id, { ...deps, latest: () => mine === turn });
+  };
 }

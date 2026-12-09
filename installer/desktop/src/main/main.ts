@@ -37,7 +37,7 @@ import { traySupported } from "./tray-support.ts";
 import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
 import { signInReturned, viewOnShow } from "./window-view.ts";
 import { PanelWindows } from "./panel-windows.ts";
-import { openEnvironment } from "./panel-toolbar.ts";
+import { latestSwitch } from "./panel-toolbar.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const packaging = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
@@ -517,8 +517,9 @@ async function main(): Promise<void> {
   // The panel window's instance switcher (D102, panel-preload.cjs): only that window, only on
   // its environment's own site. Ids are checked against the snapshot; nothing else comes in.
   const fromPanel = (event: IpcMainInvokeEvent) => panels.isPanel(event.sender, event.senderFrame?.url);
-  // The panel's switcher and the window's toolbar selector open an environment the same way.
-  const switchTo = (id: unknown) => openEnvironment(id, {
+  // The panel's switcher and the window's toolbar selector open an environment the same way;
+  // the latest choice wins.
+  const switchTo = latestSwitch({
     snapshot: () => environments.snapshot,
     start: (id) => environments.act("start", id),
     refresh: () => environments.refresh(),

@@ -15,7 +15,7 @@ import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../env
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 import type { PanelToolbar } from "../shared/api.ts";
-import { browserUrl, forceReload, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
+import { browserUrl, forceReload, loadFresh, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
   readonly id: string;
@@ -53,6 +53,8 @@ export class PanelWindows {
   #target: PanelTarget | null = null;
   /** The environment being signed in to before its panel shows; the toolbar already serves it. */
   #opening: PanelTarget | null = null;
+  /** "Reload" was pressed while this environment was still opening: it loads without the cache. */
+  #reloadOpening: PanelTarget | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
   #shown = false;
   readonly #window: () => BrowserWindow;
@@ -113,6 +115,7 @@ export class PanelWindows {
     try {
       return await this.#open(view, target, reuse);
     } finally {
+      if (this.#reloadOpening === target) this.#reloadOpening = null;
       if (this.#opening === target) {
         this.#opening = null;
         this.#updateToolbar();
@@ -129,9 +132,22 @@ export class PanelWindows {
       if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
     }
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
-    if (view.webContents.isDestroyed() || this.#target !== target || this.#view !== view) return result;
-    if (reload) await view.webContents.loadURL(target.panelUrl).catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
-    if (view.webContents.isDestroyed() || this.#target !== target || this.#view !== view) return result;
+    const stale = () => view.webContents.isDestroyed() || this.#target !== target || this.#view !== view;
+    if (stale()) return result;
+    // "Reload" pressed while it was opening, even during this load: this environment's address
+    // again, without the HTTP cache, and with the session it just got.
+    let fresh = false;
+    do {
+      fresh ||= this.#reloadOpening === target;
+      this.#reloadOpening = null;
+      if (reload || fresh) {
+        await (fresh ? loadFresh(view.webContents, target.panelUrl) : view.webContents.loadURL(target.panelUrl))
+          .catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
+      }
+      if (stale()) return result;
+      reload ||= fresh;
+      fresh = false;
+    } while (this.#reloadOpening === target);
     this.#show();
     return reload ? result : "shown";
   }
@@ -143,13 +159,19 @@ export class PanelWindows {
 
   /**
    * Reload the panel without the HTTP cache (panel-toolbar.ts), keeping its cookies and local
-   * storage. Still signing in, or never shown: open it again from its registered address.
+   * storage. While the selected environment is still opening (first sign-in, or a switch from
+   * another panel still on screen), the opening itself loads it without the cache once signed in:
+   * the page on screen may be another environment's, and signing in again is not needed.
    */
   async reload(): Promise<void> {
     const target = this.#target;
     const view = this.#view;
     if (!target || !this.toolbar.visible) return;
-    if (!this.#shown || !view || view.webContents.isDestroyed()) {
+    if (this.#opening === target) {
+      this.#reloadOpening = target;
+      return;
+    }
+    if (!view || view.webContents.isDestroyed()) {
       await this.open({ ...target }, { reset: true });
       return;
     }

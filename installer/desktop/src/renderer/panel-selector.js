@@ -1,0 +1,37 @@
+// @ts-check
+// The toolbar's environment selector (app.js): it stays usable while another panel signs in, and
+// the latest choice wins (main.ts opens only the latest switch). Kept free of the DOM so the tests
+// run on Node alone.
+
+/**
+ * @param {(id: string) => Promise<boolean>} switchPanel
+ */
+export function panelSelection(switchPanel) {
+  /** The environment chosen last, while its switch is under way. @type {string | null} */
+  let pending = null;
+  let turn = 0;
+  return {
+    /**
+     * The environment the selector names: the one chosen last until its switch ends, else the
+     * one on screen.
+     * @param {string | null} current
+     */
+    shown: (current) => pending ?? current ?? "",
+    /**
+     * Switch to `id`. Choosing the panel on screen again while another one is still opening
+     * switches back to it, so that choice wins too.
+     * @param {string} id
+     * @param {string | null} current
+     */
+    async choose(id, current) {
+      if (!id || id === pending || (id === current && pending === null)) return false;
+      const mine = ++turn;
+      pending = id;
+      try {
+        return await switchPanel(id);
+      } finally {
+        if (mine === turn) pending = null;
+      }
+    },
+  };
+}
