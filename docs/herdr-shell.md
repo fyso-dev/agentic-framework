@@ -651,8 +651,8 @@ delivery brief.
       and actions locked as in the panel.
 - [ ] A token issued for one environment is refused by another environment of the same organization.
 - [ ] The tunnel drops (kill `ssh`) and comes back without the person doing anything.
-- [ ] No password, token or cookie in argv, logs, terminal output or project files; tunnel bound to
-      `127.0.0.1`; grant and jar files 0600 in a 0700 folder.
+- [ ] No password, token or cookie in argv, logs, terminal output or project files; tunnel's local
+      end a Unix socket in a 0700 folder; grant and jar files 0600 in a 0700 folder.
 - [ ] `node --test tests/herdr-*.test.cjs`, `scripts/check-paths.sh`, and `mise run doctor` in a
       generated project with the new slot.
 
@@ -685,15 +685,16 @@ delivery brief.
     environment" (machine from `hc machine ls`, then the folder; `--via` machines listed as not
     operable); `on: <machine>` on the probe, files, `knownAgents`, start/stop, restart, process logs,
     roles, inventory and `space.new`, with remote commands in the machine's `$SHELL -ilc`;
-    `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<gateway port>`,
+    `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L <private dir>/s:127.0.0.1:<gateway port>`,
     BatchMode, ExitOnForwardFailure, keep-alives, no shared ControlMaster connection, restart on drop, idle exit after 15 min; the start
     lock is held until the new supervisor publishes its state, and a supervisor rewrites or deletes
-    that state only while it owns it; the local port is published only after that ssh (`-v`) reports
-    "Local forwarding listening on 127.0.0.1 port <n>" *and then* "Entering interactive session."
-    (OpenSSH logs the first line before `bind()`; with ExitOnForwardFailure a failed bind is fatal
-    before the second), together with that ssh's pid, which callers require alive, and is unpublished
-    as soon as it exits, so a port another process holds, at start or on reconnect, is never handed
-    to a caller);
+    that state only while it owns it; the local end is a Unix socket in a `mkdtemp` directory (0700,
+    socket 0600, removed when the supervisor exits), so no other process can listen where a request
+    goes: there is no port to lose to another process between the check and the request, and a
+    request whose ssh drops is refused or fails in flight; the socket is published only after that
+    ssh (`-v`) reports "Local forwarding listening on path <p>" *and then* "Entering interactive
+    session." (with ExitOnForwardFailure a failed bind is fatal before the second), together with
+    that ssh's pid, which callers require alive, and is unpublished as soon as it exits);
     `gateway.mjs` sends every request to the tunnel's local end with the public `Host`, records
     `Set-Cookie` values itself into the ADR 0007 jar, and uses a bearer grant when there is one;
     `session.mjs` password login (the remote project's `FYSO_ADMIN_USER` and password read together

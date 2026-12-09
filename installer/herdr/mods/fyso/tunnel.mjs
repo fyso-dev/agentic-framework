@@ -1,20 +1,24 @@
 // One SSH tunnel per remote environment (docs/adr/0008-herdr-remote-environments-ssh.md, decision 3).
 // Herdr has no port forwarding, so a small detached supervisor keeps
-//   ssh -N -L 127.0.0.1:<ephemeral>:127.0.0.1:<gateway port> <target>
-// and restarts it when it drops. The local port is published only once this ssh has bound it (`-v`:
-// "Local forwarding listening on 127.0.0.1 port <n>" followed by "Entering interactive session.", see
-// `forwardListening`), together with that ssh's pid, and unpublished when it exits, so a probe or a
-// request never reaches another process that holds the port. Helper processes are short-lived: they
+//   ssh -N -L <private dir>/s:127.0.0.1:<gateway port> <target>
+// and restarts it when it drops. The local end is a Unix socket, not a TCP port: it lives in a
+// directory only this user can enter (`mkdtemp`, 0700), so no other process can listen where a request
+// is sent. Once the ssh that holds it is gone, a connection there is refused instead of reaching a
+// process that took a released port, and a request in flight fails with the ssh connection that
+// carries it. The socket is published only once this ssh has bound it (`-v`: "Local forwarding
+// listening on path <p>" followed by "Entering interactive session.", see `forwardListening`),
+// together with that ssh's pid, and unpublished when it exits. Helper processes are short-lived: they
 // call `ensureTunnel`, which reuses the supervisor recorded in `data/fyso/tunnels/<id>.json` or starts
-// one. The local end binds loopback only. No credential travels here: ssh authenticates with the person's own keys
-// (BatchMode: it never prompts), and the tunnel carries what the gateway's login protects.
+// one. No credential travels here: ssh authenticates with the person's own keys (BatchMode: it never
+// prompts), and the tunnel carries what the gateway's login protects.
 //
 //   node tunnel.mjs serve <home> <id> <target> <remote port>     (started by ensureTunnel)
 //   node tunnel.mjs stop <home> <id>
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer, connect } from "node:net";
-import { join } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 process.umask(0o077);
@@ -30,14 +34,43 @@ export function tunnelFiles(home, id) {
   return { dir, state: join(dir, `${id}.json`), lock: join(dir, `${id}.lock`) };
 }
 
+/** The socket name inside the supervisor's private directory (`tunnelSocketDir`). */
+const SOCKET_NAME = "s";
+
 /**
- * The ssh argv: loopback-only local end, no prompts, fail when the forward cannot be made, keep-alives,
- * no connection sharing, and `-v` so its stderr says when it listens on the local end (see `forwardListening`).
+ * A new private directory for one supervisor's local socket: `mkdtemp` creates it (mode 0700, a name
+ * nobody can claim first) under the system temp dir, which keeps the path short enough for a Unix
+ * socket (about 100 bytes) whatever the Herdr home is.
  */
-export function tunnelArgv({ target, localPort, remotePort }) {
+export function tunnelSocketDir() {
+  return join(mkdtempSync(join(tmpdir(), "fyso-tunnel-")), SOCKET_NAME);
+}
+
+/**
+ * Whether `socket` is a local end a request may use: an absolute path named like ours, in a
+ * directory this user owns and nobody else can enter, so only this user's ssh can listen there.
+ */
+export function privateSocket(socket) {
+  if (typeof socket !== "string" || !isAbsolute(socket) || basename(socket) !== SOCKET_NAME) return false;
+  try {
+    const dir = lstatSync(dirname(socket));
+    return dir.isDirectory() && (dir.mode & 0o077) === 0 && (typeof process.getuid !== "function" || dir.uid === process.getuid());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The ssh argv: the local end is a Unix socket (a stale one from a previous run is replaced, the new
+ * one is 0600), no prompts, fail when the forward cannot be made, keep-alives, no connection sharing,
+ * and `-v` so its stderr says when it listens on the local end (see `forwardListening`).
+ */
+export function tunnelArgv({ target, socket, remotePort }) {
   if (!TARGET.test(target ?? "") || target.startsWith("-")) throw new Error("ssh target");
-  for (const port of [localPort, remotePort]) if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("port");
-  return ["-N", "-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`, "-v",
+  if (typeof socket !== "string" || !isAbsolute(socket) || /[:\s]/.test(socket)) throw new Error("socket");
+  if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) throw new Error("port");
+  return ["-N", "-L", `${socket}:127.0.0.1:${remotePort}`, "-v",
+    "-o", "StreamLocalBindUnlink=yes", "-o", "StreamLocalBindMask=0177",
     "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=15",
     "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new",
     // A dedicated ssh, never a multiplexed one: with `ControlMaster auto` and a live master, ssh hands
@@ -98,14 +131,13 @@ function signalSupervisor(state, deps = realDeps) {
 }
 
 /**
- * Resolves true once `child` (ssh -v) holds the listener on 127.0.0.1:<localPort>, not another process
- * that already had the port. OpenSSH logs "Local forwarding listening on …" *before* bind() and listen()
- * (channels.c), so that line alone proves nothing. Only after it, "Entering interactive session." does:
- * ssh logs it from client_loop, which it reaches after setting up every forward, and with
- * ExitOnForwardFailure a failed bind is fatal before that. Resolves false on a bind error or exit.
+ * Resolves true once `child` (ssh -v) listens on its local socket. The "Local forwarding listening on
+ * path …" line alone proves nothing; "Entering interactive session." after it does: ssh logs it from
+ * client_loop, which it reaches after setting up every forward, and with ExitOnForwardFailure a failed
+ * bind is fatal before that. Resolves false on a bind error or exit.
  */
-export function forwardListening(child, localPort) {
-  const announced = `Local forwarding listening on 127.0.0.1 port ${localPort}.`;
+export function forwardListening(child, socket) {
+  const announced = `Local forwarding listening on path ${socket}.`;
   return new Promise((resolve) => {
     let buffer = "";
     let pending = false;
@@ -116,7 +148,7 @@ export function forwardListening(child, localPort) {
       for (const raw of lines) {
         const text = raw.trim();
         if (text.endsWith(announced)) pending = true;
-        else if (/\bbind \[?127\.0\.0\.1\]?:/.test(text) || /cannot listen to port/.test(text)) { pending = false; resolve(false); }
+        else if (/cannot listen on path|cannot listen to port|Could not request local forwarding/.test(text)) { pending = false; resolve(false); }
         else if (pending && text.endsWith("Entering interactive session.")) resolve(true);
       }
     });
@@ -131,27 +163,26 @@ const realDeps = {
   alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } },
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => Date.now(),
-  reachable: (port) => new Promise((resolve) => {
-    const socket = connect({ host: "127.0.0.1", port }, () => { socket.destroy(); resolve(true); });
+  reachable: (path) => new Promise((resolve) => {
+    const socket = connect({ path }, () => { socket.destroy(); resolve(true); });
     socket.on("error", () => resolve(false));
     socket.setTimeout(1500, () => { socket.destroy(); resolve(false); });
   }),
-  freePort: () => new Promise((resolve, reject) => {
-    const server = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  }),
+  socket: tunnelSocketDir,
+  /** Removes the private directory of a socket made by `tunnelSocketDir`, and nothing else. */
+  dropSocket(socket) {
+    if (privateSocket(socket) && basename(dirname(socket)).startsWith("fyso-tunnel-")) rmSync(dirname(socket), { recursive: true, force: true });
+  },
 };
 
 /**
- * The supervisor loop: keep ssh running, restart it with a growing pause, pick a new local port when
- * ssh dies at once (the port was taken), and stop when nobody has asked for the tunnel for IDLE_MS
- * or `stopped()` says so. Returns when it stops.
+ * The supervisor loop: keep ssh running on one private local socket, restart it with a pause that
+ * grows while ssh keeps dying at once, and stop when nobody has asked for the tunnel for IDLE_MS or
+ * `stopped()` says so. Returns when it stops, after removing the socket's directory.
  */
-export async function supervise({ files, target, remotePort, stopped = () => false, idleMs = IDLE_MS, registerMs = 10_000, onChild = () => {} }, deps = realDeps) {
-  // Publish the port only after ensureTunnel has recorded this supervisor (port null): a port written
-  // first would be overwritten by that record. A late start never takes over: the state belongs to
+export async function supervise({ files, target, remotePort, stopped = () => false, idleMs = IDLE_MS, registerMs = 10_000, onChild = () => {}, onSocket = () => {} }, deps = realDeps) {
+  // Publish the socket only after ensureTunnel has recorded this supervisor (socket null): a socket
+  // written first would be overwritten by that record. A late start never takes over: the state belongs to
   // whoever ensureTunnel recorded, when alive. Without a record in time (its caller died), go on.
   for (let waited = 0; ; waited += 50) {
     const current = readTunnel(files);
@@ -161,54 +192,57 @@ export async function supervise({ files, target, remotePort, stopped = () => fal
     await (deps.sleep ?? realDeps.sleep)(50);
   }
   const identity = (deps.identity ?? (() => null))(process.pid);
-  let localPort = await deps.freePort();
-  let pause = 1000;
-  for (let run = 0; ; run += 1) {
-    if (stopped()) return;
-    // After the first run, a state file that is not ours means another supervisor owns the tunnel.
-    if (run > 0 && !ownsTunnel(files)) return;
-    const startedAt = deps.now();
-    // The published port carries the pid of the ssh that holds it: callers use it only while that ssh lives.
-    const record = (port, ssh) => writeTunnel(files, { pid: process.pid, ...(identity ? { identity } : {}), port,
-      ...(port && Number.isInteger(ssh) ? { ssh } : {}), target, remotePort, startedAt });
-    // No port until this ssh confirms it listens there.
-    record(null);
-    const child = deps.spawn("ssh", tunnelArgv({ target, localPort, remotePort }), { stdio: ["ignore", "ignore", "pipe"] });
-    onChild(child);
-    let gone = false;
-    const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); }).then(() => { gone = true; });
-    forwardListening(child, localPort).then((listening) => {
-      if (listening && !gone && !stopped() && ownsTunnel(files)) record(localPort, child.pid);
-    });
-    let idle = false;
-    const watch = (async () => {
-      for (;;) {
-        await deps.sleep(10_000);
-        let touched = startedAt;
-        try { touched = statSync(files.state).mtimeMs; } catch { return true; }
-        if (stopped() || !ownsTunnel(files) || deps.now() - touched > idleMs) { idle = true; return true; }
-      }
-    })();
-    const result = await Promise.race([exited.then(() => "exit"), watch.then(() => "idle")]);
-    if (result === "idle" || idle) { child.kill?.(); return; }
-    // ssh is gone: unpublish its port at once, before another process can take it.
-    if (ownsTunnel(files)) record(null);
-    if (stopped()) return;
-    // ssh died at once: the local port is probably taken; otherwise the network dropped.
-    if (deps.now() - startedAt < 3000) {
-      pause = Math.min(pause * 2, 30_000);
-      localPort = await deps.freePort();
-    } else {
-      pause = 1000;
+  const socket = await deps.socket();
+  onSocket(socket);
+  try {
+    let pause = 1000;
+    for (let run = 0; ; run += 1) {
+      if (stopped()) return;
+      // After the first run, a state file that is not ours means another supervisor owns the tunnel.
+      if (run > 0 && !ownsTunnel(files)) return;
+      const startedAt = deps.now();
+      // The published socket carries the pid of the ssh that holds it: callers use it only while that ssh lives.
+      const record = (published, ssh) => writeTunnel(files, { pid: process.pid, ...(identity ? { identity } : {}), socket: published,
+        ...(published && Number.isInteger(ssh) ? { ssh } : {}), target, remotePort, startedAt });
+      // No socket until this ssh confirms it listens there.
+      record(null);
+      const child = deps.spawn("ssh", tunnelArgv({ target, socket, remotePort }), { stdio: ["ignore", "ignore", "pipe"] });
+      onChild(child);
+      let gone = false;
+      const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); }).then(() => { gone = true; });
+      forwardListening(child, socket).then((listening) => {
+        if (listening && !gone && !stopped() && ownsTunnel(files)) record(socket, child.pid);
+      });
+      let idle = false;
+      const watch = (async () => {
+        for (;;) {
+          await deps.sleep(10_000);
+          let touched = startedAt;
+          try { touched = statSync(files.state).mtimeMs; } catch { return true; }
+          if (stopped() || !ownsTunnel(files) || deps.now() - touched > idleMs) { idle = true; return true; }
+        }
+      })();
+      const result = await Promise.race([exited.then(() => "exit"), watch.then(() => "idle")]);
+      if (result === "idle" || idle) { child.kill?.(); return; }
+      // ssh is gone: unpublish its socket at once (a connection there is refused until the next ssh).
+      if (ownsTunnel(files)) record(null);
+      if (stopped()) return;
+      // ssh died at once (refused, unreachable): back off; otherwise the network dropped after a while.
+      pause = deps.now() - startedAt < 3000 ? Math.min(pause * 2, 30_000) : 1000;
+      await deps.sleep(pause);
     }
-    await deps.sleep(pause);
+  } finally {
+    deps.dropSocket?.(socket);
   }
 }
 
-/** The local port of this environment's tunnel, starting its supervisor when none is alive. */
+/**
+ * The local socket of this environment's tunnel (a path for `socketPath`), starting its supervisor
+ * when none is alive. A request sent there reaches only this tunnel's ssh, or nothing.
+ */
 export async function ensureTunnel({ home, id, target, remotePort, script = fileURLToPath(import.meta.url), waitMs = 20_000 }, deps = realDeps) {
   const files = tunnelFiles(home, id);
-  tunnelArgv({ target, localPort: 1, remotePort }); // validates both
+  tunnelArgv({ target, socket: "/s", remotePort }); // validates both
   ensureDir(files.dir);
   // A recorded identity must still match: a reused pid is not the supervisor.
   const usable = (state) => state && state.target === target && state.remotePort === remotePort && deps.alive(state.pid)
@@ -217,10 +251,11 @@ export async function ensureTunnel({ home, id, target, remotePort, script = file
   const ready = async (limit) => {
     for (let waited = 0; waited <= limit; waited += 250) {
       const state = readTunnel(files);
-      // The port is bound to the ssh that confirmed it: once that ssh is gone, it is not used.
-      if (usable(state) && state.port && (!Number.isInteger(state.ssh) || deps.alive(state.ssh)) && await deps.reachable(state.port)) {
+      // The socket is bound to the ssh that confirmed it: once that ssh is gone, it is not used.
+      if (usable(state) && (deps.private ?? privateSocket)(state.socket) && (!Number.isInteger(state.ssh) || deps.alive(state.ssh))
+        && await deps.reachable(state.socket)) {
         touch();
-        return state.port;
+        return state.socket;
       }
       if (waited < limit) await deps.sleep(250);
     }
@@ -229,8 +264,8 @@ export async function ensureTunnel({ home, id, target, remotePort, script = file
   const first = readTunnel(files);
   if (usable(first)) {
     // A supervisor between two ssh runs answers within a few seconds.
-    const port = await ready(first.port && await deps.reachable(first.port) ? 0 : 6000);
-    if (port) return port;
+    const socket = await ready(first.socket && await deps.reachable(first.socket) ? 0 : 6000);
+    if (socket) return socket;
   }
   // One caller starts the supervisor; the others wait for it.
   let owner = false;
@@ -252,19 +287,19 @@ export async function ensureTunnel({ home, id, target, remotePort, script = file
         child.unref?.();
         // Record the new supervisor under the lock, before releasing it: a caller arriving now sees
         // it alive and waits for it however long it takes to start, instead of starting a second
-        // one. The supervisor keeps this state (same pid) and rewrites it with its port.
+        // one. The supervisor keeps this state (same pid) and rewrites it with its socket.
         if (Number.isInteger(child.pid)) {
           const identity = deps.identity?.(child.pid);
-          writeTunnel(files, { pid: child.pid, ...(identity ? { identity } : {}), port: null, target, remotePort, startedAt: deps.now() });
+          writeTunnel(files, { pid: child.pid, ...(identity ? { identity } : {}), socket: null, target, remotePort, startedAt: deps.now() });
         }
       }
     } finally {
       try { rmdirSync(files.lock); } catch {}
     }
   }
-  const port = await ready(waitMs);
-  if (!port) throw Object.assign(new Error("tunnel"), { reason: "ssh" });
-  return port;
+  const socket = await ready(waitMs);
+  if (!socket) throw Object.assign(new Error("tunnel"), { reason: "ssh" });
+  return socket;
 }
 
 export function stopTunnel({ home, id }, deps = realDeps) {
@@ -281,10 +316,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const files = tunnelFiles(home, id);
     let stop = false;
     let ssh = null;
-    const quit = () => { stop = true; try { ssh?.kill(); } catch {} releaseTunnel(files); process.exit(0); };
+    let socket = null;
+    const quit = () => { stop = true; try { ssh?.kill(); } catch {} releaseTunnel(files); realDeps.dropSocket(socket); process.exit(0); };
     process.on("SIGTERM", quit);
     process.on("SIGINT", quit);
-    await supervise({ files, target, remotePort: Number(remotePort), stopped: () => stop, onChild: (child) => { ssh = child; } });
+    await supervise({ files, target, remotePort: Number(remotePort), stopped: () => stop,
+      onChild: (child) => { ssh = child; }, onSocket: (path) => { socket = path; } });
     releaseTunnel(files);
   } else if (command === "stop") {
     stopTunnel({ home, id });

@@ -20,16 +20,36 @@ const finish = (dir) => fs.rmSync(dir, { recursive: true, force: true });
 
 // ---- tunnel ---------------------------------------------------------------------------------
 
-test("tunnel argv: loopback-only forward, no prompts, fail on forward error, keep-alives, target after --", async () => {
+test("tunnel argv: a Unix-socket local end, no prompts, fail on forward error, keep-alives, target after --", async () => {
   const { tunnelArgv } = await load("tunnel.mjs");
-  const argv = tunnelArgv({ target: "skalo@mac-mini.tail.ts.net", localPort: 50123, remotePort: 8500 });
-  assert.deepEqual(argv.slice(0, 3), ["-N", "-L", "127.0.0.1:50123:127.0.0.1:8500"]);
-  for (const option of ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ControlMaster=no", "ControlPath=none"]) assert.ok(argv.includes(option), option);
+  const argv = tunnelArgv({ target: "skalo@mac-mini.tail.ts.net", socket: "/tmp/fyso-tunnel-abc/s", remotePort: 8500 });
+  assert.deepEqual(argv.slice(0, 3), ["-N", "-L", "/tmp/fyso-tunnel-abc/s:127.0.0.1:8500"]);
+  for (const option of ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ControlMaster=no", "ControlPath=none",
+    "StreamLocalBindUnlink=yes", "StreamLocalBindMask=0177"]) assert.ok(argv.includes(option), option);
   assert.deepEqual(argv.slice(-2), ["--", "skalo@mac-mini.tail.ts.net"]);
-  assert.throws(() => tunnelArgv({ target: "-oProxyCommand=x", localPort: 1, remotePort: 2 }));
-  assert.throws(() => tunnelArgv({ target: "a b", localPort: 1, remotePort: 2 }));
-  assert.throws(() => tunnelArgv({ target: "host", localPort: 0, remotePort: 2 }));
+  assert.throws(() => tunnelArgv({ target: "-oProxyCommand=x", socket: "/s", remotePort: 2 }));
+  assert.throws(() => tunnelArgv({ target: "a b", socket: "/s", remotePort: 2 }));
+  assert.throws(() => tunnelArgv({ target: "host", socket: "/s", remotePort: 0 }));
+  // No TCP port and no relative or ambiguous path as the local end.
+  for (const socket of [50123, "s", "/a:b/s", "/a b/s", undefined]) assert.throws(() => tunnelArgv({ target: "host", socket, remotePort: 2 }));
   assert.ok(!argv.some((word) => /password|token|secret/i.test(word)));
+});
+
+test("the tunnel's local socket lives in a fresh directory only this user can enter", async () => {
+  const { tunnelSocketDir, privateSocket } = await load("tunnel.mjs");
+  const socket = tunnelSocketDir();
+  try {
+    assert.equal(path.basename(socket), "s");
+    assert.ok(Buffer.byteLength(socket) < 100, socket);
+    assert.equal(mode(path.dirname(socket)), 0o700);
+    assert.equal(privateSocket(socket), true);
+    // Another directory of the same name, readable by others, is not a private local end.
+    fs.chmodSync(path.dirname(socket), 0o755);
+    assert.equal(privateSocket(socket), false);
+    for (const other of [null, 51000, "s", path.join(path.dirname(socket), "x")]) assert.equal(privateSocket(other), false);
+  } finally {
+    fs.rmSync(path.dirname(socket), { recursive: true, force: true });
+  }
 });
 
 function fakeSsh() {
@@ -49,16 +69,18 @@ function fakeSsh() {
   };
 }
 
-// What `ssh -v` prints before it binds the local end (OpenSSH logs this line before bind()).
-const announced = (child, port) => child.stderr.emit("data", Buffer.from(`debug1: Local forwarding listening on 127.0.0.1 port ${port}.\r\n`));
+// What `ssh -v` prints when it sets up the local socket (before it is known to listen).
+const announced = (child, socket) => child.stderr.emit("data", Buffer.from(`debug1: Local forwarding listening on path ${socket}.\r\n`));
 // What `ssh -v` prints once its own local end listens: the line above, then the session starts.
-const listening = (child, port) => { announced(child, port); child.stderr.emit("data", Buffer.from("debug1: channel 0: new port-listener [port listener]\r\ndebug1: Entering interactive session.\r\n")); };
-// What `ssh -v` prints when the port is held by another process: the same first line, then bind fails.
-const bindFails = (child, port) => { announced(child, port); child.stderr.emit("data", Buffer.from(`bind [127.0.0.1]:${port}: Address already in use\r\nchannel_setup_fwd_listener_tcpip: cannot listen to port: ${port}\r\nCould not request local forwarding.\r\n`)); };
+const listening = (child, socket) => { announced(child, socket); child.stderr.emit("data", Buffer.from("debug1: channel 0: new port-listener [port listener]\r\ndebug1: Entering interactive session.\r\n")); };
+// What `ssh -v` prints when it cannot listen on the socket.
+const bindFails = (child, socket) => { announced(child, socket); child.stderr.emit("data", Buffer.from(`unix_listener: cannot bind to path ${socket}: Address already in use\r\nchannel_setup_fwd_listener_streamlocal: cannot listen on path ${socket}: Address already in use\r\nCould not request local forwarding.\r\n`)); };
+// A private local end for a test: what `tunnelSocketDir` makes, under the test's home.
+const privateSocketIn = (dir) => path.join(fs.mkdtempSync(path.join(dir, "sock-")), "s");
 
 const until = async (condition) => { for (let i = 0; i < 200 && !condition(); i += 1) await new Promise((r) => setImmediate(r)); assert.ok(condition(), "condition"); };
 
-test("tunnel supervisor: restarts ssh when it drops, picks a new port when it dies at once, stops idle", async () => {
+test("tunnel supervisor: restarts ssh on the same private socket, backs off when it dies at once, stops idle", async () => {
   const { supervise, tunnelFiles, readTunnel } = await load("tunnel.mjs");
   const dir = home();
   try {
@@ -67,45 +89,51 @@ test("tunnel supervisor: restarts ssh when it drops, picks a new port when it di
     const ssh = fakeSsh();
     let clock = Date.now();
     let release;
-    const ports = [51001, 51002, 51003];
+    const socket = privateSocketIn(dir);
+    const dropped = [];
+    const pauses = [];
     const deps = {
-      spawn: ssh.spawn, now: () => clock, freePort: async () => ports.shift(),
+      spawn: ssh.spawn, now: () => clock, socket: async () => socket, dropSocket: (given) => dropped.push(given),
       // the idle watcher sleeps 10 s; backoff pauses return at once
-      sleep: (ms) => ms === 10000 ? new Promise((resolve) => { release = resolve; }) : new Promise((r) => setImmediate(r)),
+      sleep: (ms) => ms === 10000 ? new Promise((resolve) => { release = resolve; }) : (pauses.push(ms), new Promise((r) => setImmediate(r))),
     };
     let stop = false;
     const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
     await until(() => ssh.children.length === 1);
-    assert.equal(readTunnel(files).port, null);
-    listening(ssh.children[0], 51001);
-    await until(() => readTunnel(files).port === 51001);
+    assert.equal(readTunnel(files).socket, null);
+    assert.equal(readTunnel(files).port, undefined);
+    listening(ssh.children[0], socket);
+    await until(() => readTunnel(files).socket === socket);
     assert.equal(mode(files.state), 0o600);
-    // The connection drops after a long run: same port, ssh started again.
+    // The connection drops after a long run: same socket, ssh started again after a short pause.
     clock += 60_000;
     ssh.children[0].emit("exit", 255);
     await until(() => ssh.children.length === 2);
     assert.equal(ssh.spawned[1][0], "ssh");
-    assert.ok(ssh.spawned[1][1].includes("127.0.0.1:51001:127.0.0.1:8500"));
-    listening(ssh.children[1], 51001);
-    await until(() => readTunnel(files).port === 51001);
-    // ssh dies immediately (forward failed: port taken): another local port.
+    assert.ok(ssh.spawned[1][1].includes(`${socket}:127.0.0.1:8500`));
+    listening(ssh.children[1], socket);
+    await until(() => readTunnel(files).socket === socket);
+    // ssh dies immediately (refused, unreachable): a longer pause, same socket.
     clock += 1000;
     ssh.children[1].emit("exit", 255);
     await until(() => ssh.children.length === 3);
-    listening(ssh.children[2], 51002);
-    await until(() => readTunnel(files).port === 51002);
-    // Nobody asked for the tunnel for a long time: ssh is killed and the supervisor ends.
+    assert.ok(pauses.at(-1) > pauses.at(-2));
+    assert.ok(ssh.spawned[2][1].includes(`${socket}:127.0.0.1:8500`));
+    listening(ssh.children[2], socket);
+    await until(() => readTunnel(files).socket === socket);
+    // Nobody asked for the tunnel for a long time: ssh is killed, the supervisor ends and drops its socket.
     clock += 3 * 60 * 60 * 1000;
     release();
     await done;
     assert.ok(ssh.children[2].killed);
+    assert.deepEqual(dropped, [socket]);
     stop = true;
   } finally {
     finish(dir);
   }
 });
 
-test("a supervisor that starts before ensureTunnel records it publishes its port only after that record", async () => {
+test("a supervisor that starts before ensureTunnel records it publishes its socket only after that record", async () => {
   const { supervise, tunnelFiles, readTunnel } = await load("tunnel.mjs");
   const dir = home();
   try {
@@ -113,19 +141,20 @@ test("a supervisor that starts before ensureTunnel records it publishes its port
     fs.mkdirSync(files.dir, { recursive: true });
     const ssh = fakeSsh();
     let ticks = 0;
-    const deps = { spawn: ssh.spawn, now: () => Date.now(), freePort: async () => 51020,
+    const socket = privateSocketIn(dir);
+    const deps = { spawn: ssh.spawn, now: () => Date.now(), socket: async () => socket,
       sleep: (ms) => ms === 10000 ? new Promise(() => {}) : new Promise((r) => { ticks += 1; setImmediate(r); }) };
     let stop = false;
     const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
-    // The supervisor is up first: it neither starts ssh nor writes a port while unrecorded.
+    // The supervisor is up first: it neither starts ssh nor writes a socket while unrecorded.
     await until(() => ticks >= 5);
     assert.equal(ssh.children.length, 0);
     assert.equal(readTunnel(files), null);
-    // ensureTunnel records it now (port null), as the parent does after spawning.
-    fs.writeFileSync(files.state, JSON.stringify({ pid: process.pid, port: null, target: "u@h", remotePort: 8500, startedAt: Date.now() }));
+    // ensureTunnel records it now (socket null), as the parent does after spawning.
+    fs.writeFileSync(files.state, JSON.stringify({ pid: process.pid, socket: null, target: "u@h", remotePort: 8500, startedAt: Date.now() }));
     await until(() => ssh.children.length === 1);
-    listening(ssh.children[0], 51020);
-    await until(() => readTunnel(files).port === 51020);
+    listening(ssh.children[0], socket);
+    await until(() => readTunnel(files).socket === socket);
     stop = true;
     ssh.children[0].emit("exit", 255);
     await done;
@@ -134,54 +163,46 @@ test("a supervisor that starts before ensureTunnel records it publishes its port
   }
 });
 
-test("tunnel supervisor: a port held by another process at start is never published", async () => {
+test("tunnel supervisor: a socket ssh did not confirm, or could not bind, is never published", async () => {
   const { supervise, tunnelFiles, readTunnel, ensureTunnel } = await load("tunnel.mjs");
-  const net = require("node:net");
   const dir = home();
-  // Another process already listens on the port the supervisor picked.
-  const foreign = net.createServer((socket) => socket.destroy());
-  await new Promise((resolve) => foreign.listen(0, "127.0.0.1", resolve));
-  const taken = foreign.address().port;
   try {
     const files = tunnelFiles(dir, "env-8");
     fs.mkdirSync(files.dir, { recursive: true });
     const ssh = fakeSsh();
-    const ports = [taken, 51031];
+    const socket = privateSocketIn(dir);
     let stop = false;
-    const deps = { spawn: ssh.spawn, now: () => Date.now(), freePort: async () => ports.shift(),
+    const deps = { spawn: ssh.spawn, now: () => Date.now(), socket: async () => socket,
       sleep: (ms) => ms === 10000 ? new Promise(() => {}) : new Promise((r) => setImmediate(r)) };
     const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
     await until(() => ssh.children.length === 1);
-    // ssh started on the taken port but has not confirmed: no port, so no probe reaches the foreign listener.
-    assert.equal(readTunnel(files).port, null);
-    // A line about another port is not a confirmation.
-    listening(ssh.children[0], taken + 1);
+    assert.equal(readTunnel(files).socket, null);
+    // A line about another path is not a confirmation.
+    listening(ssh.children[0], `${socket}x`);
     await new Promise((r) => setImmediate(r));
-    assert.equal(readTunnel(files).port, null);
-    // ssh announces the taken port before bind() fails: still no port.
-    bindFails(ssh.children[0], taken);
+    assert.equal(readTunnel(files).socket, null);
+    // ssh announces the socket, then cannot listen there: still nothing published.
+    bindFails(ssh.children[0], socket);
     await new Promise((r) => setImmediate(r));
-    assert.equal(readTunnel(files).port, null);
+    assert.equal(readTunnel(files).socket, null);
     const probe = { alive: (pid) => pid === process.pid, identity: () => null, sleep: async () => {}, now: () => Date.now(),
       reachable: async () => true, spawn: () => assert.fail("no second supervisor") };
     await assert.rejects(ensureTunnel({ home: dir, id: "env-8", target: "u@h", remotePort: 8500, waitMs: 250 }, probe), { reason: "ssh" });
-    // ExitOnForwardFailure: ssh exits without listening; the supervisor moves to another port.
+    // ExitOnForwardFailure: ssh exits without listening; the next one is confirmed.
     ssh.children[0].emit("exit", 255);
     await until(() => ssh.children.length === 2);
-    assert.equal(readTunnel(files).port, null);
-    assert.ok(ssh.spawned[1][1].includes("127.0.0.1:51031:127.0.0.1:8500"));
-    listening(ssh.children[1], 51031);
-    await until(() => readTunnel(files).port === 51031);
+    assert.equal(readTunnel(files).socket, null);
+    listening(ssh.children[1], socket);
+    await until(() => readTunnel(files).socket === socket);
     stop = true;
     ssh.children[1].emit("exit", 255);
     await done;
   } finally {
-    foreign.close();
     finish(dir);
   }
 });
 
-test("tunnel supervisor: on reconnect the port is unpublished at once and a foreign listener is not reused", async () => {
+test("tunnel supervisor: on reconnect the socket is unpublished at once", async () => {
   const { supervise, tunnelFiles, readTunnel } = await load("tunnel.mjs");
   const dir = home();
   try {
@@ -189,47 +210,35 @@ test("tunnel supervisor: on reconnect the port is unpublished at once and a fore
     fs.mkdirSync(files.dir, { recursive: true });
     const ssh = fakeSsh();
     let clock = Date.now();
-    const ports = [51041, 51042];
+    const socket = privateSocketIn(dir);
     let stop = false;
     let pauses = 0;
     let resume;
-    const deps = { spawn: ssh.spawn, now: () => clock, freePort: async () => ports.shift(),
+    const deps = { spawn: ssh.spawn, now: () => clock, socket: async () => socket,
       sleep: (ms) => ms === 10000 ? new Promise(() => {}) : ms < 1000 ? new Promise((r) => setImmediate(r)) : new Promise((r) => { pauses += 1; resume = r; }) };
     const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
     await until(() => ssh.children.length === 1);
-    listening(ssh.children[0], 51041);
-    await until(() => readTunnel(files).port === 51041);
-    // The connection drops; during the pause another process may take 51041: it is no longer published.
+    listening(ssh.children[0], socket);
+    await until(() => readTunnel(files).socket === socket);
+    // The connection drops: during the pause nothing is published.
     clock += 60_000;
     ssh.children[0].emit("exit", 255);
     await until(() => pauses === 1);
-    assert.equal(readTunnel(files).port, null);
+    assert.equal(readTunnel(files).socket, null);
     resume();
     await until(() => ssh.children.length === 2);
-    assert.ok(ssh.spawned[1][1].includes("127.0.0.1:51041:127.0.0.1:8500"));
-    assert.equal(readTunnel(files).port, null);
-    // The port is now someone else's: ssh announces it, fails the bind and exits without listening.
-    bindFails(ssh.children[1], 51041);
-    await new Promise((r) => setImmediate(r));
-    assert.equal(readTunnel(files).port, null);
-    clock += 1000;
-    ssh.children[1].emit("exit", 255);
-    await until(() => pauses === 2);
-    assert.equal(readTunnel(files).port, null);
-    resume();
-    await until(() => ssh.children.length === 3);
-    assert.ok(ssh.spawned[2][1].includes("127.0.0.1:51042:127.0.0.1:8500"));
-    listening(ssh.children[2], 51042);
-    await until(() => readTunnel(files).port === 51042);
+    assert.equal(readTunnel(files).socket, null);
+    listening(ssh.children[1], socket);
+    await until(() => readTunnel(files).socket === socket);
     stop = true;
-    ssh.children[2].emit("exit", 255);
+    ssh.children[1].emit("exit", 255);
     await done;
   } finally {
     finish(dir);
   }
 });
 
-test("a published port is bound to the ssh that confirmed it", async () => {
+test("a published socket is bound to the ssh that confirmed it and to a private directory", async () => {
   const { supervise, ensureTunnel, tunnelFiles, readTunnel } = await load("tunnel.mjs");
   const dir = home();
   try {
@@ -237,26 +246,85 @@ test("a published port is bound to the ssh that confirmed it", async () => {
     fs.mkdirSync(files.dir, { recursive: true });
     const ssh = fakeSsh();
     const spawn = (...args) => Object.assign(ssh.spawn(...args), { pid: 6100 + ssh.children.length });
+    const socket = privateSocketIn(dir);
     let stop = false;
-    const deps = { spawn, now: () => Date.now(), freePort: async () => 51050,
+    const deps = { spawn, now: () => Date.now(), socket: async () => socket,
       sleep: (ms) => ms === 10000 ? new Promise(() => {}) : new Promise((r) => setImmediate(r)) };
     const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
     await until(() => ssh.children.length === 1);
-    listening(ssh.children[0], 51050);
-    await until(() => readTunnel(files).port === 51050);
+    listening(ssh.children[0], socket);
+    await until(() => readTunnel(files).socket === socket);
     assert.equal(readTunnel(files).ssh, 6101);
-    // A caller uses the port only while that ssh lives.
+    // A caller uses the socket only while that ssh lives.
     let sshAlive = true;
     const probe = { alive: (pid) => pid === process.pid || (pid === 6101 && sshAlive), identity: () => null, sleep: async () => {},
       now: () => Date.now(), reachable: async () => true, spawn: () => assert.fail("no second supervisor") };
     const base = { home: dir, id: "env-10", target: "u@h", remotePort: 8500, waitMs: 250 };
-    assert.equal(await ensureTunnel(base, probe), 51050);
+    assert.equal(await ensureTunnel(base, probe), socket);
+    // A directory others can enter is not used, even with ssh alive.
+    fs.chmodSync(path.dirname(socket), 0o755);
+    await assert.rejects(ensureTunnel(base, probe), { reason: "ssh" });
+    fs.chmodSync(path.dirname(socket), 0o700);
     sshAlive = false;
     await assert.rejects(ensureTunnel(base, probe), { reason: "ssh" });
     stop = true;
     ssh.children[0].emit("exit", 255);
     await done;
   } finally {
+    finish(dir);
+  }
+});
+
+test("once the tunnel's ssh is gone its socket refuses: no request reaches another listener", async () => {
+  const net = require("node:net");
+  const { ensureTunnel, tunnelFiles } = await load("tunnel.mjs");
+  const { gateway } = await load("gateway.mjs");
+  const dir = home();
+  const socket = privateSocketIn(dir);
+  // The ssh stand-in: a listener on the tunnel's socket.
+  const seen = [];
+  const ssh = http.createServer((req, res) => { seen.push(req.headers.authorization); res.end("{}"); });
+  await new Promise((resolve) => ssh.listen(socket, resolve));
+  try {
+    const files = tunnelFiles(dir, "env-11");
+    fs.mkdirSync(files.dir, { recursive: true });
+    fs.writeFileSync(files.state, JSON.stringify({ pid: process.pid, socket, ssh: process.pid, target: "u@h", remotePort: 8500 }));
+    const real = { alive: () => true, identity: () => null, sleep: async () => {}, now: () => Date.now(),
+      reachable: (p) => new Promise((resolve) => { const c = net.connect({ path: p }, () => { c.destroy(); resolve(true); }); c.on("error", () => resolve(false)); }),
+      spawn: () => ({ unref() {} }) };
+    const base = { home: dir, id: "env-11", target: "u@h", remotePort: 8500, waitMs: 0 };
+    assert.equal(await ensureTunnel(base, real), socket);
+    const client = gateway({ home: dir, id: "env-11", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: () => ensureTunnel(base, real) });
+    assert.equal((await client.request("GET", "/api/x", { headers: { Authorization: "Bearer t" } })).status, 200);
+    // ssh drops: the socket file stays, but nothing listens there and nobody else can.
+    await new Promise((resolve) => ssh.close(resolve));
+    await assert.rejects(ensureTunnel(base, real), { reason: "ssh" });
+    assert.equal((await client.request("GET", "/api/x", { headers: { Authorization: "Bearer t" } })).status, 0);
+    // Even a stale socket handed over directly refuses the connection.
+    const stale = gateway({ home: dir, id: "env-11", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: async () => socket });
+    assert.equal((await stale.request("GET", "/api/x", { headers: { Authorization: "Bearer t" } })).status, 0);
+    assert.deepEqual(seen, ["Bearer t"]);
+  } finally {
+    ssh.close();
+    finish(dir);
+  }
+});
+
+test("a request in flight fails when the tunnel's ssh connection drops", async () => {
+  const { gateway } = await load("gateway.mjs");
+  const dir = home();
+  const socket = privateSocketIn(dir);
+  // The ssh connection carrying the request is lost before any answer.
+  const ssh = require("node:net").createServer((connection) => connection.once("data", () => connection.destroy()));
+  await new Promise((resolve) => ssh.listen(socket, resolve));
+  try {
+    const client = gateway({ home: dir, id: "env-12", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: async () => socket });
+    assert.deepEqual(await client.request("POST", "/api/x", { body: { a: 1 } }), { status: 0, body: "", url: "https://panel.skalo.example/api/x" });
+  } finally {
+    ssh.close();
     finish(dir);
   }
 });
@@ -269,13 +337,14 @@ test("ensureTunnel reuses a live supervisor, starts a detached one otherwise, an
     fs.mkdirSync(files.dir, { recursive: true });
     const base = { home: dir, id: "env-2", target: "u@h", remotePort: 8500, script: "/x/tunnel.mjs" };
     const spawns = [];
+    const socket = privateSocketIn(dir);
     const deps = {
       spawn: (command, argv, options) => { spawns.push({ command, argv, options }); return { unref() {} }; },
-      alive: (pid) => pid === 4242, sleep: async () => {}, now: () => Date.now(), reachable: async (port) => port === 52000,
+      alive: (pid) => pid === 4242, sleep: async () => {}, now: () => Date.now(), reachable: async (given) => given === socket,
     };
     // A supervisor is already running for this target: nothing is spawned.
-    fs.writeFileSync(files.state, JSON.stringify({ pid: 4242, port: 52000, target: "u@h", remotePort: 8500 }));
-    assert.equal(await ensureTunnel(base, deps), 52000);
+    fs.writeFileSync(files.state, JSON.stringify({ pid: 4242, socket, target: "u@h", remotePort: 8500 }));
+    assert.equal(await ensureTunnel(base, deps), socket);
     assert.equal(spawns.length, 0);
     // The target changed: a new supervisor starts, detached, with the values in argv and no secrets.
     await assert.rejects(ensureTunnel({ ...base, target: "other@h", waitMs: 250 }, deps), { reason: "ssh" });
@@ -310,11 +379,20 @@ function listen(handler) {
   return new Promise((resolve) => { const server = http.createServer(handler).listen(0, "127.0.0.1", () => resolve(server)); });
 }
 
+/** A fake gateway behind a tunnel's local end: a Unix socket in a private directory, as `tunnelSocketDir` makes. */
+function listenSocket(handler) {
+  const socket = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fyso-tunnel-")), "s");
+  return new Promise((resolve) => {
+    const server = http.createServer(handler).listen(socket, () => resolve(server));
+    server.once("close", () => fs.rmSync(path.dirname(socket), { recursive: true, force: true }));
+  });
+}
+
 test("remote gateway: password login cookie lands in a 0600 jar and is sent back; Host is the public one", async () => {
   const { gateway } = await load("gateway.mjs");
   const dir = home();
   const seen = [];
-  const server = await listen((req, res) => {
+  const server = await listenSocket((req, res) => {
     let body = "";
     req.on("data", (c) => { body += c; });
     req.on("end", () => {
@@ -325,7 +403,7 @@ test("remote gateway: password login cookie lands in a 0600 jar and is sent back
   });
   try {
     const client = gateway({ home: dir, id: "env-3", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
-      tunnel: async (options) => { assert.equal(options.target, "u@h"); assert.equal(options.remotePort, 8500); return server.address().port; } });
+      tunnel: async (options) => { assert.equal(options.target, "u@h"); assert.equal(options.remotePort, 8500); return server.address(); } });
     assert.equal(client.remote, true);
     const login = await client.writing(() => client.url("POST", "https://auth.skalo.example/api/user/login", { body: JSON.stringify({ username: "admin", password: "pw-in-body" }) }));
     assert.equal(login.status, 200);
@@ -349,7 +427,7 @@ test("remote gateway: a bearer grant replaces cookies, refreshes on 401 and keep
   const { grantFiles, writeGrant, readGrant } = await load("native-auth.mjs");
   const dir = home();
   const seen = [];
-  const server = await listen((req, res) => {
+  const server = await listenSocket((req, res) => {
     let body = "";
     req.on("data", (c) => { body += c; });
     req.on("end", () => {
@@ -368,7 +446,7 @@ test("remote gateway: a bearer grant replaces cookies, refreshes on 401 and keep
     assert.equal(mode(files.file), 0o600);
     assert.equal(mode(files.dir), 0o700);
     const client = gateway({ home: dir, id: "env-4", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
-      tunnel: async () => server.address().port });
+      tunnel: async () => server.address() });
     const answer = await client.request("GET", "/api/panel-access");
     assert.equal(answer.status, 200);
     assert.deepEqual(seen.map((s) => [s.url, s.authorization]), [
@@ -388,7 +466,7 @@ test("remote gateway: a bearer grant replaces cookies, refreshes on 401 and keep
   }
 });
 
-test("remote gateway: the tunnel's current port is asked for before every send, a retry after renewal included", async () => {
+test("remote gateway: the tunnel's current socket is asked for before every send, a retry after renewal included", async () => {
   const { gateway } = await load("gateway.mjs");
   const { grantFiles, writeGrant } = await load("native-auth.mjs");
   const dir = home();
@@ -403,15 +481,15 @@ test("remote gateway: the tunnel's current port is asked for before every send, 
       res.writeHead(req.headers.authorization === "Bearer new-access" ? 200 : 401).end("{}");
     });
   };
-  const before = await listen(handler("before"));
-  const after = await listen(handler("after"));
+  const before = await listenSocket(handler("before"));
+  const after = await listenSocket(handler("after"));
   try {
     writeGrant(grantFiles(dir, "env-p"), { access_token: "old-access", refresh_token: "old-refresh", expires_at: Date.now() + 3600_000,
       token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
-    // The tunnel reconnects on another port right after the first request.
-    const ports = [before.address().port];
+    // The tunnel is answered by another ssh right after the first request.
+    const sockets = [before.address()];
     const client = gateway({ home: dir, id: "env-p", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
-      tunnel: async () => ports.shift() ?? after.address().port });
+      tunnel: async () => sockets.shift() ?? after.address() });
     assert.equal((await client.request("GET", "/api/panel-access")).status, 200);
     assert.deepEqual(seen, [
       ["before", "/api/panel-access", "Bearer old-access"],
@@ -425,16 +503,16 @@ test("remote gateway: the tunnel's current port is asked for before every send, 
   }
 });
 
-test("remote forwarder: the tunnel's port is asked for on every request; none means no request leaves", async () => {
+test("remote forwarder: the tunnel's socket is asked for on every request; none means no request leaves", async () => {
   const { forward } = await load("gateway.mjs");
   const dir = home();
   const seen = [];
   const handler = (name) => (req, res) => { req.resume(); req.on("end", () => { seen.push([name, req.headers.authorization]); res.writeHead(200).end("{}"); }); };
-  const before = await listen(handler("before"));
-  const after = await listen(handler("after"));
-  const ports = [before.address().port, after.address().port, null];
+  const before = await listenSocket(handler("before"));
+  const after = await listenSocket(handler("after"));
+  const sockets = [before.address(), after.address(), null];
   const relay = await forward({ target: "https://omb.skalo.example", jar: path.join(dir, "jar"),
-    connect: { port: async () => ports.shift() }, bearer: async () => "grant-token" });
+    connect: { socket: async () => sockets.shift() }, bearer: async () => "grant-token" });
   try {
     const call = () => fetch(`${relay.url}/api/x`, { headers: { Authorization: `Bearer ${relay.token}` } }).then((r) => r.status);
     assert.equal(await call(), 200);
@@ -456,7 +534,7 @@ test("remote gateway: a removal that starts while the token is renewed sends not
   const id = "env-r";
   const session = sessionFiles(dir, id);
   const seen = [];
-  const server = await listen((req, res) => {
+  const server = await listenSocket((req, res) => {
     req.resume();
     req.on("end", () => {
       seen.push([req.method, req.url, req.headers.authorization]);
@@ -474,7 +552,7 @@ test("remote gateway: a removal that starts while the token is renewed sends not
     writeGrant(grantFiles(dir, id), { access_token: "old-access", refresh_token: "old-refresh", expires_at: Date.now() + 3600_000,
       token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
     const client = gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
-      tunnel: async () => server.address().port });
+      tunnel: async () => server.address() });
     const answer = await client.request("POST", "/api/dagu/dags/build/start", { body: {} });
     assert.equal(answer.status, 0);
     assert.deepEqual(seen, [
@@ -786,12 +864,13 @@ test("a remote workflow log masks that machine's secret values before it is show
   try {
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
-    // ssh -L stand-in: the tunnel's loopback end forwards to the fake gateway.
+    // ssh -L stand-in: the tunnel's local socket forwards to the fake gateway.
     fs.writeFileSync(path.join(bin, "ssh"), `#!${process.execPath}
 const net = require("node:net");
-const [, local, , remote] = process.argv[process.argv.indexOf("-L") + 1].split(":");
-net.createServer((socket) => socket.pipe(net.connect(Number(remote), "127.0.0.1")).pipe(socket)).listen(Number(local), "127.0.0.1",
-  () => process.stderr.write("debug1: Local forwarding listening on 127.0.0.1 port " + local + ".\\r\\ndebug1: Entering interactive session.\\r\\n"));
+const [local, , remote] = process.argv[process.argv.indexOf("-L") + 1].split(":");
+require("node:fs").rmSync(local, { force: true });
+net.createServer((socket) => socket.pipe(net.connect(Number(remote), "127.0.0.1")).pipe(socket)).listen(local,
+  () => process.stderr.write("debug1: Local forwarding listening on path " + local + ".\\r\\ndebug1: Entering interactive session.\\r\\n"));
 `, { mode: 0o755 });
     // hc exec --on stand-in: the machine's login shell, with the remote project's environment.
     const hcArgs = path.join(dir, "hc.args");
@@ -970,7 +1049,7 @@ test("removing a remote environment: list entry gone, tunnel stopped, grant, jar
   const { sessionFiles } = await load("gateway.mjs");
   const dir = home();
   const seen = [];
-  const server = await listen((req, res) => { seen.push([req.method, req.url, req.headers.authorization]); res.writeHead(204).end(); });
+  const server = await listenSocket((req, res) => { seen.push([req.method, req.url, req.headers.authorization]); res.writeHead(204).end(); });
   const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
   try {
     const id = "r-m-2";
@@ -983,7 +1062,7 @@ test("removing a remote environment: list entry gone, tunnel stopped, grant, jar
     fs.writeFileSync(session.state, "{}");
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
     const exited = new Promise((resolve) => supervisor.once("exit", resolve));
     const child = spawn(process.execPath, ["--experimental-strip-types", path.join(modDir, "session.mjs"), "forget"], {
       env: { ...process.env, NODE_NO_WARNINGS: "1", FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
@@ -1013,19 +1092,20 @@ test("ensureTunnel: concurrent callers start one supervisor; only the owner dele
   const dir = home();
   try {
     const files = tunnelFiles(dir, "env-3");
+    const socket = privateSocketIn(dir);
     const spawns = [];
     let pending = false;
     const deps = {
       spawn: (command, argv) => { spawns.push(argv); pending = true; return { pid: 777, unref() {} }; },
       // The detached supervisor publishes its state a moment after it starts.
       sleep: async () => {
-        if (pending) { pending = false; fs.writeFileSync(files.state, JSON.stringify({ pid: 777, port: 53000, target: "u@h", remotePort: 8500 })); }
+        if (pending) { pending = false; fs.writeFileSync(files.state, JSON.stringify({ pid: 777, socket, target: "u@h", remotePort: 8500 })); }
         await new Promise((r) => setImmediate(r));
       },
-      alive: (pid) => pid === 777, now: () => Date.now(), reachable: async (port) => port === 53000,
+      alive: (pid) => pid === 777, now: () => Date.now(), reachable: async (given) => given === socket,
     };
     const base = { home: dir, id: "env-3", target: "u@h", remotePort: 8500, script: "/x/tunnel.mjs" };
-    assert.deepEqual(await Promise.all([ensureTunnel(base, deps), ensureTunnel(base, deps)]), [53000, 53000]);
+    assert.deepEqual(await Promise.all([ensureTunnel(base, deps), ensureTunnel(base, deps)]), [socket, socket]);
     assert.equal(spawns.length, 1);
     // A supervisor that does not own the state leaves it; the owner removes it.
     releaseTunnel(files, 778);
@@ -1043,10 +1123,10 @@ test("tunnel supervisor: stops when another supervisor took the state over", asy
   try {
     const files = tunnelFiles(dir, "env-4");
     const ssh = fakeSsh();
-    const deps = { spawn: ssh.spawn, now: () => Date.now(), freePort: async () => 51010, sleep: () => new Promise((r) => setImmediate(r)) };
+    const deps = { spawn: ssh.spawn, now: () => Date.now(), socket: async () => "/tmp/fyso-tunnel-x/s", sleep: () => new Promise((r) => setImmediate(r)) };
     const done = supervise({ files, target: "u@h", remotePort: 8500 }, deps);
     await until(() => ssh.children.length === 1);
-    fs.writeFileSync(files.state, JSON.stringify({ pid: process.pid + 1, port: 51011, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(files.state, JSON.stringify({ pid: process.pid + 1, socket: null, target: "u@h", remotePort: 8500 }));
     ssh.children[0].emit("exit", 255);
     await done;
     assert.equal(ssh.children.length, 1);
@@ -1340,7 +1420,7 @@ test("a remote password login sends the remote project's admin user with its pas
   const { tunnelFiles } = await load("tunnel.mjs");
   const dir = home();
   const logins = [];
-  const server = await listen((req, res) => {
+  const server = await listenSocket((req, res) => {
     let body = "";
     req.on("data", (c) => { body += c; });
     req.on("end", () => {
@@ -1353,7 +1433,7 @@ test("a remote password login sends the remote project's admin user with its pas
     const id = "r-m-4";
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, socket: server.address(), target: "u@h", remotePort: 8500 }));
     // `hc exec` on the remote machine: shell noise, then the project's admin user and its password.
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
@@ -1381,7 +1461,7 @@ test("removing a remote environment while its sign-in waits for discovery: no br
   const requests = [];
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(req.url);
     if (req.url === "/.well-known/fyso-native-sign-in") {
       await held;
@@ -1400,7 +1480,7 @@ test("removing a remote environment while its sign-in waits for discovery: no br
     const id = "r-m-5";
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
     // The system browser: any call leaves a file behind (and fails, so a regression ends quickly).
     const bin = path.join(dir, "bin");
     const browserLog = path.join(dir, "browser.log");
@@ -1439,7 +1519,7 @@ test("a sign-in cancelled by removal and answered after the same environment was
   const requests = [];
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(req.url);
     if (req.url === "/.well-known/fyso-native-sign-in") {
       // The old sign-in's discovery waits; the new generation's finds no native sign-in.
@@ -1466,7 +1546,7 @@ test("a sign-in cancelled by removal and answered after the same environment was
     const id = "r-m-9";
     const tunnel = tunnelFiles(dir, id);
     const session = sessionFiles(dir, id);
-    const record = (child) => JSON.stringify({ pid: child.pid, identity: processIdentity(child.pid), port: server.address().port, target: "u@h", remotePort: 8500 });
+    const record = (child) => JSON.stringify({ pid: child.pid, identity: processIdentity(child.pid), socket: server.address(), target: "u@h", remotePort: 8500 });
     fs.mkdirSync(tunnel.dir, { recursive: true });
     fs.writeFileSync(tunnel.state, record(first));
     const bin = path.join(dir, "bin");
@@ -1514,7 +1594,7 @@ test("a status read that starts while the removal's revocation is pending writes
   const requests = [];
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(`${req.method} ${req.url}`);
     // The revocation waits until the status read has started.
     if (req.url === "/extensions/biz/native/logout") await held;
@@ -1531,7 +1611,7 @@ test("a status read that starts while the removal's revocation is pending writes
     fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "old" }));
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
     // A new tunnel (`ssh`) or a remote password read (`hc`) is logged and fails.
     const bin = path.join(dir, "bin");
     const calls = path.join(dir, "calls.log");
@@ -1577,7 +1657,7 @@ test("removing a password remote environment while a status read is in flight: n
   const requests = [];
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(`${req.method} ${req.url}`);
     if (req.url === "/api/panel-access") {
       // The first read waits until the environment is removed, then finds the web login expired.
@@ -1600,7 +1680,7 @@ test("removing a password remote environment while a status read is in flight: n
     const id = "r-m-6";
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
     // `hc exec` reading the remote password: any call is logged. `ssh` (a new tunnel) is logged and fails.
     const bin = path.join(dir, "bin");
     const calls = path.join(dir, "calls.log");
@@ -1641,7 +1721,7 @@ test("signing out of a password remote environment while a status read is in fli
   const requests = [];
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(`${req.method} ${req.url}`);
     if (req.url === "/api/panel-access") {
       // The first read waits until the person signed out, then finds the web login expired.
@@ -1665,7 +1745,7 @@ test("signing out of a password remote environment while a status read is in fli
     const id = "r-m-7";
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
     const session = sessionFiles(dir, id);
     fs.mkdirSync(session.dir, { recursive: true });
     fs.writeFileSync(session.jar, "# jar\n");
@@ -1709,7 +1789,7 @@ test("a status read that starts while a remote sign-out is ending the session do
   const requests = [];
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(`${req.method} ${req.url}`);
     if (req.url === "/api/panel-access") return res.writeHead(401).end();
     if (req.method === "POST" && req.url === "/api/user/login") {
@@ -1730,7 +1810,7 @@ test("a status read that starts while a remote sign-out is ending the session do
     const id = "r-m-8";
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
     const session = sessionFiles(dir, id);
     fs.mkdirSync(session.dir, { recursive: true });
     fs.writeFileSync(session.jar, "# jar\n");
@@ -1785,13 +1865,13 @@ test("ensureTunnel records the new supervisor under the lock: a slow start is wa
     };
     const base = { home: dir, id: "env-5", target: "u@h", remotePort: 8500, script: "/x/tunnel.mjs", waitMs: 500 };
     await assert.rejects(ensureTunnel(base, deps), { reason: "ssh" });
-    assert.deepEqual(readTunnel(files), { pid: 9001, identity: "start-9001 node tunnel.mjs serve", port: null, target: "u@h", remotePort: 8500, startedAt: readTunnel(files).startedAt });
+    assert.deepEqual(readTunnel(files), { pid: 9001, identity: "start-9001 node tunnel.mjs serve", socket: null, target: "u@h", remotePort: 8500, startedAt: readTunnel(files).startedAt });
     // A second caller, long after the first one gave up, sees the recorded supervisor and waits for it.
     await assert.rejects(ensureTunnel(base, deps), { reason: "ssh" });
     assert.equal(spawns.length, 1);
     // A supervisor started late (another pid) does not overwrite the state of the live one.
     const ssh = fakeSsh();
-    await supervise({ files, target: "u@h", remotePort: 8500 }, { ...ssh, alive: (pid) => pid === 9001, freePort: async () => 1, now: () => clock, sleep: async () => {} });
+    await supervise({ files, target: "u@h", remotePort: 8500 }, { ...ssh, alive: (pid) => pid === 9001, socket: async () => "/tmp/fyso-tunnel-x/s", now: () => clock, sleep: async () => {} });
     assert.equal(ssh.children.length, 0);
     assert.equal(readTunnel(files).pid, 9001);
   } finally {
@@ -1981,7 +2061,7 @@ test("a native code exchange that finishes after the environment was removed bri
   const requests = [];
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(`${req.method} ${req.url}`);
     if (req.url === "/.well-known/fyso-native-sign-in") return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(discovery));
     if (req.method === "POST" && req.url === discovery.token_path) {
@@ -1997,7 +2077,7 @@ test("a native code exchange that finishes after the environment was removed bri
     const id = "r-m-10";
     const tunnel = tunnelFiles(dir, id);
     fs.mkdirSync(tunnel.dir, { recursive: true });
-    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
     // The system browser: the identity provider sends the code straight back to the loopback redirect.
     const bin = path.join(dir, "bin");
     const browser = path.join(dir, "browser.cjs");
@@ -2117,7 +2197,7 @@ test("a gateway client made before a removal opens no tunnel after it, even once
     fs.mkdirSync(session.dir, { recursive: true });
     fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "e", life: "first" }));
     let opened = 0;
-    const tunnel = async () => { opened += 1; return 1; };
+    const tunnel = async () => { opened += 1; return "/tmp/fyso-tunnel-x/s"; };
     const make = () => gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { target: "u@h", port: 8500 }, tunnel });
     // A message tab (services.mjs) or a session helper that started before the removal.
     const before = make();
@@ -2127,16 +2207,16 @@ test("a gateway client made before a removal opens no tunnel after it, even once
     assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
     assert.equal((await before.request("GET", "/api/panel-access")).status, 0);
     assert.equal((await before.raw("GET", "/.well-known/fyso-native-sign-in")).status, 0);
-    await assert.rejects(before.tunnelPort());
+    await assert.rejects(before.tunnelSocket());
     // One that starts after the removal is refused too.
-    await assert.rejects(make().tunnelPort());
+    await assert.rejects(make().tunnelSocket());
     assert.equal(opened, 0, "no tunnel opened");
     // Added again: only a client of the new lifetime opens it.
     fs.rmSync(session.removed);
     fs.writeFileSync(session.state, JSON.stringify({ state: "signed-out", epoch: "n", life: "second" }));
-    await assert.rejects(before.tunnelPort());
+    await assert.rejects(before.tunnelSocket());
     assert.equal(opened, 0);
-    assert.equal(await make().tunnelPort(), 1);
+    assert.equal(await make().tunnelSocket(), "/tmp/fyso-tunnel-x/s");
     assert.equal(opened, 1);
     // `forget`'s revocation is the one exception.
     fs.writeFileSync(session.removed, "");
@@ -2239,7 +2319,7 @@ test("a tunnel that comes up after the removal stopped it is stopped again and n
   const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
   const dir = home();
   const requests = [];
-  const server = await listen((req, res) => { requests.push(req.url); res.writeHead(200).end("{}"); });
+  const server = await listenSocket((req, res) => { requests.push(req.url); res.writeHead(200).end("{}"); });
   const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
   try {
     const id = "r-m-24";
@@ -2254,8 +2334,8 @@ test("a tunnel that comes up after the removal stopped it is stopped again and n
       const removal = await runSession("forget", env);
       assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
       fs.mkdirSync(files.dir, { recursive: true });
-      fs.writeFileSync(files.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
-      return server.address().port;
+      fs.writeFileSync(files.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), socket: server.address(), target: "u@h", remotePort: 8500 }));
+      return server.address();
     };
     const exited = new Promise((resolve) => supervisor.once("exit", resolve));
     const client = gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { target: "u@h", port: 8500 }, tunnel });
@@ -2276,7 +2356,7 @@ test("a login answered after the removal writes no cookie to the jar", async () 
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   const requests = [];
-  const server = await listen(async (req, res) => {
+  const server = await listenSocket(async (req, res) => {
     requests.push(req.url);
     await held;
     res.writeHead(200, { "Set-Cookie": "fyso_session=late; Path=/; HttpOnly", "Content-Type": "application/json" }).end("{}");
@@ -2287,7 +2367,7 @@ test("a login answered after the removal writes no cookie to the jar", async () 
     fs.mkdirSync(session.dir, { recursive: true });
     fs.writeFileSync(session.state, JSON.stringify({ state: "signed-out", epoch: "e", life: "first" }));
     const client = gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { target: "u@h", port: 8500 },
-      tunnel: async () => server.address().port });
+      tunnel: async () => server.address() });
     const login = client.writing(() => client.request("POST", "/api/user/login", { body: "{}" }));
     await waitFor(() => requests.length === 1);
     const env = { FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_PANEL: "https://panel.skalo.example",

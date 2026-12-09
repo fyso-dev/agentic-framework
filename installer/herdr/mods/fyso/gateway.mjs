@@ -126,12 +126,12 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
    */
   async function openTunnel({ revoking = false } = {}) {
     if (!revoking && !admitted()) throw new Error("removed");
-    const port = await tunnel({ home, id, target: remote.target, remotePort: remote.port });
+    const socket = await tunnel({ home, id, target: remote.target, remotePort: remote.port });
     if (!revoking && !admitted()) {
       if (!existsSync(files.state)) stopTunnel({ home, id });
       throw new Error("removed");
     }
-    return port;
+    return socket;
   }
 
   function run(method, url, options = {}) {
@@ -170,13 +170,12 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
   /**
    * A remote environment (D113): the same request over this environment's SSH tunnel. The address
    * the person's browser would use stays in the URL and the Host header; only the connection goes to
-   * the tunnel's loopback end. A bearer grant (native sign-in) replaces the cookie session.
+   * the tunnel's local socket, which only that tunnel's ssh can hold: when it drops, the request fails. A bearer grant (native sign-in) replaces the cookie session.
    */
   async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false, revoking = false } = {}) {
     // Every request (the first, a retry after a 401, one after a renewal) is checked right before it
     // leaves: a removal that starts meanwhile sends nothing more. Only `forget`'s revocation passes.
-    // The tunnel's port is asked for again each time too: after a reconnect the supervisor publishes
-    // a new one, and the old one may by then belong to another process that must not get a credential.
+    // The tunnel's socket is asked for again each time too: a request goes out only while its ssh lives.
     const send = async (target, state) => {
       let local;
       try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "" }; }
@@ -185,7 +184,7 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     const deliver = (target, state, local) => new Promise((resolve) => {
       if (!revoking && !admitted()) return resolve({ status: 0, body: "" });
       const address = new URL(target);
-      const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
+      const out = { socketPath: local, method, path: address.pathname + address.search,
         headers: { Host: address.host, Accept: "application/json", ...headers }, timeout: timeout * 1000 };
       if (state.token) out.headers.Authorization = `Bearer ${state.token}`;
       else if (!plain) {
@@ -267,7 +266,7 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     current: () => born !== undefined && admitted(),
     grant: () => grantFiles(home, id),
     async bearer() { const token = await accessToken({ transport: raw, files: grantFiles(home, id) }); return token; },
-    tunnelPort: () => openTunnel(),
+    tunnelSocket: () => openTunnel(),
     /** `path` on the panel host, or on `host` (omb, dagu) of the same gateway. */
     request(method, path, options = {}) {
       const base = options.host ? hostUrl(panel, options.host) : origin;
@@ -352,18 +351,18 @@ export function cookieHeader(jarText, url, now = Date.now()) {
  * `openmausbot` CLI): it accepts only `Authorization: Bearer <token>` (a fresh random one),
  * drops it and any cookie, adds the session's cookies read from the jar on each request and
  * streams the answer back without Set-Cookie. Listens on 127.0.0.1 only. `admit`, asked before
- * each request, refuses every request once it answers false. `connect.port` (a remote
- * environment's tunnel) is a function asked before each request: a reconnected tunnel listens on
- * a new port, and the old one may belong to another process by then.
+ * each request, refuses every request once it answers false. `connect.socket` (a remote
+ * environment's tunnel) is a function asked before each request for the tunnel's local socket,
+ * which only its live ssh can hold.
  */
 export function forward({ target, jar, connect = null, bearer = null, admit = () => true }) {
   const upstream = new URL(target);
   const token = randomBytes(24).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
-  // A remote environment (D113) is reached through its SSH tunnel: plain HTTP to the tunnel's loopback end.
+  // A remote environment (D113) is reached through its SSH tunnel: plain HTTP to the tunnel's local socket.
   const send = connect || upstream.protocol !== "https:" ? httpRequest : httpsRequest;
   // *.localhost names resolve to ::1 on some systems; the gateway listens on 127.0.0.1.
-  const address = connect ? "127.0.0.1" : upstream.hostname.endsWith(".localhost") || upstream.hostname === "localhost" ? "127.0.0.1" : upstream.hostname;
+  const address = upstream.hostname.endsWith(".localhost") || upstream.hostname === "localhost" ? "127.0.0.1" : upstream.hostname;
   const server = createServer(async (req, res) => {
     const given = Buffer.from(String(req.headers.authorization ?? ""));
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
@@ -391,16 +390,17 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
       const cookies = cookieHeader(text, `${connect ? "https:" : upstream.protocol}//${upstream.host}${req.url ?? "/"}`);
       if (cookies) headers.cookie = cookies;
     }
-    let port = null;
+    let socket = null;
     if (connect) {
-      try { port = await connect.port(); } catch {}
-      if (!Number.isInteger(port) || !admit()) {
+      try { socket = await connect.socket(); } catch {}
+      if (typeof socket !== "string" || !socket || !admit()) {
         res.writeHead(502, { "Content-Type": "application/json" }).end('{"error":"tunnel"}');
         return;
       }
     }
-    const out = send({ host: address, port: connect ? port : upstream.port || (upstream.protocol === "https:" ? 443 : 80),
-      servername: upstream.hostname, method: req.method, path: req.url, headers }, (answer) => {
+    const to = connect ? { socketPath: socket }
+      : { host: address, port: upstream.port || (upstream.protocol === "https:" ? 443 : 80), servername: upstream.hostname };
+    const out = send({ ...to, method: req.method, path: req.url, headers }, (answer) => {
       const back = { ...answer.headers };
       delete back["set-cookie"];
       res.writeHead(answer.statusCode ?? 502, back);
