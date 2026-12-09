@@ -3,9 +3,13 @@ import { useTranslation } from "react-i18next";
 import { desktopHost } from "../lib/desktopHost";
 import { useStore } from "../store";
 
-type Identity = { authenticated: boolean; username: string; name: string; providerId: string };
+type Identity = { authenticated: boolean; username: string; name: string; email?: string; providerId: string };
 
-/** The authority is the native login service, never browser storage or project config. */
+/**
+ * The authority is the environment's one sign-in (D115), never browser storage or project config:
+ * the native login service, or the managed-access extension (Fyso Business) whose identity the
+ * gateway reports in the same shape, with the email when there is one. A changed identity reloads.
+ */
 export function SessionMenu() {
   const { t } = useTranslation();
   const mock = useStore().mock;
@@ -82,11 +86,12 @@ export function SessionMenu() {
         event.currentTarget.querySelector("summary")?.focus();
       }
     }}>
-      <summary className="btn btn-sm btn-ghost" title={identity.username}>
-        <span>{identity.name || identity.username}</span>
+      <summary className="btn btn-sm btn-ghost" title={identity.email || identity.username}>
+        <span>{identity.name || identity.email || identity.username}</span>
         <span className="session-chevron" aria-hidden="true" />
       </summary>
       <div className="session-dropdown">
+        {identity.email && <span className="session-email">{identity.email}</span>}
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void logout()}>{t("session.logout")}</button>
         {error && <span role="status">{t("session.unavailable")}</span>}
       </div>

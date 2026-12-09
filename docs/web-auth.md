@@ -92,6 +92,73 @@ with an `https` return address, and `mise run doctor` passes. Not verified: a pe
 signing in with a browser through the provider, and the bundled SilverBullet extension
 behind HTTPS.
 
+## One authority per environment (D115)
+
+Each environment has exactly one sign-in authority, chosen by its trusted configuration and
+enforced by the gateway. Clients (browser, Fyso Desktop, the Herdr shell, OpenMausBot through
+the gateway) follow it; none of them decides it.
+
+| | `local` (default) | `managed` |
+|---|---|---|
+| Set by | nothing (unset) | a managed-access extension's conf.d file (`FYSO_AUTH_MODE = "managed"`), versioned and `mise trust`ed |
+| Who signs people in | the project's Tinyauth (this page) | the extension (Fyso Biz): a personal Biz account |
+| Gateway check for a browser request | `forward_auth` to Tinyauth | `extensions/<ext>/session.caddy` (`forward_auth` to the extension) |
+| A Tinyauth (Admin) cookie | the session | ignored and stripped: opens nothing |
+| `auth.<domain>` | the login page and API | navigations go to the panel; `/api/*` and the rest answer 404 |
+| `GET /api/session` | Tinyauth's answer | `{"mode":"managed","auth":{"authenticated":true,"providerId":"managed","username":<Biz subject>,"name":…,"email":…}}` |
+| `POST /api/session/logout` | Tinyauth logout | `extensions/<ext>/session-end.caddy` |
+| `Authorization: Bearer` (D113) | `bearer.caddy` | `bearer.caddy` |
+
+`run-caddy.sh` (and `prepare-caddy-windows.cjs`) read `FYSO_AUTH_MODE` fresh and refuse any
+value other than `local` or `managed`; the Caddyfile selects its snippets by name
+(`fyso_identity_<mode>`, `fyso_auth_site_<mode>`, `fyso_session_read_<mode>`,
+`fyso_session_end_<mode>`), so a mistyped mode does not start a gateway rather than falling
+back to the local login. A managed environment without a session slot refuses every request
+(401); `mise run doctor` reports it, and checks that the running gateway enforces the configured
+mode.
+
+**Discovery.** `GET /.well-known/fyso-auth` on the panel host, public, answers
+`{"version":1,"mode":"local"|"managed"}`. Fyso Desktop and the Herdr shell read it before
+signing in (`installer/desktop/src/environments/panel-sign-in.ts`, shared by both). Managed: the
+local password is never read and no local login is posted, not even silently on expiry; the
+client goes straight to the Biz session (claim of the creation grant, or the browser hand-off),
+and the panel window shows the extension's sign-in page when there is none. A gateway older than
+D115 answers 404 and is treated as local. Any other answer signs nobody in.
+
+**The extension's session.** Its cookie must cover every host of the environment
+(`Domain=<web_domain>`, as the web login's), so OpenMausBot, Dagu and extension apps get the same
+person. The extension decides each request: 2xx with `Remote-User` (the stable Biz subject),
+`Remote-Name`, `Remote-Email`, `Remote-Groups`; otherwise its own answer reaches the client,
+which is how it shows its states with their action: sign-in required (a navigation goes to
+`/extensions/<ext>/sign-in`), denied, Biz unavailable, consent expired or a different Biz
+subject, each with retry or sign-in, and never the local login. It may also let its own sign-in
+routes through without a person by answering 2xx with `X-Fyso-Session-Public: <ext id>`; the
+gateway honours that only on the panel host, for `/api/ext/<id>/…` and `/extensions/<id>/…`,
+without `..` or `//`. The extension must strip its own cookie before any app (`authorize.caddy`),
+as today.
+
+**Switching account.** Signing out ends the extension's session (`/api/session/logout`); the
+next person signs in anew. The panel reloads whenever `providerId:username` changes, so no
+identity or permission state of the previous person is reused. The Herdr shell deletes its
+cookie jar on sign-out.
+
+**The project agent.** The project's agents keep their own credentials (the extension's agent
+grant, project tokens), independent of any person's session; a person signing in or out does not
+change them, and they are used only for the agent's operations. Remote MCP clients in a managed
+environment use the extension's delegated credential (`fyso-ext-<ext>.<secret>`, see the
+[extensions contract](extensions-contract.md)); the Tinyauth OAuth sign-in for MCP is local-mode
+only.
+
+Verified with real Caddy 2.11.9 and direct requests (`tests/auth-mode.test.cjs`): local mode
+unchanged; managed mode refuses an Admin cookie on the panel, its APIs and OpenMausBot, never
+asks Tinyauth, accepts the Biz session and the native bearer as the same subject, keeps public
+routes inside the extension's prefix and fails closed without the extension. Through the clients'
+own entry points (`tests/auth-mode-clients.test.cjs`): the Herdr helper `session.mjs` and the
+Desktop sign-in modules sign in locally with the password in a local environment, and in a
+managed one never read it, show the Biz identity with email, open OpenMausBot as the same
+subject, and require a new sign-in to switch account. Not verified here: the packaged Electron
+window and a real Fyso Biz (the extension's side of this contract lives in fyso-ext-biz).
+
 ## User-visible flow
 
 1. Open the panel. Caddy redirects a browser without a session to the native login
@@ -208,6 +275,9 @@ three built-in historical URLs have redirects. Back up the encrypted secrets and
 age key before migration; the old shared password is not imported as a human user.
 
 ## Future identity providers
+
+A Biz-managed environment does not add Biz as a Tinyauth provider next to local users: it uses
+the managed mode above, with one authority.
 
 Applications depend only on the existing `fyso_login` snippet and trusted
 `Remote-User`, `Remote-Name`, `Remote-Email` and `Remote-Groups` headers. Caddy

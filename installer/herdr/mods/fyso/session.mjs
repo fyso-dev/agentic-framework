@@ -1,7 +1,8 @@
 // The person's session with one environment, for the Herdr shell (docs/herdr-shell.md,
-// "Identity and access"). The same two sessions as the desktop app's panel window (D102, D104):
-// the web login with the project's password, then the Biz panel session through the extension's
-// claim or loopback hand-off in the person's browser. The sign-in logic is the desktop app's own
+// "Identity and access"). The same rule as the desktop app's panel window: one authority per
+// environment, the one its gateway reports (D115). A local environment uses the web login with the
+// project's password; a managed one uses only the Biz panel session, through the extension's claim
+// or loopback hand-off in the person's browser, and is never entered with the local password. The sign-in logic is the desktop app's own
 // files (./shared, copied from installer/desktop by install.sh); this file only gives them a
 // curl cookie jar, a loopback listener and the browser.
 //
@@ -78,6 +79,10 @@ async function webLogin() {
     },
     password,
     login: async (url, body) => (await client.url("POST", url, { body })).status,
+    read: async (url) => {
+      const answer = await client.url("GET", url);
+      return { status: answer.status, body: answer.body };
+    },
   });
 }
 
@@ -115,6 +120,7 @@ async function status() {
   }
   let access = await client.request("GET", "/api/panel-access");
   // The web login expired or never happened: sign in again silently, unless the person signed out.
+  // In a managed environment (D115) this signs nobody in: only the person's Biz sign-in can.
   if (!signedOut && (access.status === 401 || (access.status >= 300 && access.status < 400))) {
     await client.writing(webLogin);
     access = await client.request("GET", "/api/panel-access");
@@ -162,13 +168,14 @@ async function establishRemote() {
   // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
-  if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };
+  if (web === "refused" || web === "no-password" || web === "managed") return { result: "ssh-unavailable" };
   return { result: web };
 }
 
 async function establish() {
   client.writeState({ ...client.readState(), signedOut: false });
   if (remote) return establishRemote();
+  // Managed (D115): straight to the Biz session; the local password is never read.
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: web };

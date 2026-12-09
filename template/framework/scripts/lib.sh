@@ -141,6 +141,16 @@ web_scheme() {
     *) fail "FYSO_WEB_SCHEME must be http or https, not \"$scheme\"" ;;
   esac
 }
+# One authority per environment (D115): the project's web login (local, the default) or a
+# managed-access extension's session (managed), set by that extension's conf.d file. Read fresh,
+# as web_scheme. Anything else stops the gateway: a mistyped mode must never fall back to local.
+auth_mode() {
+  local mode="${FYSO_AUTH_MODE:-$(mise exec -- printenv FYSO_AUTH_MODE 2>/dev/null || true)}"
+  case "${mode:-local}" in
+    local|managed) printf '%s' "${mode:-local}" ;;
+    *) fail "FYSO_AUTH_MODE must be local or managed, not \"$mode\"" ;;
+  esac
+}
 # A failure inside $(…) only ends that subshell: each helper stops on its own, and
 # scripts call `web_scheme >/dev/null` once before using them as arguments.
 web_port_suffix() {

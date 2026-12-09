@@ -1,4 +1,8 @@
-// The panel opens inside the app, already signed in. Each environment's panel window keeps its
+// The panel opens inside the app, already signed in. Each environment has one authority (D115),
+// which its gateway reports at /.well-known/fyso-auth: the local web login, or the managed-access
+// extension (Fyso Business). Only a local environment is signed in with the project's password; a
+// managed one is never, and its session comes from panel-biz-session.ts.
+// Each environment's panel window keeps its
 // own cookie session; before loading it, the app asks the panel whether that session is signed
 // in and, if not, signs in through the web login's own API (Tinyauth's POST /api/user/login)
 // with the password the project keeps (D64, the same read as "Copy password"). The password
@@ -17,7 +21,11 @@ export type PanelSignIn =
   /** The web login refused the password. */
   | "refused"
   /** The panel or the web login did not answer. */
-  | "unreachable";
+  | "unreachable"
+  /** The environment's access is managed (D115): no local sign-in, its own sign-in applies. */
+  | "managed";
+
+export type AuthMode = "local" | "managed";
 
 export type SignInDeps = {
   /** A GET in the panel window's session, redirects followed: its status and where it ended. */
@@ -25,7 +33,32 @@ export type SignInDeps = {
   readonly password: () => Promise<PasswordRead>;
   /** HTTP status of the login POST in the panel window's session (which keeps its cookie). */
   readonly login: (url: string, body: string) => Promise<number>;
+  /** A GET without redirects in the same session: status and body (the gateway's sign-in mode). */
+  readonly read: (url: string) => Promise<{ readonly status: number; readonly body: string }>;
 };
+
+/**
+ * The environment's authority, as its gateway reports it (D115). A gateway older than D115 answers
+ * 404 and has only the local login. Anything else unexpected is not a mode: null, and nothing signs in.
+ */
+export async function authMode(panelUrl: string, read: SignInDeps["read"]): Promise<AuthMode | null> {
+  let url: string;
+  try {
+    url = new URL("/.well-known/fyso-auth", panelUrl).href;
+  } catch {
+    return null;
+  }
+  const answer = await read(url).catch(() => null);
+  if (!answer || answer.status === 0) return null;
+  if (answer.status === 404) return "local";
+  if (answer.status !== 200) return null;
+  try {
+    const mode: unknown = (JSON.parse(answer.body) as { mode?: unknown }).mode;
+    return mode === "local" || mode === "managed" ? mode : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The web login next to the panel: http://panel.<domain>:<port> → http://auth.<domain>:<port>. */
 export function authOrigin(panelUrl: string): string | null {
@@ -76,6 +109,10 @@ function sameHost(a: string, b: string): boolean {
 }
 
 export async function signInToPanel(panelUrl: string, user: string, deps: SignInDeps): Promise<PanelSignIn> {
+  // The mode comes first: a managed environment must never be entered with the local password.
+  const mode = await authMode(panelUrl, deps.read);
+  if (!mode) return "unreachable";
+  if (mode === "managed") return "managed";
   const before = await deps.check(panelUrl).catch(() => null);
   if (!before || before.status === 0) return "unreachable";
   // Signed out, the gateway sends the page to the web login, which answers 200 itself.

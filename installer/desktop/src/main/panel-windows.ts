@@ -8,7 +8,9 @@
 // (panel-preload.cjs). Links and navigations outside the current environment's own site open in
 // the browser. A panel with Fyso Business-managed access also gets the Biz extension's session:
 // the grant the person gave when it was created, or one sign-in in their browser, where their
-// Biz session is (../environments/panel-biz-session.ts).
+// Biz session is (../environments/panel-biz-session.ts). Each environment has one authority, which
+// its gateway reports (D115): a managed environment gets only the Biz session, never the local
+// password login, whatever the registry remembers about it.
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
 import { loopback } from "../biz/loopback.ts";
 import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
@@ -52,6 +54,8 @@ export class PanelWindows {
   #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
+  /** Panels whose gateway reported managed access at the last sign-in (D115). */
+  readonly #managed = new Set<string>();
   #shown = false;
   readonly #window: () => BrowserWindow;
   readonly #appTitle: () => string;
@@ -99,7 +103,15 @@ export class PanelWindows {
     const ses = view.webContents.session;
     const result = await this.#signIn(view, target);
     let reload = !reuse || result !== "already";
-    if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
+    if (result === "managed") {
+      // Managed (D115): the Biz session is the only way in. Without it the gateway shows the Biz
+      // sign-in (or its denied, unavailable or expired state), never the local login.
+      if (this.#target === target) {
+        const biz = await this.#signInToBiz(view, target);
+        reload = !reuse || biz !== "already";
+        if (!["already", "claimed", "signed-in"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
+      }
+    } else if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
     else if (target.biz && this.#target === target) {
       const biz = await this.#signInToBiz(view, target);
       if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
@@ -122,12 +134,16 @@ export class PanelWindows {
     const view = this.#view;
     const target = this.#target;
     if (!view || !target || !this.isPanel(sender, frameUrl) || !panelOrigin(frameUrl, target.panelUrl)) return;
-    await this.#signIn(view, target);
+    if (await this.#signIn(view, target) === "managed") await this.#signInToBiz(view, target);
   }
 
-  #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
+  async #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
     const ses = view.webContents.session;
-    return signInToPanel(target.panelUrl, target.user, {
+    const result = await signInToPanel(target.panelUrl, target.user, {
+      read: async (url) => {
+        const response = await ses.fetch(url, { credentials: "include", redirect: "manual", bypassCustomProtocolHandlers: true });
+        return { status: response.status, body: await response.text() };
+      },
       check: async (url) => {
         const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
         return { status: response.status, url: response.url };
@@ -136,6 +152,9 @@ export class PanelWindows {
       login: async (url, body) =>
         (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
     });
+    if (result === "managed") this.#managed.add(target.panelUrl);
+    else if (result !== "unreachable") this.#managed.delete(target.panelUrl);
+    return result;
   }
 
   #signInToBiz(view: WebContentsView, target: PanelTarget, reauthorize = false): Promise<BizPanelSession> {
@@ -150,8 +169,13 @@ export class PanelWindows {
       finishCallback: async (url) => {
         const panel = new URL(target.panelUrl);
         const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+        // A managed environment's session (D115) covers every host of the environment, so OpenMausBot
+        // gets it too: a cookie for the environment's domain counts as well as a host-only one.
+        const domain = panel.hostname.slice("panel.".length);
+        const names = [name, ...(this.#managed.has(target.panelUrl) ? [name.replace(/^__Host-/, "__Secure-")] : [])];
         const sessionCookie = async () =>
-          (await ses.cookies.get({ url: panel.origin, name })).find((cookie) => cookie.hostOnly && cookie.path === "/")?.value;
+          (await ses.cookies.get({ url: panel.origin })).find((cookie) => names.includes(cookie.name) && cookie.path === "/"
+            && (cookie.hostOnly || (this.#managed.has(target.panelUrl) && cookie.domain?.replace(/^\./, "") === domain)))?.value;
         const before = await sessionCookie();
         const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
         await response.body?.cancel().catch(() => {});
@@ -288,7 +312,7 @@ export class PanelWindows {
     });
     contents.on("will-navigate", (event, url) => {
       const target = this.#target;
-      if (target?.biz && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
+      if (target && (target.biz || this.#managed.has(target.panelUrl)) && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
         event.preventDefault();
         void this.#resumeBizSignIn(view, target);
         return;
