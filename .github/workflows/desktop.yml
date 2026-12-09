@@ -104,33 +104,84 @@ jobs:
           python=$(command -v python3 || command -v python)
           "$python" ../qt/build.py --target linux --prepare-only --output .data/installer
       - name: Build the packages
+        id: build
         if: ${{ !cancelled() }}
         env:
           # Read only when the repository has them (installer/desktop/README.md, Signing).
           MAC_CSC_LINK: ${{ secrets.DESKTOP_MAC_CSC_LINK }}
           MAC_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_MAC_CSC_KEY_PASSWORD }}
+          # App Store Connect API key (the .p8, base64) that notarizes the macOS app and disk image.
+          MAC_NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           WIN_CSC_LINK: ${{ secrets.DESKTOP_WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
           FYSO_DESKTOP_VERSION: ${{ inputs.version }}
         run: |
-          # Each system gets its own certificate; an empty secret must look absent to electron-builder.
-          if [ "$RUNNER_OS" = macOS ] && [ -n "$MAC_CSC_LINK" ]; then
-            export CSC_LINK="$MAC_CSC_LINK" CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD"
+          notarized=0
+          signed=0
+          if [ "$RUNNER_OS" = macOS ]; then
+            have_cert=0; have_notary=0
+            [ -z "$MAC_CSC_LINK" ] || have_cert=1
+            [ -n "$MAC_NOTARY_KEY_BASE64" ] && [ -n "$MAC_NOTARY_KEY_ID" ] && [ -n "$MAC_NOTARY_ISSUER_ID" ] && have_notary=1
+            # A released disk image is never ad hoc signed (a call with a version is the release's).
+            # Notarization is optional: without the notary secrets the release is signed only.
+            if [ -n "$FYSO_DESKTOP_VERSION" ] && [ "$have_cert" = 0 ]; then
+              echo "::error::A macOS release needs DESKTOP_MAC_CSC_LINK and DESKTOP_MAC_CSC_KEY_PASSWORD"
+              exit 1
+            fi
+            if [ -n "$FYSO_DESKTOP_VERSION" ] && [ "$have_notary" = 0 ]; then
+              echo "::warning::This macOS release is signed with Developer ID but not notarized (no MACOS_NOTARY_* secrets): Gatekeeper still asks to Open Anyway on first open."
+            fi
+            # Without the certificate (forks, pull requests) the build stays ad hoc signed and not notarized.
+            if [ "$have_cert" = 1 ]; then
+              export CSC_LINK="$MAC_CSC_LINK" CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD"
+              signed=1
+            fi
+            if [ "$have_cert" = 1 ] && [ "$have_notary" = 1 ]; then
+              # electron-builder notarizes the app with these (@electron/notarize, notarytool); the key
+              # file lives in the runner's temp folder, readable by this user only, and is removed after.
+              notary_dir="$RUNNER_TEMP/notary"
+              trap 'rm -rf "$notary_dir"' EXIT
+              (umask 077; mkdir -p "$notary_dir"; printf '%s' "$MAC_NOTARY_KEY_BASE64" | base64 --decode > "$notary_dir/AuthKey.p8")
+              export APPLE_API_KEY="$notary_dir/AuthKey.p8" APPLE_API_KEY_ID="$MAC_NOTARY_KEY_ID" APPLE_API_ISSUER="$MAC_NOTARY_ISSUER_ID"
+              notarized=1
+            fi
           fi
-          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+          # An empty secret must look absent to electron-builder.
+          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD MAC_NOTARY_KEY_BASE64 MAC_NOTARY_KEY_ID MAC_NOTARY_ISSUER_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
             [ -n "${!name}" ] || unset "$name"
           done
-          unset MAC_CSC_LINK MAC_CSC_KEY_PASSWORD
+          unset MAC_CSC_LINK MAC_CSC_KEY_PASSWORD MAC_NOTARY_KEY_BASE64 MAC_NOTARY_KEY_ID MAC_NOTARY_ISSUER_ID
           [ "$RUNNER_OS" = Windows ] || unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
           [ -n "$FYSO_DESKTOP_VERSION" ] || unset FYSO_DESKTOP_VERSION
           node scripts/package.ts
+          if [ "$notarized" = 1 ]; then
+            # electron-builder notarized and stapled the app (the zip and the app inside the disk image).
+            # The signed disk image is notarized and stapled here. It is not in the update feeds
+            # (electron-builder.yml: dmg.writeUpdateInfo), so stapling it changes no hash they carry.
+            for dmg in .data/dist/*.dmg; do
+              xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" \
+                --wait --output-format json > "$RUNNER_TEMP/notary-result.json"
+              cat "$RUNNER_TEMP/notary-result.json"
+              if ! node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).status === "Accepted" ? 0 : 1)' "$RUNNER_TEMP/notary-result.json"; then
+                id=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).id' "$RUNNER_TEMP/notary-result.json" || true)
+                [ -z "$id" ] || xcrun notarytool log "$id" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" || true
+                echo "::error::Apple did not accept $dmg"
+                exit 1
+              fi
+              xcrun stapler staple "$dmg"
+            done
+          fi
+          echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
           ls -la .data/dist
       - name: Install the package
         id: installed
         if: ${{ !cancelled() }}
+        env:
+          NOTARIZED: ${{ steps.build.outputs.notarized }}
+          SIGNED: ${{ steps.build.outputs.signed }}
         run: |
           case "$RUNNER_OS" in
             Linux)
@@ -147,7 +198,21 @@ jobs:
               app="$RUNNER_TEMP/Applications/Fyso.app"
               # A broken seal makes a downloaded copy "damaged" with no way to open it.
               codesign --verify --deep --strict --verbose=2 "$app"
-              codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|TeamIdentifier|Runtime)' || true
+              codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|Authority|TeamIdentifier|Runtime)' || true
+              # Signed with a real identity: it must be Developer ID, with a team, and the disk image sealed.
+              if [ "$SIGNED" = 1 ]; then
+                info=$(codesign -dv --verbose=4 "$app" 2>&1)
+                echo "$info" | grep -q '^Authority=Developer ID Application' || { echo "::error::The app is not signed with a Developer ID Application certificate"; exit 1; }
+                echo "$info" | grep -Eq '^TeamIdentifier=[A-Z0-9]+' || { echo "::error::The app signature has no TeamIdentifier"; exit 1; }
+                codesign --verify --strict --verbose=2 "$dmg"
+              fi
+              # Notarized (only with the notary secrets): what Gatekeeper checks on a download without extra steps.
+              if [ "$NOTARIZED" = 1 ]; then
+                spctl -a -vvv -t exec "$app"
+                xcrun stapler validate "$app"
+                xcrun stapler validate "$dmg"
+                spctl -a -t open --context context:primary-signature -v "$dmg"
+              fi
               echo "app=$app/Contents/MacOS/Fyso" >> "$GITHUB_OUTPUT" ;;
             Windows)
               # The per-user NSIS installer, silently, as a person's double click would install it.

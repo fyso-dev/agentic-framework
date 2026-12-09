@@ -103,29 +103,6 @@ One-time setup on the build Mac:
 
 `SIGN_IDENTITY=-` signs ad hoc (no timestamp, no notarization) and is enough to check the bundle layout locally; Gatekeeper still blocks such a copy when downloaded. Xcode is not needed: the Command Line Tools provide `swiftc`, `codesign`, `notarytool` and `stapler`.
 
-#### Build signed DMGs in GitHub Actions
-
-Run **Build signed macOS installers** from the Actions tab and enter an `X.Y.Z`
-version. The two jobs build, sign, notarize and staple the app and disk image.
-Download `Fyso.dmg` and `Fyso-Biz.dmg` from the run's artifacts. The workflow
-does not create a GitHub Release.
-
-Set these repository Actions secrets before dispatching the workflow.
-
-| Secret | Value |
-| --- | --- |
-| `DESKTOP_MAC_CSC_LINK` | Base64 of the Developer ID Application `.p12` containing the certificate and private key. This is the same certificate secret used by the Electron build. |
-| `DESKTOP_MAC_CSC_KEY_PASSWORD` | Password of the exported `.p12`. |
-| `SIGN_IDENTITY` | Exact Developer ID Application identity name or SHA-1 from `security find-identity -v -p codesigning`. |
-| `MACOS_NOTARY_KEY_BASE64` | Base64 of the App Store Connect team API key `.p8`. |
-| `MACOS_NOTARY_KEY_ID` | Key ID for the same API key. |
-| `MACOS_NOTARY_ISSUER_ID` | Issuer ID for that App Store Connect team. |
-
-On macOS, use `base64 -i <file> | pbcopy` to copy each encoded file into its
-Actions secret. The runner creates its own temporary keychain and
-`fyso-ci-notary` profile from these secrets.
-
-
 Unattended run for tests (no form; the window closes by itself): `FYSO_AUTO=1 FYSO_NAME=… FYSO_FOLDER=… [FYSO_PORT=… FYSO_SOURCE=… FYSO_REF=… FYSO_HOME=…] "dist/Fyso.app/Contents/MacOS/fyso" create`. `FYSO_HOME` moves the registry and installer data out of `~/Library/Application Support/Fyso`.
 
 Verified 2026-11-06 on macOS (arm64): from `gh:fyso-dev/agentic-framework@main`, all 15 steps succeeded, the stack answered (panel 200, Dagu/OMB/Caddy ready) and the initial commit used the person's git identity; with an unreachable template, the window marked "Proyecto" failed, its dependants "no se ejecutó", and the installer exited 1. Sizes: app 34 MB, dmg 21 MB (swiftDialog is most of it). Also verified: a custom user and a password with quotes log in (200) while `admin/admin` is refused (401), the password appears nowhere in the installer's Dagu data, and a second project got the next free block (8410) while the first used 8400.

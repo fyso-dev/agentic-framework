@@ -1,9 +1,10 @@
 // Build this system's packages with electron-builder (electron-builder.yml); never publishes.
 // Without a certificate (CSC_LINK), macOS builds are signed ad hoc: an arm64 Mac does not run
-// an app whose signature no longer matches it. With one, electron-builder signs with it.
+// an app whose signature no longer matches it. With one, electron-builder signs with it (and
+// notarizes it when APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are set).
 // FYSO_DESKTOP_VERSION (the release workflow's) replaces package.json's 0.0.0, so the installed
 // app can tell a newer release (D105). macOS' feed file is renamed per architecture: each is
-// built on its own runner, and publish-preview.sh merges the two into latest-mac.yml.
+// built on its own runner, and publish-release.sh merges the two into latest-mac.yml.
 import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
