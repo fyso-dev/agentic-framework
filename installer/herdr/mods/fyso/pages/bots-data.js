@@ -255,4 +255,3 @@ export function botActivity(data, bot) {
   }
   return { conversations: traces.length, tools: traces.reduce((n, trace) => n + (trace.tools ?? 0), 0), failed: traces.filter((trace) => trace.errors > 0).length, usd };
 }
-

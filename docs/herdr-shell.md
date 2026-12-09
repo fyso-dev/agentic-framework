@@ -303,6 +303,7 @@ department and offers "Cambiar de cuenta" and "Cerrar sesión".
 | Procesos, Registros, process logs | `framework:machine:read` |
 | Start, stop, restart | `framework:machine:write` |
 | New agent, roles, doctor, engine fix | `framework:shell` |
+| Opening the environment's space | `framework:shell` (Herdr's `space.new` always starts a terminal on the space's machine; without it Home opens as a mod window, with no space, terminal or agent; a viewer opened without it (process or workflow logs, the bot message helper) gets a space whose first and only process is that viewer, never a shell) |
 
 The last three rows follow the freedom policy only when Biz sends one, and `:ask` counts
 as granted (the click is the ask). They are UI policy: the shell runs as the OS user, so the
@@ -577,12 +578,12 @@ The shell is generic over extensions; it has no code for any extension by name.
   (`#/extensions/<ext>/<page>`) and *Copiar enlace*.
 - **Slot C**: an extension ships `extensions/<ext>/herdr/<page>/` and declares `herdr: herdr/<page>`
   in its page file ([contract](extensions-contract.md#herdr-view-slot-c-d112)). `ext-views.mjs`
-  copies it to `mods/fyso-x-<ext>-<page>/` whenever the shell reads the extensions (content hash
+  copies it to `mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: hash of the tuple environment, extension, page) whenever the shell reads the extensions (content hash
   compare, staging plus rename; copies of removed extensions are deleted only when their marker
   names this environment). The sidebar entry opens it as a tab with props
   `{ext, page, project, panelUrl, lang, host}`; `host` is the command prefix of `ext-host.mjs`, the
   view's only road to the project: `access`, `api`, `run`, all through the gateway with the
-  person's session and narrowed to `/api/ext/<ext>/**`, `ext-<ext>-*` workflows, the bot plan/apply
+  person's session and narrowed to `/api/ext/<ext>/**`, the extension's workflows as the inventory lists them (exact names, not a prefix), the bot plan/apply
   workflows, `/api/panel-access`, `/api/omb/bots` and `/config/project.json`. The view never
   sees cookies, the socket or secrets.
 - **Biz** ships its view in its own repo (`extensions/biz/herdr/overview/`); the shell is unchanged for it.
@@ -691,10 +692,18 @@ delivery brief.
     operable); `on: <machine>` on the probe, files, `knownAgents`, start/stop, restart, process logs,
     roles, inventory and `space.new`, with remote commands in the machine's `$SHELL -ilc`;
     `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<gateway port>`,
-    BatchMode, ExitOnForwardFailure, keep-alives, restart on drop, idle exit after 15 min);
+    BatchMode, ExitOnForwardFailure, keep-alives, no shared ControlMaster connection, restart on drop, idle exit after 15 min; the start
+    lock is held until the new supervisor publishes its state, and a supervisor rewrites or deletes
+    that state only while it owns it; the local port is published only after that ssh (`-v`) reports
+    "Local forwarding listening on 127.0.0.1 port <n>" *and then* "Entering interactive session."
+    (OpenSSH logs the first line before `bind()`; with ExitOnForwardFailure a failed bind is fatal
+    before the second), together with that ssh's pid, which callers require alive, and is unpublished
+    as soon as it exits, so a port another process holds, at start or on reconnect, is never handed
+    to a caller);
     `gateway.mjs` sends every request to the tunnel's local end with the public `Host`, records
     `Set-Cookie` values itself into the ADR 0007 jar, and uses a bearer grant when there is one;
-    `session.mjs` password login (password read with `hc exec --on`, in memory only) or native sign-in;
+    `session.mjs` password login (the remote project's `FYSO_ADMIN_USER` and password read together
+    with `hc exec --on`, in memory only) or native sign-in;
     `native-auth.mjs` (discovery, PKCE S256, loopback, grant file 0600 in a 0700 folder, refresh,
     logout). Strings in `locales/{es,en}.json`.
   - Tests: `tests/herdr-remote.test.cjs` (tunnel argv and lifecycle with a mocked spawn, cookie
@@ -708,9 +717,46 @@ delivery brief.
 - **Local tabs and removal (added after the first commit):** the workflow-run log tab and the bot
   message tab of a remote environment run the local helper (through the tunnel) in a local companion
   space named `<environment> (local)`, never in the remote space; a process log tab is a terminal of
-  the machine (`mise run logs`). The palette action "Fyso: Remove remote environment" deletes the
+  the machine (`mise run logs`, redacted on that machine before it reaches the terminal). One secret
+  filter, lib.js `REDACTOR`, serves the remote script, `services.mjs` and `project.js`: it masks the
+  project's secret values on the whole text before any split into lines (plain, URL-encoded, base64
+  and JSON-escaped, plus each line of a multiline value such as a PEM key), then the label rules
+  (Bearer/Basic, cookies, secret-named keys); a stream holds back whole lines and at least the
+  longest known value, so a value split between chunks is still masked. This computer's environment does not hold a remote project's secret
+  values, so the workflow log the helper reads through the gateway is piped to that machine
+  (`hc exec --on <machine> --stdin`, lib.js `REMOTE_PROCESS_LOG` under its mise environment) and
+  masked with that project's values before it is shown; when the machine cannot filter it, the tab
+  shows only "unavailable". The palette action "Fyso: Remove remote environment" deletes the
   person's list entry, revokes the grant at the extension (best effort), stops the tunnel supervisor
-  and deletes the grant, jar and state files (`session.mjs forget`). Tests: `tests/herdr-remote.test.cjs`.
+  and deletes the grant, jar and state files (`session.mjs forget`); the local cleanup needs no SSH
+  target, so a machine gone from `hc` can still be removed, and the shell confirms only after the
+  files are gone and the list read back has no entry. A sign-in or status read of that environment
+  still running in another helper holds a pending mark that the removal deletes: from then on it opens
+  no tunnel, reads no password, sends no login and writes no state. Before revoking anything the
+  removal also writes a removed mark (`data/fyso/sessions/<id>.removed`) that stays after it: a status
+  read that starts later, even while the revocation is still pending, opens no tunnel and writes no
+  state. Adding the environment again (or a sign-in requested after the removal) deletes the mark;
+  a sign-in requested before it never does: it takes its pending mark and notes the environment's
+  lifetime before it waits for the jar lock, and drops itself once it gets the lock if either
+  changed. The state file also carries a `life`, kept across sign-ins and sign-outs, deleted by a
+  removal and new when the environment is added again. Every helper's gateway client (sessions,
+  services, message tabs) opens the tunnel and writes the cookie jar only while there is no
+  removed mark and the `life` is the one it started with (the jar write under the grant lock); the
+  only exception is the removal's own revocation. A message tab starts its helper when it opens (it
+  reads the message itself), so it holds the `life` of that moment; it sends only while that `life`
+  is still current, checked before the run and on every request its loopback forwarder relays, so a
+  tab left open across a removal and re-adding never sends with the new session. Paths that enable an environment, write its
+  session or open its tunnel, each tested as "started before the removal, finished after": sign-in
+  waiting for the jar lock, for discovery or for the browser; status read; tunnel opening in the
+  shared gateway client; cookie write. Tests: `tests/herdr-remote.test.cjs`.
+- **Session generation:** the environment's state file carries an `epoch`, replaced by every
+  sign-in and sign-out (a new random value) and removed with the state by a removal. Each helper
+  operation (status read, sign-in with its code exchange) takes it when it starts and writes state,
+  jar or grant only while it is unchanged, under the grant lock; a result that arrives after a
+  change is dropped, even a successful one (a late `204` after a sign-out, a code exchange that ends
+  after a removal). Random rather than a counter, so a state deleted and created again never repeats
+  a value an old operation still holds. The shell's in-memory access cache keeps its own generation
+  the same way. Tests: `tests/herdr-remote.test.cjs`.
 - **Not done in this beta:** herdr-chat for a remote bot (the message tab is used instead);
   an extension's Herdr view for a remote environment; opening the remote panel without a public URL
   (the shell says so); registry entries read from a machine cannot be removed from the shell (only

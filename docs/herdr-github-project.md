@@ -65,5 +65,10 @@ guesses those links from titles/body text nor changes their status when GitHub f
   downloaded snapshot. That hidden-window check validates eager elements, not painted layout,
   user interaction or screenshot acceptance.
 - The installed helper read the private project with the person's real GitHub CLI account.
+- After merging `feat/shell-remote-ssh`, `herdr-app check` passed in a temporary `HERDR_APP_HOME`
+  for `fyso`, `fyso-toast` and an install-shaped staging of `fyso-github-project`.
+- **Pending:** end-to-end verification in a real Herdr window (layout, attachments, OMB embedded
+  chat reuse and the full board flow) with recorded evidence. It was not run because it needs an
+  install into a live Herdr home.
 
 No application window or user conversation was stopped or restarted for installation.

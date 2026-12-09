@@ -12,9 +12,9 @@ import {
   inFolder, initials, json, language, otherSpaces, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
-  addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteId, removeRemote, sameSite, serializeRemoteList,
+  addRemote, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList, serialized,
 } from "./lib.js";
-import { api, copyText, hostExec, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, sessionJar, botChatConfig, botChatArgs, extensionHost } from "./project.js";
+import { api, copyText, hostExec, inventory, startWorkflow as startProjectWorkflow, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, sessionJar, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
 import { PAGES, pageById } from "./pages/index.js";
 import { openExtensionPage, sidebarEntries } from "./pages/extensions.js";
@@ -42,6 +42,9 @@ const spacesOpening = new Set();
 const detailCache = new Map();
 // Environment folder -> { value, until, pending, generation }: the person's access (session.mjs status).
 const accessCache = new Map();
+// Edits of the remote environment list run one at a time, each on the list read inside its turn:
+// a refresh that waited on SSH never writes back an entry removed meanwhile.
+const lockRemoteList = serialized();
 // States where the gateway lets the person in: everything else is a denial (fail closed).
 const OPEN_STATES = new Set(["signed-in", "unmanaged"]);
 
@@ -281,7 +284,7 @@ export default class Fyso extends View {
   // ---- data ---------------------------------------------------------------------------
 
   async reload(focused = false, cx = null) {
-    if (this.part === "home") {
+    if (this.part === "home" && this.spaceId) {
       const focused = this.focusedSpace();
       if (focused?.id !== this.spaceId || !this.homeTab(focused)?.active) return;
     }
@@ -348,7 +351,6 @@ export default class Fyso extends View {
     cache.at = Date.now();
     const listed = await exec("hc", ["machine", "ls", "--json"]).catch(() => null);
     cache.machines = listed?.code === 0 ? parseMachines(listed.stdout) : [];
-    const list = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
     const script = 'printf "%s\\n" "$HOME"; cat "${FYSO_HOME:-$HOME/Library/Application Support/Fyso}/environments.json" 2>/dev/null || cat "${XDG_CONFIG_HOME:-$HOME/.config}/Fyso/environments.json" 2>/dev/null; true';
     await Promise.all(cache.machines.filter((m) => m.operable && m.state === "connected").map(async (m) => {
       const result = await exec("sh", ["-c", script], { on: m.name, timeout: 15000 }).catch(() => null);
@@ -358,11 +360,16 @@ export default class Fyso extends View {
       const text = result.stdout.slice(at + 1).trim();
       if (text) cache.registries[m.name] = text; else delete cache.registries[m.name];
     }));
-    const home = (machine) => cache.homes[machine];
-    cache.environments = remoteEnvironments(
-      list.map(({ machine, folder }) => ({ machine, folder: expandHome(folder, home(machine)) })),
-      cache.registries, cache.machines);
-    this.remoteListIds = list.map(({ machine, folder }) => remoteId(machine, expandHome(folder, home(machine))));
+    // Record each `~` folder's expansion while its machine answers: the id stays the same later.
+    const resolved = await lockRemoteList(async () => {
+      const list = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+      const next = resolveRemoteList(list, cache.homes);
+      if (next !== list) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+      return next;
+    });
+    const folders = resolved.map((entry) => ({ machine: entry.machine, folder: remoteFolder(entry, cache.homes) }));
+    cache.environments = remoteEnvironments(folders, cache.registries, cache.machines);
+    this.remoteListIds = folders.map(({ machine, folder }) => remoteId(machine, folder));
     return cache.environments;
   }
 
@@ -371,11 +378,32 @@ export default class Fyso extends View {
     const cache = this.remoteCache;
     const info = cache?.machines.find(({ name }) => name === machine);
     if (!info?.operable) return notify({ title: this.t("remote.notOperable", { name: machine }), level: "error" });
-    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const next = addRemote(current, machine, folder.trim());
-    if (next.length === current.length) return notify({ title: this.t("remote.exists"), level: "info" });
-    await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
-    await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    let added;
+    try {
+      added = await lockRemoteList(async () => {
+        // Only a missing list starts empty: an unreadable or invalid one stays as it is.
+        const text = await readTextFile(this.remoteListPath).catch(async (error) => {
+          if ((await exec("test", ["-e", this.remoteListPath]).catch(() => null))?.code === 1) return null;
+          throw error;
+        });
+        if (text != null && json(text) === null) throw new Error("remote list");
+        const current = parseRemoteList(text);
+        const next = addRemote(current, machine, folder.trim());
+        if (next.length === current.length) return false;
+        await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
+        await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
+        // Confirmed only once the list reads back with the new entry.
+        const after = parseRemoteList(await readTextFile(this.remoteListPath));
+        if (after.length !== next.length) throw new Error("remote list");
+        return true;
+      });
+    } catch {
+      return notify({ title: this.t("remote.addFailed", { name: machine }), level: "error" });
+    }
+    if (!added) return notify({ title: this.t("remote.exists"), level: "info" });
+    // Added again after a removal: its status reads may run again (session.mjs `retired`).
+    const id = remoteId(machine, remoteFolder({ machine, folder: folder.trim() }, cache?.homes ?? {}));
+    await exec("rm", ["-f", `${appHome()}/data/fyso/sessions/${id}.removed`]).catch(() => null);
     if (cache) cache.at = 0;
     notify({ title: this.t("remote.added", { name: machine }), level: "success" });
   }
@@ -388,7 +416,7 @@ export default class Fyso extends View {
     const page = pageById(route.id);
     if (!page?.load || !page.access(this, project)) return;
     const focused = this.focusedSpace();
-    if (focused?.id !== this.spaceId || !this.homeTab(focused)?.active) return;
+    if (this.spaceId && (focused?.id !== this.spaceId || !this.homeTab(focused)?.active)) return;
     await page.load(this, project, this.pageState(page.id), cx).catch(() => null);
   }
 
@@ -490,7 +518,7 @@ export default class Fyso extends View {
     daily.pending.add(name);
     cx.notify();
     cx.spawn(async (cx) => {
-      const run = await service(project, "start", name);
+      const run = await startProjectWorkflow(project, name);
       if (run) daily.runs.set(name, run);
       else notify({ title: this.t("workflowStartFailed"), level: "error" });
       daily.pending.delete(name);
@@ -596,12 +624,13 @@ export default class Fyso extends View {
 
   signOut(cx, project, then) {
     const entry = accessCache.get(projectKey(project));
-    if (entry) entry.generation += 1;
+    const generation = entry ? ++entry.generation : 0;
     this.accountOpen = false;
     cx.spawn(async (cx) => {
       await session(project, "sign-out");
       detailCache.delete(projectKey(project));
-      if (entry) {
+      // A sign-in started meanwhile owns the entry now: this late answer does not overwrite it.
+      if (entry && generation === entry.generation) {
         entry.value = { state: "signed-out" };
         entry.until = 0;
       }
@@ -785,6 +814,9 @@ export default class Fyso extends View {
       space.folder === project.folder && space.name === project.name);
     const existing = named();
     if (existing) return existing;
+    // Herdr's space.new always starts a terminal on the space's machine (the agent, else its shell):
+    // only with the policy's `framework:shell`. Without it Home opens as a window (openProject).
+    if (!this.hostAllows(project, "shell")) return null;
     if (!spacesOpening.has(project.id)) {
       const engine = { claude: "claude", codex: "codex", pi: "pi" }[project.engine];
       if (!engine) {
@@ -813,7 +845,15 @@ export default class Fyso extends View {
 
   openProject(cx, project) {
     cx.spawn(async (cx) => {
+      if (project.state === "running") await this.ensureAccess(project, false, cx);
       const space = this.projectSpaces(project).find((item) => item.active) ?? await this.projectSpace(cx, project);
+      if (!space && !this.hostAllows(project, "shell")) {
+        // No space without a terminal: Home opens as a window of the mod, with no terminal or agent.
+        openOverlay({ mod: "fyso", kind: "window", key: `fyso-home-${project.id}`, width: 0.8, height: 0.85,
+          props: { part: "home", projectId: project.id } });
+        if (this.overlay) closeOverlay(this.overlay);
+        return;
+      }
       if (!space) {
         notify({ title: this.t("spaceFailed", project), level: "error" });
         return;
@@ -843,8 +883,11 @@ export default class Fyso extends View {
         return;
       }
       const name = `${this.t("message")} · ${bot.name}`;
-      if (project.machine || !(await botChatConfig())) {
-        notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
+      // Without `framework:shell` and no open space, the chat's space can only start with a command
+      // (Herdr's space.new takes no mod): the message helper, as without herdr-chat.
+      const viewerOnly = !this.projectSpaces(project).length && !this.hostAllows(project, "shell");
+      if (project.machine || viewerOnly || !(await botChatConfig())) {
+        if (!viewerOnly) notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
         this.openTab(cx, project, name,
           messageTab(project, bot.id, this.t("messagePrompt"), this.t("actionUnavailable"), this.t("closeTab")), null, null, true);
         return;
@@ -886,18 +929,29 @@ export default class Fyso extends View {
   /**
    * A tab of the environment's space. `local` is for tabs that run this computer's helper (workflow
    * logs, bot messages): a remote environment's go to a local companion space, since its own space
-   * runs on the other machine.
+   * runs on the other machine. Herdr's space.new always starts a terminal, so a space this creates
+   * for a viewer (the companion, or any space without `framework:shell`) starts with the viewer's
+   * own command and holds no interactive terminal.
    */
   openTab(cx, project, name, argv, task, modTab, local = false) {
     const companion = local && project.machine;
     cx.spawn(async (cx) => {
       const projectSpaces = this.projectSpaces(project);
-      const space = companion ? await this.companionSpace(cx, project) : this.spaceId
+      const folder = companion ? appHome() : project.folder;
+      const viewer = !modTab && argv && (companion || !this.hostAllows(project, "shell"));
+      let space = companion ? this.companionSpace(project) : this.spaceId
         ? projectSpaces.find(({ id }) => id === this.spaceId)
-        : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project);
-      if (space) {
+        : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project) ?? projectSpaces[0];
+      if (!space && viewer) {
+        space = await this.viewerSpace(cx, companion ? `${project.name} (local)` : name,
+          folder, companion ? "" : project.machine ?? "", name, argv, task);
+        if (space) {
+          if (this.overlay) closeOverlay(this.overlay);
+          return;
+        }
+      } else if (space) {
         const before = new Set(space.tabs.map(({ id }) => id));
-        run("tab.new", { space: space.id, folder: companion ? appHome() : project.folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
+        run("tab.new", { space: space.id, folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const current = spaces().find(({ id }) => id === space.id);
           const opened = current?.tabs.find((tab) => tab.name === name && !before.has(tab.id));
@@ -908,34 +962,60 @@ export default class Fyso extends View {
           await cx.sleep(100);
         }
       }
+      if (!space && !this.hostAllows(project, "shell")) return this.lockedNotice("framework:shell");
       notify({ title: this.t("tabFailed", project), level: "error" });
     });
   }
 
-  /** The local terminal space of a remote environment ("<name> (local)"), created once. */
-  async companionSpace(cx, project) {
+  /** The local space of a remote environment ("<name> (local)"), once a viewer created it. */
+  companionSpace(project) {
     const name = `${project.name} (local)`;
-    const find = () => spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
-    if (!find()) {
-      run("space.new", { name, folder: appHome(), machine: "" });
-      for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
-    }
-    return find();
+    return spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
   }
 
-  /** Forgets a remote environment: its list entry, tunnel, grant, jar and state. */
+  /** A space whose first and only process is `argv` (a log viewer, the message helper); its tab is `tab`. */
+  async viewerSpace(cx, name, folder, machine, tab, argv, task) {
+    const find = () => spaces().find((space) => (space.machine || "") === machine && space.name === name && space.folder === folder);
+    run("space.new", { name, folder, machine, argv, ...(task ? { task } : {}) });
+    for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
+    const space = find();
+    const first = space?.tabs?.[0];
+    if (first && first.name !== tab) run("tab.rename", { id: first.id, name: tab });
+    return space;
+  }
+
+  /**
+   * Forgets a remote environment: its tunnel, grant, jar and state, then its list entry. The entry
+   * stays when the cleanup or a read or write of the list fails; success is confirmed only after the
+   * list is read back without it.
+   */
   async removeRemoteEnvironment(project) {
     if (!project?.machine) return;
-    await session(project, "forget").catch(() => null);
-    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const next = removeRemote(current, project.id, this.remoteCache?.homes ?? {});
-    if (next.length !== current.length) {
-      await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    let ok = false;
+    try {
+      // The helper's cleanup needs no SSH target: a machine gone from `hc` is still forgotten.
+      const forgotten = (await session(project, "forget").catch(() => null))?.result === "forgotten";
+      if (forgotten) {
+        const homes = this.remoteCache?.homes ?? {};
+        ok = await lockRemoteList(async () => {
+          const current = parseRemoteList(await readTextFile(this.remoteListPath));
+          const next = removeRemote(current, project.id, homes);
+          if (next.length !== current.length) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
+          const text = await readTextFile(this.remoteListPath);
+          const after = parseRemoteList(text);
+          return json(text) !== null && removeRemote(after, project.id, homes).length === after.length;
+        });
+      }
+    } catch {
+      ok = false;
     }
+    // A status read or sign-in of this environment still running finds its generation changed.
+    const entry = accessCache.get(projectKey(project));
+    if (entry) { entry.generation += 1; entry.signingIn = false; }
     accessCache.delete(projectKey(project));
     detailCache.delete(projectKey(project));
     if (this.remoteCache) this.remoteCache.at = 0;
-    notify({ title: this.t("remote.removed", { name: project.name }), level: "success" });
+    notify({ title: this.t(ok ? "remote.removed" : "remote.removeFailed", { name: project.name }), level: ok ? "success" : "error" });
   }
 
   stateOf(project) {

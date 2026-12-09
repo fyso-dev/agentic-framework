@@ -1483,7 +1483,7 @@ declare module "gpui-kit" {
     /** Sets the width. */
     w<Self extends Element>(this: Self, value: Length): Self;
 
-    // The 3146 no-argument style methods, generated from GPUI's reflection
+    // The 3148 no-argument style methods, generated from GPUI's reflection
     // table. A name here is a name the runtime dispatches, and the
     // documentation is GPUI's own.
     /**
@@ -2964,6 +2964,10 @@ declare module "gpui-kit" {
      * [Docs](https://tailwindcss.com/docs/cursor)
      */
     cursor_w_resize<Self extends Element>(this: Self): Self;
+    /** Draws a debug border around this element. */
+    debug<Self extends Element>(this: Self): Self;
+    /** Draws a debug border on all conforming elements below this element. */
+    debug_below<Self extends Element>(this: Self): Self;
     debug_blue<Self extends Element>(this: Self): Self;
     debug_green<Self extends Element>(this: Self): Self;
     debug_pink<Self extends Element>(this: Self): Self;
@@ -22742,17 +22746,20 @@ declare module "herdr" {
   /** The font families on this machine, by name. */
   export function fonts(): string[];
 
-  /** Herdr's and herdr-core's versions and what's waiting. `app.updates`: false for a build from
-   *  source (it never updates). `core.managed`: the package manager that owns the core (homebrew,
-   *  nix, mise), which the app never updates. `checked`: unix seconds of the last successful
-   *  check; null before success or after a failed check.
-   *  `checks`: anything is checked at all (not in a build from source); `checking`: looking now
-   *  (`app.check_updates` starts a look). */
+  /** Herdr's and herdr-core's versions and what's waiting. `app.available` can be downloaded and
+   *  `app.ready` is staged for restart. `app.updates` indicates that this installation can update
+   *  itself. `core.managed` names the package manager that owns the core, if there is one.
+   *  `mode` is the setting. `off_because` names the environment override when set.
+   *  `checks` indicates that a manual check is supported. `checking` indicates a check in progress.
+   *  `checked` records the last successful check in unix seconds and clears on failure. */
   export function updates(): {
-    app: { version: string; ready: string | null; updates: boolean };
+    app: { version: string; available: string | null; ready: string | null; updates: boolean; downloading: boolean; error: string | null };
     notes: { version: string; date: string; items: { headline: string; detail: string; fixed: boolean; media: { path: string; width: number; height: number }[] }[]; spotlight: boolean }[];
     core: { version: string | null; managed: string | null; ready: string | null; updating: boolean; error: string | null };
+    mode: "auto" | "notify" | "off";
+    off_because: "HERDR_APP_NO_UPDATE" | null;
     checked: number | null;
+    check_failed: boolean;
     checks: boolean;
     checking: boolean;
   };
@@ -22792,7 +22799,8 @@ declare module "herdr" {
    *  padding and opacity, terminal_line_height, terminal_cell_width and terminal_scroll_speed) with the
    *  person's zoom and sounds. terminal_line_height and terminal_cell_width: number, default 1, clamped
    *  to 0.8..2; terminal_scroll_speed: number, default 1, clamped to 0.1..5. Layout values override
-   *  settings.json. On Windows, `wsl` is the active WSL distribution name when
+   *  settings.json.
+   *  On Windows, `wsl` is the active WSL distribution name when
    *  Herdr is using WSL. The field is omitted otherwise. */
   export function settings(): Record<string, unknown>;
 

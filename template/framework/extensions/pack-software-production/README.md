@@ -71,5 +71,5 @@ the Code Reviewer posts its verdict on the PR. Only people merge and close.
 - **Rooms.** The department has no room yet. Add one when the team needs a shared
   channel.
 
-Contract and decision: the framework's `docs/PLAN.md` (D96) and `docs/team-templates.md`.
+Contract and decision: the framework's `docs/PLAN.md` (D97) and `docs/team-templates.md`.
 The guide people read after installing is this file, which stays in the extension source.
