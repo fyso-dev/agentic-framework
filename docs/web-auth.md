@@ -160,7 +160,12 @@ subject, and require a new sign-in to switch account. Both clients also sign in 
 grant, through the browser hand-off and the extension's callback (`finishBizCallback` in
 `panel-biz-session.ts`, which `panel-windows.ts` and the Herdr cookie jar share): an existing Admin
 cookie is refused, and the person's Biz sign-in opens `/api/session` and OpenMausBot as the same
-subject, then switches account. The extension in these tests is a fake that follows this contract.
+subject, then switches account. The same holds from the apps' own entry points: the Desktop
+panel window (`PanelWindows` in Electron, `tests/auth-mode-desktop-window.test.cjs`, which needs
+Electron installed in `installer/desktop`) and the Herdr mod's flow (`project.js` running
+`session.mjs` and `services.mjs`, `tests/auth-mode-herdr-flow.test.cjs`) open a local environment
+with the password and a managed one with Biz, refuse the Admin cookie, and read the same subject
+from `/api/session` and OpenMausBot. The extension in these tests is a fake that follows this contract.
 Not verified here: the packaged Electron window, and the configuration fyso-ext-biz generates.
 That repo has to ship the extension's side (`FYSO_AUTH_MODE = "managed"` in its conf.d file
 when it manages an organization, plus `session.caddy` and `session-end.caddy`). Until it does, a

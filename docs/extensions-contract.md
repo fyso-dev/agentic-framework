@@ -581,6 +581,11 @@ manages access for an environment:
   else answer what the client should see: a redirect to `/extensions/<id>/sign-in` for a page,
   a 401/403 JSON state for an API (sign-in required, denied, unavailable, consent expired, other
   subject). A request that ends without `Remote-User` is answered 401 by the gateway.
+  The gateway passes these answers through unchanged, so they are never empty: a page the person
+  cannot open (access denied, the provider did not answer, the access check failed, including
+  starting the sign-in itself) shows that state with its recovery action, "Try again" when the
+  provider was unavailable and "Sign in again" (to `/extensions/<id>/sign-in`) when access was
+  denied or expired. The same applies to `authorize.caddy` and `panel-access.caddy`.
 - may answer 2xx with `X-Fyso-Session-Public: <id>` and no `Remote-User` for its own sign-in
   routes (status, hand-off, claim, callback, sign-in page). The gateway honours it only on the
   panel host, for `/api/ext/<id>/…` and `/extensions/<id>/…` paths without `..` or `//`;

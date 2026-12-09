@@ -30,4 +30,5 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
   running gateway enforces the configured mode.
 - Tests: `tests/auth-mode.test.cjs` (direct requests to a real Caddy in both modes) and
   `tests/auth-mode-clients.test.cjs` (the Herdr session helper and the Desktop sign-in modules
-  against that gateway).
+  against that gateway), `tests/auth-mode-desktop-window.test.cjs` (the Desktop panel window in
+  Electron) and `tests/auth-mode-herdr-flow.test.cjs` (the Herdr mod's sign-in and gateway calls).
