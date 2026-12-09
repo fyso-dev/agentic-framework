@@ -226,8 +226,10 @@ async function main(): Promise<void> {
     dataDir,
     hasTray,
     {
-      panel: async (environment, name, panelUrl, signIn) => {
+      panel: async (environment, name, panelUrl, signIn, latest) => {
         const user = answers((await readOptional(join(localFolder(environment), ".copier-answers.yml"))) ?? "").get("admin_user") || "admin";
+        // A switch checks again after the reads above: a later choice may have started meanwhile.
+        if (latest && !latest()) return;
         // Fyso Business-managed access: the window signs in with the local password, then opens the
         // Biz panel session through the person's browser, where their Biz session already is.
         const fromBiz = environment.origin.kind === "biz" ? environment.origin.bizUrl : null;
@@ -523,7 +525,7 @@ async function main(): Promise<void> {
     snapshot: () => environments.snapshot,
     start: (id) => environments.act("start", id),
     refresh: () => environments.refresh(),
-    openPanel: (id) => environments.act("open-panel", id),
+    openPanel: (id, latest) => environments.act("open-panel", id, latest),
   });
   ipcMain.handle("fyso-panel:environments", (event) => {
     if (!fromPanel(event)) return null;
@@ -556,11 +558,15 @@ async function main(): Promise<void> {
   ipcMain.handle("fyso:return-to-panel", (event) => {
     if (fromWindow(event)) return panels.returnToPanel();
   });
+  // While a switch is under way the selector already names its environment: reload and the
+  // browser act on that one, not on the panel still on screen.
   ipcMain.handle("fyso:reload-panel", (event) => {
-    if (fromWindow(event)) return panels.reload();
+    if (fromWindow(event)) return panels.reload(switchTo.pending());
   });
-  ipcMain.handle("fyso:open-panel-in-browser", (event) => {
-    if (fromWindow(event)) return panels.openInBrowser();
+  ipcMain.handle("fyso:open-panel-in-browser", async (event) => {
+    if (!fromWindow(event)) return;
+    const pending = switchTo.pending();
+    return panels.openInBrowser(pending && pending !== panels.toolbar.current ? await environments.panelUrl(pending) : undefined);
   });
   ipcMain.handle("fyso:switch-panel", (event, id: unknown) => (fromWindow(event) ? switchTo(id) : false));
   ipcMain.handle("fyso:snapshot", (event) => (fromApp(event) ? environments.snapshot : null));

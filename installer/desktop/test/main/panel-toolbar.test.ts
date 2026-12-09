@@ -16,7 +16,7 @@ function contents(url: string) {
     isDestroyed: () => false,
     getURL: () => url,
     reloadIgnoringCache: () => void calls.push("reloadIgnoringCache"),
-    loadURL: async (target, options) => void calls.push(`loadURL ${target} ${JSON.stringify(options ?? {})}`),
+    loadURL: async (target) => void calls.push(`loadURL ${target}`),
     // A plain reload keeps cached assets; clearing the session would sign out and drop settings.
     reload: () => assert.fail("a plain reload would serve cached assets"),
     session: {
@@ -33,11 +33,11 @@ test("force reload reloads the shown page bypassing the HTTP cache, keeping cook
   assert.deepEqual(shown.calls, ["reloadIgnoringCache"]);
 });
 
-test("force reload of a blank panel loads its own address without the cache", async () => {
+test("force reload of a blank panel loads its own address, then reloads it bypassing the cache for every asset", async () => {
   for (const url of ["", "about:blank"]) {
     const blank = contents(url);
     assert.equal(await forceReload(blank, "http://panel.demo-20000.localhost:20000/"), "loaded");
-    assert.deepEqual(blank.calls, ['loadURL http://panel.demo-20000.localhost:20000/ {"extraHeaders":"Cache-Control: no-cache\\nPragma: no-cache\\n"}']);
+    assert.deepEqual(blank.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
   }
 });
 
@@ -45,7 +45,18 @@ test("a reload pressed while a panel opens loads that environment's address with
   // The page on screen is still A's; B is the one opening.
   const shown = contents("http://panel.a-20000.localhost:20000/runs");
   await loadFresh(shown, "http://panel.b-20020.localhost:20020/");
-  assert.deepEqual(shown.calls, ['loadURL http://panel.b-20020.localhost:20020/ {"extraHeaders":"Cache-Control: no-cache\\nPragma: no-cache\\n"}']);
+  assert.deepEqual(shown.calls, ["loadURL http://panel.b-20020.localhost:20020/", "reloadIgnoringCache"]);
+});
+
+test("a fresh load closed before it ends does not reload", async () => {
+  let destroyed = false;
+  const closing = { ...contents(""), isDestroyed: () => destroyed };
+  closing.loadURL = async (target) => {
+    closing.calls.push(`loadURL ${target}`);
+    destroyed = true;
+  };
+  await loadFresh(closing, "http://panel.b-20020.localhost:20020/");
+  assert.deepEqual(closing.calls, ["loadURL http://panel.b-20020.localhost:20020/"]);
 });
 
 test("force reload does nothing on a closed panel", async () => {
@@ -198,4 +209,45 @@ test("the selector gets the first snapshot too, not only later registry updates"
   assert.match(app, /fyso\.onSnapshot\(render\);/);
   assert.match(app, /render\(first\);/);
   assert.equal(app.match(/\n\s+toolbarEnvironments = /g)?.length, 1, "one place feeds the selector");
+});
+
+test("a switch whose project read ends after a later one does not open its panel", async () => {
+  const app = registry(environment("a", "running", "local"), environment("b", "running", "local"));
+  // As main.ts: the panel opening reads the project first, then checks the switch is still the latest.
+  const reads = new Map([["a", deferred<void>()], ["b", deferred<void>()]]);
+  app.deps.openPanel = async (id: string, latest?: () => boolean) => {
+    await reads.get(id)!.promise;
+    if (latest && !latest()) return;
+    app.opened.push(id);
+  };
+  const switchTo = latestSwitch(app.deps);
+  const toB = switchTo("b");
+  await new Promise((r) => setImmediate(r));
+  const toA = switchTo("a");
+  await new Promise((r) => setImmediate(r));
+  reads.get("a")!.resolve();
+  await toA;
+  reads.get("b")!.resolve();
+  await toB;
+  assert.deepEqual(app.opened, ["a"], "B's read ended last, but A was chosen after it");
+});
+
+test("while a switch is under way, reload and the browser target the environment chosen last", async () => {
+  const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
+  const starting = deferred<void>();
+  const start = app.deps.start;
+  app.deps.start = async (id) => {
+    await starting.promise;
+    await start(id);
+  };
+  const switchTo = latestSwitch(app.deps);
+  assert.equal(switchTo.pending(), null);
+  const toB = switchTo("b");
+  assert.equal(switchTo.pending(), "b", "B is still starting; the selector already names it");
+  starting.resolve();
+  assert.equal(await toB, true);
+  assert.equal(switchTo.pending(), null);
+  const main = await readFile(join(root, "src", "main", "main.ts"), "utf8");
+  assert.match(main, /panels\.reload\(switchTo\.pending\(\)\)/);
+  assert.match(main, /panels\.openInBrowser\(pending && pending !== panels\.toolbar\.current \? await environments\.panelUrl\(pending\)/);
 });

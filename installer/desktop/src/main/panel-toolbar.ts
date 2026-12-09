@@ -11,7 +11,7 @@ export type ReloadContents = {
   isDestroyed(): boolean;
   getURL(): string;
   reloadIgnoringCache(): void;
-  loadURL(url: string, options?: { extraHeaders?: string }): Promise<unknown>;
+  loadURL(url: string): Promise<unknown>;
 };
 
 /**
@@ -33,9 +33,12 @@ export async function forceReload(contents: ReloadContents, panelUrl: string): P
 /**
  * Load a panel's address without the HTTP cache: a reload asked for while the panel was still
  * signing in (panel-windows.ts) loads the selected environment this way, not the page on screen.
+ * Request headers would reach only the page, not its scripts and styles; Chromium's own reload
+ * that bypasses the cache refetches them all, so the loaded page is reloaded that way.
  */
-export function loadFresh(contents: Pick<ReloadContents, "loadURL">, panelUrl: string): Promise<unknown> {
-  return contents.loadURL(panelUrl, { extraHeaders: "Cache-Control: no-cache\nPragma: no-cache\n" });
+export async function loadFresh(contents: ReloadContents, panelUrl: string): Promise<void> {
+  await contents.loadURL(panelUrl);
+  if (!contents.isDestroyed()) contents.reloadIgnoringCache();
 }
 
 /** The panel address to give to the system browser, only http(s). */
@@ -54,7 +57,11 @@ export type OpenEnvironment = {
   snapshot(): Snapshot;
   start(id: string): Promise<void>;
   refresh(): Promise<Snapshot>;
-  openPanel(id: string): Promise<void>;
+  /**
+   * Open the panel; `latest` is checked again right before it opens, after any reading it
+   * does first, so a later switch still wins.
+   */
+  openPanel(id: string, latest: () => boolean): Promise<void>;
   /** False once a later switch started: then this one does not open its panel. */
   latest?: () => boolean;
 };
@@ -69,19 +76,36 @@ export async function openEnvironment(id: unknown, deps: OpenEnvironment): Promi
   if (!found || found.state === "missing") return false;
   if (found.state !== "running") await deps.start(id);
   if ((await deps.refresh()).environments.find((e) => e.id === id)?.state !== "running") return false;
-  if (deps.latest && !deps.latest()) return false;
-  await deps.openPanel(id);
+  const latest = deps.latest ?? (() => true);
+  if (!latest()) return false;
+  await deps.openPanel(id, latest);
   return true;
 }
+
+export type LatestSwitch = {
+  (id: unknown): Promise<boolean>;
+  /**
+   * The environment chosen last while its switch is under way (the selector already names it),
+   * else null: the toolbar's reload and browser act on it, not on the panel still on screen.
+   */
+  pending(): string | null;
+};
 
 /**
  * The switches of one window: the toolbar's selector and the panel's switcher share it, so the
  * latest choice wins even when an earlier one is still starting its environment.
  */
-export function latestSwitch(deps: Omit<OpenEnvironment, "latest">): (id: unknown) => Promise<boolean> {
+export function latestSwitch(deps: Omit<OpenEnvironment, "latest">): LatestSwitch {
   let turn = 0;
-  return (id) => {
+  let pending: string | null = null;
+  const switchTo = async (id: unknown) => {
     const mine = ++turn;
-    return openEnvironment(id, { ...deps, latest: () => mine === turn });
+    pending = typeof id === "string" ? id : null;
+    try {
+      return await openEnvironment(id, { ...deps, latest: () => mine === turn });
+    } finally {
+      if (mine === turn) pending = null;
+    }
   };
+  return Object.assign(switchTo, { pending: () => pending });
 }

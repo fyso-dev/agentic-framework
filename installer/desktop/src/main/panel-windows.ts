@@ -55,6 +55,8 @@ export class PanelWindows {
   #opening: PanelTarget | null = null;
   /** "Reload" was pressed while this environment was still opening: it loads without the cache. */
   #reloadOpening: PanelTarget | null = null;
+  /** "Reload" was pressed while a switch to this environment had not reached the window yet. */
+  #reloadNext: string | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
   #shown = false;
   readonly #window: () => BrowserWindow;
@@ -110,6 +112,10 @@ export class PanelWindows {
     const reuse = !reset && this.#target?.id === target.id && panelOrigin(view.webContents.getURL(), target.panelUrl);
     this.#target = target;
     this.#opening = target;
+    if (this.#reloadNext !== null) {
+      if (this.#reloadNext === target.id) this.#reloadOpening = target;
+      this.#reloadNext = null;
+    }
     this.#attach();
     this.#updateToolbar();
     try {
@@ -162,11 +168,17 @@ export class PanelWindows {
    * storage. While the selected environment is still opening (first sign-in, or a switch from
    * another panel still on screen), the opening itself loads it without the cache once signed in:
    * the page on screen may be another environment's, and signing in again is not needed.
+   * `pending`: the environment a switch under way is opening (main.ts); the selector already
+   * names it, so it is the one reloaded, once its opening starts.
    */
-  async reload(): Promise<void> {
+  async reload(pending: string | null = null): Promise<void> {
     const target = this.#target;
     const view = this.#view;
     if (!target || !this.toolbar.visible) return;
+    if (pending !== null && pending !== target.id) {
+      this.#reloadNext = pending;
+      return;
+    }
     if (this.#opening === target) {
       this.#reloadOpening = target;
       return;
@@ -178,9 +190,12 @@ export class PanelWindows {
     await forceReload(view.webContents, target.panelUrl).catch((error) => console.error(`panel ${target.id}: reload:`, (error as Error).message));
   }
 
-  /** The shown environment's own panel address in the system's default browser. */
-  async openInBrowser(): Promise<void> {
-    const url = this.toolbar.visible ? browserUrl(this.#target?.panelUrl) : null;
+  /**
+   * The shown environment's own panel address in the system's default browser, or `pendingUrl`:
+   * the address of the environment a switch under way is opening (main.ts).
+   */
+  async openInBrowser(pendingUrl?: string | null): Promise<void> {
+    const url = this.toolbar.visible ? browserUrl(pendingUrl === undefined ? this.#target?.panelUrl : pendingUrl) : null;
     if (url) await shell.openExternal(url);
   }
 
