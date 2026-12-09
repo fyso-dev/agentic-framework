@@ -37,18 +37,29 @@ review of 2026-12-07 (fyso-business `92540e60`, fyso-ext-biz `76d4b6d`).
 |---|---|---|---|
 | `fyso-dev/agentic-framework` | `release/biz-concepts` | `main` | `main`, runtime tag |
 | `fyso-dev/fyso-ext-biz` | `release/biz-concepts` | `main` | `main`, tag `v0.9.0` |
-| `fyso-business` | its own feature branches | its `main` | deployed to fyso.biz before the release tag |
+| `fyso-business` | its own feature branches | its `main` | B1–B5 deployed to fyso.biz before either release tag |
 
-- Every item below is a feature branch and a PR **into the release branch**,
-  never into `main`.
+- Every A, C, D, E, F and G item is a feature branch in agentic-framework or
+  fyso-ext-biz and a PR **into that repository's release branch**, never into
+  `main`.
+- B items are not ours: the Biz owners implement them in fyso-business on their
+  own feature branches and PRs into fyso-business `main`, then deploy to
+  fyso.biz. We track them through the issues in the checkpoint.
 - Hotfixes keep going to `main` and are tagged from `main` as today.
 - After each hotfix lands on `main`, merge `main` into the release branch
   (merge commit, no rebase of a shared branch) so the release never reverts it.
 - Closing: one PR release → `main` per repository, after the acceptance
   checklist passes; tag; publish notes.
-- Compatibility: the extension must keep working against a Biz that does not
-  have the B-items yet (feature detection, client-side fallback), so `fyso-ext-biz`
-  can ship even if fyso.biz deploys later; the B-dependent checks then wait.
+- Tag gate (both repositories): neither `fyso-ext-biz` v0.9.0 nor the framework
+  runtime tag is created until B1–B5 are deployed to fyso.biz and the
+  B-dependent checks have passed: `dispatch.spec.ts` and
+  `cross-department.spec.ts` green against local Biz at the deployed
+  fyso-business revision, and G1 recorded. If fyso.biz deploys late, the tags
+  wait; nothing ships with B-dependent checks pending.
+- Compatibility: the extension still degrades safely against a Biz without the
+  B-items (feature detection, client-side fallback), covered by unit tests. This
+  protects against older or rolled-back Biz instances; it is not a reason to tag
+  before the gate above.
 
 ## Work items
 
@@ -149,11 +160,17 @@ IDs are stable; PR titles reference them.
 
 1. **Start:** create both release branches; A1–A3; send B1–B5 to the Biz owners
    Mocks for E1–E3 and D3 in parallel.
-2. **Contract-independent:** C1, C3, D1, D2, F1.
-3. **After B1/B2 on local Biz:** C2, C4.
-4. **After mock approval:** E1–E3, D3.
-5. **Proof:** G1, G2 green; `doctor` green on a generated project.
-6. **Close:** merge `main` in, PR release → `main` in both repos, tags.
+2. **Contract-independent:** C1, C3, D1, D2, F1. In parallel, a **thin G1
+   path**: one real lever cycle on local Biz with the current dispatch (bot
+   proposes → person approves in Biz → dispatch → bot closes with a learning),
+   before any code for E1/E2 that displays lever state or learnings.
+3. **After B1/B2 on local Biz:** C2. **After B3 on local Biz:** C4; until then
+   C4 may be built but stays disabled and is not tested or accepted.
+4. **After mock approval and the thin G1 path:** E1–E3, D3.
+5. **Proof:** full G1 (with evidence storage), G2 green; `doctor` green on a
+   generated project.
+6. **Close:** merge `main` in, PR release → `main` in both repos; tags only
+   after the tag gate above.
 
 Implementation is delegated (Codex/Sonnet) per item and audited against the
 checklist below.
@@ -194,8 +211,11 @@ the live engine is exercised only in G1.
 ## Acceptance checklist
 
 - [ ] A1–A3 merged into the release branch with unit tests.
-- [ ] B1–B5 available on local Biz (B3 decided 2026-12-07); deployment
-      to fyso.biz scheduled before the tag.
+- [ ] B1–B5 available on local Biz (B3 decided 2026-12-07).
+- [ ] B1–B5 deployed to fyso.biz; `dispatch.spec.ts` and
+      `cross-department.spec.ts` green against local Biz at the deployed
+      fyso-business revision; G1 recorded. Required before either tag.
+- [ ] Thin G1 lever cycle passed before E1/E2 code started.
 - [ ] C1–C4, D1–D3, E1–E3, F1 merged; E/D3 match the approved mocks.
 - [ ] Proxy allow-list test still refuses every human-decision tool.
 - [ ] G1 evidence recorded under `artifacts/delivery-evidence/`.
