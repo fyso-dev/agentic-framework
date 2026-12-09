@@ -265,7 +265,7 @@ Adding an app means copying `framework/apps/_template`.
 One Dagu DAG, `snapshot`, runs **every hour**, on demand from the panel, and **before every apply** from the customization layer. It skips the commit when nothing changed. Steps:
 
 1. `openmausbot team export` → `state/bots/team.yaml` and required imported skill sidecars (bots tuned in the OMB UI). Ambient native CLI skills remain host-owned and are not copied. The export always includes OMB's default `MausBot`, so `team.yaml` lists it too (with `computer: off`).
-2. Copy each bot's memory folder (`MEMORY.md`, topics, logs) → `state/memory/<bot-name>/`, mapping botId → name with `openmausbot bots --json`. Daily logs (`memory/log/`) quote the start of user messages, so they always go through gitleaks. Known home/project paths are normalized in the versioned copy only.
+2. Copy each bot's memory folder (`MEMORY.md`, topics, logs) → `state/memory/<bot-name>/`, mapping botId → name with `openmausbot bots --json`. Daily logs (`memory/log/`) quote the start of user messages, so they always go through gitleaks. Known home/project paths are normalized in the versioned copy only (`${FYSO_ROOT}`, `${HOME}`); any other host path that `check-paths` rejects (another account's home, temp dirs, Homebrew) gets a stable marker there too (`${HOME}`, `${TMPDIR}`, `${HOMEBREW_PREFIX}`). The fix is upstream in `portable-state.cjs`: `check-paths` keeps no exception for `state/memory`.
 3. `project/workflows/` already holds what Dagu edited, so there is nothing to export.
 4. Staged gitleaks and machine-path checks → `git commit -m "snapshot: <date>"` → `git push` if a remote is set.
 

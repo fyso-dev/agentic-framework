@@ -21,3 +21,32 @@ test('empty or undefined values do not corrupt the text', () => {
   assert.equal(portable('plain text', undefined, undefined), 'plain text');
   assert.equal(portable('plain text', '', ''), 'plain text');
 });
+
+test('residual host paths of other accounts and temp dirs get stable markers', () => {
+  const { PATTERN } = require('../template/framework/scripts/check-paths.cjs');
+  // Split so this file passes check-paths itself.
+  const U = '/' + 'Users', H = '/' + 'home', P = '/' + 'private', V = '/' + 'var/folders';
+  const log = [
+    `opened ${U}/otro/Fyso/demo/state/x.md`,
+    `ran in ${H}/otro/proj/`,
+    `wrote ${P}/tmp/fyso-123/out.json`,
+    `cache ${V}/ab/cd1234_xyz/T/fyso/run.log`,
+    `brew ${'/' + 'opt/homebrew'}/bin/node`,
+    `win C:\\Users\\otro\\Fyso\\demo`,
+  ].join('\n');
+  const out = portable(log, '/nowhere/root', '/nowhere/home');
+  assert.doesNotMatch(out, new RegExp(PATTERN));
+  assert.equal(out, [
+    'opened ${HOME}/Fyso/demo/state/x.md',
+    'ran in ${HOME}/proj/',
+    'wrote ${TMPDIR}/fyso-123/out.json',
+    'cache ${TMPDIR}/fyso/run.log',
+    'brew ${HOMEBREW_PREFIX}/bin/node',
+    'win ${HOME}\\Fyso\\demo',
+  ].join('\n'));
+});
+
+test('known root and home still win over the residual markers', () => {
+  const root = '/' + 'Users/otro/Fyso/demo';
+  assert.equal(portable(`${root}/state ${'/' + 'Users/otro'}/notes`, root, '/' + 'Users/otro'), '${FYSO_ROOT}/state ${HOME}/notes');
+});
