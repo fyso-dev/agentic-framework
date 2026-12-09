@@ -101,11 +101,11 @@
   "extd.removeBody": "Its files and workflows are deleted and a commit is created. Data under .data/ext and the secrets are kept.",
   "extp.eyebrow": "Extension",
   "extp.unavailable": "This page is no longer available.",
-  "extp.title": "This page is web",
-  "extp.body": "\"{name}\" is shown in the browser: Herdr has no web tabs yet. It opens with your current session.",
+  "extp.title": "Extension page",
+  "extp.body": "Open “{name}” inside your Herdr space.",
   "extp.pending": "{count} pending",
   "extp.pending.one": "{count} pending",
-  "extp.open": "Open in the browser",
+  "extp.open": "Open page",
   "extp.copy": "Copy link",
-  "extp.future": "When Herdr has web tabs, this same entry will open the page inside the window."
+  "extp.future": "If your Herdr version does not support web panes, the page opens in your browser."
 }

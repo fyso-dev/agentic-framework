@@ -1,10 +1,13 @@
+import { readTaskHistories, resolveTaskApproval } from "./task-history.js";
+import { OMB_COLORS, botTint, mascotName, mascotSvg } from "./mascot.js";
+import { conversationSummaries } from "./conversation-groups.js";
 // Node runs this adapter under the selected project's mise environment.
-import { existsSync, globSync, lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { existsSync, globSync, lstatSync, mkdirSync, writeFileSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { projectWorkflows, workflowCanRun } from "./lib.js";
+import { loadRedactor, projectWorkflows, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteScript, workflowCanRun } from "./lib.js";
 import { clientFromEnv, forward } from "./gateway.mjs";
 
 const require = createRequire(import.meta.url);
@@ -21,32 +24,52 @@ const run = "/dag-runs/" + encode(name) + "/" + encode(id);
 const client = clientFromEnv(env);
 
 /** Dagu's API as the panel reaches it: /api/dagu/* on the panel host (Caddyfile, handle_path). */
-async function dagu(path, method = "GET") {
-  const answer = await client.request(method, "/api/dagu" + path, { timeout: 7, ...(method === "POST" ? { body: {} } : {}) });
+async function dagu(path, method = "GET", body = {}) {
+  const answer = await client.request(method, "/api/dagu" + path, { timeout: 7, ...(method === "POST" ? { body } : {}) });
   if (answer.status < 200 || answer.status >= 300) throw Object.assign(new Error("Dagu request failed"), { status: answer.status });
   return JSON.parse(answer.body);
 }
 
-const secrets = Object.entries(env)
-  .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && value)
-  .flatMap(([, value]) => [value, encode(value), Buffer.from(value).toString("base64")])
-  .sort((a, b) => b.length - a.length);
-
-function redact(value) {
-  value = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
-  for (const secret of secrets) value = value.replaceAll(secret, "[redacted]");
-  return value.replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
-    .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
-}
+// The shared filter (lib.js REDACTOR) with this environment's secret values.
+const { envSecrets, redactor } = loadRedactor();
+const filter = redactor(envSecrets(env));
+const redact = (value) => filter.text(value);
 
 function print(value) {
   console.log(JSON.stringify(value, (_, field) => typeof field === "string" ? redact(field) : field));
 }
 
+/**
+ * A remote environment's text redacted on its machine (D113) before it is shown here: piped through
+ * `hc exec --on <machine> --stdin` to REMOTE_PROCESS_LOG under that project's mise environment, so
+ * the remote project's own secret values are masked. Throws when that machine cannot filter it.
+ */
+function remoteRedact(text) {
+  const { machine } = JSON.parse(env.FYSO_HERDR_REMOTE);
+  if (typeof machine !== "string" || !machine || !env.FYSO_HERDR_FOLDER) return Promise.reject(new Error("remote"));
+  const argv = ["exec", "--on", machine, "--stdin", "--timeout", "60", "--", "sh", ...REMOTE_SHELL,
+    remoteScript(["mise", "exec", "--", "node", "-e", REMOTE_PROCESS_LOG], env.FYSO_HERDR_FOLDER)];
+  return new Promise((resolve, reject) => {
+    const child = spawn("hc", argv, { stdio: ["pipe", "pipe", "ignore"] });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.on("error", reject);
+    child.on("close", (status) => {
+      // An interactive remote shell may print its own noise first: the answer is the last line.
+      let data;
+      try { data = JSON.parse(stdout.split("\n").filter(Boolean).at(-1)); } catch {}
+      if (status !== 0 || !Array.isArray(data?.lines)) return reject(new Error("remote redaction"));
+      resolve(data.lines.join("\n"));
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(text);
+  });
+}
+
 /** The openmausbot CLI against the gateway's OpenMausBot host, through a loopback forwarder that adds the session. */
 async function omb(args, input) {
-  const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar,
-    ...(client.remote ? { connect: { port: await client.tunnelPort() }, bearer: () => client.bearer() } : {}) });
+  const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar, admit: client.current,
+    ...(client.remote ? { connect: { port: () => client.tunnelPort() }, bearer: () => client.bearer() } : {}) });
   try {
     return await new Promise((resolve) => {
       const child = spawn("openmausbot", [...args, "--url", relay.url, "--json", "--quiet"], {
@@ -107,7 +130,9 @@ async function perform() {
       }));
     }
     case "start": {
-      if (!["fyso-setup-check", "fyso-snapshot"].includes(name) &&
+      // A remote environment's project is on its machine, not here: the caller checked the workflow
+      // against that machine's inventory (project.js startWorkflow); the gateway decides the run.
+      if (!["fyso-setup-check", "fyso-snapshot"].includes(name) && !client.remote &&
           !inventory().workflows.some((workflow) => workflow.name === name && workflow.runnable)) {
         throw new Error("workflow requires the panel");
       }
@@ -136,22 +161,28 @@ async function perform() {
     }
     case "log": {
       const { dagRunDetails: detail } = await dagu(run);
+      const parts = [];
       for (const node of [...(detail.nodes ?? []), detail.onFailure].filter(Boolean)) {
         const step = node.step?.name;
         if (!step) continue;
         try {
           const { content } = await dagu(run + "/steps/" + encode(step) + "/log?tail=200");
-          console.log(redact(step + "\n" + (content ?? "")));
+          parts.push(step + "\n" + (content ?? ""));
         } catch {
-          console.log(labels[0]);
+          parts.push(labels[0]);
         }
       }
+      // This computer's environment does not hold a remote project's secrets: that machine filters the log first.
+      const text = client.remote ? await remoteRedact(parts.join("\n")) : parts.join("\n");
+      if (text) console.log(redact(text));
       return;
     }
     case "process-log": {
       const child = spawn("mise", ["run", "logs", "--", name], { stdio: ["ignore", "pipe", "pipe"] });
       for (const input of [child.stdout, child.stderr]) {
-        createInterface({ input }).on("line", (line) => console.log(redact(line)));
+        const lines = filter.stream();
+        input.setEncoding("utf8").on("data", (chunk) => process.stdout.write(lines.push(chunk)));
+        input.on("end", () => process.stdout.write(lines.end()));
       }
       const stop = () => child.kill();
       process.once("SIGINT", stop);
@@ -167,21 +198,52 @@ async function perform() {
       }
       return;
     }
+    case "task-approval": return resolveTaskApproval((path) => dagu(path), (path, body) => dagu(path, "POST", body), name, id, JSON.parse(labels[0]));
+    case "task-history": {
+      const data = await client.json("GET", "/api/omb/bots?messages=0", { timeout: 5 });
+      const bots = data.bots ?? [];
+      // Same native OMB drawing and content-derived filename as the Bots view.
+      for (const bot of bots) {
+        bot.mascotPath = null;
+        if (!env.FYSO_HERDR_HOME || !bot.name) continue;
+        const spec = {body: bot.mascotBody ?? undefined, color: bot.color ?? undefined,
+          tint: botTint(bot.color) ?? OMB_COLORS.silver, face: bot.mascotFaceColor ?? undefined};
+        const file = mascotName(spec), dir = join(env.FYSO_HERDR_HOME, "mods/fyso/mascots");
+        try {
+          mkdirSync(dir, {recursive: true});
+          if (!existsSync(join(dir, file))) writeFileSync(join(dir, file), mascotSvg(spec));
+          bot.mascotPath = `mods/fyso/mascots/${file}`;
+        } catch {} // An unwritable asset cache uses the existing initial fallback.
+      }
+      return readTaskHistories((path) => dagu(path), name, bots);
+    }
     case "roster": {
       // The panel's read-only roster route (action:bots:list): colour and mascot included.
       const data = await client.json("GET", "/api/omb/bots", { timeout: 5 });
       return { bots: data.bots.map((bot) => ({
         id: bot.id, name: bot.name, title: bot.title, description: bot.description,
+        tasks: conversationSummaries(bot.tasks),
         modelSelection: { model: bot.modelSelection?.model },
         color: bot.color, mascotBody: bot.mascotBody, mascotFaceColor: bot.mascotFaceColor,
+        lastActivityAt: Math.max(0, ...(Array.isArray(bot.tasks) ? bot.tasks : []).flatMap((task) =>
+          [task.lastThreadOrderAt, task.updatedAt, task.turnStartedAt].filter((at) => Number.isFinite(at) && at > 0))),
         chiefOfStaff: bot.chiefOfStaff, busy: bot.busy,
         waitingForTeammates: bot.waitingForTeammates, activity: bot.activity,
       })) };
     }
     case "message": {
       if (!name || /^[\x00-\x1f-]|[\x00-\x1f]/.test(name)) throw new Error("bot id");
-      const message = readFileSync(0, "utf8").trim();
+      // Started when the tab opened (project.js `messageTab`): the client already holds the
+      // environment's lifetime from then (gateway.mjs `born`). One line is the message.
+      const lines = createInterface({ input: process.stdin });
+      const message = (await new Promise((done) => {
+        lines.once("line", done);
+        lines.once("close", () => done(""));
+      })).trim();
+      lines.close();
       if (!message) return;
+      // Sent only while it is still the environment the tab was opened for (removed or added again: refused).
+      if (!client.current()) throw new Error("removed");
       const result = await omb(["run", "--bot", name, "-", "--timeout", "30m", "--on-input", "exit", "--on-timeout", "leave"], message);
       if (result.status !== 0 && !result.stdout) throw new Error("message");
       const reply = JSON.parse(result.stdout);
@@ -232,7 +294,8 @@ async function perform() {
       const limit = Math.max(1, Math.min(2000, Number(id) || 200));
       const text = execFileSync("curl", ["-fsS", "--max-time", "5", "--unix-socket", socket,
         `http://localhost/process/logs/${encode(name)}/0/${limit}`], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
-      return { lines: (JSON.parse(text).logs ?? []).map((line) => String(line)) };
+      // Redacted as one text before `print`: a value may span lines.
+      return { lines: redact((JSON.parse(text).logs ?? []).map(String).join("\n")).split("\n") };
     }
     default: throw new Error("operation");
   }

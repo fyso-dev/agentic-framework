@@ -452,8 +452,11 @@ The folder is Herdr's own mod format as-is; there is no Fyso UI schema, and no p
 code is reused.
 
 **Install.** The Herdr shell syncs the folder into the Herdr app home as
-`mods/fyso-x-<ext>-<page>/` whenever it reads the project's extensions (every 30 s and when
-the person opens the page), so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
+`mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: the first 12 hex digits of the SHA-256 of the JSON tuple
+`[environment id, ext, page]`, so environments that install the same extension keep separate copies and
+`sales/ops-board` never shares a folder with `sales-ops/board`; `<ext>-<page>` is only a readable label) whenever it reads the project's
+extensions (every 30 s and when the person opens the page), taking the pages the project's inventory
+(`extensions.cjs`) accepts, so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
 panel's installer all end in the same files. The copy is replaced only when its content differs, and a
 `.fyso-extension.json` marker (`{ext, page, version, project}`) records where it came from. When the
 extension is removed from the project, the shell removes its copies on the next read. Herdr hot-reloads
@@ -483,7 +486,9 @@ Bodies and workflow parameters (a JSON object) go in a file the view writes unde
 `<app home>/data/fyso/tmp/`, never in argv; the host reads and deletes it. Every call travels through
 the gateway with the person's own session, so the gateway's login and the project's access policy
 (`authorize.caddy`) decide it exactly as for the web page. On top of that the host narrows what a view
-may name to its own extension: `/api/ext/<ext>/**`; the workflows `ext-<ext>-*` and the framework's
+may name to its own extension: `/api/ext/<ext>/**`; the workflows the project's inventory lists for
+the extension (`extensions.cjs` `workflows`, matched exactly, so a longer installed id keeps its own
+`ext-<ext>-other-*` files) and the framework's
 `fyso-bots-plan` / `fyso-bots-apply`; `GET /api/panel-access`, `GET /api/omb/bots` and
 `GET /config/project.json`. Anything else exits with an error. The view never receives the
 cookie jar, the extension socket, a token or a decrypted secret.

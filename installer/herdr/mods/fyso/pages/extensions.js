@@ -3,7 +3,7 @@
 // session: /config/extensions.json, fyso-ext-catalog, fyso-ext-install (ID, MODE), fyso-ext-remove and
 // fyso-update. No extension-specific code: any installed extension is listed, and its declared pages
 // are entries of the sidebar (counter, attention, visibility) that open either its native Herdr view
-// (slot C) or an honest stub that hands the web page to the browser.
+// (slot C) or an embedded web pane.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { badge, button, card, chip, icon, inputBox, formRow, modal, mono, pageHeader, searchField } from "../ui.js";
@@ -13,7 +13,7 @@ import { banner, columns, grid } from "./connectors.js";
 import { syncExtensionViews } from "../project.js";
 import {
   BADGE_PAGES, DAGS, attentionOf, badgeQuery, capabilityChips, countRuns, localized, matches, mergeCatalog, missingSecrets, pageEntries,
-  parseExtensions, updateLine, validSource,
+  parseExtensions, panelPageUrl, updateLine, validSource,
 } from "./extensions-data.js";
 
 const REFRESH_MS = 30000;
@@ -111,7 +111,10 @@ export async function openExtensionPage(view, cx, project, entry) {
     }
     if (mod) return view.openExtensionView(cx, project, { mod, name, ext: entry.ext, page: entry.page });
   }
-  view.navigate(cx, project, "extpage", entry.key);
+  return view.openEmbeddedPage(cx, project, {
+    url: panelPageUrl(project.urls?.panel ?? project.panelUrl, entry.ext, entry.page),
+    name, key: `page:${entry.key}`,
+  });
 }
 
 // ---- lifecycle ---------------------------------------------------------------------------------
