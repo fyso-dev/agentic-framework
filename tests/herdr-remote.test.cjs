@@ -960,6 +960,51 @@ test("the shared filter's stream masks a value split between chunks and emits wh
   }
 });
 
+test("the shared filter's stream emits each whole line while the stream is still open", async () => {
+  const { redactor } = (await load("lib.js")).loadRedactor();
+  const stream = redactor([PEM, "Adm1n-Pw-77"]).stream();
+  // A short line with long known values: shown at once, not when more text arrives or the stream ends.
+  assert.equal(stream.push("service ready\n"), "service ready\n");
+  assert.equal(stream.push("token Adm1n-Pw-77 used\npartial"), "token [redacted] used\n");
+  // A line that may start a multiline value is held back until it cannot be one any more.
+  assert.equal(stream.push("\nloaded -----BEGIN PRIVATE KEY-----\n"), "partial\n");
+  assert.equal(stream.push("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"), "");
+  // Not the known value after all: released, its lines still masked one by one.
+  assert.equal(stream.push("other\n"), "loaded [redacted]\n[redacted]\nother\n");
+  assert.equal(stream.end(), "");
+});
+
+test("a remote process log tab shows a line before the stream closes", async () => {
+  const { REMOTE_PROCESS_LOG } = await load("lib.js");
+  const dir = home();
+  const { spawn } = require("node:child_process");
+  let child;
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    // `mise run logs` of a quiet process: one line, then the follow stays open.
+    fs.writeFileSync(path.join(bin, "mise"), `#!${process.execPath}\nprocess.stdout.write("service ready\\n");\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+    child = spawn(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy"], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, DEPLOY_PRIVATE_KEY: PEM, FYSO_TOKEN: "Adm1n-Pw-77" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const shown = await new Promise((resolve, reject) => {
+      let out = "";
+      const timer = setTimeout(() => reject(new Error(`nothing shown while open: ${JSON.stringify(out)}`)), 5000);
+      child.stdout.setEncoding("utf8").on("data", (chunk) => {
+        out += chunk;
+        if (out.includes("\n")) { clearTimeout(timer); resolve(out); }
+      });
+      child.on("exit", () => { clearTimeout(timer); reject(new Error(`closed before showing: ${JSON.stringify(out)}`)); });
+    });
+    assert.equal(shown, "service ready\n");
+    assert.equal(child.exitCode, null, "the follow is still open");
+  } finally {
+    child?.kill("SIGKILL");
+    finish(dir);
+  }
+});
+
 test("a remote process log masks a multiline value split between chunks, in the stream, the tail and stdin", async () => {
   const { REMOTE_PROCESS_LOG } = await load("lib.js");
   const dir = home();

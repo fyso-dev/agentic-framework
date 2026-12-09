@@ -457,8 +457,8 @@ export const REMOTE_SHELL = ["-c", 'exec "${SHELL:-/bin/sh}" -ilc "$1"', "sh"];
  *  - Bearer/Basic credentials, Cookie and Set-Cookie headers, and secret-named keys: plain
  *    (`password=…`, `token: …`) or quoted JSON (`"password":"…"`, escaped `\"password\":\"…\"`).
  * `text(value)` filters a complete text; `stream()` returns `{ push(chunk), end() }` for a stream:
- * it emits only whole lines and holds back at least the longest known value, so a value split
- * between chunks is still masked. `envSecrets(env)` are the values of secret-named variables.
+ * it emits each whole line as soon as it arrives and holds back only the lines where a multiline
+ * value may have started, so a value split between chunks is still masked. `envSecrets(env)` are the values of secret-named variables.
  */
 export const REDACTOR = String.raw`
 function envSecrets(env) {
@@ -473,22 +473,23 @@ function redactor(values) {
     value, encodeURIComponent(value), base64(value), escaped(value), escaped(escaped(value)),
     ...value.split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => line.length >= 4),
   ]).filter(Boolean))].sort((a, b) => b.length - a.length);
-  const longest = known.length ? known[0].length : 0;
   const mask = (text) => known.reduce((out, secret) => out.split(secret).join("[redacted]"), text);
   const text = (value) => mask(mask(String(value)).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""))
     .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
     .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
     .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
       (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
-  // The end of the text that may be emitted now: at a line break, at least the longest known value
-  // before the end, and never inside a known value (a multiline one is held back whole).
+  // The end of the text that may be emitted now: after the last line break, but never inside a known
+  // value or before text that may still grow into one. Only a value with a line break can cross a
+  // line end, so the held back suffix starts at the line where such a (partial) multiline value starts.
+  const multiline = known.filter((secret) => secret.includes("\n"));
   const cutAt = (buffer) => {
-    let cut = buffer.lastIndexOf("\n", buffer.length - longest - 1) + 1;
+    let cut = buffer.lastIndexOf("\n") + 1;
     for (let moved = true; moved && cut > 0;) {
       moved = false;
-      for (const secret of known) {
-        for (let at = buffer.indexOf(secret); at !== -1 && at < cut; at = buffer.indexOf(secret, at + 1)) {
-          if (at + secret.length > cut) { cut = at === 0 ? 0 : buffer.lastIndexOf("\n", at - 1) + 1; moved = true; break; }
+      for (const secret of multiline) {
+        for (let at = buffer.indexOf(secret[0], Math.max(0, cut - secret.length + 1)); at !== -1 && at < cut; at = buffer.indexOf(secret[0], at + 1)) {
+          if (secret.startsWith(buffer.slice(at, at + secret.length))) { cut = at === 0 ? 0 : buffer.lastIndexOf("\n", at - 1) + 1; moved = true; break; }
         }
         if (moved) break;
       }
