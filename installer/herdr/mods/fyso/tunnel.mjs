@@ -1,9 +1,11 @@
 // One SSH tunnel per remote environment (docs/adr/0008-herdr-remote-environments-ssh.md, decision 3).
 // Herdr has no port forwarding, so a small detached supervisor keeps
 //   ssh -N -L 127.0.0.1:<ephemeral>:127.0.0.1:<gateway port> <target>
-// and restarts it when it drops. Helper processes are short-lived: they call `ensureTunnel`, which
-// reuses the supervisor recorded in `data/fyso/tunnels/<id>.json` or starts one. The local end binds
-// loopback only. No credential travels here: ssh authenticates with the person's own keys
+// and restarts it when it drops. The local port is published only once this ssh reports it listens
+// there (`-v`: "Local forwarding listening on 127.0.0.1 port <n>"), and unpublished when it exits, so
+// a probe never reaches another process that holds the port. Helper processes are short-lived: they
+// call `ensureTunnel`, which reuses the supervisor recorded in `data/fyso/tunnels/<id>.json` or starts
+// one. The local end binds loopback only. No credential travels here: ssh authenticates with the person's own keys
 // (BatchMode: it never prompts), and the tunnel carries what the gateway's login protects.
 //
 //   node tunnel.mjs serve <home> <id> <target> <remote port>     (started by ensureTunnel)
@@ -27,11 +29,14 @@ export function tunnelFiles(home, id) {
   return { dir, state: join(dir, `${id}.json`), lock: join(dir, `${id}.lock`) };
 }
 
-/** The ssh argv: loopback-only local end, no prompts, fail when the forward cannot be made, keep-alives. */
+/**
+ * The ssh argv: loopback-only local end, no prompts, fail when the forward cannot be made, keep-alives,
+ * and `-v` so its stderr says when it listens on the local end (see `forwardListening`).
+ */
 export function tunnelArgv({ target, localPort, remotePort }) {
   if (!TARGET.test(target ?? "") || target.startsWith("-")) throw new Error("ssh target");
   for (const port of [localPort, remotePort]) if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("port");
-  return ["-N", "-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+  return ["-N", "-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`, "-v",
     "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=15",
     "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new",
     "--", target];
@@ -87,6 +92,25 @@ function signalSupervisor(state, deps = realDeps) {
   try { process.kill(state.pid, "SIGTERM"); return true; } catch { return false; }
 }
 
+/**
+ * Resolves true once `child` (ssh -v) reports listening on 127.0.0.1:<localPort>: the listener is this
+ * ssh's own, not another process's that already held the port. Resolves false if it exits first.
+ */
+export function forwardListening(child, localPort) {
+  const line = `Local forwarding listening on 127.0.0.1 port ${localPort}.`;
+  return new Promise((resolve) => {
+    let buffer = "";
+    child.stderr?.on("data", (chunk) => {
+      buffer = (buffer + chunk).slice(-4096);
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      if (lines.some((text) => text.trim().endsWith(line))) resolve(true);
+    });
+    child.once("exit", () => resolve(false));
+    child.once("error", () => resolve(false));
+  });
+}
+
 const realDeps = {
   spawn: nodeSpawn,
   identity: processIdentity,
@@ -130,10 +154,13 @@ export async function supervise({ files, target, remotePort, stopped = () => fal
     // After the first run, a state file that is not ours means another supervisor owns the tunnel.
     if (run > 0 && !ownsTunnel(files)) return;
     const startedAt = deps.now();
-    writeTunnel(files, { pid: process.pid, ...(identity ? { identity } : {}), port: localPort, target, remotePort, startedAt });
-    const child = deps.spawn("ssh", tunnelArgv({ target, localPort, remotePort }), { stdio: "ignore" });
+    const record = (port) => writeTunnel(files, { pid: process.pid, ...(identity ? { identity } : {}), port, target, remotePort, startedAt });
+    // No port until this ssh confirms it listens there.
+    record(null);
+    const child = deps.spawn("ssh", tunnelArgv({ target, localPort, remotePort }), { stdio: ["ignore", "ignore", "pipe"] });
     onChild(child);
     const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); });
+    forwardListening(child, localPort).then((listening) => { if (listening && !stopped() && ownsTunnel(files)) record(localPort); });
     let idle = false;
     const watch = (async () => {
       for (;;) {
@@ -145,6 +172,8 @@ export async function supervise({ files, target, remotePort, stopped = () => fal
     })();
     const result = await Promise.race([exited.then(() => "exit"), watch.then(() => "idle")]);
     if (result === "idle" || idle) { child.kill?.(); return; }
+    // ssh is gone: unpublish its port at once, before another process can take it.
+    if (ownsTunnel(files)) record(null);
     if (stopped()) return;
     // ssh died at once: the local port is probably taken; otherwise the network dropped.
     if (deps.now() - startedAt < 3000) {

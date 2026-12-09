@@ -688,7 +688,9 @@ delivery brief.
     `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<gateway port>`,
     BatchMode, ExitOnForwardFailure, keep-alives, restart on drop, idle exit after 15 min; the start
     lock is held until the new supervisor publishes its state, and a supervisor rewrites or deletes
-    that state only while it owns it);
+    that state only while it owns it; the local port is published only after that ssh (`-v`) reports
+    "Local forwarding listening on 127.0.0.1 port <n>" and is unpublished as soon as it exits, so a
+    port another process holds, at start or on reconnect, is never handed to a caller);
     `gateway.mjs` sends every request to the tunnel's local end with the public `Host`, records
     `Set-Cookie` values itself into the ADR 0007 jar, and uses a bearer grant when there is one;
     `session.mjs` password login (the remote project's `FYSO_ADMIN_USER` and password read together
