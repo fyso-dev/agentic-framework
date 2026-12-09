@@ -251,5 +251,7 @@
   "agentGroup.unknown": "Unavailable",
   "githubProject.title": "GitHub Project",
   "githubProject.tasks": "Tasks in progress",
-  "remote.removeFailed": "{name} could not be removed completely. Try again."
+  "remote.removeFailed": "{name} could not be removed completely. Try again.",
+  "remote.companionHolder": "Views of {name} that run on this computer open in this space.",
+  "remote.companionTab": "This computer"
 }
