@@ -49,8 +49,12 @@ function fakeSsh() {
   };
 }
 
-// What `ssh -v` prints once its own local end listens.
-const listening = (child, port) => child.stderr.emit("data", Buffer.from(`debug1: Local forwarding listening on 127.0.0.1 port ${port}.\r\n`));
+// What `ssh -v` prints before it binds the local end (OpenSSH logs this line before bind()).
+const announced = (child, port) => child.stderr.emit("data", Buffer.from(`debug1: Local forwarding listening on 127.0.0.1 port ${port}.\r\n`));
+// What `ssh -v` prints once its own local end listens: the line above, then the session starts.
+const listening = (child, port) => { announced(child, port); child.stderr.emit("data", Buffer.from("debug1: channel 0: new port-listener [port listener]\r\ndebug1: Entering interactive session.\r\n")); };
+// What `ssh -v` prints when the port is held by another process: the same first line, then bind fails.
+const bindFails = (child, port) => { announced(child, port); child.stderr.emit("data", Buffer.from(`bind [127.0.0.1]:${port}: Address already in use\r\nchannel_setup_fwd_listener_tcpip: cannot listen to port: ${port}\r\nCould not request local forwarding.\r\n`)); };
 
 const until = async (condition) => { for (let i = 0; i < 200 && !condition(); i += 1) await new Promise((r) => setImmediate(r)); assert.ok(condition(), "condition"); };
 
@@ -154,6 +158,10 @@ test("tunnel supervisor: a port held by another process at start is never publis
     listening(ssh.children[0], taken + 1);
     await new Promise((r) => setImmediate(r));
     assert.equal(readTunnel(files).port, null);
+    // ssh announces the taken port before bind() fails: still no port.
+    bindFails(ssh.children[0], taken);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(readTunnel(files).port, null);
     const probe = { alive: (pid) => pid === process.pid, identity: () => null, sleep: async () => {}, now: () => Date.now(),
       reachable: async () => true, spawn: () => assert.fail("no second supervisor") };
     await assert.rejects(ensureTunnel({ home: dir, id: "env-8", target: "u@h", remotePort: 8500, waitMs: 250 }, probe), { reason: "ssh" });
@@ -200,7 +208,10 @@ test("tunnel supervisor: on reconnect the port is unpublished at once and a fore
     await until(() => ssh.children.length === 2);
     assert.ok(ssh.spawned[1][1].includes("127.0.0.1:51041:127.0.0.1:8500"));
     assert.equal(readTunnel(files).port, null);
-    // The port is now someone else's: ssh fails the forward and exits without listening.
+    // The port is now someone else's: ssh announces it, fails the bind and exits without listening.
+    bindFails(ssh.children[1], 51041);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(readTunnel(files).port, null);
     clock += 1000;
     ssh.children[1].emit("exit", 255);
     await until(() => pauses === 2);
@@ -212,6 +223,38 @@ test("tunnel supervisor: on reconnect the port is unpublished at once and a fore
     await until(() => readTunnel(files).port === 51042);
     stop = true;
     ssh.children[2].emit("exit", 255);
+    await done;
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a published port is bound to the ssh that confirmed it", async () => {
+  const { supervise, ensureTunnel, tunnelFiles, readTunnel } = await load("tunnel.mjs");
+  const dir = home();
+  try {
+    const files = tunnelFiles(dir, "env-10");
+    fs.mkdirSync(files.dir, { recursive: true });
+    const ssh = fakeSsh();
+    const spawn = (...args) => Object.assign(ssh.spawn(...args), { pid: 6100 + ssh.children.length });
+    let stop = false;
+    const deps = { spawn, now: () => Date.now(), freePort: async () => 51050,
+      sleep: (ms) => ms === 10000 ? new Promise(() => {}) : new Promise((r) => setImmediate(r)) };
+    const done = supervise({ files, target: "u@h", remotePort: 8500, stopped: () => stop }, deps);
+    await until(() => ssh.children.length === 1);
+    listening(ssh.children[0], 51050);
+    await until(() => readTunnel(files).port === 51050);
+    assert.equal(readTunnel(files).ssh, 6101);
+    // A caller uses the port only while that ssh lives.
+    let sshAlive = true;
+    const probe = { alive: (pid) => pid === process.pid || (pid === 6101 && sshAlive), identity: () => null, sleep: async () => {},
+      now: () => Date.now(), reachable: async () => true, spawn: () => assert.fail("no second supervisor") };
+    const base = { home: dir, id: "env-10", target: "u@h", remotePort: 8500, waitMs: 250 };
+    assert.equal(await ensureTunnel(base, probe), 51050);
+    sshAlive = false;
+    await assert.rejects(ensureTunnel(base, probe), { reason: "ssh" });
+    stop = true;
+    ssh.children[0].emit("exit", 255);
     await done;
   } finally {
     finish(dir);
@@ -687,7 +730,7 @@ test("a remote workflow log masks that machine's secret values before it is show
 const net = require("node:net");
 const [, local, , remote] = process.argv[process.argv.indexOf("-L") + 1].split(":");
 net.createServer((socket) => socket.pipe(net.connect(Number(remote), "127.0.0.1")).pipe(socket)).listen(Number(local), "127.0.0.1",
-  () => process.stderr.write("debug1: Local forwarding listening on 127.0.0.1 port " + local + ".\\r\\n"));
+  () => process.stderr.write("debug1: Local forwarding listening on 127.0.0.1 port " + local + ".\\r\\ndebug1: Entering interactive session.\\r\\n"));
 `, { mode: 0o755 });
     // hc exec --on stand-in: the machine's login shell, with the remote project's environment.
     const hcArgs = path.join(dir, "hc.args");
