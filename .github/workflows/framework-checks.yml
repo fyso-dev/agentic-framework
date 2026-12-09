@@ -41,6 +41,8 @@ jobs:
           node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs
       - name: Check the Workbench launcher
         run: node --test installer/desktop/test/workbench/launcher.test.ts
+      - name: Test Herdr shell
+        run: node --test tests/herdr-*.test.cjs tests/bearer-slot.test.cjs
       - run: bash scripts/check-paths.sh
       - run: git diff --check
   distribution:
