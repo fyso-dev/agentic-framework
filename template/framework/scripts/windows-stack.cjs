@@ -83,8 +83,27 @@ function releaseStaleOmbLease(data, alive = pid => { try { process.kill(pid, 0);
   return found.length;
 }
 
+/**
+ * The restart policy each long-running service has in template/process-compose.yaml (Linux and
+ * macOS): a crash right after start is retried instead of leaving the gateway waiting on a service
+ * that never becomes ready. One-shot steps (prepare-caddy) keep process-compose's default.
+ */
+const CORE_AVAILABILITY = {
+  'web-auth': {restart: 'always', backoff_seconds: 3},
+  dagu: {restart: 'always', backoff_seconds: 3},
+  omb: {restart: 'always', backoff_seconds: 5},
+  'connector-setup': {restart: 'always', backoff_seconds: 3},
+  'mcp-remote': {restart: 'always', backoff_seconds: 3},
+};
+/**
+ * The gateway's policy. Caddy is not a CORE service: a reload renders it fresh, so a reload against a
+ * supervisor an older build started (no availability) restarts the gateway once. Accepted.
+ */
+const GATEWAY_AVAILABILITY = {caddy: {restart: 'always', backoff_seconds: 3}};
+const AVAILABILITY = {...CORE_AVAILABILITY, ...GATEWAY_AVAILABILITY};
+
 /** The services a reload keeps exactly as they run: restarting Dagu would end the panel action that asked for the reload. */
-const CORE = ['web-auth', 'dagu', 'omb', 'connector-setup', 'mcp-remote'];
+const CORE = Object.keys(CORE_AVAILABILITY);
 
 /**
  * The stack a running supervisor reloads (`project update`), as Linux and macOS reload theirs after
@@ -158,6 +177,7 @@ async function writeStack(env, {reload = false} = {}) {
         initial_delay_seconds: name === 'omb' ? 5 : 2,
         period_seconds: 3, timeout_seconds: 10, failure_threshold: name === 'omb' ? 60 : 20,
       }}),
+      ...(AVAILABILITY[name] && {availability: {...AVAILABILITY[name]}}),
       ...extra,
     };
   }
@@ -231,7 +251,7 @@ async function writeStack(env, {reload = false} = {}) {
   return control;
 }
 
-module.exports = {extensionProcess, releaseStaleOmbLease, reloaded};
+module.exports = {AVAILABILITY, extensionProcess, releaseStaleOmbLease, reloaded, writeStack};
 if (require.main === module) {
   // `reload`: render again for the running supervisor (ext.cjs, after an extension change).
   writeStack(process.env, {reload: process.argv[2] === 'reload'}).then(port => console.log(port)).catch(error => {

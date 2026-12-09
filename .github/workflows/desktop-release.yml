@@ -1,10 +1,12 @@
-name: Desktop app preview release
-# On every change to the desktop app on main: build all systems with desktop.yml,
-# then replace the one rolling prerelease `desktop-preview` with those
-# packages and their update feeds (installer/desktop/scripts/publish-preview.sh). Each build has
-# its own version, 0.1.<this workflow's run number>: the installed apps update to it (D105). The
-# same packages also stay in a permanent prerelease desktop-v<version>, the address winget's
-# manifests point to (D106).
+name: Desktop app release
+# On every change to the desktop app on main: build all systems with desktop.yml (macOS signed with
+# Developer ID, notarized only when the notary secrets exist; a build with a version fails without
+# the certificate), then replace the one rolling
+# release `desktop-latest` with those packages and their update feeds
+# (installer/desktop/scripts/publish-release.sh). Each build has its own version,
+# 0.1.<this workflow's run number>: the installed apps update to it (D105). The same packages
+# also stay in a permanent release desktop-v<version>, the address winget's manifests point to
+# (D106). The script also mirrors `desktop-preview` for installs older than D115.
 on:
   push:
     branches: [main]
@@ -18,7 +20,7 @@ permissions:
   contents: read
 # One publication at a time; a newer push waits instead of racing the older one.
 concurrency:
-  group: desktop-preview-release
+  group: desktop-release
   cancel-in-progress: false
 jobs:
   build:
@@ -43,8 +45,8 @@ jobs:
           pattern: fyso-desktop-*
           path: dist
           merge-multiple: true
-      - name: Replace the desktop-preview prerelease
+      - name: Replace the desktop-latest release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: bash installer/desktop/scripts/publish-preview.sh dist "$GITHUB_SHA"
+        run: bash installer/desktop/scripts/publish-release.sh dist "$GITHUB_SHA"

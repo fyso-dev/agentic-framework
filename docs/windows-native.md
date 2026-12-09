@@ -4,7 +4,7 @@ The target is a generated Fyso project that runs on Windows, opens the authentic
 
 Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
 
-The [desktop app](../installer/desktop/README.md) uses these PowerShell scripts to generate and prepare new Windows environments. The desktop preview workflow checks creation, the web login and the start and stop actions through the packaged app on Windows x64.
+The [desktop app](../installer/desktop/README.md) uses these PowerShell scripts to generate and prepare new Windows environments. The desktop release workflow checks creation, the web login and the start and stop actions through the packaged app on Windows x64.
 
 When a previous Windows supervisor leaves its state behind, the next start clears that state if its loopback port refuses the connection. If the port accepts connections but the status check fails, startup preserves the state and reports the original error.
 
