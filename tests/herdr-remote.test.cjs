@@ -1005,6 +1005,41 @@ test("a remote process log tab shows a line before the stream closes", async () 
   }
 });
 
+test("a remote process log delivers the whole log to a slow reader and keeps mise's exit code", async () => {
+  const { REMOTE_PROCESS_LOG } = await load("lib.js");
+  const dir = home();
+  const { spawn } = require("node:child_process");
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    // `mise run logs` writes a large log at once and exits 3 right away.
+    const line = "x".repeat(99) + "\n";
+    const count = 25200;
+    fs.writeFileSync(path.join(bin, "mise"), `#!${process.execPath}
+process.stdout.write(${JSON.stringify(line)}.repeat(${count}), () => process.exit(3));
+`, { mode: 0o755 });
+    const child = spawn(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy"], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const [bytes, code] = await new Promise((resolve, reject) => {
+      let received = 0;
+      const timer = setTimeout(() => reject(new Error(`timed out after ${received} bytes`)), 30000);
+      // A slow reader: pause after each chunk so the helper's stdout stays backed up.
+      child.stdout.on("data", (chunk) => {
+        received += chunk.length;
+        child.stdout.pause();
+        setTimeout(() => child.stdout.resume(), 2);
+      });
+      child.on("close", (exitCode) => { clearTimeout(timer); resolve([received, exitCode]); });
+    });
+    assert.equal(bytes, line.length * count);
+    assert.equal(code, 3);
+  } finally {
+    finish(dir);
+  }
+});
+
 test("a remote process log masks a multiline value split between chunks, in the stream, the tail and stdin", async () => {
   const { REMOTE_PROCESS_LOG } = await load("lib.js");
   const dir = home();

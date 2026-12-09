@@ -569,8 +569,9 @@ if (socket) {
   const stop = () => child.kill();
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  child.on("error", () => process.exit(1));
-  child.on("close", (code) => process.exit(code ?? 1));
+  // exitCode, not exit(): Node then drains what is still queued on stdout before it ends.
+  child.on("error", () => { process.exitCode = 1; });
+  child.on("close", (code) => { process.exitCode = code ?? 1; });
 }
 `;
 
