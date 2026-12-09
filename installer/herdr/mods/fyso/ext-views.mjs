@@ -1,8 +1,9 @@
 // Slot C installer (docs/extensions-contract.md, "Herdr view"): copies each installed extension's
 // `extensions/<ext>/herdr/<page>/` mod folder into the Herdr app home as
-// `mods/fyso-x-<ext>-<page>-<env>/` (`<env>`: 8 hex of the environment id's SHA-256, so two
-// environments with the same extension never share a copy) and removes the copies of extensions that
-// are gone from this project.
+// `mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: 12 hex of the SHA-256 of the JSON tuple
+// `[environment, ext, page]`, so two environments with the same extension never share a copy and
+// `sales/ops-board` never collides with `sales-ops/board`; the readable part is only a label) and
+// removes the copies of extensions that are gone from this project.
 //
 //   node ext-views.mjs sync            (cwd: the project folder; FYSO_HERDR_HOME, FYSO_HERDR_ENV)
 //
@@ -61,15 +62,16 @@ export function declared(root) {
   return found;
 }
 
-/** The suffix that keeps each environment's copies apart. */
-export const envKey = (id) => createHash("sha256").update(String(id)).digest("hex").slice(0, 8);
+/** The mod folder of one view: unique per (environment, extension, page), whatever the ids contain. */
+export const modName = (id, ext, page) =>
+  `${PREFIX}${ext}-${page}-${createHash("sha256").update(JSON.stringify([String(id), ext, page])).digest("hex").slice(0, 12)}`;
 
 export function sync({ root, home, id }) {
   const mods = join(home, "mods");
   mkdirSync(mods, { recursive: true });
   const views = [], wanted = new Set();
   for (const { ext, page, dir } of declared(root)) {
-    const mod = `${PREFIX}${ext}-${page}-${envKey(id)}`;
+    const mod = modName(id, ext, page);
     wanted.add(mod);
     const target = join(mods, mod);
     const hash = hashOf(dir);

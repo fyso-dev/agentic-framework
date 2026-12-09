@@ -77,14 +77,19 @@ test("host CLI: a view reaches only its own extension, its workflows and the pan
   const ok = [["GET", "/api/ext/biz/teams"], ["POST", "/api/ext/biz/work"], ["GET", "/api/ext/biz/context?department=x"], ["GET", "/api/panel-access"],
     ["GET", "/api/omb/bots"], ["POST", "/api/dagu/dags/ext-biz-team/enqueue"], ["GET", "/api/dagu/dag-runs/ext-biz-team/abc/outputs"],
     ["POST", "/api/dagu/dags/fyso-bots-plan/enqueue"], ["GET", "/api/dagu/dag-runs/fyso-bots-apply/abc"]];
-  for (const [method, p] of ok) assert.equal(permitted("biz", method, p), true, p);
+  const owned = new Set(["ext-biz-team"]);
+  for (const [method, p] of ok) assert.equal(permitted("biz", method, p, owned), true, p);
   const denied = [["GET", "/api/ext/bizx/teams"], ["GET", "/api/ext/other/x"], ["GET", "/api/ext/biz/../other/x"], ["POST", "/api/panel-access"], ["POST", "/api/omb/bots"],
     ["GET", "/api/dagu/dags/ext-other-x/enqueue"], ["POST", "/api/dagu/dags/fyso-update/enqueue"], ["GET", "/api/dagu/dags"], ["POST", "/api/extensions/biz/secrets"],
     ["GET", "/config/extensions.json"], ["GET", "http://evil.test/"], ["GET", "/api/ext/biz/x y"], ["TRACE", "/api/ext/biz/x"], ["GET", "/api/dagu/dags/ext-biz-%2e%2e/x"]];
-  for (const [method, p] of denied) assert.equal(permitted("biz", method, p), false, `${method} ${p}`);
-  assert.equal(permitted("Biz", "GET", "/api/ext/biz/x"), false);
-  assert.equal(permittedDag("biz", "ext-biz-team"), true);
-  assert.equal(permittedDag("biz", "ext-biz"), false);
+  for (const [method, p] of denied) assert.equal(permitted("biz", method, p, owned), false, `${method} ${p}`);
+  assert.equal(permitted("Biz", "GET", "/api/ext/biz/x", owned), false);
+  assert.equal(permittedDag("biz", "ext-biz-team", owned), true);
+  assert.equal(permittedDag("biz", "ext-biz", owned), false);
+  // Ownership is the inventory's exact list, never the name prefix.
+  assert.equal(permittedDag("biz", "ext-biz-other", owned), false);
+  assert.equal(permittedDag("biz", "ext-biz-team"), false);
+  assert.equal(permittedDag("biz", "ext-other-team", new Set(["ext-other-team"])), false);
   assert.deepEqual(accessFrom({ status: 204, body: "" }), { state: "unmanaged" });
   assert.equal(accessFrom({ status: 200, body: JSON.stringify({ capabilities: ["a", 3], admin: true }) }).capabilities.length, 1);
   assert.equal(accessFrom({ status: 200, body: "{}" }).state, "no-access");
@@ -93,7 +98,7 @@ test("host CLI: a view reaches only its own extension, its workflows and the pan
 });
 
 test("installer: slot C views are copied only when declared and changed, kept per environment and removed with their extension", async () => {
-  const { sync, envKey } = await load("ext-views.mjs");
+  const { sync, modName } = await load("ext-views.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fyso-views-"));
   const project = (name) => {
     const root = path.join(dir, name);
@@ -113,7 +118,7 @@ test("installer: slot C views are copied only when declared and changed, kept pe
   try {
     const home = path.join(dir, "Herdr App");
     const p1 = project("one"), p2 = project("two");
-    const mod1 = `fyso-x-biz-overview-${envKey("p1")}`, mod2 = `fyso-x-biz-overview-${envKey("p2")}`;
+    const mod1 = modName("p1", "biz", "overview"), mod2 = modName("p2", "biz", "overview");
     assert.notEqual(mod1, mod2);
     const first = sync({ root: p1.root, home, id: "p1" });
     assert.deepEqual(first.views, [{ ext: "biz", page: "overview", mod: mod1, changed: true }]);
@@ -149,6 +154,83 @@ test("installer: slot C views are copied only when declared and changed, kept pe
     assert.deepEqual(JSON.parse(cli.stdout).views, [{ ext: "biz", page: "overview", mod: mod2, changed: false }]);
     // The host CLI runs too: a malformed call fails instead of exiting 0 without an answer.
     assert.equal(spawnSync(process.execPath, [path.join(mods, "ext-host.mjs"), "../evil", "access"], { env, encoding: "utf8" }).status, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A project folder with the framework's real inventory script, for the inventory-backed tests.
+function fixtureProject(root) {
+  const put = (file, text) => { const p = path.join(root, file); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+  for (const file of ["extensions.cjs", "which.cjs"]) put(`framework/scripts/${file}`, fs.readFileSync(path.join(__dirname, "..", "template", "framework", "scripts", file)));
+  return put;
+}
+
+test("host CLI: `api` and `run` take workflow ownership from the inventory, not from a shared id prefix", async () => {
+  const { perform, ownedWorkflows } = await load("ext-host.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fyso-host-"));
+  try {
+    const put = fixtureProject(dir);
+    for (const ext of ["sales", "sales-ops"]) put(`.copier-answers.ext-${ext}.yml`, "_commit: v1\n");
+    put("project/workflows/ext-sales-report.yaml", "steps: []\n");
+    put("project/workflows/ext-sales-ops-sync.yaml", "steps: []\n");
+    assert.deepEqual([...ownedWorkflows(dir, "sales")], ["ext-sales-report"]);
+    assert.deepEqual([...ownedWorkflows(dir, "sales-ops")], ["ext-sales-ops-sync"]);
+    const calls = [];
+    const client = { request: async (method, p) => {
+      calls.push(`${method} ${p}`);
+      if (p.includes("/enqueue")) return { status: 200, body: JSON.stringify({ dagRunId: "r1" }) };
+      if (p.endsWith("/outputs")) return { status: 200, body: JSON.stringify({ outputs: { result: "{\"ok\":true}" } }) };
+      if (p.includes("/dag-runs/")) return { status: 200, body: JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }) };
+      return { status: 200, body: "{}" };
+    } };
+    const call = (args) => perform({}, args, { root: dir, client });
+    // `run`: own workflow and shared workflow pass; the other extension's never reaches the gateway.
+    assert.deepEqual(await call(["sales", "run", "ext-sales-report", "result"]), { status: "succeeded", id: "r1", output: { ok: true } });
+    assert.equal((await call(["sales", "run", "fyso-bots-plan", "result"])).status, "succeeded");
+    calls.length = 0;
+    await assert.rejects(call(["sales", "run", "ext-sales-ops-sync", "result"]), /workflow/);
+    await assert.rejects(call(["sales", "run", "ext-sales-unknown", "result"]), /workflow/);
+    // `api`: the same rule on the Dagu paths.
+    await assert.rejects(call(["sales", "api", "POST", "/api/dagu/dags/ext-sales-ops-sync/enqueue"]), /path/);
+    await assert.rejects(call(["sales", "api", "GET", "/api/dagu/dag-runs/ext-sales-ops-sync/r1"]), /path/);
+    assert.deepEqual(calls, []);
+    assert.equal((await call(["sales", "api", "GET", "/api/dagu/dag-runs/ext-sales-report/r1"])).status, 200);
+    assert.equal((await call(["sales-ops", "api", "POST", "/api/dagu/dags/ext-sales-ops-sync/enqueue"])).status, 200);
+    assert.equal((await call(["sales-ops", "api", "POST", "/api/dagu/dags/fyso-bots-apply/enqueue"])).status, 200);
+    await assert.rejects(call(["sales-ops", "run", "ext-sales-report", "result"]), /workflow/);
+    // Without a readable inventory only the shared workflows remain.
+    assert.deepEqual([...ownedWorkflows(path.join(dir, "missing"), "sales")], []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("installer: views whose ids share a dash-joined label keep separate mod folders", async () => {
+  const { sync, modName } = await load("ext-views.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fyso-views-"));
+  try {
+    const root = path.join(dir, "project"), home = path.join(dir, "home");
+    const put = fixtureProject(root);
+    const view = (ext, page, body) => {
+      put(`.copier-answers.ext-${ext}.yml`, "_commit: v1\n");
+      put(`extensions/${ext}/panel/${page}.html`, "<p></p>\n");
+      put(`extensions/${ext}/pages/${page}.yaml`, `name: X\nurl: /extensions/${ext}/panel/${page}.html\nherdr: "herdr/${page}"\n`);
+      put(`extensions/${ext}/herdr/${page}/mod.json`, "{}");
+      put(`extensions/${ext}/herdr/${page}/main.js`, body);
+    };
+    view("sales", "ops-board", "export default 'sales';\n");
+    view("sales-ops", "board", "export default 'sales-ops';\n");
+    assert.notEqual(modName("p1", "sales", "ops-board"), modName("p1", "sales-ops", "board"));
+    const { views } = sync({ root, home, id: "p1" });
+    assert.equal(views.length, 2);
+    assert.equal(new Set(views.map((v) => v.mod)).size, 2);
+    for (const { ext, mod } of views) {
+      assert.equal(fs.readFileSync(path.join(home, "mods", mod, "main.js"), "utf8"), `export default '${ext}';\n`);
+    }
+    // A second read keeps both, unchanged, and removes neither.
+    assert.deepEqual(sync({ root, home, id: "p1" }).views.map((v) => v.changed), [false, false]);
+    assert.equal(fs.readdirSync(path.join(home, "mods")).length, 2);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
