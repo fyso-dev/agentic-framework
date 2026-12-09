@@ -69,6 +69,17 @@ test('orphaned app access is never assigned to a same-named bot in another team'
   assert.equal((await operate('restore',{},env,request,()=>{})).restored,0);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+test('a connected app with a long native slug is listed to bots as available',async()=>{
+ const slug='a'.repeat(65),env={FYSO_ROOT:os.tmpdir(),FYSO_DATA:path.join(os.tmpdir(),'fyso-app-access-long'),FYSO_OMB_PORT:'19447'};
+ const request=async url=>{
+  if(url.endsWith('bots?messages=0'))return {ok:true,json:async()=>({bots:[{id:'bot',name:'Assistant'}]})};
+  if(url.endsWith('connectors/connected'))return {ok:true,json:async()=>({configured:true,inventoryComplete:true,services:{[slug]:{connected:true}}})};
+  throw Error('unexpected '+url);
+ };
+ const read=await operate('read',{botId:'bot'},env,request);
+ assert.equal(read.inventoryComplete,true);assert.deepEqual(read.available,[slug]);
+ assert.deepEqual(read.apps,[{slug,connected:true,access:'write'}]);
+});
 test('Composio saved from the panel is listed to bots as their available apps (#185)',async()=>{
  const {configure}=require('../template/framework/scripts/composio-setup.cjs');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-app-access-panel-')),key='ak_fixture-panel-key-not-a-credential';

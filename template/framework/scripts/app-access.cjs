@@ -16,7 +16,8 @@ function effectiveApps(bot,services,configured=true) {
   if(!configured)return [];
   const slugs=new Set([...Object.entries(services).filter(([,s])=>s?.connected||s?.pending||s?.accounts?.length).map(([slug])=>slug),
     ...Object.keys(bot.connectorScopes?.apps||{}),...Object.keys(bot.connectorTools||{})]);
-  return [...slugs].filter(slug=>slugPattern.test(slug)).sort().map(slug=>({slug,connected:services[slug]?.connected===true,access:access(bot,slug)}));
+  // Reads list every slug OMB reports; slugPattern only guards write requests (patchFor).
+  return [...slugs].sort().map(slug=>({slug,connected:services[slug]?.connected===true,access:access(bot,slug)}));
 }
 function patchFor(bot,services,changes) {
   if(!changes||typeof changes!=='object'||Array.isArray(changes)||!Object.keys(changes).length||Object.keys(changes).length>200)throw Error('invalid app changes');
