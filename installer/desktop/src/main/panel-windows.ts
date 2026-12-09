@@ -14,6 +14,8 @@ import { loopback } from "../biz/loopback.ts";
 import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
+import type { PanelToolbar } from "../shared/api.ts";
+import { browserUrl, forceReload, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
   readonly id: string;
@@ -43,14 +45,14 @@ function panelOrigin(url: string, panelUrl: string): boolean {
 }
 
 /** The size the window grows to, at least, when it shows a panel (the list is smaller). */
-// Keep this in sync with the desktop renderer’s panel toolbar height.
-const TOOLBAR_HEIGHT = 56;
 const PANEL_SIZE = { width: 1280, height: 860 };
 
 export class PanelWindows {
   #view: WebContentsView | null = null;
   #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
+  /** The environment being signed in to before its panel shows; the toolbar already serves it. */
+  #opening: PanelTarget | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
   #shown = false;
   readonly #window: () => BrowserWindow;
@@ -80,10 +82,19 @@ export class PanelWindows {
     return this.#shown ? (this.#target?.id ?? null) : null;
   }
 
-  get toolbarVisible(): boolean {
+  /**
+   * The window's toolbar: shown over every panel, also while it is blank or still signing in, so
+   * reloading, the browser and the selector stay at hand; "Back to panel" when an embedded app
+   * took the view away from the panel's own site.
+   */
+  get toolbar(): PanelToolbar {
+    const target = this.#target;
+    const opening = !!this.#opening && this.#opening === target;
+    const visible = !!target && (this.#shown || opening);
     const contents = this.#view?.webContents;
-    return this.#shown && !!this.#target && !!contents && !contents.isDestroyed()
-      && !panelOrigin(contents.getURL(), this.#target.panelUrl);
+    const embedded = this.#shown && !!target && !!contents && !contents.isDestroyed()
+      && !!contents.getURL() && !panelOrigin(contents.getURL(), target.panelUrl);
+    return { visible, current: visible ? target.id : null, embedded, opening };
   }
 
   /** Whether an IPC call comes from the panel while it shows its environment's site. */
@@ -96,7 +107,20 @@ export class PanelWindows {
     const view = this.#ensure();
     const reuse = !reset && this.#target?.id === target.id && panelOrigin(view.webContents.getURL(), target.panelUrl);
     this.#target = target;
-    const ses = view.webContents.session;
+    this.#opening = target;
+    this.#attach();
+    this.#updateToolbar();
+    try {
+      return await this.#open(view, target, reuse);
+    } finally {
+      if (this.#opening === target) {
+        this.#opening = null;
+        this.#updateToolbar();
+      }
+    }
+  }
+
+  async #open(view: WebContentsView, target: PanelTarget, reuse: boolean): Promise<PanelSignIn | "shown"> {
     const result = await this.#signIn(view, target);
     let reload = !reuse || result !== "already";
     if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
@@ -115,6 +139,27 @@ export class PanelWindows {
   /** Use the registered panel URL even when an embedded app took over the whole view. */
   async returnToPanel(): Promise<void> {
     if (this.#shown && this.#target) await this.open({ ...this.#target }, { reset: true });
+  }
+
+  /**
+   * Reload the panel without the HTTP cache (panel-toolbar.ts), keeping its cookies and local
+   * storage. Still signing in, or never shown: open it again from its registered address.
+   */
+  async reload(): Promise<void> {
+    const target = this.#target;
+    const view = this.#view;
+    if (!target || !this.toolbar.visible) return;
+    if (!this.#shown || !view || view.webContents.isDestroyed()) {
+      await this.open({ ...target }, { reset: true });
+      return;
+    }
+    await forceReload(view.webContents, target.panelUrl).catch((error) => console.error(`panel ${target.id}: reload:`, (error as Error).message));
+  }
+
+  /** The shown environment's own panel address in the system's default browser. */
+  async openInBrowser(): Promise<void> {
+    const url = this.toolbar.visible ? browserUrl(this.#target?.panelUrl) : null;
+    if (url) await shell.openExternal(url);
   }
 
   /** Renew only the current panel's gateway session, using the registered environment. */
@@ -178,11 +223,17 @@ export class PanelWindows {
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
   hide(): void {
+    if (this.#opening && !this.#shown) {
+      // Back to the list while still signing in: the toolbar leaves; the panel shows once ready.
+      this.#opening = null;
+      if (this.#host && !this.#host.isDestroyed()) this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
+    }
     if (!this.#shown) return;
     this.#shown = false;
+    this.#opening = null;
     if (this.#host && !this.#host.isDestroyed() && this.#view) {
       this.#host.contentView.removeChildView(this.#view);
-      this.#host.webContents.send("fyso:panel-toolbar-visible", false);
+      this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
       this.#host.setTitle(this.#appTitle());
       this.#host.webContents.focus();
     }
@@ -228,16 +279,16 @@ export class PanelWindows {
   }
 
   #updateToolbar(): void {
-    if (!this.#shown || !this.#host || this.#host.isDestroyed()) return;
+    if (!this.#host || this.#host.isDestroyed()) return;
     this.#fit();
-    this.#host.webContents.send("fyso:panel-toolbar-visible", this.toolbarVisible);
+    this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
   }
 
   #fit(): void {
     const host = this.#host;
-    if (!host || host.isDestroyed() || !this.#view) return;
+    if (!host || host.isDestroyed() || !this.#view || !this.#shown) return;
     const { width, height } = host.getContentBounds();
-    const y = this.toolbarVisible ? TOOLBAR_HEIGHT : 0;
+    const y = TOOLBAR_HEIGHT;
     this.#view.setBounds({ x: 0, y, width, height: Math.max(0, height - y) });
   }
 

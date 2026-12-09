@@ -28,6 +28,8 @@ const t = i18next.t.bind(i18next);
 document.documentElement.lang = texts.lng;
 document.title = t("app.title");
 for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(/** @type {string} */ (el.getAttribute("data-i18n")));
+for (const el of document.querySelectorAll("[data-i18n-title]")) el.setAttribute("title", t(/** @type {string} */ (el.getAttribute("data-i18n-title"))));
+for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(/** @type {string} */ (el.getAttribute("data-i18n-label"))));
 
 const list = /** @type {HTMLElement} */ (document.getElementById("list"));
 const notice = /** @type {HTMLElement} */ (document.getElementById("notice"));
@@ -38,17 +40,62 @@ function byId(id) {
   return /** @type {HTMLElement} */ (document.getElementById(id));
 }
 
+// The toolbar over a panel (src/main/panel-windows.ts): back to the panel when an embedded app
+// took the view, force reload, the panel in the browser and the environment selector.
 const returnToPanel = /** @type {HTMLButtonElement} */ (byId("return-to-panel"));
-/** @param {boolean} visible */
-function showPanelToolbar(visible) {
-  document.body.classList.toggle("panel-open", visible);
-  returnToPanel.hidden = !visible;
+const reloadPanel = /** @type {HTMLButtonElement} */ (byId("reload-panel"));
+const openInBrowser = /** @type {HTMLButtonElement} */ (byId("open-panel-in-browser"));
+const panelControls = byId("panel-controls");
+const panelEnvironment = /** @type {HTMLSelectElement} */ (byId("panel-environment"));
+const panelOpening = byId("panel-opening");
+/** @type {import("../shared/api.ts").PanelToolbar} */
+let panelToolbar = { visible: false, current: null, embedded: false, opening: false };
+/** @type {readonly EnvironmentView[]} */
+let toolbarEnvironments = [];
+
+function renderPanelEnvironments() {
+  const options = toolbarEnvironments.map((e) => {
+    const selectable = e.state === "running" || e.state === "stopped" || e.state === "failed";
+    const option = el("option", { value: e.id }, e.state === "running" ? e.name : `${e.name} (${t(`state.${e.state}`)})`);
+    /** @type {HTMLOptionElement} */ (option).disabled = !selectable && e.id !== panelToolbar.current;
+    return option;
+  });
+  panelEnvironment.replaceChildren(...options);
+  panelEnvironment.value = panelToolbar.current ?? "";
 }
-fyso.onPanelToolbarVisible(showPanelToolbar);
-void fyso.panelToolbarVisible().then(showPanelToolbar);
-returnToPanel.addEventListener("click", () => {
-  returnToPanel.disabled = true;
-  void fyso.returnToPanel().finally(() => { returnToPanel.disabled = false; });
+
+/** @param {import("../shared/api.ts").PanelToolbar} toolbar */
+function showPanelToolbar(toolbar) {
+  panelToolbar = toolbar;
+  document.body.classList.toggle("panel-open", toolbar.visible);
+  panelControls.hidden = !toolbar.visible;
+  reloadPanel.hidden = openInBrowser.hidden = !toolbar.visible;
+  returnToPanel.hidden = !toolbar.visible || !toolbar.embedded;
+  panelOpening.hidden = !toolbar.opening;
+  renderPanelEnvironments();
+}
+fyso.onPanelToolbar(showPanelToolbar);
+void fyso.panelToolbar().then((toolbar) => toolbar && showPanelToolbar(toolbar));
+fyso.onSnapshot((snapshot) => {
+  toolbarEnvironments = snapshot.environments;
+  renderPanelEnvironments();
+});
+/**
+ * @param {HTMLButtonElement | HTMLSelectElement} control
+ * @param {() => Promise<unknown>} action
+ */
+function busyWhile(control, action) {
+  control.disabled = true;
+  void action().finally(() => { control.disabled = false; });
+}
+returnToPanel.addEventListener("click", () => busyWhile(returnToPanel, () => fyso.returnToPanel()));
+reloadPanel.addEventListener("click", () => busyWhile(reloadPanel, () => fyso.reloadPanel()));
+openInBrowser.addEventListener("click", () => busyWhile(openInBrowser, () => fyso.openPanelInBrowser()));
+panelEnvironment.addEventListener("change", () => {
+  const id = panelEnvironment.value;
+  if (!id || id === panelToolbar.current) return;
+  // Until the other panel shows, the selector keeps naming the one on screen.
+  busyWhile(panelEnvironment, () => fyso.switchPanel(id).finally(() => renderPanelEnvironments()));
 });
 
 /** @type {"list" | "new"} */
