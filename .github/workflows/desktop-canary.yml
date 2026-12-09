@@ -1,14 +1,20 @@
 name: Desktop app canary release
 # The canary channel (D114): the desktop app built with FYSO_CHANNEL=canary from any git ref
 # (default: the rolling integration branch `canary`), so it installs next to the stable app as
-# "Fyso Canary". One dispatch builds every system with desktop.yml, publishes the runtime bundles
-# of the same commit to the rolling `fyso-runtime-canary` manifest (runtime-bundle.yml), and
-# replaces the rolling prerelease `desktop-canary` with the packages and their update feeds
+# "Fyso Canary". One dispatch runs the framework checks of that commit, then builds every system
+# with desktop.yml, publishes the runtime bundles of the same commit to the rolling
+# `fyso-runtime-canary` manifest (runtime-bundle.yml), and replaces the rolling prerelease
+# `desktop-canary` with the packages and their update feeds
 # (installer/desktop/scripts/publish-preview.sh --canary). Stable releases are never touched.
 # macOS packages are signed only when the repository has a certificate, and not notarized yet,
 # as for stable. With `live`, the packages are built after the runtime is published, and each
-# system creates an environment through it before anything is published. canary-sync.yml calls
-# this after every sync it pushed.
+# system creates an environment through it before anything is published.
+#
+# Dispatch it on the canary branch (`gh workflow run desktop-canary.yml --ref canary`), so canary's
+# version of this file runs; GitHub lists a dispatchable workflow only when it exists on the default
+# branch, so main keeps one with the same inputs. canary-sync.yml (on main) dispatches it after
+# every sync, and on its daily and manual runs. A run of `canary` dispatched
+# on `canary` opens, updates or closes the issue "canary: tests failing".
 on:
   workflow_dispatch:
     inputs:
@@ -18,14 +24,6 @@ on:
         default: canary
       live:
         description: Create an environment from each package through the canary runtime first
-        type: boolean
-        default: true
-  workflow_call:
-    inputs:
-      ref:
-        type: string
-        default: canary
-      live:
         type: boolean
         default: true
 permissions:
@@ -53,14 +51,19 @@ jobs:
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$REF is not a commit of $GH_REPO"; exit 1; }
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           # Canary's own feed: its versions only compare with each other (electron-updater), and
-          # must grow whether a dispatch or canary-sync.yml publishes (each has its own run
-          # numbers): 0.<days since 2026-01-01>.<seconds of the UTC day / 2>. Every part stays
+          # must grow whoever dispatches it (each workflow has its own run numbers): 0.<days since 2026-01-01>.<seconds of the UTC day / 2>. Every part stays
           # below 65536, as Windows version resources need.
           now=$(date -u +%s)
           echo "version=0.$(( (now - 1767225600) / 86400 )).$(( now % 86400 / 2 ))" >> "$GITHUB_OUTPUT"
           echo "Canary from $REF: $revision" >> "$GITHUB_STEP_SUMMARY"
-  runtime:
+  checks:
+    # This commit's own framework checks (the version of framework-checks.yml on this branch).
     needs: resolve
+    uses: ./.github/workflows/framework-checks.yml
+    with:
+      ref: ${{ needs.resolve.outputs.revision }}
+  runtime:
+    needs: [resolve, checks]
     uses: ./.github/workflows/runtime-bundle.yml
     permissions:
       contents: write
@@ -69,7 +72,7 @@ jobs:
       revision: ${{ needs.resolve.outputs.revision }}
   build:
     # The live create installs through fyso-runtime-canary, so that must name this commit first.
-    needs: [resolve, runtime]
+    needs: [resolve, checks, runtime]
     uses: ./.github/workflows/desktop.yml
     secrets: inherit
     with:
@@ -78,7 +81,7 @@ jobs:
       ref: ${{ needs.resolve.outputs.revision }}
       runtime_bundle: ${{ inputs.live }}
   publish:
-    needs: [resolve, runtime, build]
+    needs: [resolve, checks, runtime, build]
     if: github.repository == 'fyso-dev/agentic-framework'
     runs-on: ubuntu-24.04
     permissions:
@@ -101,3 +104,52 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REVISION: ${{ needs.resolve.outputs.revision }}
         run: bash installer/desktop/scripts/publish-preview.sh --canary dist "$REVISION"
+  report:
+    # Only the rolling branch itself has an issue: a run of `canary` dispatched on `canary`.
+    needs: [resolve, checks, runtime, build, publish]
+    if: always() && github.repository == 'fyso-dev/agentic-framework' && github.ref == 'refs/heads/canary' && inputs.ref == 'canary'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Open, update or close the tests issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "canary: tests failing"
+          RESOLVE: ${{ needs.resolve.result }}
+          CHECKS: ${{ needs.checks.result }}
+          RUNTIME: ${{ needs.runtime.result }}
+          BUILD: ${{ needs.build.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          REVISION: ${{ needs.resolve.outputs.revision || github.sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$CHECKS" = success ] && [ "$PUBLISH" = success ]; then
+            bash scripts/canary-issue.sh close "$TITLE" "canary at $REVISION passes its checks and was published: $RUN"
+            exit 0
+          fi
+          # A newer dispatch cancelled this one (or a person did): it says nothing about canary.
+          for result in "$RESOLVE" "$CHECKS" "$RUNTIME" "$BUILD" "$PUBLISH"; do
+            if [ "$result" = cancelled ]; then echo "Cancelled; the issue is left as it is."; exit 0; fi
+          done
+          body="$RUNNER_TEMP/tests.md"
+          {
+            echo "\`canary\` at $REVISION does not pass, so no Fyso Canary was published from it."
+            echo
+            echo "- Resolve the commit: $RESOLVE"
+            echo "- Framework checks: $CHECKS"
+            echo "- Canary runtime bundles: $RUNTIME"
+            echo "- Desktop build and live create: $BUILD"
+            echo "- Publication: $PUBLISH"
+            echo
+            echo "Run: $RUN"
+            echo
+            echo "Fix it on the branch that brought the change, merge it into \`canary\` again, or run **Canary sync** once fixed; the next green run closes this issue."
+          } > "$body"
+          bash scripts/canary-issue.sh open "$TITLE" "$body"

@@ -1,10 +1,12 @@
 name: Framework checks
 on:
+  # Lets a person (or a script) run the checks on any branch, such as the rolling canary.
+  workflow_dispatch:
   pull_request:
   push:
     # canary: the rolling integration branch (D114); its merges by hand are checked too.
     branches: [main, canary]
-  # canary-sync.yml checks the canary commit it pushed (a push by GITHUB_TOKEN starts no workflow).
+  # desktop-canary.yml checks the commit it publishes before anything is built from it.
   workflow_call:
     inputs:
       ref:
