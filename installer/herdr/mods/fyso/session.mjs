@@ -10,12 +10,12 @@
 // with FYSO_HERDR_HOME (the Herdr app home), FYSO_HERDR_ENV (the environment id) and
 // FYSO_HERDR_PANEL (its panel URL). Prints one JSON line; never a cookie or a password.
 import { execFile } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clientFromEnv } from "./gateway.mjs";
+import { clientFromEnv, sessionFiles } from "./gateway.mjs";
 import { stopTunnel } from "./tunnel.mjs";
-import { discover, forgetGrant, logout, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
+import { discover, forgetGrant, grantFiles, logout, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
 import { accessState, REMOTE_SHELL, remoteScript } from "./lib.js";
 import { signInToPanel } from "./shared/panel-sign-in.ts";
 import { bizPanelSession } from "./shared/panel-biz-session.ts";
@@ -38,15 +38,22 @@ function returnPage(ok) {
   return `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font-family:system-ui;padding:48px">${escaped}</body>`;
 }
 
+/** The project's admin user name, as copier.yml validates it. */
+const ADMIN_USER = /^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/;
+/** On a remote environment, the admin user read on that machine together with its password. */
+let remoteUser = null;
+
 /**
  * The project's panel password (D64, `mise run web-auth:password`), kept in memory only. On a remote
  * environment it is read on that machine through `hc exec --on`, in its interactive login shell
- * (mise is on the PATH only there); only the command goes in argv, the password comes back on stdout.
+ * (mise is on the PATH only there), together with that project's `FYSO_ADMIN_USER`: the pair belongs
+ * to the remote project, not to this computer. Only the command goes in argv; the values come back on stdout.
  */
 function password() {
+  const script = 'printf "%s\\n" "$FYSO_ADMIN_USER"; exec mise run -q web-auth:password';
   const [program, ...args] = remote
     ? ["hc", "exec", "--on", remote.machine, "--timeout", "60", "--", "sh", ...REMOTE_SHELL,
-      remoteScript(["mise", "run", "-q", "web-auth:password"], env.FYSO_HERDR_FOLDER)]
+      remoteScript(["mise", "exec", "--", "sh", "-c", script], env.FYSO_HERDR_FOLDER)]
     : ["mise", "run", "-q", "web-auth:password"];
   return new Promise((resolve) => {
     execFile(program, args, { timeout: 60_000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
@@ -54,8 +61,15 @@ function password() {
         const text = String(stderr);
         return resolve(text.includes("is not stored") ? { kind: "not-stored" } : /shared (web )?login/.test(text) ? { kind: "shared" } : { kind: "failed" });
       }
-      const value = String(stdout).split(/\r?\n/).filter(Boolean).at(-1) ?? "";
+      // An interactive remote shell may print its own noise first: the values are the last lines.
+      const lines = String(stdout).split(/\r?\n/).filter(Boolean);
+      const value = lines.at(-1) ?? "";
       const bytes = Buffer.byteLength(value);
+      if (remote) {
+        const user = lines.at(-2) ?? "";
+        if (!ADMIN_USER.test(user)) return resolve({ kind: "failed" });
+        remoteUser = user;
+      }
       resolve(bytes > 0 && bytes <= 72 ? { kind: "read", password: value } : { kind: "failed" });
     });
   });
@@ -66,9 +80,11 @@ function openBrowser(url) {
   return new Promise((resolve, reject) => execFile(command, [url], (error) => (error ? reject(error) : resolve())));
 }
 
-const client = clientFromEnv(env);
-const panel = client.origin;
-const remote = client.remote ? JSON.parse(env.FYSO_HERDR_REMOTE) : null;
+// A remote environment whose machine is gone from `hc` has no SSH target: only `forget` works then.
+let client = null;
+try { client = clientFromEnv(env); } catch {}
+const panel = client?.origin;
+const remote = client?.remote ? JSON.parse(env.FYSO_HERDR_REMOTE) : null;
 
 async function webLogin() {
   return signInToPanel(panel, env.FYSO_ADMIN_USER || "admin", {
@@ -77,7 +93,11 @@ async function webLogin() {
       return { status: answer.status, url: answer.url };
     },
     password,
-    login: async (url, body) => (await client.url("POST", url, { body })).status,
+    // Over SSH the user is the remote project's own, read with its password (see `password`).
+    login: async (url, body) => {
+      const sent = remoteUser ? JSON.stringify({ ...JSON.parse(body), username: remoteUser }) : body;
+      return (await client.url("POST", url, { body: sent })).status;
+    },
   });
 }
 
@@ -196,20 +216,31 @@ async function end() {
   return { result: "signed-out" };
 }
 
-/** Removing a remote environment: revoke the grant (best effort), stop its tunnel, delete its jar, state and grant. */
+/**
+ * Removing a remote environment: revoke the grant (best effort, only with a reachable target), stop
+ * its tunnel, delete its jar, state and grant. The local cleanup needs no SSH target, so a machine
+ * no longer in `hc` can still be forgotten. "forgotten" only when the files are really gone.
+ */
 async function forget() {
-  if (remote && readGrant(client.grant())) await logout({ transport: client.raw, files: client.grant() });
-  forgetGrant(client.grant());
-  if (remote) stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
-  client.forget();
-  rmSync(client.files.state, { force: true });
-  return { result: "forgotten" };
+  const home = env.FYSO_HERDR_HOME;
+  const id = env.FYSO_HERDR_ENV;
+  const grant = grantFiles(home, id);
+  const session = sessionFiles(home, id);
+  if (remote && readGrant(grant)) {
+    try { await logout({ transport: client.raw, files: grant }); } catch {}
+  }
+  forgetGrant(grant);
+  if (env.FYSO_HERDR_REMOTE) stopTunnel({ home, id });
+  rmSync(session.jar, { force: true });
+  rmSync(session.state, { force: true });
+  const left = [grant.file, session.jar, session.state].some((file) => existsSync(file));
+  return { result: left ? "failed" : "forgotten" };
 }
 
 const commands = { status, "sign-in": signIn, "sign-out": signOut, forget };
 try {
   const command = commands[process.argv[2]];
-  if (!command) throw new Error("command");
+  if (!command || (!client && command !== forget)) throw new Error("command");
   console.log(JSON.stringify(await command()));
 } catch {
   console.log(JSON.stringify({ state: "unreachable", result: "failed" }));

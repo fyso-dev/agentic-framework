@@ -850,16 +850,22 @@ export default class Fyso extends View {
   /** Forgets a remote environment: its list entry, tunnel, grant, jar and state. */
   async removeRemoteEnvironment(project) {
     if (!project?.machine) return;
-    await session(project, "forget").catch(() => null);
+    // The helper's cleanup needs no SSH target: a machine gone from `hc` is still forgotten.
+    const forgotten = (await session(project, "forget").catch(() => null))?.result === "forgotten";
+    const homes = this.remoteCache?.homes ?? {};
     const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const next = removeRemote(current, project.id, this.remoteCache?.homes ?? {});
+    const next = removeRemote(current, project.id, homes);
     if (next.length !== current.length) {
       await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
     }
+    // Confirm only what is verified: the files are gone and the list read back has no entry.
+    const after = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+    const listed = removeRemote(after, project.id, homes).length !== after.length;
     accessCache.delete(projectKey(project));
     detailCache.delete(projectKey(project));
     if (this.remoteCache) this.remoteCache.at = 0;
-    notify({ title: this.t("remote.removed", { name: project.name }), level: "success" });
+    const ok = forgotten && !listed;
+    notify({ title: this.t(ok ? "remote.removed" : "remote.removeFailed", { name: project.name }), level: ok ? "success" : "error" });
   }
 
   stateOf(project) {

@@ -51,6 +51,16 @@ function writeTunnel(files, state) {
   writeFileSync(files.state, JSON.stringify(state) + "\n", { mode: 0o600 });
 }
 
+/** Whether the state file is this supervisor's: only its owner rewrites or deletes it. */
+export function ownsTunnel(files, pid = process.pid) {
+  return readTunnel(files)?.pid === pid;
+}
+
+/** Deletes the state file only when `pid` owns it (another supervisor may have taken over). */
+export function releaseTunnel(files, pid = process.pid) {
+  if (ownsTunnel(files, pid)) rmSync(files.state, { force: true });
+}
+
 const realDeps = {
   spawn: nodeSpawn,
   alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } },
@@ -77,8 +87,10 @@ const realDeps = {
 export async function supervise({ files, target, remotePort, stopped = () => false, idleMs = IDLE_MS, onChild = () => {} }, deps = realDeps) {
   let localPort = await deps.freePort();
   let pause = 1000;
-  for (;;) {
+  for (let run = 0; ; run += 1) {
     if (stopped()) return;
+    // After the first run, a state file that is not ours means another supervisor owns the tunnel.
+    if (run > 0 && !ownsTunnel(files)) return;
     const startedAt = deps.now();
     writeTunnel(files, { pid: process.pid, port: localPort, target, remotePort, startedAt });
     const child = deps.spawn("ssh", tunnelArgv({ target, localPort, remotePort }), { stdio: "ignore" });
@@ -90,7 +102,7 @@ export async function supervise({ files, target, remotePort, stopped = () => fal
         await deps.sleep(10_000);
         let touched = startedAt;
         try { touched = statSync(files.state).mtimeMs; } catch { return true; }
-        if (stopped() || deps.now() - touched > idleMs) { idle = true; return true; }
+        if (stopped() || !ownsTunnel(files) || deps.now() - touched > idleMs) { idle = true; return true; }
       }
     })();
     const result = await Promise.race([exited.then(() => "exit"), watch.then(() => "idle")]);
@@ -108,7 +120,7 @@ export async function supervise({ files, target, remotePort, stopped = () => fal
 }
 
 /** The local port of this environment's tunnel, starting its supervisor when none is alive. */
-export async function ensureTunnel({ home, id, target, remotePort, script = fileURLToPath(import.meta.url), waitMs = 20_000 }, deps = realDeps) {
+export async function ensureTunnel({ home, id, target, remotePort, script = fileURLToPath(import.meta.url), waitMs = 20_000, publishMs = 5000 }, deps = realDeps) {
   const files = tunnelFiles(home, id);
   tunnelArgv({ target, localPort: 1, remotePort }); // validates both
   ensureDir(files.dir);
@@ -146,6 +158,9 @@ export async function ensureTunnel({ home, id, target, remotePort, script = file
         const child = deps.spawn(process.execPath, [script, "serve", home, id, target, String(remotePort)],
           { detached: true, stdio: "ignore", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
         child.unref?.();
+        // Keep the lock until the new supervisor has published its state: a caller arriving now
+        // then sees it alive and waits for it instead of starting a second one.
+        for (let waited = 0; waited < publishMs && !usable(readTunnel(files)); waited += 50) await deps.sleep(50);
       }
     } finally {
       try { rmdirSync(files.lock); } catch {}
@@ -169,11 +184,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const files = tunnelFiles(home, id);
     let stop = false;
     let ssh = null;
-    const quit = () => { stop = true; try { ssh?.kill(); } catch {} rmSync(files.state, { force: true }); process.exit(0); };
+    const quit = () => { stop = true; try { ssh?.kill(); } catch {} releaseTunnel(files); process.exit(0); };
     process.on("SIGTERM", quit);
     process.on("SIGINT", quit);
     await supervise({ files, target, remotePort: Number(remotePort), stopped: () => stop, onChild: (child) => { ssh = child; } });
-    rmSync(files.state, { force: true });
+    releaseTunnel(files);
   } else if (command === "stop") {
     stopTunnel({ home, id });
   }

@@ -685,10 +685,13 @@ delivery brief.
     operable); `on: <machine>` on the probe, files, `knownAgents`, start/stop, restart, process logs,
     roles, inventory and `space.new`, with remote commands in the machine's `$SHELL -ilc`;
     `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<gateway port>`,
-    BatchMode, ExitOnForwardFailure, keep-alives, restart on drop, idle exit after 15 min);
+    BatchMode, ExitOnForwardFailure, keep-alives, restart on drop, idle exit after 15 min; the start
+    lock is held until the new supervisor publishes its state, and a supervisor rewrites or deletes
+    that state only while it owns it);
     `gateway.mjs` sends every request to the tunnel's local end with the public `Host`, records
     `Set-Cookie` values itself into the ADR 0007 jar, and uses a bearer grant when there is one;
-    `session.mjs` password login (password read with `hc exec --on`, in memory only) or native sign-in;
+    `session.mjs` password login (the remote project's `FYSO_ADMIN_USER` and password read together
+    with `hc exec --on`, in memory only) or native sign-in;
     `native-auth.mjs` (discovery, PKCE S256, loopback, grant file 0600 in a 0700 folder, refresh,
     logout). Strings in `locales/{es,en}.json`.
   - Tests: `tests/herdr-remote.test.cjs` (tunnel argv and lifecycle with a mocked spawn, cookie
@@ -702,9 +705,12 @@ delivery brief.
 - **Local tabs and removal (added after the first commit):** the workflow-run log tab and the bot
   message tab of a remote environment run the local helper (through the tunnel) in a local companion
   space named `<environment> (local)`, never in the remote space; a process log tab is a terminal of
-  the machine (`mise run logs`). The palette action "Fyso: Remove remote environment" deletes the
+  the machine (`mise run logs`, each line redacted on that machine with the `redactText` rules before
+  it reaches the terminal). The palette action "Fyso: Remove remote environment" deletes the
   person's list entry, revokes the grant at the extension (best effort), stops the tunnel supervisor
-  and deletes the grant, jar and state files (`session.mjs forget`). Tests: `tests/herdr-remote.test.cjs`.
+  and deletes the grant, jar and state files (`session.mjs forget`); the local cleanup needs no SSH
+  target, so a machine gone from `hc` can still be removed, and the shell confirms only after the
+  files are gone and the list read back has no entry. Tests: `tests/herdr-remote.test.cjs`.
 - **Not done in this beta:** herdr-chat for a remote bot (the message tab is used instead);
   an extension's Herdr view for a remote environment; opening the remote panel without a public URL
   (the shell says so); registry entries read from a machine cannot be removed from the shell (only

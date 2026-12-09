@@ -404,7 +404,8 @@ test("a remote environment's log and message tabs run the local helper through t
     assert.equal(last.options.cwd, undefined);
     assert.equal(last.options.on, undefined);
     // A log of a process is a terminal of the machine itself.
-    assert.deepEqual(mod.processLogTab(remote, "caddy", "n/a"), ["mise", "run", "logs", "--", "caddy"]);
+    // ... whose lines are redacted on that machine before they reach the terminal.
+    assert.deepEqual(mod.processLogTab(remote, "caddy", "n/a"), ["mise", "exec", "--", "node", "-e", mod.REMOTE_PROCESS_LOG, "caddy"]);
     // Host commands go to the machine, quoted, in its interactive login shell.
     await mod.hostExec(remote, "mise", ["run", "up"], { cwd: remote.folder });
     const host = stub.calls.at(-1);
@@ -461,6 +462,148 @@ test("removing a remote environment: list entry gone, tunnel stopped, grant, jar
     await exited;
     for (const file of [grant.file, session.jar, session.state, tunnel.state]) assert.equal(fs.existsSync(file), false, file);
     assert.doesNotMatch(run.stdout + run.stderr, /opaque/);
+  } finally {
+    supervisor.kill();
+    server.close();
+    finish(dir);
+  }
+});
+
+// ---- review fixes: tunnel ownership, remote admin user, remote log redaction, removal without target --
+
+test("ensureTunnel: concurrent callers start one supervisor; only the owner deletes the state", async () => {
+  const { ensureTunnel, tunnelFiles, readTunnel, releaseTunnel } = await load("tunnel.mjs");
+  const dir = home();
+  try {
+    const files = tunnelFiles(dir, "env-3");
+    const spawns = [];
+    let pending = false;
+    const deps = {
+      spawn: (command, argv) => { spawns.push(argv); pending = true; return { unref() {} }; },
+      // The detached supervisor publishes its state a moment after it starts.
+      sleep: async () => {
+        if (pending) { pending = false; fs.writeFileSync(files.state, JSON.stringify({ pid: 777, port: 53000, target: "u@h", remotePort: 8500 })); }
+        await new Promise((r) => setImmediate(r));
+      },
+      alive: (pid) => pid === 777, now: () => Date.now(), reachable: async (port) => port === 53000,
+    };
+    const base = { home: dir, id: "env-3", target: "u@h", remotePort: 8500, script: "/x/tunnel.mjs" };
+    assert.deepEqual(await Promise.all([ensureTunnel(base, deps), ensureTunnel(base, deps)]), [53000, 53000]);
+    assert.equal(spawns.length, 1);
+    // A supervisor that does not own the state leaves it; the owner removes it.
+    releaseTunnel(files, 778);
+    assert.equal(readTunnel(files).pid, 777);
+    releaseTunnel(files, 777);
+    assert.equal(fs.existsSync(files.state), false);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("tunnel supervisor: stops when another supervisor took the state over", async () => {
+  const { supervise, tunnelFiles } = await load("tunnel.mjs");
+  const dir = home();
+  try {
+    const files = tunnelFiles(dir, "env-4");
+    const ssh = fakeSsh();
+    const deps = { spawn: ssh.spawn, now: () => Date.now(), freePort: async () => 51010, sleep: () => new Promise((r) => setImmediate(r)) };
+    const done = supervise({ files, target: "u@h", remotePort: 8500 }, deps);
+    await until(() => ssh.children.length === 1);
+    fs.writeFileSync(files.state, JSON.stringify({ pid: process.pid + 1, port: 51011, target: "u@h", remotePort: 8500 }));
+    ssh.children[0].emit("exit", 255);
+    await done;
+    assert.equal(ssh.children.length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(files.state, "utf8")).pid, process.pid + 1);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a remote process log tab redacts each line on the remote machine", async () => {
+  // project.js imports "herdr"; the script is a String.raw literal, so its source text is its value.
+  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "project.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
+  const dir = home();
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "mise"), '#!/bin/sh\necho "args $*"\necho "login password=hunter2 Authorization: Bearer abc.def"\necho "token: s3cr3t" >&2\n', { mode: 0o755 });
+    const { spawnSync } = require("node:child_process");
+    const run = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /args run logs -- caddy/);
+    assert.match(run.stdout, /password=\[redacted\]/);
+    assert.match(run.stdout, /Bearer \[redacted\]/);
+    assert.match(run.stdout, /token=\[redacted\]/);
+    assert.doesNotMatch(run.stdout, /hunter2|abc\.def|s3cr3t/);
+  } finally {
+    finish(dir);
+  }
+});
+
+function runSession(command, env) {
+  const { spawn } = require("node:child_process");
+  const child = spawn(process.execPath, ["--experimental-strip-types", path.join(modDir, "session.mjs"), command], { env: { ...process.env, NODE_NO_WARNINGS: "1", ...env } });
+  const run = { stdout: "", stderr: "" };
+  child.stdout.on("data", (c) => { run.stdout += c; });
+  child.stderr.on("data", (c) => { run.stderr += c; });
+  return new Promise((resolve) => child.once("close", () => resolve(run)));
+}
+
+test("removing a remote environment whose machine is gone from hc still deletes its grant, jar and state", async () => {
+  const { grantFiles, writeGrant } = await load("native-auth.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  try {
+    const id = "r-m-3";
+    const grant = grantFiles(dir, id);
+    writeGrant(grant, { access_token: "opaque", refresh_token: "r", expires_at: Date.now() + 3600_000,
+      token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.jar, "# jar\n");
+    fs.writeFileSync(session.state, "{}");
+    const run = await runSession("forget", { FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_PANEL: "https://panel.skalo.example",
+      FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: null, port: 8500 }) });
+    assert.match(run.stdout, /"result":"forgotten"/, run.stderr);
+    for (const file of [grant.file, session.jar, session.state]) assert.equal(fs.existsSync(file), false, file);
+  } finally {
+    finish(dir);
+  }
+  const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
+  assert.match(main, /result === "forgotten"/);
+  assert.match(main, /"remote\.removeFailed"/);
+});
+
+test("a remote password login sends the remote project's admin user with its password", async () => {
+  const { spawn } = require("node:child_process");
+  const { tunnelFiles } = await load("tunnel.mjs");
+  const dir = home();
+  const logins = [];
+  const server = await listen((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      if (req.method === "POST" && req.url === "/api/user/login") { logins.push(JSON.parse(body)); return res.writeHead(200).end("{}"); }
+      res.writeHead(req.url.startsWith("/.well-known") || req.url.includes("native") ? 404 : 401).end();
+    });
+  });
+  const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  try {
+    const id = "r-m-4";
+    const tunnel = tunnelFiles(dir, id);
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, port: server.address().port, target: "u@h", remotePort: 8500 }));
+    // `hc exec` on the remote machine: shell noise, then the project's admin user and its password.
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "hc"), '#!/bin/sh\necho "welcome"\necho "ops"\necho "pw-remote"\n', { mode: 0o755 });
+    const env = { ...process.env };
+    delete env.FYSO_ADMIN_USER;
+    await runSession("sign-in", { ...env, PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_FOLDER: "/srv/skalo",
+      FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) });
+    assert.ok(logins.length >= 1, "a login was sent");
+    assert.deepEqual(logins[0], { username: "ops", password: "pw-remote" });
   } finally {
     supervisor.kill();
     server.close();

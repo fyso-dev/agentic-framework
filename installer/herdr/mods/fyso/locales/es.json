@@ -241,5 +241,6 @@
   "signin.sshUnavailable": "El inicio de sesión no está disponible por SSH para este entorno.",
   "palette.removeRemote": "Fyso: Quitar entorno remoto",
   "palette.mode.remote": "Quitar entorno remoto",
-  "remote.removed": "{name} quitado de la lista remota."
+  "remote.removed": "{name} quitado de la lista remota.",
+  "remote.removeFailed": "No se pudo quitar {name} por completo. Vuelve a intentarlo."
 }

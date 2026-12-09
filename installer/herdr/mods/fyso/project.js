@@ -119,9 +119,29 @@ export function logTab(project, name, id, unavailable, pause) {
     ...serviceArgs(project, "log", [name, id, unavailable])];
 }
 
+/**
+ * A remote process log, streamed redacted: run on that machine with its mise node, it starts
+ * `mise run logs -- <name>` there and prints each line with the same rules as lib.js `redactText`
+ * (kept as text: Herdr's QuickJS need not keep function source), so no secret reaches the terminal
+ * (D113). The name arrives as argv[1].
+ */
+export const REMOTE_PROCESS_LOG = String.raw`
+const { spawn } = require("child_process"), { createInterface } = require("readline");
+const redactText = (value) => String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
+  .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
+  .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
+const child = spawn("mise", ["run", "logs", "--", process.argv[1]], { stdio: ["ignore", "pipe", "pipe"] });
+for (const input of [child.stdout, child.stderr]) createInterface({ input }).on("line", (line) => console.log(redactText(line)));
+const stop = () => child.kill();
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+child.on("error", () => process.exit(1));
+child.on("close", (code) => process.exit(code ?? 1));
+`;
+
 export function processLogTab(project, name, unavailable) {
-  // On a remote machine the tab is a terminal of that machine's space: mise run logs runs there.
-  if (project.machine) return ["mise", "run", "logs", "--", name];
+  // On a remote machine the tab is a terminal of that machine's space: the logs are read and redacted there.
+  if (project.machine) return ["mise", "exec", "--", "node", "-e", REMOTE_PROCESS_LOG, name];
   return serviceArgs(project, "process-log", [name, "", unavailable]);
 }
 

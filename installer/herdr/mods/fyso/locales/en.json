@@ -241,5 +241,6 @@
   "signin.sshUnavailable": "Sign-in is not available over SSH for this environment.",
   "palette.removeRemote": "Fyso: Remove remote environment",
   "palette.mode.remote": "Remove remote environment",
-  "remote.removed": "{name} removed from the remote list."
+  "remote.removed": "{name} removed from the remote list.",
+  "remote.removeFailed": "{name} could not be removed completely. Try again."
 }
