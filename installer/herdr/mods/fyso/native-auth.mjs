@@ -48,11 +48,12 @@ export function forgetGrant(files) {
 /**
  * A sign-in in progress marks itself with `<grant>.pending-<nonce>` and writes its grant only while
  * the mark is still there. `logout` deletes every mark of the environment, so a sign-in still
- * waiting for the browser when the environment is signed out or removed discards its grant.
+ * waiting for the browser when the environment is signed out or removed discards its grant. A
+ * caller that does work before `signIn` (the discovery request) takes the mark first and passes it.
  */
 const pendingPrefix = (files) => `${basename(files.file)}.pending-`;
 
-function markPending(files, random) {
+export function markPending(files, random = randomBytes) {
   mkdirSync(files.dir, { recursive: true, mode: 0o700 });
   const mark = join(files.dir, pendingPrefix(files) + random(12).toString("hex"));
   writeFileSync(mark, "", { mode: 0o600 });
@@ -142,15 +143,19 @@ function tokens(answer, previous, now) {
 /**
  * The whole sign-in: loopback listener, system browser, code, token at the extension, grant file.
  * `loopback({state})` is shared/loopback.ts; `openBrowser(url)` opens the system browser.
- * Returns "signed-in" | "unavailable" | "failed" | "denied" | "timeout" | "cancelled".
+ * Returns "signed-in" | "unavailable" | "failed" | "denied" | "timeout" | "cancelled". A `mark` from
+ * `markPending` stays the caller's to remove; without one, signIn takes and removes its own.
  */
-export async function signIn({ transport, doc, files, loopback, openBrowser, now = Date.now, random = randomBytes }) {
+export async function signIn({ transport, doc, files, loopback, openBrowser, mark: given = null, now = Date.now, random = randomBytes }) {
   const secrets = pkce(random);
-  const mark = markPending(files, random);
+  const mark = given ?? markPending(files, random);
   try {
+    if (!existsSync(mark)) return "cancelled";
     const listener = await loopback(() => secrets.state);
     let outcome;
     try {
+      // Signed out or removed while the listener started: no browser.
+      if (!existsSync(mark)) { listener.cancel(); return "cancelled"; }
       await openBrowser(authorizeUrl(doc, { redirectUri: listener.redirectUri, state: secrets.state, challenge: secrets.challenge }));
       outcome = await listener.result;
     } catch {
@@ -158,6 +163,8 @@ export async function signIn({ transport, doc, files, loopback, openBrowser, now
       return "failed";
     }
     if (outcome.kind !== "code") return { denied: "denied", timeout: "timeout", cancelled: "cancelled" }[outcome.reason] ?? "failed";
+    // Signed out or removed while the browser was open: no exchange, so no token and no tunnel.
+    if (!existsSync(mark)) return "cancelled";
     const answer = await transport("POST", doc.token_path, {
       body: JSON.stringify({ code: outcome.code, code_verifier: secrets.verifier, redirect_uri: listener.redirectUri }),
     }).catch(() => ({ status: 0, body: "" }));
@@ -173,7 +180,7 @@ export async function signIn({ transport, doc, files, loopback, openBrowser, now
       return "cancelled";
     });
   } finally {
-    rmSync(mark, { force: true });
+    if (!given) rmSync(mark, { force: true });
   }
 }
 

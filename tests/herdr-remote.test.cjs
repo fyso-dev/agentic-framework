@@ -448,10 +448,53 @@ test("native logout during a pending sign-in: the exchange that completes later 
     assert.equal(await pending, "cancelled");
     assert.equal(readGrant(files), null);
     assert.equal(fs.existsSync(files.file), false);
-    // The orphan token is revoked at the extension, and no mark or lock is left behind.
+    // The code is never exchanged, so no token exists to revoke; no mark or lock is left behind.
+    assert.deepEqual(calls, []);
+    assert.deepEqual(fs.readdirSync(files.dir), []);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("native logout during the token exchange: the late grant is revoked, not written", async () => {
+  const { signIn, grantFiles, readGrant, logout } = await load("native-auth.mjs");
+  const dir = home();
+  try {
+    const files = grantFiles(dir, "env-10");
+    const calls = [];
+    const transport = async (method, p, { headers } = {}) => {
+      calls.push({ path: p, headers });
+      if (p === discovery.token_path) {
+        await logout({ transport: null, files });
+        return { status: 200, body: JSON.stringify({ access_token: "late-access", token_type: "Bearer", expires_in: 3600 }) };
+      }
+      return { status: 204, body: "" };
+    };
+    const outcome = await signIn({ transport, doc: discovery, files, openBrowser: async () => {},
+      loopback: async () => ({ redirectUri: "http://127.0.0.1:1/callback", cancel() {}, result: Promise.resolve({ kind: "code", code: "c" }) }) });
+    assert.equal(outcome, "cancelled");
+    assert.equal(readGrant(files), null);
     assert.deepEqual(calls.map((c) => c.path), [discovery.token_path, discovery.logout_path]);
     assert.equal(calls[1].headers.Authorization, "Bearer late-access");
-    assert.deepEqual(fs.readdirSync(files.dir), []);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("native sign-in with a mark already cancelled opens no browser and no listener", async () => {
+  const { signIn, grantFiles, markPending, logout } = await load("native-auth.mjs");
+  const dir = home();
+  try {
+    const files = grantFiles(dir, "env-11");
+    const mark = markPending(files);
+    await logout({ transport: null, files });
+    let listened = false;
+    let opened = false;
+    const outcome = await signIn({ transport: async () => { throw new Error("no request"); }, doc: discovery, files, mark,
+      openBrowser: async () => { opened = true; }, loopback: async () => { listened = true; return { redirectUri: "x", cancel() {}, result: new Promise(() => {}) }; } });
+    assert.equal(outcome, "cancelled");
+    assert.equal(listened, false);
+    assert.equal(opened, false);
   } finally {
     finish(dir);
   }
@@ -801,6 +844,65 @@ test("a remote password login sends the remote project's admin user with its pas
     assert.ok(logins.length >= 1, "a login was sent");
     assert.deepEqual(logins[0], { username: "ops", password: "pw-remote" });
   } finally {
+    supervisor.kill();
+    server.close();
+    finish(dir);
+  }
+});
+
+test("removing a remote environment while its sign-in waits for discovery: no browser, grant, jar, state or tunnel come back", async () => {
+  const { spawn } = require("node:child_process");
+  const { grantFiles } = await load("native-auth.mjs");
+  const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const server = await listen(async (req, res) => {
+    requests.push(req.url);
+    if (req.url === "/.well-known/fyso-native-sign-in") {
+      await held;
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(discovery));
+    }
+    res.writeHead(404).end();
+  });
+  const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  const wait = async (condition, ms = 15_000) => {
+    for (const start = Date.now(); !condition(); ) {
+      if (Date.now() - start > ms) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  try {
+    const id = "r-m-5";
+    const tunnel = tunnelFiles(dir, id);
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    // The system browser: any call leaves a file behind (and fails, so a regression ends quickly).
+    const bin = path.join(dir, "bin");
+    const browserLog = path.join(dir, "browser.log");
+    fs.mkdirSync(bin);
+    for (const name of ["open", "xdg-open"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "$@" >> "${browserLog}"\nexit 1\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const signing = runSession("sign-in", env);
+    await wait(() => requests.includes("/.well-known/fyso-native-sign-in"));
+    const exited = new Promise((resolve) => supervisor.once("exit", resolve));
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    await exited;
+    release();
+    const run = await signing;
+    assert.match(run.stdout, /"result":"removed"/, run.stderr);
+    assert.equal(fs.existsSync(browserLog), false, "the browser was not opened");
+    const grant = grantFiles(dir, id);
+    const session = sessionFiles(dir, id);
+    for (const file of [grant.file, session.jar, session.state, tunnel.state]) assert.equal(fs.existsSync(file), false, file);
+    assert.deepEqual(fs.existsSync(grant.dir) ? fs.readdirSync(grant.dir) : [], []);
+    assert.deepEqual(requests, ["/.well-known/fyso-native-sign-in"]);
+  } finally {
+    release();
     supervisor.kill();
     server.close();
     finish(dir);

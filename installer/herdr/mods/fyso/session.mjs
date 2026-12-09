@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clientFromEnv, sessionFiles } from "./gateway.mjs";
 import { stopTunnel } from "./tunnel.mjs";
-import { discover, forgetGrant, grantFiles, logout, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
+import { discover, forgetGrant, grantFiles, logout, markPending, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
 import { accessState, REMOTE_SHELL, remoteScript } from "./lib.js";
 import { signInToPanel } from "./shared/panel-sign-in.ts";
 import { bizPanelSession } from "./shared/panel-biz-session.ts";
@@ -164,31 +164,55 @@ async function status() {
 
 async function signIn() {
   const outcome = await client.writing(establish);
-  return outcome.result ? { ...outcome, ...(await status()) } : outcome;
+  // A removed environment gets no status: it would write its state and open its tunnel again.
+  return outcome.result && outcome.result !== "removed" ? { ...outcome, ...(await status()) } : outcome;
 }
 
-/** Over SSH: native sign-in when the environment offers it, else the project's password; else nothing. */
+/**
+ * Over SSH: native sign-in when the environment offers it, else the project's password; else nothing.
+ * The pending mark is taken before the first request, so a `forget` (or sign-out) at any point
+ * cancels this attempt: no browser, no grant, no jar or state, no tunnel left for the environment.
+ */
 async function establishRemote() {
-  const found = await discover(client.raw);
-  if (found.kind === "unavailable") return { result: "unreachable" };
-  if (found.kind === "ok") {
-    const outcome = await nativeSignIn({
-      transport: client.raw, doc: found.doc, files: client.grant(), openBrowser,
-      loopback: (state) => loopback({ state, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
-    });
+  const mark = markPending(client.grant());
+  const removed = () => {
+    if (existsSync(mark)) return null;
     client.forget();
-    return { result: outcome === "signed-in" ? "signed-in" : outcome === "unavailable" ? "unreachable" : "failed" };
+    rmSync(client.files.state, { force: true });
+    stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
+    return { result: "removed" };
+  };
+  try {
+    client.writeState({ ...client.readState(), signedOut: false });
+    const found = await discover(client.raw);
+    const early = removed();
+    if (early) return early;
+    if (found.kind === "unavailable") return { result: "unreachable" };
+    if (found.kind === "ok") {
+      const outcome = await nativeSignIn({
+        transport: client.raw, doc: found.doc, files: client.grant(), openBrowser, mark,
+        loopback: (state) => loopback({ state, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
+      });
+      client.forget();
+      const gone = removed();
+      if (gone) return gone;
+      return { result: outcome === "signed-in" ? "signed-in" : outcome === "unavailable" ? "unreachable" : "failed" };
+    }
+    // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
+    const web = await webLogin();
+    const gone = removed();
+    if (gone) return gone;
+    if (web === "unreachable") return { result: "unreachable" };
+    if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };
+    return { result: web };
+  } finally {
+    rmSync(mark, { force: true });
   }
-  // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
-  const web = await webLogin();
-  if (web === "unreachable") return { result: "unreachable" };
-  if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };
-  return { result: web };
 }
 
 async function establish() {
-  client.writeState({ ...client.readState(), signedOut: false });
   if (remote) return establishRemote();
+  client.writeState({ ...client.readState(), signedOut: false });
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: web };
