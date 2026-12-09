@@ -42,7 +42,11 @@ jobs:
       - name: Check the Workbench launcher
         run: node --test installer/desktop/test/workbench/launcher.test.ts
       - name: Test Herdr shell
-        run: node --test tests/herdr-*.test.cjs tests/bearer-slot.test.cjs
+        env:
+          NODE_PATH: ${{ github.workspace }}/template/framework/panel/node_modules
+        run: |
+          export PATH="$PWD/template/framework/panel/node_modules/.bin:$PATH"
+          node --test tests/herdr-*.test.cjs tests/bearer-slot.test.cjs
       - run: bash scripts/check-paths.sh
       - run: git diff --check
   distribution:
