@@ -261,19 +261,27 @@ async function signIn() {
  * The pending mark is taken before the first request, so a `forget` (or sign-out) at any point
  * cancels this attempt: no browser, no grant, no jar or state, no tunnel left for the environment.
  * It is removed when the helper exits, after the status read that follows.
+ *
+ * A cancelled or superseded attempt drops its result and cleans up only what is its own: the jar
+ * and tunnel a late request brought back once `forget` deleted the state (as `dropped` does). A
+ * state still there belongs to another generation (a sign-out, or the same environment added
+ * again and read meanwhile) or to a `forget` whose own cleanup has not run yet: it is left alone.
+ * Under the grant lock, so a new generation's state is either seen here or written after.
  */
 async function establishRemote() {
   const mark = attempt = markPending(client.grant());
-  const removed = () => {
+  const removed = async () => {
     if (existsSync(mark) && !stale()) return null;
-    client.forget();
-    rmSync(client.files.state, { force: true });
-    stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
+    await withGrantLock(client.grant(), async () => {
+      if (existsSync(client.files.state)) return;
+      client.forget();
+      stopTunnel({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV });
+    });
     return { result: "removed" };
   };
   await advance((saved) => ({ ...saved, signedOut: false }));
   const found = await discover(client.raw);
-  const early = removed();
+  const early = await removed();
   if (early) return early;
   if (found.kind === "unavailable") return { result: "unreachable" };
   if (found.kind === "ok") {
@@ -281,14 +289,14 @@ async function establishRemote() {
       transport: client.raw, doc: found.doc, files: client.grant(), openBrowser, mark, current: () => !stale(),
       loopback: (state) => loopback({ state, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
     });
-    client.forget();
-    const gone = removed();
+    const gone = await removed();
     if (gone) return gone;
+    client.forget();
     return { result: outcome === "signed-in" ? "signed-in" : outcome === "unavailable" ? "unreachable" : "failed" };
   }
   // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
   const web = await webLogin();
-  const gone = removed();
+  const gone = await removed();
   if (gone) return gone;
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };

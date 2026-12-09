@@ -909,6 +909,78 @@ test("removing a remote environment while its sign-in waits for discovery: no br
   }
 });
 
+test("a sign-in cancelled by removal and answered after the same environment was added again leaves the new state and tunnel alone", async () => {
+  const { spawn } = require("node:child_process");
+  const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const server = await listen(async (req, res) => {
+    requests.push(req.url);
+    if (req.url === "/.well-known/fyso-native-sign-in") {
+      // The old sign-in's discovery waits; the new generation's finds no native sign-in.
+      if (requests.filter((r) => r === req.url).length === 1) {
+        await held;
+        return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(discovery));
+      }
+      return res.writeHead(404).end();
+    }
+    if (req.url === "/api/panel-access") {
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ capabilities: ["app:panel"] }));
+    }
+    res.writeHead(404).end();
+  });
+  const first = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  const second = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  const wait = async (condition, ms = 15_000) => {
+    for (const start = Date.now(); !condition(); ) {
+      if (Date.now() - start > ms) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  try {
+    const id = "r-m-9";
+    const tunnel = tunnelFiles(dir, id);
+    const session = sessionFiles(dir, id);
+    const record = (child) => JSON.stringify({ pid: child.pid, identity: processIdentity(child.pid), port: server.address().port, target: "u@h", remotePort: 8500 });
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, record(first));
+    const bin = path.join(dir, "bin");
+    const browserLog = path.join(dir, "browser.log");
+    fs.mkdirSync(bin);
+    for (const name of ["open", "xdg-open"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "$@" >> "${browserLog}"\nexit 1\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const signing = runSession("sign-in", env);
+    await wait(() => requests.includes("/.well-known/fyso-native-sign-in"));
+    const exited = new Promise((resolve) => first.once("exit", resolve));
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    await exited;
+    // The same environment is added again: its tunnel is up and a status read completes.
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, record(second));
+    const read = await runSession("status", env);
+    assert.match(read.stdout, /"state":"signed-in"/, read.stderr);
+    const state = fs.readFileSync(session.state, "utf8");
+    release();
+    const run = await signing;
+    assert.match(run.stdout, /"result":"removed"/, run.stderr);
+    assert.equal(fs.existsSync(browserLog), false, "the browser was not opened");
+    assert.equal(fs.readFileSync(session.state, "utf8"), state, "the new generation's state is kept");
+    assert.equal(fs.readFileSync(tunnel.state, "utf8"), record(second), "the new generation's tunnel is kept");
+    assert.equal(second.exitCode, null, "the new tunnel supervisor was not signalled");
+  } finally {
+    release();
+    first.kill();
+    second.kill();
+    server.close();
+    finish(dir);
+  }
+});
+
 test("removing a password remote environment while a status read is in flight: no tunnel, login, jar or state come back", async () => {
   const { spawn } = require("node:child_process");
   const { grantFiles } = await load("native-auth.mjs");
