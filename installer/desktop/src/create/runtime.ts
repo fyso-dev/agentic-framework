@@ -13,8 +13,8 @@ const repository = "fyso-dev/agentic-framework";
 const downloadBase = `https://github.com/${repository}/releases/download`;
 /**
  * The release whose runtime-manifest.json names the runtime bundle. Stable reads
- * fyso-runtime-current; canary reads fyso-runtime-canary and accepts only the bundle built from
- * its own framework commit (D114), with no fallback to another one.
+ * fyso-runtime-current. With `revision` (canary, D114) the versioned release of that framework
+ * commit is read directly and its manifest must name the full SHA, with no fallback to another one.
  */
 export type RuntimeChannel = { readonly tag: string; readonly revision?: string };
 export const STABLE_RUNTIME: RuntimeChannel = { tag: "fyso-runtime-current" };
@@ -86,8 +86,11 @@ export async function prepareRuntime(
     }
     manifest = await readManifest(preview.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { revision: preview.revision, preview: true });
   } else try {
-    manifest = await readManifest(channel.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-      channel.revision === undefined ? { rolling: true } : { rolling: true, revision: channel.revision });
+    // A pinned channel reads the versioned release of its own commit, not the moving channel
+    // manifest, so a later canary publication never strands this build (D114).
+    manifest = pinned
+      ? await readManifest(pinned, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { revision: channel.revision! })
+      : await readManifest(channel.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { rolling: true });
   } catch (error) {
     signal.throwIfAborted();
     // A pinned channel never falls back to a bundle of another framework revision.
