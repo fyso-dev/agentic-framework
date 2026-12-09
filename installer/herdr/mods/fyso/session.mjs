@@ -106,8 +106,9 @@ const stale = () => retired() || (epoch !== undefined && (epoch === null || canc
 /**
  * The environment was removed (`forget` writes `<id>.removed` before it revokes anything) and not
  * added again since: main.js deletes the mark when the person adds it again, and so does an explicit
- * sign-in. Until then a status read opens no tunnel and writes no state, whenever it started.
- * `forget` itself still revokes through the tunnel after writing the mark.
+ * sign-in requested after the removal (never one requested before it, see `advance`). Until then a
+ * status read opens no tunnel and writes no state, whenever it started. `forget` itself still
+ * revokes through the tunnel after writing the mark (gateway.mjs `revoker`).
  */
 const retired = () => process.argv[2] !== "forget" && client !== null && existsSync(client.files.removed);
 
@@ -173,13 +174,23 @@ async function capture() {
 }
 
 /**
+ * A sign-in as it was requested, before it waited for the jar lock (`signIn`): whether the
+ * environment was already removed then, and its lifetime (`life`, gateway.mjs `writeState`).
+ */
+let requested = null;
+
+/**
  * A sign-in or sign-out: a new generation, so every operation already running drops its result.
- * A sign-in (`revive`) is the person adding a removed environment back; a sign-out of one, or a
- * sign-in a removal already cancelled, writes nothing.
+ * A sign-in (`revive`) requested after a removal is the person adding the environment back: only
+ * it may delete the removed mark. A sign-in requested before a removal (the mark appeared, the
+ * lifetime changed or its pending mark was cancelled while it waited), a sign-out of a removed
+ * environment, or a sign-in a removal already cancelled writes nothing.
  */
 async function advance(state, { revive = false } = {}) {
   await withGrantLock(client.grant(), async () => {
-    if (cancelled() || (!revive && retired())) { epoch = null; return; }
+    const removedSince = requested !== null && ((!requested.removed && retired())
+      || (requested.life !== undefined && client.readState().life !== requested.life));
+    if (cancelled() || removedSince || (retired() && !(revive && requested?.removed))) { epoch = null; return; }
     rmSync(client.files.removed, { force: true });
     epoch = newEpoch();
     client.writeState({ ...state(client.readState()), epoch });
@@ -265,7 +276,16 @@ async function readStatus() {
   return { ...describe(state, data), person };
 }
 
+/**
+ * The attempt (its pending mark, on a remote environment) and its generation are registered before
+ * the jar lock is awaited: a removal while the sign-in waits for another one's browser cancels it,
+ * and `advance` checks both once the lock is taken, before anything is enabled.
+ */
 async function signIn() {
+  if (remote) attempt = markPending(client.grant());
+  await withGrantLock(client.grant(), async () => {
+    requested = { removed: existsSync(client.files.removed), life: client.readState().life };
+  });
   const outcome = await client.writing(establish);
   // A removed environment gets no status: it would write its state and open its tunnel again. The
   // status that follows a sign-in keeps the sign-in's pending mark, so a removal in between cancels it too.
@@ -285,7 +305,7 @@ async function signIn() {
  * Under the grant lock, so a new generation's state is either seen here or written after.
  */
 async function establishRemote() {
-  const mark = attempt = markPending(client.grant());
+  const mark = attempt ??= markPending(client.grant());
   const removed = async () => {
     if (existsSync(mark) && !stale()) return null;
     await withGrantLock(client.grant(), async () => {
@@ -322,6 +342,7 @@ async function establishRemote() {
 async function establish() {
   if (remote) return establishRemote();
   await advance((saved) => ({ ...saved, signedOut: false }), { revive: true });
+  if (epoch === null) return { result: "removed" };
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: web };
@@ -382,7 +403,8 @@ async function forget() {
   // relies on this order (`dropped`).
   const clear = async () => {
     retire();
-    try { await revoke({ transport: remote ? client.raw : null, files: grant }); } catch { forgetGrant(grant); }
+    // The only use of the tunnel the removed mark allows (gateway.mjs `revoker`).
+    try { await revoke({ transport: remote ? client.revoker : null, files: grant }); } catch { forgetGrant(grant); }
     rmSync(session.state, { force: true });
   };
   try { await withGrantLock(grant, clear); } catch { forgetGrant(grant); rmSync(session.state, { force: true }); }

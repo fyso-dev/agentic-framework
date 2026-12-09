@@ -715,7 +715,17 @@ delivery brief.
   no tunnel, reads no password, sends no login and writes no state. Before revoking anything the
   removal also writes a removed mark (`data/fyso/sessions/<id>.removed`) that stays after it: a status
   read that starts later, even while the revocation is still pending, opens no tunnel and writes no
-  state. Adding the environment again (or an explicit sign-in) deletes the mark. Tests: `tests/herdr-remote.test.cjs`.
+  state. Adding the environment again (or a sign-in requested after the removal) deletes the mark;
+  a sign-in requested before it never does: it takes its pending mark and notes the environment's
+  lifetime before it waits for the jar lock, and drops itself once it gets the lock if either
+  changed. The state file also carries a `life`, kept across sign-ins and sign-outs, deleted by a
+  removal and new when the environment is added again. Every helper's gateway client (sessions,
+  services, message tabs) opens the tunnel and writes the cookie jar only while there is no
+  removed mark and the `life` is the one it started with (the jar write under the grant lock); the
+  only exception is the removal's own revocation. Paths that enable an environment, write its
+  session or open its tunnel, each tested as "started before the removal, finished after": sign-in
+  waiting for the jar lock, for discovery or for the browser; status read; tunnel opening in the
+  shared gateway client; cookie write. Tests: `tests/herdr-remote.test.cjs`.
 - **Session generation:** the environment's state file carries an `epoch`, replaced by every
   sign-in and sign-out (a new random value) and removed with the state by a removal. Each helper
   operation (status read, sign-in with its code exchange) takes it when it starts and writes state,

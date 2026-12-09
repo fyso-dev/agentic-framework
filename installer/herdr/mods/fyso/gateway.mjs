@@ -12,8 +12,8 @@ import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { accessToken, grantFiles, readGrant, refresh } from "./native-auth.mjs";
-import { ensureTunnel } from "./tunnel.mjs";
+import { accessToken, grantFiles, readGrant, refresh, withGrantLock } from "./native-auth.mjs";
+import { ensureTunnel, stopTunnel } from "./tunnel.mjs";
 
 // Files curl and this helper create are private to the person.
 process.umask(0o077);
@@ -103,6 +103,36 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
   // once lose each other's cookies. So ordinary requests only read the jar, and the few that
   // establish or end a session write it inside `writing()`, one process at a time.
   let persist = false;
+  const lifeOf = () => { try { return JSON.parse(readFileSync(files.state, "utf8")).life; } catch { return undefined; } };
+  /**
+   * The environment's lifetime when this client was made (`life` in its state file, see
+   * `writeState`): kept across sign-ins and sign-outs, gone when `forget` deletes the state, new
+   * when the environment is added again. An operation that started before a removal is refused
+   * even after the environment was added back.
+   */
+  const born = lifeOf();
+  /**
+   * Whether this client may still open the tunnel or write the jar: the environment was not
+   * removed (`<id>.removed`, written by session.mjs `forget` before it revokes anything) and is the
+   * same one it was when the client was made.
+   */
+  const admitted = () => !existsSync(files.removed) && (born === undefined || lifeOf() === born);
+  /**
+   * The shared way to this environment's tunnel (sessions and services alike). A removed (or
+   * re-added) environment opens none; only `forget`'s own revocation (`revoking`) may use the
+   * tunnel after the removed mark is written. Checked again once the tunnel is up: `forget` writes
+   * its mark before it stops the tunnel, so a tunnel started after that stop is seen here and, once
+   * the state is gone (past the revocation), stopped.
+   */
+  async function openTunnel({ revoking = false } = {}) {
+    if (!revoking && !admitted()) throw new Error("removed");
+    const port = await tunnel({ home, id, target: remote.target, remotePort: remote.port });
+    if (!revoking && !admitted()) {
+      if (!existsSync(files.state)) stopTunnel({ home, id });
+      throw new Error("removed");
+    }
+    return port;
+  }
 
   function run(method, url, options = {}) {
     if (remote) return viaTunnel(method, url, options);
@@ -142,9 +172,9 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
    * the person's browser would use stays in the URL and the Host header; only the connection goes to
    * the tunnel's loopback end. A bearer grant (native sign-in) replaces the cookie session.
    */
-  async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false } = {}) {
+  async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false, revoking = false } = {}) {
     let local;
-    try { local = await tunnel({ home, id, target: remote.target, remotePort: remote.port }); } catch { return { status: 0, body: "", url }; }
+    try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "", url }; }
     const send = (target, state) => new Promise((resolve) => {
       const address = new URL(target);
       const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
@@ -165,15 +195,21 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
       const request = httpRequest(out, (answer) => {
         const chunks = [];
         answer.on("data", (chunk) => chunks.push(chunk));
-        answer.on("end", () => {
+        answer.on("end", async () => {
+          const result = { status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), location: answer.headers.location };
           if (persist && !state.token && !plain && answer.headers["set-cookie"]) {
-            ensureDir(files.dir);
-            let text = "";
-            try { text = readFileSync(files.jar, "utf8"); } catch {}
-            writeFileSync(files.jar, recordCookies(text, address.hostname, answer.headers["set-cookie"]), { mode: 0o600 });
-            try { chmodSync(files.jar, 0o600); } catch {}
+            // Under the grant lock, checked like the tunnel: `forget` deletes the state under the
+            // same lock and the jar after it, so a cookie answered after a removal is never kept.
+            await withGrantLock(grantFiles(home, id), async () => {
+              if (!admitted()) return;
+              ensureDir(files.dir);
+              let text = "";
+              try { text = readFileSync(files.jar, "utf8"); } catch {}
+              writeFileSync(files.jar, recordCookies(text, address.hostname, answer.headers["set-cookie"]), { mode: 0o600 });
+              try { chmodSync(files.jar, 0o600); } catch {}
+            }).catch(() => null);
           }
-          resolve({ status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), location: answer.headers.location });
+          resolve(result);
         });
         answer.on("error", () => resolve({ status: 0, body: "" }));
       });
@@ -204,14 +240,21 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     return viaTunnel(method, origin + path, { body, headers, plain: true });
   }
 
+  /** `raw` for session.mjs `forget` only: its revocation still reaches the extension after the removed mark. */
+  function revoker(method, path, { body, headers } = {}) {
+    return viaTunnel(method, origin + path, { body, headers, plain: true, revoking: true });
+  }
+
   return {
     files,
     origin,
     remote: remote !== null,
     raw,
+    revoker,
+    admitted,
     grant: () => grantFiles(home, id),
     async bearer() { const token = await accessToken({ transport: raw, files: grantFiles(home, id) }); return token; },
-    tunnelPort: () => tunnel({ home, id, target: remote.target, remotePort: remote.port }),
+    tunnelPort: () => openTunnel(),
     /** `path` on the panel host, or on `host` (omb, dagu) of the same gateway. */
     request(method, path, options = {}) {
       const base = options.host ? hostUrl(panel, options.host) : origin;
@@ -262,9 +305,11 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     readState() {
       try { return JSON.parse(readFileSync(files.state, "utf8")); } catch { return {}; }
     },
+    /** Keeps the environment's `life` (see `born`); a state written where none exists starts a new one. */
     writeState(state) {
       ensureDir(files.dir);
-      writeFileSync(files.state, JSON.stringify(state) + "\n", { mode: 0o600 });
+      const life = lifeOf() ?? randomBytes(12).toString("hex");
+      writeFileSync(files.state, JSON.stringify({ ...state, life }) + "\n", { mode: 0o600 });
     },
   };
 }

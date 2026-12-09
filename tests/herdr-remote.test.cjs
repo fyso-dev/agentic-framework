@@ -1165,9 +1165,10 @@ test("signing out of a password remote environment while a status read is in fli
     assert.equal(fs.existsSync(calls), false, "no password read and no new tunnel");
     assert.ok(!requests.some((r) => r.includes("/api/user/login")), "no login was sent");
     assert.equal(fs.existsSync(session.jar) && fs.readFileSync(session.jar, "utf8").includes("fyso_session"), false, "no cookie restored");
-    const { epoch, ...saved } = JSON.parse(fs.readFileSync(session.state, "utf8"));
+    const { epoch, life, ...saved } = JSON.parse(fs.readFileSync(session.state, "utf8"));
     assert.deepEqual(saved, { state: "signed-out", signedOut: true, bizSession: false });
     assert.match(epoch, /^[0-9a-f]{24}$/);
+    assert.match(life, /^[0-9a-f]{24}$/);
     const grant = grantFiles(dir, id);
     assert.deepEqual(fs.existsSync(grant.dir) ? fs.readdirSync(grant.dir).filter((name) => name.includes(".pending-")) : [], []);
   } finally {
@@ -1232,9 +1233,10 @@ test("a status read that starts while a remote sign-out is ending the session do
     assert.equal(fs.existsSync(calls), false, "no password read and no new tunnel");
     assert.ok(!requests.some((r) => r.includes("/api/user/login")), "no login was sent");
     assert.equal(fs.existsSync(session.jar) && fs.readFileSync(session.jar, "utf8").includes("fyso_session"), false, "no cookie restored");
-    const { epoch, ...saved } = JSON.parse(fs.readFileSync(session.state, "utf8"));
+    const { epoch, life, ...saved } = JSON.parse(fs.readFileSync(session.state, "utf8"));
     assert.deepEqual(saved, { state: "signed-out", signedOut: true, bizSession: false });
     assert.match(epoch, /^[0-9a-f]{24}$/);
+    assert.match(life, /^[0-9a-f]{24}$/);
   } finally {
     release();
     supervisor.kill();
@@ -1504,6 +1506,219 @@ require("node:http").get(back, (r) => r.resume());
   } finally {
     release();
     supervisor.kill();
+    server.close();
+    finish(dir);
+  }
+});
+
+// ---- started before a removal, finished after -----------------------------------------------
+// Every path that enables an environment, writes its session or opens its tunnel checks the removed
+// mark and the environment's lifetime (`life`) before it acts (docs/herdr-shell.md, removal).
+
+test("a remote sign-in waiting for the jar lock when the environment is removed: no state, tunnel or removed-mark deletion after", async () => {
+  const { grantFiles } = await load("native-auth.mjs");
+  const { tunnelFiles } = await load("tunnel.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  const server = await listen((req, res) => { requests.push(req.url); res.writeHead(404).end(); });
+  try {
+    const id = "r-m-20";
+    const session = sessionFiles(dir, id);
+    const grant = grantFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "old", life: "first" }));
+    // Another sign-in holds the jar lock (waiting for its browser).
+    fs.mkdirSync(`${session.jar}.lock`);
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls.log");
+    fs.mkdirSync(bin);
+    for (const name of ["ssh", "hc", "open", "xdg-open"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho ${name} >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_FOLDER: "/srv/skalo",
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const signing = runSession("sign-in", env);
+    // The attempt is registered before the lock is awaited.
+    await waitFor(() => fs.existsSync(grant.dir) && fs.readdirSync(grant.dir).some((name) => name.includes(".pending-")));
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    fs.rmdirSync(`${session.jar}.lock`);
+    const run = await signing;
+    assert.match(run.stdout, /"result":"removed"/, run.stderr);
+    assert.equal(fs.existsSync(session.removed), true, "the removed mark is kept");
+    for (const file of [grant.file, session.jar, session.state, tunnelFiles(dir, id).state]) assert.equal(fs.existsSync(file), false, file);
+    assert.equal(fs.existsSync(calls), false, "no tunnel, password read or browser");
+    assert.deepEqual(requests, []);
+  } finally {
+    server.close();
+    finish(dir);
+  }
+});
+
+test("a sign-in waiting for the jar lock across a removal and re-adding: the new lifetime's state is kept", async () => {
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  try {
+    const id = "l-m-21";
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "old", life: "first" }));
+    fs.mkdirSync(`${session.jar}.lock`);
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls.log");
+    fs.mkdirSync(bin);
+    for (const name of ["mise", "curl", "open", "xdg-open"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho ${name} >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_PANEL: "https://panel.skalo.example" };
+    const signing = runSession("sign-in", env);
+    await new Promise((r) => setTimeout(r, 500));
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    // Added again (main.js deletes the removed mark) and read: a new lifetime.
+    fs.rmSync(session.removed);
+    const fresh = JSON.stringify({ state: "signed-out", epoch: "new", life: "second" });
+    fs.writeFileSync(session.state, fresh);
+    fs.rmdirSync(`${session.jar}.lock`);
+    const run = await signing;
+    assert.match(run.stdout, /"result":"removed"/, run.stderr);
+    assert.equal(fs.readFileSync(session.state, "utf8"), fresh, "the new lifetime's state is kept");
+    assert.equal(fs.existsSync(calls), false, "no password read, login or browser");
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a gateway client made before a removal opens no tunnel after it, even once the environment is added again", async () => {
+  const { gateway, sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  try {
+    const id = "r-m-22";
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "e", life: "first" }));
+    let opened = 0;
+    const tunnel = async () => { opened += 1; return 1; };
+    const make = () => gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { target: "u@h", port: 8500 }, tunnel });
+    // A message tab (services.mjs) or a session helper that started before the removal.
+    const before = make();
+    const env = { FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_PANEL: "https://panel.skalo.example",
+      FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    assert.equal((await before.request("GET", "/api/panel-access")).status, 0);
+    assert.equal((await before.raw("GET", "/.well-known/fyso-native-sign-in")).status, 0);
+    await assert.rejects(before.tunnelPort());
+    // One that starts after the removal is refused too.
+    await assert.rejects(make().tunnelPort());
+    assert.equal(opened, 0, "no tunnel opened");
+    // Added again: only a client of the new lifetime opens it.
+    fs.rmSync(session.removed);
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-out", epoch: "n", life: "second" }));
+    await assert.rejects(before.tunnelPort());
+    assert.equal(opened, 0);
+    assert.equal(await make().tunnelPort(), 1);
+    assert.equal(opened, 1);
+    // `forget`'s revocation is the one exception.
+    fs.writeFileSync(session.removed, "");
+    await make().revoker("POST", "/extensions/biz/native/logout");
+    assert.equal(opened, 2);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a message sent from a tab opened before the removal (services.mjs) starts no tunnel", async () => {
+  const { sessionFiles } = await load("gateway.mjs");
+  const { tunnelFiles } = await load("tunnel.mjs");
+  const { spawnSync } = require("node:child_process");
+  const dir = home();
+  try {
+    const id = "r-m-23";
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "e", life: "first" }));
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls.log");
+    fs.mkdirSync(bin);
+    for (const name of ["ssh", "openmausbot"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho ${name} >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+    const env = { ...process.env, NODE_NO_WARNINGS: "1", PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id,
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    const run = spawnSync(process.execPath, [path.join(modDir, "services.mjs"), "message", "bot-1", "", "unavailable"],
+      { env, input: "hello\n", encoding: "utf8", timeout: 30_000 });
+    assert.notEqual(run.status, 0);
+    assert.equal(fs.existsSync(calls), false, "no ssh and no openmausbot run");
+    assert.equal(fs.existsSync(tunnelFiles(dir, id).state), false, "no tunnel supervisor");
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a tunnel that comes up after the removal stopped it is stopped again and not used", async () => {
+  const { spawn } = require("node:child_process");
+  const { gateway, sessionFiles } = await load("gateway.mjs");
+  const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
+  const dir = home();
+  const requests = [];
+  const server = await listen((req, res) => { requests.push(req.url); res.writeHead(200).end("{}"); });
+  const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  try {
+    const id = "r-m-24";
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "e", life: "first" }));
+    const env = { FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_PANEL: "https://panel.skalo.example",
+      FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const files = tunnelFiles(dir, id);
+    // The removal runs while this client is starting its tunnel; the supervisor comes up after it.
+    const tunnel = async () => {
+      const removal = await runSession("forget", env);
+      assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+      fs.mkdirSync(files.dir, { recursive: true });
+      fs.writeFileSync(files.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+      return server.address().port;
+    };
+    const exited = new Promise((resolve) => supervisor.once("exit", resolve));
+    const client = gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { target: "u@h", port: 8500 }, tunnel });
+    assert.equal((await client.request("GET", "/api/panel-access")).status, 0);
+    await exited;
+    assert.equal(fs.existsSync(files.state), false);
+    assert.deepEqual(requests, []);
+  } finally {
+    supervisor.kill();
+    server.close();
+    finish(dir);
+  }
+});
+
+test("a login answered after the removal writes no cookie to the jar", async () => {
+  const { gateway, sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const requests = [];
+  const server = await listen(async (req, res) => {
+    requests.push(req.url);
+    await held;
+    res.writeHead(200, { "Set-Cookie": "fyso_session=late; Path=/; HttpOnly", "Content-Type": "application/json" }).end("{}");
+  });
+  try {
+    const id = "r-m-25";
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-out", epoch: "e", life: "first" }));
+    const client = gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { target: "u@h", port: 8500 },
+      tunnel: async () => server.address().port });
+    const login = client.writing(() => client.request("POST", "/api/user/login", { body: "{}" }));
+    await waitFor(() => requests.length === 1);
+    const env = { FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_PANEL: "https://panel.skalo.example",
+      FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const removal = await runSession("forget", env);
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    release();
+    assert.equal((await login).status, 200);
+    assert.equal(fs.existsSync(session.jar), false, "no cookie written after the removal");
+  } finally {
+    release();
     server.close();
     finish(dir);
   }
