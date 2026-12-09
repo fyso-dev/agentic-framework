@@ -1,7 +1,6 @@
 // Conversational CRUD is orchestration: native OMB partial teams + Dagu + Git snapshots.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const {createRequire}=require('node:module');
 const protectedNames=new Set(['mausbot','workflow architect','run operator','builder','bot architect']);
 const key=name=>String(name).trim().toLowerCase();
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
@@ -30,11 +29,13 @@ function validatePatch(input,root) {
 function guardTarget(bot,action,patch={}) {
   if(!bot) throw new Error('exact bot ID was not found');
   if(key(bot.name)==='bot architect') throw new Error('Bot Architect cannot change its own active profile');
+  // A bot an extension manages from its source of truth (managed-bots.cjs) changes there.
+  require('./managed-bots.cjs').guardBot(process.env.FYSO_ROOT||process.cwd(),bot.name);
   if(action==='delete' && (bot.chiefOfStaff || protectedNames.has(key(bot.name)))) throw new Error('framework/chief bots cannot be deleted');
   if(patch.name && key(patch.name)!==key(bot.name) && (bot.chiefOfStaff || protectedNames.has(key(bot.name)))) throw new Error('framework/chief bots cannot be renamed');
   if(action==='delete' && (bot.busy || bot.waitingForTeammates || (bot.activity && bot.activity!=='idle') || (bot.tasks||[]).some(t=>t.busy))) throw new Error('the bot is active; wait until it is idle');
 }
-function yamlLib() {return createRequire(fs.realpathSync(execFileSync('which',['yaml'],{encoding:'utf8'}).trim()))('yaml');}
+function yamlLib() {return require('./which.cjs').yaml();}
 
 async function main(env=process.env) {
   const root=env.FYSO_ROOT,data=env.FYSO_DATA,port=env.FYSO_OMB_PORT;
@@ -44,14 +45,17 @@ async function main(env=process.env) {
   fs.mkdirSync(base,{recursive:true,mode:0o700});
   const yaml=yamlLib();
   const cli=(args)=>{
-    try{return execFileSync('openmausbot',[...args,'--port',String(port)],{encoding:'utf8',maxBuffer:8*1024*1024});}
+    try{return require('./omb-cli.cjs').ombExec([...args,'--port',String(port)]);}
     catch(error){
       let detail;try{detail=JSON.parse(String(error.stdout)).error;}catch{}
       throw new Error(typeof detail==='string'?`OpenMausBot: ${detail}`:'OpenMausBot command failed; inspect the native run logs');
     }
   };
-  async function sections() {const res=await fetch(`http://127.0.0.1:${port}/api/sidebar-sections`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native team list unavailable');return (await res.json()).sections??[];}
-  async function bots() {const res=await fetch(`http://127.0.0.1:${port}/api/bots`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native bot list unavailable');return (await res.json()).bots;}
+  // A fresh connection per request: the sync steps below (snapshot, CLI, git) block the event loop past
+  // OpenMausBot's keep-alive, so a pooled socket may already be closed when it is reused ("fetch failed").
+  const request=(url,init={})=>fetch(url,{...init,headers:{...init.headers,connection:'close'}});
+  async function sections() {const res=await request(`http://127.0.0.1:${port}/api/sidebar-sections`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native team list unavailable');return (await res.json()).sections??[];}
+  async function bots() {const res=await request(`http://127.0.0.1:${port}/api/bots`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native bot list unavailable');return (await res.json()).bots;}
   async function state() {
     const live=await bots();
     const dir=path.join(base,'current');fs.mkdirSync(dir,{recursive:true});
@@ -94,7 +98,7 @@ async function main(env=process.env) {
       patch.team=team;
     }
     let connectionsRevision;
-    if(patch.tools) connectionsRevision=await require('./connections.cjs').checkSelection(patch.tools,env,target);
+    if(patch.tools) connectionsRevision=await require('./connections.cjs').checkSelection(patch.tools,env,target,request);
     const plan={...(connectionsRevision ? {connectionsRevision} : {}),action,targetId:target?.id||null,targetName:target?.name||null,patch,base:current.digest};
     const planId=sha(canonical(plan)),dir=path.join(base,'plans',planId);
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -123,7 +127,7 @@ async function main(env=process.env) {
     const current=await state();
     if(current.digest!==plan.base)throw new Error('plan is stale; request a fresh preview');
     const target=current.live.find(b=>b.id===plan.targetId);
-    if(plan.patch.tools && await require('./connections.cjs').checkSelection(plan.patch.tools,env,target)!==plan.connectionsRevision)throw new Error('connections changed; request a fresh preview');
+    if(plan.patch.tools && await require('./connections.cjs').checkSelection(plan.patch.tools,env,target,request)!==plan.connectionsRevision)throw new Error('connections changed; request a fresh preview');
     if(plan.action!=='create')guardTarget(target,plan.action,plan.patch);
     // Build and scan the future project file BEFORE touching the runtime.
     const marker='__FYSO_ROOT__';
@@ -137,13 +141,13 @@ async function main(env=process.env) {
     const projectText=doc.toString().replaceAll(marker,'${FYSO_ROOT}');
     fs.writeFileSync(path.join(dir,'project.yaml'),projectText,{mode:0o600});
     execFileSync('gitleaks',['dir',dir,'--no-banner','--redact'],{stdio:['ignore','ignore','pipe']});
-    const snapshot=()=>{for(const step of ['bots','memory','commit'])execFileSync('framework/scripts/snapshot.sh',[step],{stdio:['ignore','pipe','pipe']});};
+    const snapshot=()=>{for(const step of ['bots','memory','commit'])execFileSync(process.execPath,['framework/scripts/snapshot.cjs',step],{stdio:['ignore','pipe','pipe'],windowsHide:true});};
     snapshot();
     const before=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
     let native;
     if(plan.action==='delete') {
       guardTarget((await bots()).find(b=>b.id===plan.targetId),'delete');
-      const res=await fetch(`http://127.0.0.1:${port}/api/bots/${encodeURIComponent(plan.targetId)}`,{method:'DELETE',headers:{'content-type':'application/json'},signal:AbortSignal.timeout(10000)});
+      const res=await request(`http://127.0.0.1:${port}/api/bots/${encodeURIComponent(plan.targetId)}`,{method:'DELETE',headers:{'content-type':'application/json'},signal:AbortSignal.timeout(10000)});
       if(!res.ok)throw new Error('native exact-ID deletion failed');native={deleted:1};
     } else native=JSON.parse(cli(['team','apply',path.join(dir,'team.json'),'--json']));
     const verified=await bots();
@@ -156,7 +160,8 @@ async function main(env=process.env) {
     if(plan.patch.tools && canonical(require('./connections.cjs').validateTools(found?.toolScope||{}))!==canonical(plan.patch.tools))throw new Error('native tool selection did not match the plan');
     fs.writeFileSync(projectFile,projectText);
     execFileSync('git',['add','--','project/bots/team.yaml']);
-    execFileSync('framework/scripts/check-paths.sh',[],{stdio:['ignore','pipe','pipe']});
+    // Only the file committed here, as the snapshot does (D88): a template source saved elsewhere must not block it.
+    execFileSync(process.execPath,['framework/scripts/check-paths.cjs','project/bots/team.yaml'],{stdio:['ignore','pipe','pipe'],windowsHide:true});
     try{execFileSync('git',['diff','--cached','--quiet','--','project/bots/team.yaml']);}
     catch{execFileSync('git',['commit','-q','-m',`bots: ${plan.action} through Bot Architect`,'--','project/bots/team.yaml']);}
     snapshot();
@@ -213,6 +218,10 @@ async function teamTemplate(op,env,{root,base,port}) {
     if(env.PACKAGE_B64.length>Math.ceil(templates.MAX_BYTES*4/3)+8)throw new Error('too_large');
     try{pkg=JSON.parse(Buffer.from(env.PACKAGE_B64,'base64').toString('utf8'));}catch{throw new Error('PACKAGE_B64 must encode one omb-team/1 package');}
   }
+  // A managed department is imported by its owner only (managed-bots.cjs), never through this surface.
+  const source=/^extension:([a-z][a-z0-9-]{1,30})\/([a-z0-9][a-z0-9-]{0,59})$/.exec(env.SOURCE||'');
+  const department=pkg?.departamento ?? (source ? templates.extensionPackage(source[1],source[2],{root}).departamento : '');
+  if(department)require('./managed-bots.cjs').guardDepartment(root,department);
   const lock=path.join(base,'.lock');fs.mkdirSync(lock);
   try {
     return await templates.importPackage(pkg||null,{source:env.SOURCE||undefined,slug:env.SLUG||undefined,root});

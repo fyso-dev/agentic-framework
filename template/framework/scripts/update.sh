@@ -12,6 +12,7 @@ source "$(dirname "$0")/lib.sh"
 # Absolute: both scripts run Copier from a clean worktree of an older commit,
 # which may not contain the GitHub credential helper yet.
 auth="$(cd "$(dirname "$0")" && pwd)/github-auth.cjs"
+which_js="$(cd "$(dirname "$0")" && pwd)/which.cjs"
 ref=${REF:-}; src=${SRC:-}
 [[ -z $ref || $ref =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || fail "REF must be a tag, branch or commit"
 # Inside the sandbox (a Dagu step, D93) Copier cannot run: git init and clone write
@@ -40,11 +41,9 @@ JS
 fi
 answers=.copier-answers.yml
 answer() {
-  node - "$@" <<'JS'
+  FYSO_WHICH_JS="$which_js" node - "$@" <<'JS'
 const fs = require('node:fs');
-const {createRequire} = require('node:module');
-const {execFileSync} = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const yaml = require(process.env.FYSO_WHICH_JS).yaml();
 const [key, file, value] = process.argv.slice(2);
 const answers = yaml.parseDocument(fs.readFileSync(file, 'utf8'));
 if (answers.errors.length) throw answers.errors[0];
@@ -71,6 +70,10 @@ if [[ $src != "$origin" ]]; then
   git commit -q -m "tmp: template source for this update" -- "$answers" >&2
 fi
 node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier update --trust --defaults --skip-answered ${ref:+--vcs-ref "$ref"} >&2
+if [[ -f framework-pin.json ]]; then
+  [[ $(answer framework_dist "$answers") == archive && ! -e framework ]] \
+    || fail "the target template does not preserve archive mode"
+fi
 if [[ $src != "$origin" ]]; then
   answer _src_path "$answers" "$origin"
 fi
@@ -99,7 +102,7 @@ fi
 # not restarted here (it runs this workflow): 'mise run down && mise run up' applies
 # changes to the framework's own processes.
 # Always activate, including no-change retries after an earlier activation failure.
-MISE_YES=1 mise install >&2
+install_tools
 node framework/scripts/mcp-config.cjs >&2
 node framework/scripts/panel-data.cjs config >&2
 if stack_running; then

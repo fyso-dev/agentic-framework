@@ -1,0 +1,32 @@
+Fyso Herdr integration
+
+Cockpit (https://github.com/quaresc/cockpit), commit 3aff66a, MIT.
+Copyright (c) 2026 quaresc.
+app/layouts/cockpit.json → layouts/fyso.json: active area and status strip.
+app/mods/cockpit/home.js and ui.js → mods/fyso/main.js: scroll viewport,
+header, metric tiles and grouped cards.
+app/mods/cockpit/inbox.js and sidebar.js → mods/fyso/main.js: attention
+rows and agent status cues.
+app/mods/cockpit/status.js → mods/fyso/main.js: compact status items.
+
+Workspaces (https://github.com/madtocc/herdr-workspaces), commit d169451,
+Apache License 2.0.
+layouts/workspaces.json → layouts/fyso.json: sidebar and work area.
+mods/ws-switcher/main.js, mods/ws-chrome/main.js and mods/ws-spaces/main.js
+→ mods/fyso/main.js: scope switcher, nested spaces, and fixed footer.
+mods/ws-status/main.js → mods/fyso/main.js: stack and usage indicators.
+These are Fyso adaptations. Workspaces' ws-chrome and ws-spaces derive
+from Herdr App 0.1.14; ws-status derives from Herdr App 0.1.16
+(https://github.com/herdrdev/herdr-app), under Apache License 2.0.
+
+The license texts are in LICENSES/. No upstream artwork is bundled.
+
+Lucide (https://lucide.dev), ISC License. The 24x24 outline icons in
+mods/fyso/icons/ are redrawn from Lucide's geometry; license in LICENSES/lucide.txt.
+
+OpenMausBot (https://github.com/milind-soni/OpenMausBot) 0.1.141, Apache License 2.0.
+mods/fyso/mascot.js: the bot mascot path and face data, so a bot card draws the
+same mascot as the Fyso panel. License in LICENSES/openmausbot.txt.
+
+Geist and Geist Mono ship with the Herdr app (SIL Open Font License 1.1); the
+theme and layout only name them, nothing is bundled.

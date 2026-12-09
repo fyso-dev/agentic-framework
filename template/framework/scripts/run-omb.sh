@@ -12,6 +12,8 @@ bot_env=()
 while IFS='=' read -r name _; do
   [[ $name == BOT_* || $name == FYSO_EXT_*_PORT ]] && bot_env+=("$name=${!name}")
 done < <(env)
+claude_token=$(claude_token_env)
+[ -z "$claude_token" ] || bot_env+=("$claude_token")
 # Self-hosted connected apps use OMB's native Composio support. The encrypted
 # project secret is mapped only into this server, never inherited from the host.
 # Process-compose can retain an old environment after a panel key update.
@@ -37,9 +39,9 @@ if [ -f secrets.enc.yaml ] && grep -q '^OMB_LICENSE_KEY:' secrets.enc.yaml; then
     sops decrypt --extract '["OMB_LICENSE_KEY"]' secrets.enc.yaml)")
 fi
 # Resolve Pi before inserting the project wrapper; keep the resolved binary private
-# to this OMB instance and do not alter the caller's PATH.
-pi_exec=$(command -v pi || true)
-# Bots have a shell: OMB runs confined to the project folder (D93).
+# to this OMB instance. If absent, the wrapper directs callers to mise run engine:pi.
+pi_exec=$(pi_path || true)
+# Bots have a shell: with FYSO_CONFINE=strict OMB runs confined to the project folder (D93, D103).
 confined_exec \
   FYSO_PI_EXEC="$pi_exec" \
   PATH="$FYSO_ROOT/framework/bin:$PATH" \

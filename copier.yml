@@ -19,11 +19,13 @@ _exclude:
   - ".DS_Store"
   - ".svn"
   - "node_modules"
+  - "{{ 'framework' if framework_dist == 'archive' else 'framework-pin.json' }}"
 
 # Files owned by the project: created once, never overwritten by `copier update`.
 _skip_if_exists:
   - "project/**"
   - "state/**"
+  - "framework-pin.json"
   - ".sops.yaml"
   - "secrets.enc.yaml"
 
@@ -35,11 +37,12 @@ _message_after_copy: |
     git init -b main
     git add .
     git commit -m "chore: initialize Fyso project"
-    mise trust && mise install
+    mise trust
+    mise install
     mise run setup      # encryption key + secrets file; choose a local login password
     mise run up         # Dagu, OpenMausBot and Caddy
 
-  Then open http://panel.localhost:{{ port_base }}
+  Then open http://panel.{{ web_domain or (project_slug ~ '-' ~ port_base ~ '.localhost') }}:{{ port_base }}
 
 project_name:
   type: str
@@ -111,3 +114,27 @@ engine:
     Codex (codex login): codex
     Pi with ChatGPT (pi auth login openai-codex): pi
   default: claude
+
+framework_dist:
+  type: str
+  help: Framework distribution (archive requires a pinned artifact)
+  choices: [source, archive]
+  default: source
+
+framework_version:
+  type: str
+  default: ""
+  when: "{{ framework_dist == 'archive' }}"
+  validator: >-
+    {% if framework_dist == 'archive' and not (framework_version | regex_search('^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$')) %}
+    Enter the framework archive revision or version.
+    {% endif %}
+
+framework_sha256:
+  type: str
+  default: ""
+  when: "{{ framework_dist == 'archive' }}"
+  validator: >-
+    {% if framework_dist == 'archive' and not (framework_sha256 | regex_search('^[0-9a-f]{64}$')) %}
+    Enter the lowercase SHA-256 of the framework archive.
+    {% endif %}

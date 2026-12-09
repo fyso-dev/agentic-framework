@@ -1,0 +1,32 @@
+{
+  "name": "fyso-desktop",
+  "productName": "Fyso",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Fyso desktop app (ADR 0005): a window and a tray icon over the environment registry.",
+  "homepage": "https://github.com/fyso-dev/agentic-framework",
+  "desktopName": "fyso.desktop",
+  "type": "module",
+  "main": "src/main/main.ts",
+  "engines": {
+    "node": "24.15.0"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 --test-timeout=120000 \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p .",
+    "registry": "node src/registry/cli.ts"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12",
+    "i18next": "26.5.11"
+  },
+  "devDependencies": {
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.10.1",
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1",
+    "playwright-core": "1.65.1",
+    "typescript": "5.9.3"
+  }
+}

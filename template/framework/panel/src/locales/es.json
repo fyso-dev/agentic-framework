@@ -4,6 +4,7 @@
     "unavailable": "No se pudo verificar la sesión"
   },
   "common": {
+    "accessDenied": "No tenés permiso para acceder a esta pantalla.",
     "newTab": "(se abre en una pestaña nueva)",
     "copy": "Copiar",
     "copied": "Copiado",
@@ -33,6 +34,7 @@
   },
   "top": {
     "logo": "Fyso",
+    "edition": { "free": "Free", "pro": "Pro" },
     "env": {
       "local": "local",
       "server": "servidor"
@@ -53,7 +55,20 @@
     "ombShort": "Agentes",
     "attention": "{{name}}: {{count}}",
     "switchInstance": "Cambiar de instancia",
-    "instances": "Instancias"
+    "instances": "Instancias",
+    "environments": "Entornos",
+    "switchEnvironment": "Cambiar de entorno",
+    "newEnvironment": "Crear entorno nuevo",
+    "allEnvironments": "Todos los entornos",
+    "envOpening": "Abriendo…",
+    "envState": {
+      "starting": "Iniciando",
+      "stopping": "Deteniendo",
+      "stopped": "Detenido",
+      "failed": "Con error",
+      "missing": "No disponible",
+      "running": "En marcha"
+    }
   },
   "nav": {
     "label": "Secciones",
@@ -89,6 +104,29 @@
       "never": "Sin verificar",
       "checking": "Verificando…",
       "loading": "Cargando…"
+    },
+    "fix": {
+      "start": "Que lo arregle {{engine}}",
+      "lead": "{{engine}} puede revisar este paso: lee los registros, arregla lo que pueda dentro del proyecto y escribe un informe. No publica nada.",
+      "running": "{{engine}} está revisando el paso…",
+      "waiting": "Esperando las primeras líneas…",
+      "cancel": "Detener",
+      "cancelling": "Deteniendo…",
+      "failedNoReport": "{{engine}} terminó sin escribir el informe.",
+      "failedCancelled": "Detuviste a {{engine}} antes de que escribiera el informe.",
+      "again": "Volver a intentarlo con {{engine}}",
+      "done": "Informe de {{engine}}",
+      "doneHelp": "Se quitaron la carpeta personal, el usuario y lo que parece una clave. Nada se publica si no lo pides. Si {{engine}} arregló algo, vuelve a verificar el paso.",
+      "publish": "Publicar en GitHub",
+      "publishing": "Publicando…",
+      "open": "Abrir en GitHub",
+      "copy": "Copiar informe",
+      "copied": "Informe copiado",
+      "reason_no-gh": "No se encontró gh en el servidor. «Abrir en GitHub» abre el formulario con el informe para que lo publiques tú.",
+      "reason_unauthenticated": "gh no tiene la sesión iniciada en GitHub en el servidor (gh auth login). «Abrir en GitHub» abre el formulario con el informe para que lo publiques tú.",
+      "truncated": "El informe es largo y el formulario lo recorta: cópialo y pégalo completo.",
+      "published": "Publicado en GitHub:",
+      "publishFailed": "GitHub no aceptó el informe: {{message}}"
     },
     "engines": {
       "title": "Motores autenticados",
@@ -176,6 +214,7 @@
     "runtimeOpen": "Abrir agentes",
     "configurationTitle": "Configuración y borradores",
     "version": {
+      "chief": "Se configura en Agentes",
       "syncing": "Actualizando configuración",
       "project": "En el proyecto",
       "snapshot": "En snapshot",
@@ -188,6 +227,7 @@
     "versionUnavailable": "No se pudo verificar el estado en Git. La importación está deshabilitada.",
     "versionHint": "“En el proyecto” y “En snapshot” indican una definición guardada en el último commit; los cambios posteriores del agente pueden no estar guardados.",
     "importDirtyHint": "La configuración del proyecto tiene cambios sin commit. Haz commit de ellos o descártalos antes de importar.",
+    "chiefHint": "Es el agente principal de OpenMausBot. Cambia sus instrucciones, memoria y conectores en Agentes; su modelo y aprobación están en project/bots/team.yaml.",
     "editAction": "Editar",
     "team": {
       "none": "General",
@@ -256,8 +296,7 @@
     "deleteShort": "Eliminar",
     "deleteTitle": "¿Eliminar “{{name}}”?",
     "deleteBody": "El bot quedará marcado para eliminar. Al aplicar los cambios, Agentes eliminará definitivamente el bot y su historial de conversaciones.",
-    "saveNote": "Guardar no aplica: queda pendiente hasta “Revisar y aplicar”.",
-    "save": "Guardar",
+    "accept": "Aceptar",
     "errors_one": "Revisa {{count}} campo antes de guardar.",
     "errors_other": "Revisa {{count}} campos antes de guardar.",
     "errNameRequired": "Escribe un nombre.",
@@ -445,6 +484,7 @@
     "pricingSource": "Fuente de precios"
   },
   "ext": {
+    "advanced": "Avanzado",
     "title": "Extensiones instaladas",
     "ready": "Lista",
     "missing_one": "Falta {{count}} secreto",
@@ -596,9 +636,11 @@
     "versionsUnavailable": "No se pudieron consultar las versiones",
     "githubAccess": "El equipo de este proyecto no tiene acceso al repositorio de GitHub. Revisa su cuenta o configura una credencial de lectura con permiso para ese repositorio.",
     "done": "{{id}} {{version}} quedó instalada y guardada en un commit ({{commit}}). Si necesita claves, cárgalas en su tarjeta, en Instaladas.",
+    "upToDate": "{{id}} ya estaba en {{version}}, la última versión publicada: no hubo cambios.",
     "hint": "Instalar crea un commit solo con los archivos de la extensión; actualizar trabaja sobre una copia limpia del último commit. Ninguno toca tus cambios sin commit, y ambos cargan procesos y rutas sin reiniciar. También desde la terminal:",
     "hintCommand": "mise run ext:add <id>",
     "tags": "Etiquetas",
+    "allInstalled": "Ya instalaste todas las extensiones del catálogo.",
     "catalogTitle": "Catálogo",
     "search": "Buscar",
     "searchLabel": "Buscar extensiones",
@@ -920,9 +962,18 @@
     "unsaved": "Sin guardar",
     "discard": "Descartar",
     "saveFailed": "No se pudieron guardar los accesos",
-    "saveTipApps": "Los accesos a aplicaciones se aplican al guardar; el resto queda pendiente hasta «Revisar y aplicar»."
+    "applyFailed": "No se pudieron aplicar los cambios del agente",
+    "resolveDraft": "Aplica o descarta el borrador del equipo primero"
   },
   "mcp": {
+    "personal": {
+      "description": "Creá una credencial individual para tu cliente MCP remoto. Al crear una nueva credencial se reemplaza la anterior.",
+      "issue": "Crear credencial",
+      "failed": "No se pudo crear la credencial de MCP remoto.",
+      "endpoint": "Dirección de MCP remoto",
+      "token": "Token Bearer. Vence {{expiry}}.",
+      "unavailable": "Las credenciales individuales de MCP remoto requieren un proyecto con HTTPS."
+    },
     "title": "Maneja el proyecto desde tu IA",
     "intro": "Conecta Claude o Codex al MCP de este proyecto para crear agentes, instalar extensiones y revisar el estado conversando.",
     "serverTip": "Nombre del servidor MCP en tu app",

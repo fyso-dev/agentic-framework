@@ -160,6 +160,8 @@ also kept, encrypted, in `secrets.enc.yaml` (`FYSO_AUTH_PASSWORDS`, a JSON map) 
 can be read again: whoever can decrypt that file can already replace a hash and sign
 in, so this adds no access. Passwords are printed only by these terminal tasks (they
 are `raw`, because mise redacts secrets in task output); the panel never shows them.
+The desktop app runs `web-auth:password` for its "Copiar contraseña" action and puts the
+result in the clipboard without showing it (D99).
 A user created before D64, or by an installer that sends only the hash, has no stored
 password: `web-auth:password` says so and `--new` fixes it.
 
@@ -242,18 +244,20 @@ requires supported upstream identity integration and separate acceptance.
 
 ## Native installation and verification
 
-`mise run web-auth:install` installs the unmodified pinned Tinyauth (D87). On Linux it
-downloads the upstream release binary (`tinyauth-amd64`/`tinyauth-arm64`) and checks the
-SHA-256 pinned in `mise.toml`. Upstream publishes no macOS binary: the installer app
-bundles a universal one built from the pinned source tag (archive checked against
-`FYSO_TINYAUTH_SHA256`), and the task copies it into
-`${XDG_CACHE_HOME:-~/.cache}/fyso/web-auth/<version>-<source sha256>-darwin/` only when the
-bundle's version, source checksum and binary checksum match the project's pins. Without a
-matching bundle it builds that source once per machine into the same cache, with the
-pinned Go and pnpm (`FYSO_TINYAUTH_GO`, `FYSO_TINYAUTH_PNPM`, installed on demand) and the
-upstream lockfiles. Each project copies the cached binary after checking its SHA-256; a
-different pin never reuses it. No Docker, custom auth server or Caddy plugin is added.
-`mise run up` ensures the binary exists before starting services.
+`mise run web-auth:install` prepares the pinned Tinyauth and `mise run up` checks it again
+before starting services (D107). The installer verifies Fyso release assets against the
+versioned `SHA256SUMS`, including assets shipped in runtime bundles. The macOS installer
+can also supply its signed universal binary with matching version, source checksum
+(`FYSO_TINYAUTH_SHA256`) and recorded binary checksum. Windows also checks the PE
+machine type against the host.
+
+The cache lives at `${XDG_CACHE_HOME:-$HOME/.cache}/fyso/tinyauth/<version>/<os>-<arch>/`
+on Unix and `%LOCALAPPDATA%\Fyso\tinyauth\<version>\windows-<arch>\` on Windows.
+The installer verifies the cached bytes against the recorded checksum on reuse and
+stages replacements before publishing them atomically. Unix projects use a symlink
+at `.data/web-auth/bin/tinyauth`. Windows uses a copy at `.data/web-auth/bin/tinyauth.exe`
+so executable launch works without link privileges or a requirement to share a volume
+with the cache. Existing project copies are migrated at the next install or startup.
 
 `mise run doctor` checks the native authority and verifies unauthenticated page/API
 boundaries, including rejection of technical Basic credentials at the browser
@@ -273,6 +277,7 @@ It verifies one-session routing, rejected forged identities, technical credentia
 replacement, cookie stripping, app ACLs, retry protection, logout replay denial,
 cross-origin requests and authority failure. Real Dagu/OMB and browser evidence
 are reported separately in the [delivery evidence](../artifacts/delivery-evidence/web-auth/README.md).
+For the optional Biz feedback case, see its [fixture prerequisites](biz-feedback-delivery.md#isolated-validation).
 
 ## Sources
 

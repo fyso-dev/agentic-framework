@@ -40,6 +40,7 @@ lines = [
     "  - PASSWORD_FILE: \"\"  # private file with the chosen password (never the password itself)",
     "  - TINYAUTH_BIN: \"\"   # macOS: the web login binary bundled in the app (D87)",
     "  - TINYAUTH_META: \"\"  # its version, source and binary checksums",
+    "shell: bash",
     "env:",
     "  - MISE_YES: \"1\"",
     "steps:",
@@ -70,15 +71,19 @@ for tool, version in tools:
             f"    run: cd / && MISE_NPM_PACKAGE_MANAGER=npm MISE_NODE_VERSION={node_version} \"$MISE\" install \"{tool}@{version}\"",
         ] + ([f"    depends: [{node}]"] if node else [])
     else:
+        # A first install sometimes fails one tool on a download that is not the asset (a
+        # checksum file without its entry, an attestation that is not JSON); the same install
+        # passes again at once. This matches jdx/mise#16284 (GitHub's CDN answering status 618
+        # with a short body, kept as the file up to mise 2026.11.16), so try three times.
         lines += [
             f"  - id: {sid}",
-            f"    run: cd / && \"$MISE\" install \"{tool}@{version}\"",
+            f"    run: cd / && for n in 1 2 3; do \"$MISE\" install \"{tool}@{version}\" && exit 0;"
+            " [ $n = 3 ] || echo \"mise install failed (attempt $n of 3); trying again\"; done; exit 1",
         ]
 by_tool = {t: step_id(t) for t, _ in tools}
 # setup: age key, sops file and the first web user (node + yaml glue, bcrypt by caddy).
 setup_deps = ["trust"] + [by_tool[t] for t in ["aqua:FiloSottile/age", "aqua:getsops/sops", "core:node", "npm:yaml", "aqua:caddyserver/caddy"] if t in by_tool]
-# The web login (Tinyauth): Linux downloads the upstream binary; macOS copies the one bundled
-# in the app (and builds it only without one). It runs alongside the other tools and setup.
+# The web login uses the bundled or downloaded Fyso binary alongside tools and setup.
 web_deps = ["trust"] + [by_tool[t] for t in ["core:node"] if t in by_tool]
 lines += [
     "  - id: web_auth",
@@ -98,7 +103,8 @@ lines += [
     "      git add . && git commit -q -m \"chore: initialize Fyso project\"",
     "    depends: [setup]",
     "  - id: start",
-    "    run: cd \"$DIR\" && \"$MISE\" run up",
+    "    run: >-",
+    "      cd \"$DIR\" && { [ \"$ENGINE\" != pi ] || \"$MISE\" install; } && \"$MISE\" run up",
     f"    depends: [{', '.join(['git'] + ids + ['web_auth'])}]",
 ]
 ids.append("web_auth")

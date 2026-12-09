@@ -248,10 +248,12 @@ code, .mono { font-family: var(--font-mono); }
 .fy-dark .logo-on-light { display: none; }
 .fy-dark .logo-on-dark { display: block; }
 .brand-name { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.env-badge {
+.env-badge, .edition-badge {
   height: 22px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: var(--fy-radius-pill);
   background: var(--fy-surface-2); color: var(--fy-mute); font-family: var(--font-mono); font-size: 11px;
 }
+.edition-badge { flex: none; font-weight: 700; }
+.edition-pro { background: var(--fy-accent-soft); color: var(--fy-on-accent-soft); }
 .state-pill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--fy-radius-pill); font-weight: 700; }
 .seg { display: inline-flex; padding: 2px; border-radius: var(--fy-radius-pill); background: var(--fy-surface-2); }
 .seg button {
@@ -443,6 +445,14 @@ dialog.modal:focus { outline: none; }
 }
 .step.is-failed .chip { background: var(--fy-surface); }
 .chip.ok { color: var(--fy-ok); } .chip.bad { color: var(--fy-down); }
+/* "Que lo arregle <engine>" under a failed step (D109): the engine's lines, then its report. */
+.fix { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; max-width: 640px; }
+.fix h4 { font-size: 14px; font-weight: 700; }
+.fix-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.fix-log, .fix-report { width: 100%; margin: 0; padding: 10px 12px; border-radius: var(--fy-radius-box); background: var(--fy-surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+.fix-log { max-height: 220px; }
+.fix-report { max-height: 360px; }
+.fix-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .help { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 10px 12px; border-radius: var(--fy-radius-box); background: var(--fy-surface); max-width: 572px; }
 .help p { font-size: 12px; color: var(--fy-mute); }
 .step-mobile-actions { display: none; }
@@ -614,11 +624,20 @@ dialog.modal.small { width: min(440px, calc(100vw - 24px)); margin-top: 20vh; }
 /* Instance switcher beside the brand (D94) */
 .switcher { position: relative; flex: none; }
 .switcher-btn { width: 28px; height: 28px; margin-left: -6px; }
+/* Desktop app (D102): the project name is the menu's button, right after the mark. */
+.switcher-name { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 260px; height: 32px; padding: 0 6px; margin-left: -6px; border-radius: var(--fy-radius-md); color: var(--fy-text); cursor: pointer; }
+.switcher-name:hover, .switcher-name[aria-expanded="true"], .switcher-name:focus-visible { background: var(--fy-surface-2); }
+.switcher-name svg { flex: none; color: var(--fy-mute); }
 .switcher-menu { left: 0; right: auto; top: 36px; max-height: 70vh; overflow-y: auto; gap: 6px; }
 .switcher-menu ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .switcher-menu a { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--fy-radius-md); color: var(--fy-text); text-decoration: none; }
 .switcher-menu a:hover, .switcher-menu a:focus-visible { background: var(--fy-surface-2); }
 .switcher-menu a[aria-current="page"] { font-weight: 700; }
+.switcher-item { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--fy-radius-md); color: var(--fy-text); cursor: pointer; }
+.switcher-item:hover:not(:disabled), .switcher-item:focus-visible { background: var(--fy-surface-2); }
+.switcher-item[aria-current="page"] { font-weight: 700; cursor: default; }
+.switcher-item:disabled:not([aria-current]) { opacity: .6; cursor: default; }
+.switcher-create { border-top: 1px solid var(--fy-line); border-radius: 0 0 var(--fy-radius-md) var(--fy-radius-md); margin-top: 4px; padding-top: 10px; }
 
 .skip:focus {
   position: fixed; top: 8px; left: 8px; z-index: 30; width: auto; height: auto; clip: auto; margin: 0;
@@ -1008,6 +1027,13 @@ a.ap-tile:hover .ap-go, a.ap-tile:focus-visible .ap-go { opacity: 1; }
 .ap-secret.set { background: var(--fy-ok-soft); color: var(--fy-ok); }
 .ap-secret.miss { background: var(--fy-down-soft); color: var(--fy-down); }
 .ap-secret.opt { background: var(--fy-surface-2); color: var(--fy-mute); }
+.ap-ext-advanced > summary {
+  width: fit-content; padding: 6px 10px; border-radius: var(--fy-radius-md);
+  background: var(--fy-surface-2); color: var(--fy-mute); cursor: pointer; font-size: 13px; font-weight: 700;
+}
+.ap-ext-advanced > summary:hover { color: var(--fy-text); }
+.ap-ext-advanced > summary:focus-visible { outline: 2px solid var(--fy-focus); outline-offset: 2px; }
+.ap-ext-advanced-body { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
 .ap-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--fy-line); }
 .ap-foot .ap-tag { align-self: center; }
 .ap-btn { gap: 6px; }

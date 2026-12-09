@@ -1,0 +1,29 @@
+name: fyso-setup-fix
+# "Que lo arregle <engine>" on a failed Setup step (D109). The project's engine runs headless in
+# the project; the panel shows the `fix` step's log while it runs and stops the run to cancel.
+# The agent writes report.md; `report` prints it redacted. Publishing is fyso-setup-fix-publish,
+# started only by the person's click.
+description: Let the project's AI engine fix a failed setup step and write a report
+labels:
+  - fyso=system
+type: graph
+# It changes the project: one at a time.
+max_active_runs: 1
+params:
+  - STEP: ""          # engines | bots | dagu | git | ext:<id>
+  - ENGINE: ""        # claude | codex | pi
+  - CONTEXT_B64: ""   # base64 JSON {title, detail, check}
+env:
+  - ROOT: ${FYSO_ROOT}
+working_dir: ${ROOT}
+steps:
+  - id: fix
+    command: node framework/scripts/setup-fix.cjs run
+    timeout_sec: 1800
+    # The report is the result: read it even when the engine exits with an error.
+    continue_on:
+      failure: true
+  - id: report
+    depends: [fix]
+    command: node framework/scripts/setup-fix.cjs report
+    output: REPORT

@@ -1,0 +1,280 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="style.css" />
+    <title>Fyso</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <img class="logo logo-on-light" src="assets/brand/fyso-mark.png" alt="" />
+          <img class="logo logo-on-dark" src="assets/brand/fyso-mark-white.png" alt="" />
+          <span class="brand-name" data-i18n="app.title"></span>
+        </div>
+        <span id="summary" class="summary" hidden></span>
+        <span id="attention" class="pill state-missing" hidden></span>
+        <span class="grow"></span>
+        <button type="button" id="new" class="primary" data-i18n="action.new"></button>
+      </div>
+    </header>
+    <div class="page">
+    <div class="page-head"><h1 data-i18n="list.title"></h1></div>
+    <p id="notice" class="notice alert is-warn" hidden></p>
+    <p id="update" class="notice alert is-accent" hidden><span id="update-text"></span> <button type="button" class="small" id="update-action" hidden></button></p>
+    <p id="create-pending" class="notice alert is-accent" hidden><span id="create-pending-text"></span> <button type="button" class="small" id="create-pending-open"></button></p>
+    <div id="claude-card-slot"></div>
+    <main id="list" aria-live="polite"></main>
+    <section id="new-view" class="card" hidden>
+      <div class="view-head">
+        <h2 data-i18n="new.title"></h2>
+        <div class="actions">
+          <button type="button" id="back-choice" class="ghost" data-i18n="choice.back" hidden></button>
+          <button type="button" id="back" data-i18n="action.back"></button>
+        </div>
+      </div>
+      <section id="new-choice" class="choice" hidden>
+        <button type="button" id="choose-local" class="option">
+          <strong data-i18n="choice.local"></strong>
+          <span data-i18n="choice.local_help"></span>
+        </button>
+        <button type="button" id="choose-biz" class="option">
+          <strong data-i18n="choice.biz"></strong>
+          <span data-i18n="choice.biz_help"></span>
+        </button>
+      </section>
+
+      <section id="biz-flow" data-biz="" hidden>
+        <div data-biz-view="idle">
+          <p class="lead" data-i18n="biz.lead"></p>
+          <div id="biz-create-error" class="error" role="alert" hidden></div>
+          <div class="actions"><button type="button" class="primary" id="biz-sign-in" data-i18n="biz.sign_in"></button></div>
+        </div>
+        <div data-biz-view="signing-in">
+          <h3 data-i18n="biz.signing_in"></h3>
+          <p data-i18n="biz.signing_in_help"></p>
+          <p id="biz-dev" class="notice alert is-warn mono" hidden></p>
+          <div class="actions">
+            <button type="button" id="biz-reopen" data-i18n="biz.reopen"></button>
+            <button type="button" class="biz-cancel ghost" data-i18n="create.cancel"></button>
+          </div>
+        </div>
+        <div data-biz-view="listing">
+          <h3 data-i18n="biz.listing"></h3>
+        </div>
+        <div data-biz-view="organization">
+          <h3 id="biz-org-title"></h3>
+          <p id="biz-org-access" class="lead"></p>
+          <ul id="biz-departments" class="projects"></ul>
+          <p id="biz-org-session"></p>
+          <p id="biz-org-twice" class="notice alert is-warn" hidden></p>
+          <div class="actions">
+            <button type="button" class="primary" id="biz-bring"></button>
+            <button type="button" class="biz-again ghost" data-i18n="biz.sign_in_again"></button>
+            <button type="button" class="biz-cancel ghost" data-i18n="create.cancel"></button>
+          </div>
+        </div>
+        <div data-biz-view="no-access">
+          <h3 id="biz-no-access-title"></h3>
+          <p data-i18n="biz.no_access_help"></p>
+          <p id="biz-no-access-said" class="error" hidden></p>
+          <div class="actions">
+            <button type="button" class="primary biz-again" data-i18n="biz.sign_in_again"></button>
+            <button type="button" class="biz-cancel ghost" data-i18n="create.cancel"></button>
+          </div>
+        </div>
+        <div data-biz-view="projects">
+          <h3 id="biz-projects-title"></h3>
+          <p class="lead" data-i18n="biz.projects_help"></p>
+          <ul id="biz-projects" class="projects"></ul>
+          <div class="actions"><button type="button" class="biz-cancel ghost" data-i18n="create.cancel"></button></div>
+        </div>
+        <div data-biz-view="empty">
+          <h3 id="biz-empty-title"></h3>
+          <p id="biz-empty-help"></p>
+          <div class="actions">
+            <button type="button" class="primary biz-again" data-i18n="biz.sign_in_again"></button>
+            <button type="button" class="biz-cancel ghost" data-i18n="create.cancel"></button>
+          </div>
+        </div>
+        <div data-biz-view="failed">
+          <h3 data-i18n="biz.failed"></h3>
+          <p id="biz-failed-reason" class="error"></p>
+          <p id="biz-failed-said" class="error" hidden></p>
+          <div class="actions">
+            <button type="button" class="primary" id="biz-retry" data-i18n="biz.retry"></button>
+            <button type="button" class="biz-cancel ghost" data-i18n="create.cancel"></button>
+          </div>
+        </div>
+      </section>
+
+      <section id="create-local" data-create="">
+        <div id="engine-step" hidden>
+          <h3 data-i18n="engines.title"></h3>
+          <p class="lead" data-i18n="engines.lead"></p>
+          <div id="engine-list" class="engine-list" role="radiogroup"></div>
+          <div id="claude-engine-slot"></div>
+          <div class="actions form-foot">
+            <button type="button" class="primary" id="engine-continue" data-i18n="engines.continue"></button>
+            <button type="button" class="ghost" id="engine-anyway" data-i18n="engines.continue_anyway" hidden></button>
+            <button type="button" class="ghost" id="engine-recheck" data-i18n="engines.recheck"></button>
+          </div>
+          <small class="help" id="engine-anyway-help" data-i18n="engines.anyway_help" hidden></small>
+        </div>
+
+        <section id="claude-connect" class="claude-connect" data-claude="idle" hidden>
+          <div data-claude-view="signing-in">
+            <p class="spin" data-i18n="claude.signing_in"></p>
+            <label class="field">
+              <span class="label" data-i18n="claude.code_label"></span>
+              <span class="folder-row"><input name="claude-code" autocomplete="off" spellcheck="false" /><button type="button" id="claude-code-send" data-i18n="claude.code_send"></button></span>
+            </label>
+            <div class="actions">
+              <button type="button" id="claude-reopen" data-i18n="claude.reopen"></button>
+              <button type="button" class="ghost" id="claude-cancel" data-i18n="claude.cancel"></button>
+            </div>
+          </div>
+          <div data-claude-view="saving"><p class="spin" data-i18n="claude.saving"></p></div>
+          <div data-claude-view="saved">
+            <p id="claude-saved-text"></p>
+            <p id="claude-saved-update" class="hint is-warn" hidden></p>
+            <p id="claude-saved-failed" class="hint" hidden></p>
+            <div class="actions"><button type="button" class="claude-dismiss" data-i18n="claude.dismiss"></button></div>
+          </div>
+          <div data-claude-view="failed">
+            <p id="claude-failed-text" class="error"></p>
+            <div class="actions">
+              <button type="button" class="primary" id="claude-retry" data-i18n="claude.retry"></button>
+              <button type="button" class="ghost claude-dismiss" data-i18n="claude.dismiss"></button>
+            </div>
+          </div>
+          <details id="claude-paste">
+            <summary data-i18n="claude.paste_summary"></summary>
+            <p class="help" data-i18n="claude.paste_help"></p>
+            <span class="folder-row"><input name="claude-token" type="password" autocomplete="off" spellcheck="false" /><button type="button" id="claude-token-send" data-i18n="claude.paste_save"></button></span>
+          </details>
+        </section>
+
+        <form id="create-form" novalidate hidden>
+          <p class="lead" id="create-lead" data-i18n="create.lead"></p>
+          <div id="create-biz-project" class="notice alert is-accent" hidden>
+            <span id="create-biz-project-text"></span>
+            <button type="button" class="small" id="create-biz-back"></button>
+          </div>
+          <p id="create-dev-source" class="notice alert is-warn mono" hidden></p>
+          <div class="fields">
+            <label class="field">
+              <span class="label" data-i18n="create.name"></span>
+              <input name="name" autocomplete="off" required />
+            </label>
+            <div class="field">
+              <span class="label" data-i18n="create.folder"></span>
+              <div class="folder-row">
+                <output id="create-folder"></output>
+                <button type="button" id="create-choose" data-i18n="create.choose"></button>
+              </div>
+            </div>
+            <div class="field wide" id="create-engine-chosen">
+              <span class="label" data-i18n="create.engine"></span>
+              <span class="folder-row"><output id="create-engine-name"></output><button type="button" id="create-engine-change" data-i18n="create.engine_change"></button></span>
+            </div>
+            <fieldset class="field wide" id="create-engine-field" hidden>
+              <legend class="label" data-i18n="create.engine"></legend>
+              <div class="engines" role="radiogroup">
+                <label class="engine"><input type="radio" name="engine" value="claude" checked /><span data-i18n="engine.claude"></span></label>
+                <label class="engine"><input type="radio" name="engine" value="codex" /><span data-i18n="engine.codex"></span></label>
+                <label class="engine"><input type="radio" name="engine" value="pi" /><span data-i18n="engine.pi"></span></label>
+              </div>
+              <small class="help" data-i18n="create.engine_help"></small>
+            </fieldset>
+            <label class="field">
+              <span class="label" data-i18n="create.port"></span>
+              <input name="port" inputmode="numeric" autocomplete="off" />
+            </label>
+            <div class="field wide" id="create-password-choice">
+              <small class="help" id="create-password-auto" data-i18n="create.password_auto"></small>
+              <label class="check"><input type="checkbox" id="create-choose-password" /><span data-i18n="create.choose_password"></span></label>
+              <label class="field" id="create-password-field" hidden>
+                <span class="label" data-i18n="create.password"></span>
+                <input name="chosen-password" type="password" autocomplete="new-password" />
+                <small class="help" data-i18n="create.password_help"></small>
+              </label>
+            </div>
+          </div>
+          <div id="create-error" class="error" role="alert" hidden></div>
+          <div class="actions form-foot">
+            <button type="submit" class="primary" id="create-submit" data-i18n="create.submit"></button>
+          </div>
+        </form>
+
+        <div id="create-running" hidden>
+          <h3 id="create-running-title"></h3>
+          <ol id="create-stages" class="stages"></ol>
+          <p class="progress-meta"><span id="create-elapsed"></span> <span id="create-target"></span></p>
+          <p id="create-runtime-progress" class="progress-meta" role="status" hidden></p>
+          <div class="actions"><button type="button" id="create-cancel"></button></div>
+        </div>
+
+        <div id="create-done" hidden>
+          <h3 id="create-done-title"></h3>
+          <p id="create-done-help"></p>
+          <p id="create-done-copied" class="hint" role="status" hidden></p>
+          <div class="actions">
+            <button type="button" class="primary" id="create-open-panel" data-i18n="action.open_panel"></button>
+            <button type="button" id="create-copy-password" data-i18n="action.copy_password"></button>
+            <button type="button" id="create-to-list" data-i18n="create.to_list"></button>
+          </div>
+        </div>
+
+        <div id="create-partial" hidden>
+          <h3 id="create-partial-title"></h3>
+          <p id="create-partial-what"></p>
+          <p id="create-partial-message" class="error" hidden></p>
+          <div id="create-partial-checks" hidden>
+            <p data-i18n="create.failed_checks"></p>
+            <ul></ul>
+          </div>
+          <p id="create-partial-log" class="mono"></p>
+          <div class="actions">
+            <button type="button" class="primary" id="create-resume"></button>
+            <button type="button" class="danger-text" id="create-remove"></button>
+          </div>
+        </div>
+
+        <section id="create-fix" class="fix" data-fix="idle" hidden>
+          <p id="fix-lead" class="lead"></p>
+          <p id="fix-hint" class="hint is-warn" hidden></p>
+          <div class="actions" id="fix-actions">
+            <button type="button" class="primary" id="fix-start"></button>
+            <button type="button" id="fix-cancel" hidden></button>
+          </div>
+          <p id="fix-status" role="status" hidden></p>
+          <pre id="fix-lines" class="fix-lines" aria-live="polite" hidden></pre>
+          <div id="fix-report" hidden>
+            <p class="help" id="fix-report-help"></p>
+            <h4 id="fix-report-title"></h4>
+            <pre id="fix-report-body" class="fix-report"></pre>
+            <p id="report-reason" class="hint is-warn" hidden></p>
+            <div class="actions">
+              <button type="button" class="primary" id="report-publish" hidden></button>
+              <button type="button" id="report-open" hidden></button>
+              <button type="button" id="report-copy"></button>
+            </div>
+            <p id="report-result" role="status" hidden></p>
+            <p id="report-issue" hidden><button type="button" class="link mono" id="report-view-issue"></button></p>
+          </div>
+        </section>
+
+        <details id="create-details" hidden>
+          <summary data-i18n="create.details"></summary>
+          <pre id="create-tail"></pre>
+        </details>
+      </section>
+    </section>
+    </div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

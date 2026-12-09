@@ -4,6 +4,8 @@ export type Project = {
   name: string;
   slug: string;
   env: "local" | "server";
+  /** The engine chosen when the project was created (FYSO_FRAMEWORK_ENGINE); null or absent on older projects. */
+  engine?: "claude" | "codex" | "pi" | null;
   urls: { dagu: string; omb: string };
   /** Template revision and source from .copier-answers.yml (fyso-update). */
   framework?: { commit: string | null; src: string | null };
@@ -51,7 +53,7 @@ export type ExtensionSecret = {
 export type ExtensionPageBadge = { dagu_runs: { status: "waiting"; labels: string[] }; warn_labels?: string[]; attention?: boolean };
 /** Listed only while GET `url` (the extension's own API) answers `{[field]: true}` (D95). */
 export type ExtensionPageVisibility = { url: string; field: string };
-export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; visible?:ExtensionPageVisibility};
+export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; visible?:ExtensionPageVisibility; /** Native Herdr view folder (slot C), ignored by the panel. */ herdr?:string};
 
 export type Extension = {
   id: string;
@@ -102,7 +104,8 @@ export type Marketplace = {
 export type UpdateResult = { from: string | null; to: string | null; commit: string | null; changed: boolean };
 
 /** Output `result` of `fyso-ext-install` and `fyso-ext-remove` (`mode: "remove"`, `version` = the removed one). */
-export type ExtInstallResult = { id: string; mode: "add" | "update" | "remove"; version: string | null; commit: string };
+/** `changed: false` (an update that found nothing newer): no commit was made and `commit` is null. */
+export type ExtInstallResult = { id: string; mode: "add" | "update" | "remove"; version: string | null; from?: string | null; changed?: boolean; commit: string | null };
 
 /** Third-party skills (D64, docs/third-party-skills.md). `GET /config/skills.json` lists the installed ones. */
 export type ThirdPartySkill = {
@@ -228,6 +231,8 @@ export const DAGS = {
   skillsCatalog: "fyso-skills-catalog",
   skillsInstall: "fyso-skills-install",
   update: "fyso-update",
+  setupFix: "fyso-setup-fix",
+  setupFixPublish: "fyso-setup-fix-publish",
 } as const;
 
 export type BotAppearance = {
@@ -252,6 +257,10 @@ export type Backend = {
   getRun(dag: string, runId: string): Promise<Run>;
   getOutputs(dag: string, runId: string): Promise<Record<string, unknown>>;
   lastRun(dag: string): Promise<Run | null>;
+  /** The last `tail` lines of one step's stdout while it runs (D109). */
+  stepLog(dag: string, runId: string, step: string, tail: number): Promise<string>;
+  /** Stop a run (Dagu's own stop: the step's process gets SIGTERM). */
+  stop(dag: string, runId: string): Promise<void>;
   probe(url: string): Promise<boolean>;
 };
 

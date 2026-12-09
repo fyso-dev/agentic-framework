@@ -24,8 +24,8 @@ fi
 [ "${FYSO_BIND:-127.0.0.1}" = 127.0.0.1 ] || bad "HTTP web login must remain bound to loopback"
 
 echo "Confinement"
-if [ "${FYSO_CONFINE:-strict}" = off ]; then
-  warn "OMB and Dagu are not confined (FYSO_CONFINE=off)"
+if [ "${FYSO_CONFINE:-off}" = off ]; then
+  warn "OMB and Dagu are not confined (FYSO_CONFINE=off; set it to strict to confine them)"
 elif ! result=$(node framework/scripts/confine.cjs check 2>&1); then
   bad "${result#confine: }"
 elif ! result=$(node framework/scripts/project-key.cjs check 2>&1); then
@@ -40,11 +40,10 @@ fi
 
 echo "Extensions"
 node framework/scripts/extensions.cjs check && ok "extension ports and required secrets" || bad "extension configuration failed"
-for check in extensions/*/doctor.sh; do
-  [ -f "$check" ] || continue
-  framework/scripts/run-ext.sh "$(basename "$(dirname "$check")")" -- bash "$check" \
-    && ok "$check" || bad "$check failed"
-done
+# Each extension's check (doctor.cjs, or doctor.sh), through its launcher: extensions.cjs doctors.
+while read -r state check; do
+  [ "$state" = ok ] && ok "$check" || bad "$check failed"
+done < <(node framework/scripts/extensions.cjs doctors || true)
 
 echo "Tools"
 for t in dagu openmausbot caddy process-compose sops; do
@@ -64,7 +63,11 @@ login() { # <engine> <status command...>
   if command -v "$engine" >/dev/null && "$@" >/dev/null 2>&1; then
     ok "$engine signed in"; signed=$((signed + 1))
   elif [[ $used == *" $engine "* ]]; then
-    bad "$engine is not signed in but project/bots/team.yaml uses it: sign in, or move those bots to a signed-in engine"
+    if [ "$engine" = pi ] && ! pi_path >/dev/null; then
+      bad "Pi is missing but project/bots/team.yaml uses it: run 'mise run engine:pi', then restart the stack"
+    else
+      bad "$engine is not signed in but project/bots/team.yaml uses it: sign in, or move those bots to a signed-in engine"
+    fi
   else
     warn "$engine is not signed in (optional: no bot uses it)"
   fi
@@ -72,7 +75,7 @@ login() { # <engine> <status command...>
 login claude claude auth status
 login codex codex login status
 login pi pi auth check --provider openai-codex --no-refresh
-[ "$signed" -gt 0 ] || bad "no coding engine is signed in: run 'claude' and /login, 'codex login --device-auth', or 'pi auth login openai-codex'"
+[ "$signed" -gt 0 ] || bad "no coding engine is signed in: run 'claude' and /login, 'codex login --device-auth', or 'mise run engine:pi' followed by 'pi auth login openai-codex'"
 
 echo "Isolation"
 [ "${OPENMAUSBOT_URL:-}" = "http://127.0.0.1:$FYSO_OMB_PORT" ] \

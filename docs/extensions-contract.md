@@ -49,6 +49,7 @@ Multiple extensions sharing a need justifies evaluating a shared primitive; it d
 - Each extension's `copier.yml` sets `_answers_file: .copier-answers.ext-<ext>.yml`. The answers files **are** the list of installed extensions, versioned in git. There is no registry.
 - `src` is anything Copier accepts: `gh:org/fyso-ext-foo`, a git URL, or a local path. Pin with `--vcs-ref <tag>`. Copier saves it in the answers file, which `check-paths` scans before every snapshot: a path inside the project is stored relative, and an absolute path outside it is refused by the panel and warned about by `ext:add` (publish the extension to git instead).
 - Copier needs a clean git tree for `update`. The tasks fail with Copier's own message; they do not stash.
+- Bundled extension templates use Copier recopy from the selected framework version. The panel's detached update worktree installs the archive pinned by its HEAD before rendering the extension. Commit archive pin changes before starting panel updates.
 
 ## 2. Slots
 
@@ -59,19 +60,24 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Tools, env, tasks | `.config/mise/conf.d/ext-<ext>.toml` | mise (verified on 2026.11.2: env and tasks load; the file needs `mise trust`) |
 | Processes | `extensions/<ext>/process.yaml` | process-compose: `up.sh` passes one extra `-f` per file (verified: merge works and `depends_on` crosses files) |
 | Routes | `extensions/<ext>/Caddyfile` | Caddy: `import {$FYSO_ROOT}/extensions/*/Caddyfile` (verified: an empty glob is valid). Each `http://<app>.{$FYSO_WEB_DOMAIN}` site inherits the panel's web-login rule unless the project declares that app (D58) |
+| Browser request authorization | `extensions/<ext>/authorize.caddy` | Caddy imports these directives inside `fyso_login`, after Tinyauth authenticates the request and before browser application handlers run. |
+| Browser OAuth return | `GET /extensions/<ext>/oauth/callback` | Caddy routes this navigation to `GET /profile/callback` on the extension's private socket after web authentication and authorization. The extension must validate and consume the OAuth state and bind it to the initiating browser. |
+| Browser sign-in page | `GET /extensions/<ext>/sign-in` | Caddy routes this navigation to `GET /profile/sign-in` on the extension's private socket after web authentication and authorization, outside the cross-site `/api/*` guard. A policy that redirects a person to its sign-in page uses this path: Firefox labels the redirect from the panel root `Sec-Fetch-Site: cross-site`. The page must have no side effects and refuse framing. Requires `access-api.json` version 2. |
+| Panel permission report | `extensions/<ext>/panel-access.caddy` | A provider serves `GET /api/panel-access` after gateway authentication. HTTP 204 means unmanaged access. HTTP 200 with `{"capabilities":[]}` reports the current principal's effective permissions. The panel uses these for navigation and the gateway still checks protected requests. |
+| Remote MCP authorization | `extensions/<ext>/mcp-authorize` | An empty marker enables checks on the extension's private socket. `POST /mcp-access/check` receives `principal`, `method`, and the optional `tool`; only HTTP 204 grants access. A principal may be a project credential, a validated local user, or a delegated credential of the form `fyso-ext-<ext>.<secret>`. For delegated authentication the issuing extension receives the SHA-256 digest with method `authenticate`. Only that extension receives the digest. |
 | OAuth provider definitions | `extensions/<ext>/tinyauth.providers.yaml` | Native Tinyauth provider map, loaded only for extensions with a Copier answers file. Project provider IDs take precedence. Missing `${FYSO_AUTH_*}` values leave a provider pending. Project-owned app access rules still apply. |
 | Page declarations | `extensions/<ext>/pages/*.yaml` | Generic panel navigation (§9) |
 | Public page assets | `extensions/<ext>/panel/**` | Authenticated Caddy static file server (§9) |
 | Panel tile | `extensions/<ext>/app.yaml` | `panel-data.cjs` → `apps.json`, with `group: "extension"` |
-| Connection hook (optional) | `extensions/<ext>/connect.sh` | Runs through `run-ext.sh` after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. Must be idempotent and preserve unrelated project state |
-| Health check | `extensions/<ext>/doctor.sh` | `mise run doctor` runs each one |
+| Connection hook (optional) | `extensions/<ext>/connect.cjs` (Node) or `connect.sh` (Bash) | `connect.cjs` wins when both exist and is the only form native Windows runs (it has no Bash; a `.sh`-only hook is skipped there with a notice). Runs through `run-ext.sh` (its Node entry under `mise exec` on Windows) after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. On `up` a failing hook is reported and the start still succeeds; install and update report the failure. Must be idempotent and preserve unrelated project state |
+| Health check | `extensions/<ext>/doctor.cjs` (Node) or `doctor.sh` (Bash) | `doctor.cjs` wins when both exist and is the only form native Windows runs (as connection hooks). Run through the launcher (`run-ext.sh`, its Node entry under `mise exec` on Windows) by `mise run doctor`, the panel's setup check and after the panel saves the extension's secrets |
 | Secret names | `extensions/<ext>/secrets.yaml` | `run-ext.sh`, doctor, panel |
 | Setup step (optional) | `extensions/<ext>/setup.yaml` | Panel Setup checklist, `fyso-setup-check` (D51) |
 | Instance switcher (optional) | `extensions/<ext>/switcher.yaml` | Panel top bar, one per project (§9, D94) |
 | MCP servers | `extensions/<ext>/mcp.json` | merged into `.mcp.json` (§4) |
 | Skills | `extensions/<ext>/skills/<name>/SKILL.md` | OMB, when a person enables them on a bot: the panel's bot detail has one toggle per extension skill (D54), or list them in `team.yaml` by hand (not automatic, see §6) |
 | Department templates | `extensions/<ext>/teams/<slug>/team.yaml` and `extensions/<ext>/teams/<slug>/skills/**` | `fyso-bot-architect` `OP=team-templates`, listed by the panel's *Add department*; added only when a person chooses one and applies the proposed change (D82, see below) |
-| Workflows | `project/workflows/ext-<ext>-*.yaml` | Dagu (flat file; see §6 for subdirectories). Files matching a longer installed id (`ext-<ext>-other-*` when `<ext>-other` is installed) belong to that extension |
+| Workflows | `project/workflows/ext-<ext>-*.yaml` | Dagu (flat file; see §6 for subdirectories). Files matching a longer installed id (`ext-<ext>-other-*` when `<ext>-other` is installed) belong to that extension. Native Windows runs steps in PowerShell, with no Bash, and does not expand `${FYSO_ROOT}` in `working_dir`: a workflow that must run there uses `working_dir: ../..` (Dagu resolves it from the workflow file on every system) and starts its programs through the launcher's Node entry, `mise exec -- node framework/scripts/extensions.cjs run <ext> -- node <script>` |
 | Ignore rules | `extensions/<ext>/.gitignore` | git (nested ignore files) |
 | Runtime data | `.data/ext/<ext>/` | the extension's own process (never committed) |
 
@@ -88,6 +94,20 @@ An extension writes **only** these paths. It never edits a file that another tem
 ### `teams/<slug>/` (D82)
 
 One department template per directory, in OpenMausBot's own team file format: `team.yaml` declares exactly one `teams:` entry, the bots whose `team:` is that department and its rooms, with no `cwd`, machine path, `chief` or `manages`. Skill entries are relative, `skills/<bot-slug>/<skill>/SKILL.md`, and each file lives beside `team.yaml`. Limits: 512 KB and 64 skills ([department templates](team-templates.md)). `extensions.json` lists the slugs as `teams`; `OP=team-templates` lists an invalid template with its error, and it cannot be added. The extension never writes `project/bots/team.yaml`: adding a department is the person's action (`OP=team-import SOURCE=extension:<ext>/<slug>`), which copies the skills to `project/bots/teams/<slug>/` and opens the proposed `team.yaml` as a draft.
+
+### Managed bots (`project/bots/managed.json`)
+
+An extension that keeps departments in sync with an outside source of truth, such as
+Fyso Biz (D89), can lock those bots in the project. `framework/scripts/managed-bots.cjs`
+`record({root, owner, teamYaml, departments, bots})` digests each named bot's declared
+entry from the team file about to be applied. A referenced `file` contributes its
+content. The function replaces the owner's record and commits only `managed.json`.
+The core then refuses any change that differs from the record. This covers Bot
+Architect `update` and `delete`, the panel's team-wide plan and apply, and
+`OP=team-import` of a managed department. New bots and the person's own bots remain
+editable. The owner changes its bots by recording first and then applying the same
+declaration. No request parameter can bypass this check. Without the file, no bot is
+managed.
 
 ### `app.yaml`
 
@@ -109,11 +129,23 @@ processes:
     command: framework/scripts/run-ext.sh sample -- bash -c 'exec miniserve --port "$FYSO_EXT_SAMPLE_PORT" extensions/sample/public'
     readiness_probe:
       exec: { command: framework/scripts/run-ext.sh sample -- extensions/sample/doctor.sh }
+      timeout_seconds: 10
+    availability:
+      restart: always
+      backoff_seconds: 3
 ```
+
+**Survive a loaded host.** Give every probe `timeout_seconds` (process-compose defaults to 1 s) and every process `restart: always`. A dependency restart sends SIGTERM, the process exits 0, and `on_failure` would leave it stopped.
 
 **Keep `$VARS` away from process-compose's shell.** process-compose stores the command as written and runs it with `bash -c` and the environment of the last `mise run up`. An extension installed from the panel is loaded with `process-compose project update`, so that environment lacks its port and secrets. Put variables in single quotes after `run-ext.sh` (or in a script started by it), and run readiness probes through `run-ext.sh` too.
 
-`run-ext.sh <ext> -- <cmd…>` loads the project's mise environment (Dagu steps run with a cleared one, so ports and secrets would be missing otherwise), then runs `<cmd>` with only `PATH`, `HOME`, `FYSO_*`, and the names listed in `extensions/<ext>/secrets.yaml`. It fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
+`run-ext.sh <ext> -- <cmd…>` loads the project's mise environment (Dagu steps run with a cleared one, so ports and secrets would be missing otherwise). To keep ambient credentials out of extension processes, the wrapper allowlists `PATH`, `HOME`, `SOPS_AGE_KEY_FILE`, `MISE_SOPS_AGE_KEY_FILE`, `FYSO_*` except `FYSO_AUTH_*`, and the names listed in `extensions/<ext>/secrets.yaml`.
+
+Set `SOPS_AGE_KEY_FILE` in mise or in the wrapper's environment when an extension needs SOPS with an age key file at a custom location, for example when running `mise run dist:key` or `mise run dist:publish`. The wrapper also forwards `MISE_SOPS_AGE_KEY_FILE` for tools that use that setting. Raw key material (`SOPS_AGE_KEY` and `MISE_SOPS_AGE_KEY`) and key commands (`SOPS_AGE_KEY_CMD`) are outside the default allowlist.
+
+The wrapper fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
+
+The wrapper remains the PID tracked by the supervisor. It starts the command in a separate process group and forwards SIGTERM, SIGINT, and SIGHUP to that group so that stops and restarts reach the service. It exits with the child's exit code or re-raises the signal that terminated the child.
 
 ## 4. `.mcp.json` is generated
 
@@ -152,7 +184,7 @@ The panel re-reads `project.json`, `apps.json`, `extensions.json` and `skills.js
 
 Each installed extension with a `secrets.yaml` shows a form in the panel, open by itself while a required value is missing. Secrets with a `url` get a button that opens that page (deep-link the provider's key page). With several secrets, one field takes the block the provider shows (`NAME="value"` lines, optional `export`, quotes and comments; undeclared names are ignored) and the individual fields stay as a fallback. A blank field keeps the current value. `POST /api/extensions/<ext>/secrets` with `{"values": {"NAME": "value"}}` goes through the web-session gateway to the private connector-setup socket (D45), never through Dagu. The adapter accepts only names declared by that installed extension, writes each value with `sops set --value-stdin`, commits only `secrets.enc.yaml` (`extensions: configure <ext>`), and restores the file on any failure. It shares the connector-settings lock and refuses to write while `secrets.enc.yaml` has uncommitted changes.
 
-Then `ext.sh configured <ext>` reloads the extension: when the stack runs, it restarts the processes in its `process.yaml` and runs connection hooks; it regenerates panel data and runs `doctor.sh` through `run-ext.sh`. The reply is `{saved, missing, check: ok|failed|none|unknown}`; doctor output is never returned. Make `doctor.sh` verify the credentials when it can, so the panel can say "saved and verified". Clearing a value stays a terminal task (`mise run secrets`).
+Then `ext.cjs configured <ext>` reloads the extension: when the stack runs, it restarts the processes in its `process.yaml` (native Windows renders its supervisor's configuration again, where the secrets are, and reloads it) and runs connection hooks; it regenerates panel data and runs the extension's check through its launcher. The reply is `{saved, missing, check: ok|failed|none|unknown}`; doctor output is never returned. Make the check verify the credentials when it can, so the panel can say "saved and verified". Clearing a value stays a terminal task (`mise run secrets`).
 
 ### Setup step (D51)
 
@@ -163,7 +195,7 @@ title: {es: Conectar Langfuse, en: Connect Langfuse}   # required
 description: {es: …, en: …}                           # optional
 ```
 
-The step shows the description and the guided form above, and counts toward the checklist. Its state comes from `fyso-setup-check` (the panel's "verify" action), not from the panel: **pending** while a required secret is empty, then **failed** or **done** by the extension's `doctor.sh` run through `run-ext.sh` (no doctor: done). Saving the form runs the check again. So a key that does not authenticate never shows as done.
+The step shows the description and the guided form above, and counts toward the checklist. Its state comes from `fyso-setup-check` (the panel's "verify" action), not from the panel: **pending** while a required secret is empty, then **failed** or **done** by the extension's check (`doctor.cjs` or `doctor.sh`) run through its launcher (no check: done). Saving the form runs the check again. So a key that does not authenticate never shows as done.
 
 ## 6. Known limits (v1)
 
@@ -228,17 +260,17 @@ The panel takes `installed`/`version`/`update` from `extensions.json` (always cu
 
 ### `fyso-ext-install` (params `ID`, `MODE` = `add` | `update`) → output `result`
 
-`framework/scripts/ext.sh apply`, run through `mise exec` (Dagu steps start from a cleared environment). `ID` and `MODE` arrive as env vars, never on the command line.
+`node framework/scripts/ext.cjs apply`, run through `mise exec` (Dagu steps start from a cleared environment; `ext.sh apply` hands over to it). `ID` and `MODE` arrive as env vars, never on the command line.
 
 - **add:** `ext:add <id> -- --defaults`, then commit **only** the extension's slots (§2) as `ext: add <id> <version>`. Other uncommitted work is left alone.
 - **update:** a running project always has uncommitted state, and Copier refuses to update a dirty tree. The upgrade runs in a temporary `git worktree` of `HEAD`, is committed there as `ext: update <id> <version>`, and is fast-forwarded into the project. It fails with a clear message only when the extension's own files have local edits.
-- Then `mise install`, and when the stack runs: `process-compose project update` with every fragment and a Caddy restart (`run-caddy.sh` reads extension ports fresh from mise). The panel tolerates the short gateway restart.
+- Then `mise install`, and when the stack runs: `process-compose project update` with every fragment and a Caddy restart (`run-caddy.sh` reads extension ports fresh from mise). The panel tolerates the short gateway restart. Native Windows renders its supervisor's configuration again (`windows-stack.cjs reload`: the core services exactly as they run, the extension processes and the gateway step as rendered now, every private port and token kept), then `project update`, the login and the gateway's configuration step and Caddy; Dagu, running this step, is never restarted.
 
 Output: `{ id, mode, version: string | null, commit: string }`.
 
 ### `fyso-ext-remove` (param `ID`) → output `result` (D83)
 
-The panel's Uninstall button on an installed card opens an in-page confirmation, then runs `ext.sh apply` with `MODE=remove`: the same removal as `ext:remove`, panel and `.mcp.json` regeneration, one commit of **only** that extension's tracked slots (`ext: remove <id> <version>`), then the same activation as an install (`mise install`; with the stack running, `process-compose project update` drops the extension's processes, and web-auth and Caddy restart). Data in `.data/ext/<ext>/` and secrets in `secrets.enc.yaml` are kept. Skills of the extension switched on in `project/bots/team.yaml` are not edited; switch them off first. One lifecycle change runs at a time in the panel.
+The panel's Uninstall button on an installed card opens an in-page confirmation, then runs `ext.cjs apply` with `MODE=remove`: the same removal as `ext:remove`, panel and `.mcp.json` regeneration, one commit of **only** that extension's tracked slots (`ext: remove <id> <version>`), then the same activation as an install (`mise install`; with the stack running, `process-compose project update` drops the extension's processes, and web-auth and Caddy restart; native Windows first renders its supervisor's configuration again, keeping the core services as they run, so the Dagu step doing this is never stopped). Data in `.data/ext/<ext>/` and secrets in `secrets.enc.yaml` are kept. Skills of the extension switched on in `project/bots/team.yaml` are not edited; switch them off first. One lifecycle change runs at a time in the panel.
 
 Output: `{ id, mode: "remove", version: string | null, commit: string }` (`version` is the removed one).
 
@@ -273,6 +305,8 @@ url: /extensions/example/panel/index.html
 ```
 
 The file stem is its page ID and follows the extension ID naming rule. The entry must be an existing `.html` file strictly below the same extension's `panel/` directory. Invalid paths, private slots and missing entries fail configuration generation. Labels may be strings or language maps. The extension inventory adds `pages: {id, name, name_i18n?, icon?, url}[]`; old inventories without this property contribute no pages.
+
+A page icon can be a generic icon name or the path of an existing PNG or WebP in the same extension's `panel/` directory, such as `/extensions/example/panel/icon.png`. The panel displays that image beside the page label in navigation.
 
 The host derives navigation entries from installed registrations and serves `#/extensions/<ext>/<page>`. It embeds the declared page with a standard same-origin iframe, passing `lang`, `theme` and `page` query parameters. Multiple extensions/pages require no core changes. Removing the extension removes its entries on the next configuration reload. Opening an uninstalled page displays a generic unavailable state. Caddy permits GET/HEAD on public page assets; other extension paths return 404. No new backend or plugin evaluator is involved.
 
@@ -344,11 +378,13 @@ The answer is data:
 
 Who appears in the list is the list server's decision; the panel does not grant access, and each instance still checks its own login. No extension code runs in the host.
 
+**Inside the Fyso desktop app (D102)** the same menu lists the app's environments instead, with the project name as its button and a "Crear entorno nuevo" entry. The app's panel window exposes `window.fysoDesktop` (`environments()`, `open(id)`, `create()`); the panel validates its answer as it validates a list server's (`src/lib/desktopHost.ts`). An extension's switcher is not shown there. In a browser nothing changes.
+
 ### Optional panel SDK
 
 Direct `ext:add` and `ext:update` activate installed tools and reload the running project before connection hooks, just like panel operations. Hooks wait for core services and their own extension processes, with a two-minute timeout.
 
-Static HTML and any frontend stack work without an SDK. Pages that want the existing look and Dagu interactions may import native ES modules from `/assets/extension-sdk.js`, and `/assets/panel.css` for the shared styles. `PANEL_API_VERSION` is `5`; version 2 added page counters and `refreshBadges`, version 3 the instance switcher, version 4 the project identity (D92), version 5 conditional pages (D95), and none removed anything.
+Static HTML and any frontend stack work without an SDK. Pages that want the existing look and Dagu interactions may import native ES modules from `/assets/extension-sdk.js`, and `/assets/panel.css` for the shared styles. `PANEL_API_VERSION` is `6`; version 2 added page counters and `refreshBadges`, version 3 the instance switcher, version 4 the project identity (D92), version 5 conditional pages (D95), version 6 the gateway snippets `fyso_ext_upstream` and `fyso_ext_forward_auth` for the extension's private API (native Windows, D101), and none removed anything.
 
 The SDK exports `mountExtensionPage(Component, messagesByLanguage)`, React hooks/JSX runtime, `useTranslation`, `useStore`, `botRoster` (live bots plus team-file drafts, as on the Bots screen), `useDaguAction`, `ActionButton`, `ActionStatus`, `External`, `RelTime` and `refreshBadges`. `mountExtensionPage` applies the host's language/theme and initializes the same authenticated project client inside the page. Backend requests use gateway-root URLs, so nested extension pages do not need a base tag and may keep relative asset URLs. The extension owns its resource bundles. A bundler may map `@fyso/panel`, `react` and `react/jsx-runtime` to this single hosted ES module so React is reused rather than bundled again. [fyso-ext-biz](https://github.com/fyso-dev/fyso-ext-biz) is an independently versioned consumer; the extension starter provides a plain HTML example.
 
@@ -367,13 +403,89 @@ A page that needs fast reads, or an action that does not need a Dagu run, can ca
 | Piece | Value |
 |---|---|
 | Route | `/api/ext/<id>/<path>` on the panel origin, behind `fyso_login` |
-| Upstream | Unix socket `$FYSO_EXT_SOCKET` = `/tmp/fyso-ext-<id>-<FYSO_HTTP_PORT>.sock`, set by `run-ext.sh` when the port is known |
+| Upstream | Unix socket `$FYSO_EXT_SOCKET` = `/tmp/fyso-ext-<id>-<FYSO_HTTP_PORT>.sock`, set by `run-ext.sh` when the port is known. Native Windows (no Unix sockets for Node): authenticated loopback, `$FYSO_EXT_LISTEN` = `127.0.0.1:<private port>` and `$FYSO_EXT_TOKEN`, given to the extension's processes by the Windows supervisor; every request except `GET /health` carries `X-Fyso-Ext-Token` (D101) |
 | What arrives | `/<path>` with its query string, the session's `Remote-User`/`Remote-Groups`/`Remote-Email`; never cookies or `Authorization` |
 | Rules | Same as the panel's own APIs: viewers may not use it, writes need the panel `Origin`; ids follow `^[a-z][a-z0-9-]{1,30}$`; anything else under `/api/ext/` is 404 |
 
 The extension's process creates the socket with mode 0600 and removes a stale one before listening. The short `/tmp` path follows the framework's other sockets because macOS limits socket paths to 104 bytes. When nothing listens, the gateway answers 502, so a page can fall back to its Dagu workflow on an older framework or a stopped process.
 
+An extension's own Caddy files (`authorize.caddy`, its routes) reach the API through the framework's snippets, `import fyso_ext_upstream <id>` and `import fyso_ext_forward_auth <id> <uri> { … }` (panel API 6): the socket on Linux and macOS, the private port with the token on native Windows (`framework/caddy/ext-unix.caddy`, `ext-tcp.caddy`). On native Windows an extension process must be `framework/scripts/run-ext.sh <ext> -- node <script…>` (the supervisor runs the launcher's Node entry); its readiness probe becomes the API's `GET /health`, which must answer 204.
+
 Use it for reads and small, idempotent actions. Keep changes that people review, that need run history or that write to the repository on Dagu workflows. The socket is private to the project user. Trust the identity headers only on this socket, never on a TCP port.
+
+### Herdr view (slot C, D112)
+
+Herdr has no web view, so an extension may ship a native view for one of its pages. The shell host
+is generic: it contains no extension-specific code and never branches on an extension id.
+
+```text
+extensions/<ext>/herdr/<page>/   a standard Herdr mod folder: mod.json, main.js, locales/, icons/ …
+```
+
+declared in the same page file, next to the panel URL:
+
+```yaml
+# extensions/<ext>/pages/<page>.yaml
+name: Fyso Biz
+url: /extensions/<ext>/panel/index.html
+herdr: herdr/<page>     # optional; relative to extensions/<ext>/, must hold a mod.json
+```
+
+`herdr` must be exactly `herdr/<page>` (the page's own ID) and the folder must contain `mod.json` and
+`main.js`; `extensions.cjs` refuses anything else and lists it in the inventory as `pages[].herdr`.
+The folder is Herdr's own mod format as-is; there is no Fyso UI schema, and no panel (`panel/**`)
+code is reused.
+
+**Install.** The Herdr shell syncs the folder into the Herdr app home as
+`mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: the first 12 hex digits of the SHA-256 of the JSON tuple
+`[environment id, ext, page]`, so environments that install the same extension keep separate copies and
+`sales/ops-board` never shares a folder with `sales-ops/board`; `<ext>-<page>` is only a readable label) whenever it reads the project's
+extensions (every 30 s and when the person opens the page), taking the pages the project's inventory
+(`extensions.cjs`) accepts, so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
+panel's installer all end in the same files. The copy is replaced only when its content differs, and a
+`.fyso-extension.json` marker (`{ext, page, version, project}`) records where it came from. When the
+extension is removed from the project, the shell removes its copies on the next read. Herdr hot-reloads
+mods, so no restart is needed. Pages without `herdr` stay a native stub with *open in the browser*
+(or, once Herdr has a web view, a web tab).
+
+**Opening.** The page's sidebar entry opens the mod as a tab of the environment's space with props:
+
+| Prop | Value |
+|---|---|
+| `ext`, `page` | The extension and page IDs |
+| `project` | `{id, name, folder}` of the environment |
+| `panelUrl` | The panel URL (for links such as `#/extensions/<ext>/<page>`) |
+| `lang` | `es` or `en` |
+| `host` | The command prefix of the host CLI (below), ending in the extension ID |
+
+**The only road to the project is the host CLI.** The view runs
+`exec(host[0], [...host.slice(1), <op>, ...], { cwd: project.folder })` and reads one JSON line:
+
+| Op | Answer |
+|---|---|
+| `access` | `{state: "unmanaged"}` (everything allowed), `{state: "signed-in", capabilities, admin, departments, policy}`, or `{state: "signed-out" \| "no-access" \| "unreachable"}` (everything denied: fail closed) |
+| `api <METHOD> <path> [bodyFile]` | `{status, json?, text?}` of the gateway's answer |
+| `run <dag> <outputKey> [paramsFile] [timeoutSeconds]` | Starts the workflow, waits and answers `{status: "succeeded" \| "failed" \| "timeout" \| "denied" \| "unavailable", id, output?, error?}`; `output` is the parsed value of that Dagu output |
+
+Bodies and workflow parameters (a JSON object) go in a file the view writes under
+`<app home>/data/fyso/tmp/`, never in argv; the host reads and deletes it. Every call travels through
+the gateway with the person's own session, so the gateway's login and the project's access policy
+(`authorize.caddy`) decide it exactly as for the web page. On top of that the host narrows what a view
+may name to its own extension: `/api/ext/<ext>/**`; the workflows the project's inventory lists for
+the extension (`extensions.cjs` `workflows`, matched exactly, so a longer installed id keeps its own
+`ext-<ext>-other-*` files) and the framework's
+`fyso-bots-plan` / `fyso-bots-apply`; `GET /api/panel-access`, `GET /api/omb/bots` and
+`GET /config/project.json`. Anything else exits with an error. The view never receives the
+cookie jar, the extension socket, a token or a decrypted secret.
+
+**The view enforces the same capabilities as the page.** It reads `access` when it opens and every
+30 s, hides what it may not see and shows a locked control with the reason for what it may not do
+(`action:<ext>:*`, `workflow:<dag>:run`, …); the gateway still refuses the request regardless.
+`page:extension:<ext>` is checked by the shell, which hides the entry without it.
+
+Mods are trusted code in Herdr, the same trust level as `connect.cjs` hooks; the host CLI is a
+narrowing and a convenience, not a sandbox for hostile code. Mod runtime limits to keep in mind:
+no `Array.prototype.at`, no `Intl`.
 
 ## 10. HTTPS provider (D62)
 
@@ -398,3 +510,64 @@ The core then treats `https://<app>.<web_domain>` as the project's addresses
 - is the only provider of the project. Nothing detects a second one yet.
 
 Features that need HTTPS check the scheme, not a particular extension.
+
+### Managed access compatibility
+
+`framework/panel/access-api.json` version 1 marks projects with the browser
+authorization, permission report, and remote MCP authorization slots. Version 2 adds the
+browser sign-in page route.
+Extensions that enable managed access should require this marker during
+installation. Installing a policy extension into an older gateway must not
+silently enable a mode that the gateway cannot enforce.
+
+The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes Copier
+answers to the panel's install path. The menu bar app uses this path to connect a new
+instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
+
+### Proposed bearer authorization slot (D113)
+
+Status: proposal, not implemented ([ADR 0008](adr/0008-herdr-remote-environments-ssh.md)). A
+managed-access extension may ship `extensions/<ext>/bearer.caddy`. When a request to a
+`fyso_login` site carries `Authorization: Bearer`, the gateway asks that file (a `forward_auth`
+to the extension's socket through `import fyso_ext_forward_auth`) instead of the web login. A
+2xx answer must carry `Remote-User`, `Remote-Name`, `Remote-Email` and `Remote-Groups`, the
+headers the web login gives; anything else refuses the request. The extension's
+`authorize.caddy` runs afterwards unchanged. Without the file, bearer requests are refused as
+today. `/mcp` keeps its own route. `framework/panel/access-api.json` version 3 marks gateways
+with the slot, and an extension that uses it should require that version at install.
+
+### Proposed policy capability slot
+
+Status: proposal, not implemented. A policy extension such as Fyso Biz can report a
+person's framework freedom as capability strings through the panel permission report
+and remote MCP authorization slots above. Those slots already carry any string. The
+core enforces only the capabilities it understands today, so the table lists what a
+generic capability gate would need. Following "grow extensibility before
+functionality", the core would add one generic contract, not Biz-specific flags: a
+capability check that a core action calls before it runs, answered by the same
+provider. Each row is a core action that would call it.
+
+| Capability (provider-defined strings) | Core action that needs a hook | Today |
+| --- | --- | --- |
+| `framework:shell`, `framework:shell:ask` | Shell and command execution by an agent or the panel, including confirmation when `:ask` | Not gated; the sandbox ([confinement](confinement.md)) is the only limit |
+| `framework:publish` | Publishing a running panel through the managed relay ([ADR 0004](adr/0004-biz-publication-relay.md)) | Not gated by policy |
+| `framework:ai:standard`, `framework:ai:high` | Engine and model choice for bots and Bot Architect | Not gated |
+| `framework:extensions:catalog`, `framework:extensions:any` | `ext.sh apply add` and the panel's Extensions install, catalog versus any source | Not gated by policy |
+| `framework:mcp_servers:catalog`, `framework:mcp_servers:any` | Adding project MCP servers (`project/mcp.json`) and panel-created connectors | Not gated by policy |
+| `framework:bots:create` | Bot Architect `create` | Existing managed-bot lock only |
+| `framework:machine:read`, `framework:machine:write`, `:ask` | File access by agents outside `project/` | Sandbox only |
+
+The Herdr shell (D112) reads these strings from the permission report and applies
+`framework:machine:read|write` (start, stop, restart, logs) and `framework:shell`
+(terminals, coding agents) in its UI, the click being the `:ask` confirmation. That is
+display policy for actions that never reach the gateway, not enforcement.
+
+Open decisions before any enforcement: whether the check is a synchronous call to the
+provider or a cached permission report, how a `:ask` confirmation reaches the person,
+and the fail-closed behavior when the provider is down. Record the decision in the
+PLAN decisions log or in an ADR when implementing. Extensions must not present these
+levels as enforced until the core hook exists.
+
+## Distribution transport from an extension (Biz)
+
+An extension can drive `mise run dist:*` against Fyso Biz without any new slot: its `.config/mise/conf.d/ext-<id>.toml` sets `FYSO_DIST_BIZ_URL`, `FYSO_DIST_BIZ_ORGANIZATION` (the tenant slug) and `FYSO_DIST_BIZ_TOKEN_CMD` (a command that prints a fresh access token), and the project's `project/distribution.yaml` uses `repo: biz`. Commands: `dist:key`, `dist:plan [biz] [version] --json` (read-only), `dist:add biz [version]`, `dist:update [version]`, `dist:publish`. Details and the plan JSON: [distribution.md](distribution.md) §6-7.

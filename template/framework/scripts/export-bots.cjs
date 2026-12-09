@@ -1,12 +1,12 @@
 // Native OMB export bundle; ambient CLI skills stay with the host, imported skills travel with the project.
-const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
-const yaml=createRequire(fs.realpathSync(execFileSync('which',['yaml'],{encoding:'utf8'}).trim()))('yaml');
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+const yaml=require('./which.cjs').yaml();
 const {portable}=require('./portable-state.cjs');
 async function run() {
   const env=process.env;
   fs.mkdirSync(env.FYSO_DATA,{recursive:true});
   const tmp=fs.mkdtempSync(path.join(env.FYSO_DATA,'bot-export.'));
-  const cli=args=>execFileSync('openmausbot',[...args,'--port',env.FYSO_OMB_PORT],{encoding:'utf8',maxBuffer:8*1024*1024});
+  const cli=args=>require('./omb-cli.cjs').ombExec([...args,'--port',env.FYSO_OMB_PORT]);
   try {
     cli(['team','export','--out',path.join(tmp,'team.yaml')]);
     const team=yaml.parse(fs.readFileSync(path.join(tmp,'team.yaml'),'utf8'));
@@ -34,7 +34,7 @@ async function run() {
     fs.rmSync(path.join(target,'skills'),{recursive:true,force:true});
     fs.cpSync(selected,path.join(target,'skills'),{recursive:true});
     fs.writeFileSync(path.join(target,'team.yaml'),portable(JSON.stringify(team,null,2)+'\n',env.FYSO_ROOT,env.HOME));
-    execFileSync('node',['framework/scripts/portable-state.cjs',target]);
+    execFileSync(process.execPath,['framework/scripts/portable-state.cjs',target],{windowsHide:true});
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 }
 run().catch(()=>{console.error('native bot export failed; no snapshot committed');process.exitCode=1;});

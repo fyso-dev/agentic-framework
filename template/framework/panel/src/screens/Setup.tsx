@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { Engine, Extension } from "../api/types";
 import { ActionButton, ActionError, ActionStatus, useLogsUrl } from "../components/Action";
 import { ExtensionSetup } from "../components/ExtensionSetup";
+import { SetupFix } from "../components/SetupFix";
 import { Spinner } from "../components/Icons";
 import { GlobalState } from "../components/Layout";
 import { CopyLine, External, RelTime } from "../components/ui";
@@ -22,9 +23,11 @@ function StepIcon({ state }: { state: StepState }) {
   );
 }
 
-function Step({ state, title, side, mobile, children }: {
+function Step({ state, title, side, mobile, fix, children }: {
   state: StepState;
   title: string;
+  /** What a failed step tells the engine (D109); without it the step offers no fix. */
+  fix?: { id: string; detail: string; check: string };
   side: ReactNode;
   /** Full-width actions shown instead of `side` on phones. */
   mobile?: ReactNode;
@@ -39,11 +42,17 @@ function Step({ state, title, side, mobile, children }: {
           {title} <span className={`step-state st-${state}`}>{t(`setup.state.${state}`)}</span>
         </h3>
         {children}
+        {fix && <SetupFix step={{ ...fix, title }} failed={state === "failed"} />}
       </div>
       <div className="step-side">{side}</div>
       {mobile && <div className="step-mobile-actions">{mobile}</div>}
     </li>
   );
+}
+
+/** The check output a fix run gets: the last verification and the action's own error. */
+function checkText(data: unknown, error?: string): string {
+  return JSON.stringify({ check: data ?? null, ...(error ? { error } : {}) }, null, 2);
 }
 
 /** "Claude (suscripción)" / "Claude API" when two engines share a label; else just "Codex". */
@@ -109,10 +118,12 @@ function EnginesStep() {
       </>
     );
 
+  const detail = runFailed ? check.error ?? "" : bad.map((e) => t(`setup.engines.err_${e.kind}`, { label: e.label })).join(" ");
   return (
     <Step
       state={state}
       title={t("setup.engines.title")}
+      fix={{ id: "engines", detail, check: checkText(checkData?.engines, check.error) }}
       side={<><span className="step-meta"><ActionStatus action={check} /></span>{button()}</>}
       mobile={failed ? <><External href={logs} className="btn btn-sm btn-soft">{t("common.logsShort")} </External>{button()}</> : undefined}
     >
@@ -164,6 +175,7 @@ function DaguStep() {
     <Step
       state={state}
       title={t("setup.dagu.title")}
+      fix={{ id: "dagu", detail: check.phase === "failed" ? check.error ?? "" : t("setup.dagu.down"), check: checkText(checkData?.dagu, check.error) }}
       side={<>
         <span className="step-meta"><ActionStatus action={check} /></span>
         <ActionButton action={check} label={t("common.verify")} busyLabel={t("common.verifying")} onRun={() => void check.start()} primary={state === "failed"} />
@@ -203,6 +215,7 @@ function GitStep() {
     <Step
       state={state}
       title={t("setup.git.title")}
+      fix={{ id: "git", detail: snapshot.error ?? "", check: checkText({ dag: snapshot.dag, run: snapshot.run ?? null }, snapshot.error) }}
       side={<>
         {snapshot.phase === "running" && <span className="step-meta"><ActionStatus action={snapshot} /></span>}
         <External href={logs} className="step-link">{t("common.viewInDagu")} </External>
@@ -233,7 +246,7 @@ function ExtensionRun({ dag }: { dag: string }) {
 
 function ExtensionStep({ ext, state }: { ext: Extension; state: StepState }) {
   const { t, i18n } = useTranslation();
-  const { check, reload } = useStore();
+  const { check, checkData, reload } = useStore();
   const setup = ext.setup!;
   const title = localized(i18n.language, setup.title, setup.title_i18n);
   const description = setup.description ? localized(i18n.language, setup.description, setup.description_i18n) : undefined;
@@ -242,6 +255,7 @@ function ExtensionStep({ ext, state }: { ext: Extension; state: StepState }) {
     <Step
       state={state}
       title={title}
+      fix={{ id: `ext:${ext.id}`, detail: t("setup.extension.failed"), check: checkText(checkData?.extensions?.find((e) => e.id === ext.id) ?? null) }}
       side={dag ? <ExtensionRun dag={dag} /> : <span className="step-meta"><ActionStatus action={check} /></span>}
     >
       {description && <p className="step-detail">{description}</p>}

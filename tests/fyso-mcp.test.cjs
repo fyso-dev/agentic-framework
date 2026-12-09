@@ -343,7 +343,7 @@ function scopeProject() {
   const put=(file,text)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),text);};
   put('framework/mcp.json','{"mcpServers":{"dagu":{"type":"http","url":"http://127.0.0.1:1/mcp"}}}');
   fs.mkdirSync(path.join(root,'framework/scripts'),{recursive:true});
-  fs.copyFileSync(path.resolve(__dirname,'../template/framework/scripts/check-paths.sh'),path.join(root,'framework/scripts/check-paths.sh'));fs.chmodSync(path.join(root,'framework/scripts/check-paths.sh'),0o755);
+  fs.copyFileSync(path.resolve(__dirname,'../template/framework/scripts/check-paths.sh'),path.join(root,'framework/scripts/check-paths.sh'));fs.chmodSync(path.join(root,'framework/scripts/check-paths.sh'),0o755);fs.copyFileSync(path.resolve(__dirname,'../template/framework/scripts/check-paths.cjs'),path.join(root,'framework/scripts/check-paths.cjs'));
   put('framework/workflows/snapshot.yaml','description: Save\nlabels:\n  - workspace=ventas\n');   // a label on a system workflow is ignored
   put('project/workflows/orders.yaml','# keep this comment\ndescription: Sync orders\nlabels:\n  - team=sales\nsteps:\n  - command: echo hi\n');
   put('project/workflows/invoices.yaml','description: Invoices\nsteps:\n  - command: echo hi\n');
@@ -394,7 +394,7 @@ test('scopes are saved as Dagu labels plus a project MCP entry, committed, and r
 test('the scope server gives a bot Dagu read and execute for its scope only, with OpenMausBot\'s header',{skip:!hasYaml&&'needs the pinned yaml package (mise)'},async()=>{
   const {root}=scopeProject();scopesLib.save(root,{scope:'ventas',workflows:['orders']});
   // The server serves the project it is installed in: install it in the fixture.
-  for(const file of ['fyso-mcp.cjs','project-map.cjs','dagu-mcp.cjs','dagu-scope.cjs','workflow-scopes.cjs','mcp-config.cjs'])fs.copyFileSync(path.join(path.dirname(server),file),path.join(root,'framework/scripts',file));
+  for(const file of ['fyso-mcp.cjs','project-map.cjs','dagu-mcp.cjs','dagu-scope.cjs','workflow-scopes.cjs','mcp-config.cjs','which.cjs'])fs.copyFileSync(path.join(path.dirname(server),file),path.join(root,'framework/scripts',file));
   fs.writeFileSync(path.join(root,'framework/agent-context.md'),'guide');
   const {srv,mcpCalls,port}=await fakeDagu({},DAGU_TOOLS);
   // As a bot's process has it: the port and the header, no login and no mise.

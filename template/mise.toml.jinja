@@ -5,7 +5,6 @@ min_version = "2026.10.6"
 [tools]
 "aqua:dagucloud/dagu" = "2.24.0"
 "npm:openmausbot" = "0.1.141"
-"npm:@earendil-works/pi-coding-agent" = "1.5.2"
 "aqua:F1bonacc1/process-compose" = "1.124.0"
 "aqua:caddyserver/caddy" = "2.11.9"
 "aqua:getsops/sops" = "3.13.3"
@@ -13,8 +12,6 @@ min_version = "2026.10.6"
 "aqua:gitleaks/gitleaks" = "8.30.1"
 "core:node" = "24.15.0"
 "npm:yaml" = "2.8.1"
-# OS sandbox for OMB and Dagu (D93): Seatbelt on macOS, bubblewrap on Linux.
-"npm:@anthropic-ai/sandbox-runtime" = "0.0.83"
 "aqua:BurntSushi/ripgrep" = "14.1.1"
 "aqua:cli/cli" = "2.95.0"
 # uvx runs the pinned Copier for framework updates, extensions and distributions, on a
@@ -26,6 +23,12 @@ min_version = "2026.10.6"
 package_manager = "npm"
 
 [env]
+# Windows tasks run Windows PowerShell 5.1 (powershell.exe). Started from PowerShell 7, they
+# would inherit its module path and fail to load built-in modules such as Set-Acl; without the
+# variable, Windows PowerShell builds its own default. No effect on macOS or Linux.
+PSModulePath = false
+FYSO_FRAMEWORK_DIST = "{{ framework_dist }}"
+FYSO_FRAMEWORK_ENGINE = "{{ engine }}"
 # Encrypted secrets (sops + age, PLAN D20). Created by `mise run setup`.
 _.file = { path = "secrets.enc.yaml", redact = true }
 
@@ -37,16 +40,13 @@ FYSO_ADMIN_USER = "{{ admin_user }}"
 FYSO_WEB_DOMAIN = "{{ web_domain or (project_slug ~ '-' ~ port_base ~ '.localhost') }}"
 # Empty: this project runs its own web login. Otherwise the shared login it trusts (D61).
 FYSO_AUTH_UPSTREAM = "{{ auth_upstream }}"
-# OMB and Dagu run confined to this folder (D93, docs/confinement.md). "off" disables it;
-# FYSO_CONFINE_ALLOW_READ / FYSO_CONFINE_ALLOW_WRITE (paths separated by ":") open more.
-FYSO_CONFINE = "strict"
+# Confinement of OMB and Dagu to this folder (D93, D103): off by default on every OS.
+# "strict" turns it on (macOS and Linux only), here or in mise.local.toml for one machine.
+FYSO_CONFINE = "off"
+FYSO_SANDBOX_RUNTIME = "0.0.83"
 FYSO_TINYAUTH_VERSION = "5.2.0"
 FYSO_TINYAUTH_SHA256 = "5fec14cb1a7cf43ef5c9dafc9fa9fba6fcbc2d8fd328cd5a78dd42aae4c0efde" # gitleaks:allow public source checksum
-# Upstream release binaries, used on Linux (D87).
-FYSO_TINYAUTH_LINUX_AMD64_SHA256 = "a8c3d9e847e275f105bf74791ad9a733f76dcf890038381aeb7ab78ec50fc474" # gitleaks:allow public binary checksum
-FYSO_TINYAUTH_LINUX_ARM64_SHA256 = "373ff8eb72e437925f9222953767612e13bb5da71173af16ab91c562cc7abd18" # gitleaks:allow public binary checksum
-# Upstream has no macOS binary: the installer app bundles one built from the pinned source.
-# Without it, the first project on a Mac builds it with these tools, installed on demand (D87).
+# Toolchain pins for the manually dispatched Tinyauth release workflow.
 FYSO_TINYAUTH_GO = "1.26.8"
 FYSO_TINYAUTH_PNPM = "11.1.2"
 
@@ -66,30 +66,62 @@ FYSO_AUTH_PORT = "{{ port_base + 9 }}"
 # desktop app it would otherwise auto-discover on 8799.
 # Coding agents opened in this project reach the Dagu MCP of .mcp.json with this header
 # (D33); OpenMausBot sets the same value for bots. Derived, never stored.
-DAGU_MCP_AUTH = "{% raw %}Basic {{ exec(command='printf %s:%s \"$FYSO_ADMIN_USER\" \"$FYSO_ADMIN_PASSWORD\" | base64 | tr -d \"\\n\"') }}{% endraw %}"
+DAGU_MCP_AUTH = "{% raw %}{% if env.FYSO_ADMIN_PASSWORD | default(value='') != '' %}Basic {{ (env.FYSO_ADMIN_USER ~ ':' ~ env.FYSO_ADMIN_PASSWORD) | b64_encode }}{% endif %}{% endraw %}"
 
 OPENMAUSBOT_URL = "http://127.0.0.1:{{ port_base + 4 }}"
 ALLOW_INSECURE_HTTP = "true"
 
+[tasks."framework:install"]
+description = "Install the pinned framework archive if archive mode is enabled"
+run = '''
+if [ "${FYSO_FRAMEWORK_DIST:-source}" = source ] && [ ! -f framework-pin.json ]; then exit 0; fi
+if [ -n "${FYSO_FRAMEWORK_PYTHON:-}" ]; then
+  exec "$FYSO_FRAMEWORK_PYTHON" bootstrap/framework.py install
+fi
+exec uv run --no-project --python 3.12.7 bootstrap/framework.py install
+'''
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 install"
+
+[tasks."framework:update"]
+description = "Activate a framework archive version and SHA-256"
+run = "uv run --no-project --python 3.12.7 bootstrap/framework.py update"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 update"
+
+[tasks."framework:rollback"]
+description = "Switch back to the previous framework archive"
+run = "uv run --no-project --python 3.12.7 bootstrap/framework.py rollback"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 rollback"
+
+[tasks."framework:migrate"]
+description = "Switch framework distribution between source and archive"
+run = "uv run --no-project --with copier==9.19.1 --python 3.12.7 bootstrap/framework.py migrate"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File bootstrap/framework.ps1 migrate"
+
 [tasks.setup]
+depends = ["framework:install"]
 description = "Create the age key (if missing), .sops.yaml and secrets.enc.yaml"
 run = "framework/scripts/setup.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/setup.ps1"
 
 [tasks.up]
 description = "Start web login, Dagu, OpenMausBot and Caddy in the background"
 run = "framework/scripts/up.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/up-windows.ps1"
 
 [tasks.down]
 description = "Stop every process of this project"
 run = "framework/scripts/pc.sh down"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/pc-windows.ps1 down"
 
 [tasks.status]
 description = "Show the state of each process"
 run = "framework/scripts/pc.sh process list"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/pc-windows.ps1 status"
 
 [tasks.logs]
 description = "Follow the logs of one process: mise run logs <dagu|omb|caddy>"
 run = "framework/scripts/pc.sh process logs --follow"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/pc-windows.ps1 logs -ProcessName"
 
 [tasks."bots:plan"]
 description = "Show how project/bots/team.yaml would change the bots"
@@ -103,23 +135,31 @@ run = "framework/scripts/bots.sh apply"
 description = "Fail if the running bots differ from project/bots/team.yaml"
 run = "framework/scripts/bots.sh check"
 
+[tasks."engine:pi"]
+description = "Enable and install the project's Pi profile"
+run = "uv run --no-project --python 3.12.7 --with tomlkit==0.13.3 framework/scripts/enable-pi.py"
+run_windows = "uv.exe run --no-project --python 3.12.7 --with tomlkit==0.13.3 framework/scripts/enable-pi.py"
+
 [tasks.auth]
 description = "Check and set up the engine logins (Claude, Codex, API keys)"
 run = "framework/scripts/auth.sh"
 
 [tasks."web-auth:install"]
-description = "Install the pinned, unmodified native login service (upstream binary on Linux; bundled or built once per machine on macOS)"
+description = "Install the pinned Tinyauth binary from the installer bundle or the Fyso release"
 run = "framework/scripts/install-web-auth.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/install-web-auth.ps1"
 
 [tasks."web-auth:users"]
 description = "Manage local web users: add <username>, remove <username>; signs everyone out"
 raw = true   # a generated password is printed on purpose
 run = "framework/scripts/web-auth-users.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/web-auth-users-windows.ps1 users"
 
 [tasks."web-auth:password"]
 description = "Show the web login password (default: the administrator's); --new sets a new readable one"
 raw = true   # the password is printed on purpose; mise would redact it otherwise
 run = "framework/scripts/web-auth-users.sh password"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/web-auth-users-windows.ps1 password"
 
 [tasks.snapshot]
 description = "Save bots, memory and workflows to git now (also runs hourly in Dagu)"
@@ -128,6 +168,7 @@ run = "framework/scripts/snapshot.sh bots && framework/scripts/snapshot.sh memor
 [tasks.doctor]
 description = "Check ports, logins, instances and routes"
 run = "framework/scripts/doctor.sh"
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/doctor-windows.ps1"
 
 [tasks."tray:install"]
 description = "List this project in the Fyso menu bar app (macOS)"
@@ -136,6 +177,7 @@ run = "framework/scripts/tray-install.sh"
 [tasks.secrets]
 description = "Edit the encrypted secrets file"
 run = 'SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-${MISE_SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}}" sops edit secrets.enc.yaml'
+run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/edit-secrets-windows.ps1"
 
 [tasks."bots:architect"]
 description = "Run Bot Architect's versioned Dagu workflow with JSON parameters"
@@ -164,23 +206,27 @@ run = "node framework/scripts/agent-connect.cjs disconnect"
 
 [tasks."ext:add"]
 description = "Add an extension by catalog id or Copier source: mise run ext:add <id|src>"
-run = "framework/scripts/ext.sh add"
+run = "node framework/scripts/ext.cjs add"
 
 [tasks."ext:update"]
 description = "Update project extensions"
-run = "framework/scripts/ext.sh update"
+run = "node framework/scripts/ext.cjs update"
 
 [tasks."ext:list"]
 description = "List project extensions"
-run = "framework/scripts/ext.sh list"
+run = "node framework/scripts/ext.cjs list"
 
 [tasks."dist:publish"]
-description = "Publish this project's configuration, documents and memory as a new distribution version: mise run dist:publish [version]"
+description = "Publish this project's configuration, documents and memory as a new distribution version: mise run dist:publish [--dry-run [--json]] [version]"
 run = "framework/scripts/dist.sh publish"
 
 [tasks."dist:add"]
-description = "Install a distribution in this project (its files win): mise run dist:add <repo> [version]"
+description = "Install a distribution in this project (its files win): mise run dist:add <repo|biz> [version]"
 run = "framework/scripts/dist.sh add"
+
+[tasks."dist:plan"]
+description = "Preview what dist:add / dist:update would change, without changing anything: mise run dist:plan [repo|biz] [version] [--json]"
+run = "framework/scripts/dist.sh plan"
 
 [tasks."dist:update"]
 description = "Update to the latest distribution version (or the one given), merging bot memory"
@@ -196,7 +242,7 @@ run = "framework/scripts/dist.sh key"
 
 [tasks."ext:search"]
 description = "Search the extension catalogs: mise run ext:search [text]"
-run = "framework/scripts/ext.sh search"
+run = "node framework/scripts/ext.cjs search"
 
 [tasks."skills:search"]
 description = "Search third-party skills in the sources of project/skill-sources.yaml: mise run skills:search [text]"
@@ -232,7 +278,7 @@ run = "node framework/scripts/skills.cjs remove"
 
 [tasks."ext:remove"]
 description = "Remove project extensions"
-run = "framework/scripts/ext.sh remove"
+run = "node framework/scripts/ext.cjs remove"
 
 [tasks."github:check"]
 description = "Check noninteractive GitHub read access for this project (optional repository argument)"

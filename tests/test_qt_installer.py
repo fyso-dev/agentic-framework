@@ -165,6 +165,33 @@ if 'auth' in args and 'check' in args and os.environ.get('PI_SIGNED_OUT'):sys.ex
             if child.poll() is None:child.kill();child.wait()
             child.stdout.close();child.stderr.close()
 
+    def test_default_output_has_no_events_and_keeps_dagu_quiet(self):
+        import contextlib
+        import io
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output): self.run_install()
+        self.assertNotIn('"fyso"', output.getvalue())
+        dagu = [json.loads(l) for l in (self.root/'commands').read_text().splitlines() if '"dagu"' in l]
+        self.assertIn('-q', dagu[0])
+
+    def test_events_report_target_phases_and_result_without_the_password(self):
+        shutil.copy(RUNTIME/'install.py',self.root/'assets/install.py')
+        self.env['FAIL_STEP']='doctor'
+        r=subprocess.run([sys.executable,str(self.root/'assets/install.py')],input=json.dumps({**self.request,'events':True}),
+                         env=self.env,capture_output=True,text=True)
+        self.assertEqual(r.returncode,1)
+        events=[json.loads(l) for l in r.stdout.splitlines() if l.startswith('{"fyso"')]
+        self.assertEqual([e['fyso'] for e in events],['target','phase','phase','phase','result'])
+        target=events[0]
+        self.assertEqual(target['folder'],str((self.root/'projects/test-project').resolve()))
+        self.assertEqual((target['slug'],target['url']),('test-project',f"http://panel.test-project-{target['port']}.localhost:{target['port']}"))
+        self.assertEqual([e.get('phase') for e in events[1:4]],['workflow','registered','doctor'])
+        self.assertEqual((events[4]['outcome'],events[4]['phase']),('failed','doctor'))
+        self.assertNotIn('message',events[4],'a failed command has no message worth showing')
+        self.assertNotIn(self.request['password'],r.stdout+r.stderr)
+        dagu=[json.loads(l) for l in (self.root/'commands').read_text().splitlines() if '"dagu"' in l]
+        self.assertNotIn('-q',dagu[0])
+
     def test_request_file_is_consumed_on_validation_failure(self):
         private=self.root/'fyso-request-test';private.mkdir()
         request=private/'request.json';request.write_text('{"name":"", "password":"test"}');request.chmod(0o600)

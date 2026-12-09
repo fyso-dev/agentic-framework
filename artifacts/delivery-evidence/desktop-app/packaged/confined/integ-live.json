@@ -1,0 +1,293 @@
+{
+  "startedAt": "2026-11-30T11:53:08.342Z",
+  "source": {
+    "framework": "<repo>",
+    "ref": "695d464a8e0ac3dc4135c56bc6e47eab0ec4be7b",
+    "described": "v0.1.18-60-g695d464"
+  },
+  "extension": {
+    "source": "<ext-checkout>",
+    "head": "1126aae5a92640e4ff824525b1f2cc8b0788a105",
+    "described": "v0.8.5-10-g1126aae"
+  },
+  "biz": "http://localhost:8787",
+  "chromiumOsSandbox": "on (packaged app)",
+  "confine": "on",
+  "devOnly": "FYSO_BIZ_URL and FYSO_EXT_BIZ_SOURCE overrides",
+  "bring": {
+    "port": 11120,
+    "handedToBrowserMs": 175,
+    "authorizeRequest": {
+      "scope": "mcp",
+      "codeChallengeMethod": "S256",
+      "redirect": "http://127.0.0.1:<port>/callback",
+      "hasState": true
+    },
+    "browser": {
+      "askedForPassword": true,
+      "landedOn": "/login"
+    },
+    "signInToChoiceMs": 31051,
+    "organizationScreen": {
+      "title": "Tu entorno de Local Org",
+      "access": "Administras Local Org en Fyso Business: tienes acceso completo a todos sus departamentos.",
+      "departments": [
+        "Operaciones\nRol: Líder",
+        "Ventas\nRol: Líder"
+      ],
+      "session": "Es la organización con la que tienes la sesión abierta en Fyso Business (local-org). Si perteneces a otra y quieres traer esa, cambia de organización en Fyso Business e inicia sesión de nuevo.",
+      "alreadyHere": null,
+      "bring": "Traer el entorno de Local Org"
+    },
+    "banner": "Organización Local Org",
+    "prefilledName": "Local Org",
+    "install": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 116
+        },
+        {
+          "stage": "generating",
+          "atMs": 374
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4716
+        },
+        {
+          "stage": "starting",
+          "atMs": 11373
+        },
+        {
+          "stage": "checking",
+          "atMs": 21594
+        },
+        {
+          "stage": "connecting",
+          "atMs": 23637
+        }
+      ],
+      "ms": 56406,
+      "final": "done"
+    },
+    "totalMs": 87624,
+    "confineOffWrittenTo": [],
+    "registered": {
+      "id": "6b958f8f-5434-4057-8df8-5c2b6bb954e5",
+      "name": "F4 Biz",
+      "folder": "<run>/app/projects/f4-biz",
+      "port": 11120,
+      "origin": {
+        "kind": "biz",
+        "bizUrl": "http://localhost:8787",
+        "organization": "local-org",
+        "organizationName": "Local Org",
+        "account": null,
+        "projectId": null,
+        "projectName": null
+      }
+    },
+    "readBack": {
+      "extensionAnswers": {
+        "_commit": "v0.8.5-10-g1126aae",
+        "_src_path": ".data/src/fyso-ext-biz",
+        "biz_url": "http://localhost:8787",
+        "biz_access_organization": "local-org",
+        "biz_access_project": ""
+      },
+      "extensionStepLog": [
+        "[2026-11-30T11:54:04.284Z] $ mise run ext:add .data/src/fyso-ext-biz -- --defaults --vcs-ref HEAD -d biz_url=http://localhost:8787 -d biz_access_organization=local-org",
+        "[2026-11-30T11:54:36.996Z] mise run: exit 0"
+      ],
+      "peopleSync": {
+        "missing": "ENOENT: no such file or directory"
+      },
+      "bizTeams": {
+        "departments": {
+          "Transversal": {
+            "equipoId": "00000000-0000-4000-8000-0000000000e2",
+            "version": 1,
+            "digest": "516caeeab86b08e6308a2f7bccd50e343a87d323fc51f4c460fad8c21765b0a0",
+            "bots": [
+              "Asistente Transversal"
+            ],
+            "managed": true
+          },
+          "Ventas": {
+            "equipoId": "00000000-0000-4000-8000-0000000000e1",
+            "version": 1,
+            "digest": "57796095bbc23ac5157cab09d1e68c5f7023622e7c9b26977fe08252f249dd76",
+            "bots": [
+              "Asistente de Ventas"
+            ],
+            "managed": true
+          }
+        }
+      },
+      "managedByBiz": {
+        "departments": [
+          "Transversal",
+          "Ventas"
+        ],
+        "bots": [
+          "Asistente de Ventas",
+          "Asistente Transversal"
+        ]
+      },
+      "teamSync": [
+        {
+          "department": "Equipo Transversal",
+          "localName": "Transversal",
+          "equipoId": "00000000-0000-4000-8000-0000000000e2",
+          "version": 1,
+          "remoteVersion": 1,
+          "state": "renamed",
+          "proposal": null,
+          "managed": true
+        },
+        {
+          "department": "Equipo Ventas",
+          "localName": "Ventas",
+          "equipoId": "00000000-0000-4000-8000-0000000000e1",
+          "version": 1,
+          "remoteVersion": 1,
+          "state": "renamed",
+          "proposal": null,
+          "managed": true
+        }
+      ],
+      "peopleDirectory": [],
+      "panelUrl": "http://panel.f4-biz-11120.localhost:11120",
+      "openMausBotBots": [
+        "Asistente de Ventas · team Ventas · idle · id 84952d39-bb89-48d2-b0cf-d97388a0d2ed",
+        "Asistente Transversal · team Transversal · idle · id 0d3c4ed7-a4ef-46a1-a675-3de946a9320a"
+      ],
+      "openMausBotChannels": []
+    },
+    "listed": {
+      "state": {
+        "seen": [
+          "running"
+        ],
+        "ms": 3
+      },
+      "text": [
+        "F4 Biz",
+        "Actual",
+        "",
+        "En marcha · Fyso Business · Local Org · Puertos 11120–11139",
+        "",
+        "Detener",
+        "Abrir panel",
+        "Abrir carpeta",
+        "Usar como actual",
+        "Quitar de la lista",
+        "",
+        "Con acceso en Fyso Business."
+      ]
+    },
+    "accessLine": {
+      "settledMs": 4,
+      "shown": "Con acceso en Fyso Business."
+    },
+    "accessRoute": {
+      "kind": "json",
+      "body": {
+        "access": "connected",
+        "checkedAt": "2026-11-30T11:54:38.683Z"
+      }
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 2647,
+      "tail": [
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "biz": [
+        "Fyso Biz MCP: authenticated and context available"
+      ]
+    },
+    "confinement": {
+      "doctorLine": "✓ OMB and Dagu confined to <run>/app/projects/f4-biz (1 outside paths, Unix sockets, project key)",
+      "miseLocalToml": false,
+      "FYSO_CONFINE": "strict",
+      "preflightSkippedByApp": false,
+      "listeners": {
+        "caddy": {
+          "port": 11120,
+          "listener": "caddy",
+          "bwrapAncestor": false,
+          "otherUserNamespace": false,
+          "FYSO_CONFINED": null,
+          "appImageEnv": [],
+          "hostSocketsMissingInside": []
+        },
+        "dagu": {
+          "port": 11121,
+          "listener": "dagu",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-8420.sock",
+            "fyso-entorno-local-8420.sock",
+            "fyso-ext-biz-11120.sock",
+            "fyso-ext-biz-8400.sock",
+            "fyso-mcp-8420.sock"
+          ]
+        },
+        "omb": {
+          "port": 11124,
+          "listener": "MainThread",
+          "bwrapAncestor": true,
+          "otherUserNamespace": true,
+          "FYSO_CONFINED": "f4-biz",
+          "appImageEnv": [],
+          "hostSocketsMissingInside": [
+            "fyso-connectors-8420.sock",
+            "fyso-entorno-local-8420.sock",
+            "fyso-ext-biz-11120.sock",
+            "fyso-ext-biz-8400.sock",
+            "fyso-mcp-8420.sock"
+          ]
+        }
+      },
+      "logsWithPermissionErrors": []
+    },
+    "stop": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 271
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 25862
+    }
+  },
+  "panel": {
+    "profile": {
+      "status": 200,
+      "body": "{\"connected\":true}"
+    },
+    "control": 200,
+    "run": {
+      "status": 404,
+      "body": "{\"code\":\"not_found\",\"message\":\"DAG demo not found\"}\n"
+    },
+    "wiki": 200
+  },
+  "finishedAt": "2026-11-30T11:55:26.744Z",
+  "failures": []
+}

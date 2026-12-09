@@ -10,7 +10,7 @@ All URLs are relative to `http://panel.<slug>-<port>.localhost:<port>`. Caddy au
 
 | URL | Source | Content |
 |---|---|---|
-| `GET /config/project.json` | written by `up.sh` into `.data/panel/` | `{ "name": "Foo project", "slug": "foo-project", "env": "local" \| "server", "urls": { "dagu": "...", "omb": "..." }, "framework": { "commit": "58f57cf", "src": "https://…" } }` (`framework` from `.copier-answers.yml`) |
+| `GET /config/project.json` | written by `up.sh` into `.data/panel/` | `{ "name": "Foo project", "slug": "foo-project", "env": "local" \| "server", "engine": "claude" \| "codex" \| "pi" \| null, "urls": { "dagu": "...", "omb": "..." }, "framework": { "commit": "58f57cf", "src": "https://…" } }` (`framework` from `.copier-answers.yml`; `engine` is `FYSO_FRAMEWORK_ENGINE`, null when unset) |
 | `GET /config/team.yaml` | `project/bots/team.yaml` | The OMB team file, as text |
 | `GET /config/apps.json` | written by `up.sh` from built-ins + `project/apps/*/app.yaml` | `App[]`, see below |
 
@@ -51,6 +51,8 @@ Caddy proxies `/api/dagu/*` on the panel origin to Dagu (`/api/v1/*`), so there 
 | `GET /api/dagu/dag-runs/{name}/{dagRunId}` | Poll the status: `.dagRunDetails.statusLabel` |
 | `GET /api/dagu/dag-runs/{name}/{dagRunId}/outputs` | Results: `.outputs.<key>` (keys are lowercase) |
 | `GET /api/dagu/dags/{name}/dag-runs?limit=1` | Last run of an action (e.g. the last snapshot) |
+| `GET /api/dagu/dag-runs/{name}/{dagRunId}/steps/{step}/log?tail=200` | `.content`: the last lines of one step's stdout while it runs (`fyso-setup-fix`, D109) |
+| `POST /api/dagu/dag-runs/{name}/{dagRunId}/stop` | Stop a run (`fyso-setup-fix`'s "Detener"); it ends `aborted` |
 
 Status mapping (the action component's 5 states, panel-spec.md):
 
@@ -132,6 +134,12 @@ Output `apply`: `{ created, changed, deleted, commit: string }`. On failure the 
 
 Read the extension catalogs (output `catalog`), install or upgrade one extension (params `ID`, `MODE`; output `result`) and uninstall one after an in-page confirmation (param `ID`; output `result`). Shapes and behavior: [extensions-contract.md §8](extensions-contract.md#8-marketplace-d31).
 
+### `fyso-setup-fix` and `fyso-setup-fix-publish` — "Que lo arregle {engine}" (D109)
+
+`fyso-setup-fix` (params `STEP`: `engines` · `bots` · `dagu` · `git` · `ext:<id>`; `ENGINE`: `claude` · `codex` · `pi`; `CONTEXT_B64`: base64 JSON `{title, detail, check}`; `max_active_runs: 1`, so it is enqueued). Step `fix` (`framework/scripts/setup-fix.cjs run`) writes `.data/setup-fix/<run>/context.md` with the step, its check output and the tails of the step's logs (`.data/logs/omb.log`, `dagu.log`), runs the engine headless in the project with the same flags as the desktop app (Claude: `-p … --output-format stream-json --permission-mode acceptEdits` with `gh`, `curl`, `wget` and web tools denied; Codex: `exec --json --sandbox workspace-write`; Pi: `-p --mode json --no-session`) and prints one short line per message or tool call; the raw stream goes to `agent.log` (0600). It continues on failure, so step `report` always prints output `report`: `{ "report": { "title", "body" } | null, "url", "truncated", "publishable", "reason": "no-gh" | "unauthenticated" | null }`, the report redacted, GitHub's new-issue URL as the fallback, and whether `gh` (pinned in `mise.toml`, `gh auth status --hostname github.com`) can publish.
+
+`fyso-setup-fix-publish` (param `RUN`: the fix run id) redacts the report again and runs `gh issue create --repo fyso-dev/agentic-framework --label setup` (again without the label if it is refused). Output `result`: `{ "kind": "published", "url" }` or `{ "kind": "failed", "message", "url" }`. The panel starts it only on the person's click.
+
 ### `fyso-snapshot` — save now (exists)
 
 Started with `enqueue` and no params. Output `result`: `"no changes"` or `"committed <sha>"`.
@@ -153,6 +161,8 @@ The panel parses and writes `team.yaml` with the `yaml` package's `Document` API
 - `soul` (base instructions), written inline only if the person edited it; a `{ file: … }` soul stays a file reference otherwise
 - `tools`
 - `team` (OMB department, D81): chosen from the file's `teams:`, the departments bots and rooms already name and those the runtime reports, or typed; empty removes the key. OMB keeps a bot in its team when `team:` is removed, so the form says so.
+
+In the agent form, **Accept** validates the inputs and runs the native team plan and apply with the same proposed declaration and base. Application access changes use their existing plan and apply workflow from the same action. If a team draft is pending, resolve it before accepting individual team-file edits. Department changes, imports and bot removals continue through the team draft and its explicit review. Failed actions keep the form values for retry.
 
 The Bots list groups bots by team: bots without a team first, under OMB's "General", then the file's `teams:` order and any other team the runtime reports. A department declared in `teams:` stays listed while empty. The list's department button declares a new one (name up to 60 characters, unique without case, never "General"; optional inline shared instructions up to 24,000 bytes), and each department heading edits its inline shared instructions; a brief kept in a file shows its path read-only. Both write the local draft, count as pending changes and apply through the native plan (`team "X": create · brief set`). Drafts are matched with the file and with live bots by name and team first, then by name, so moving a bot shows as a pending change of that bot. Only the team-less chief (the default MausBot) is hidden; a team's chief is listed. `chief`, `manages`, brief files and `rooms:` are edited in `team.yaml` only; renaming and deleting a department happen in OMB.
 
@@ -203,8 +213,8 @@ Import uses the existing `fyso-bot-architect` Dagu enqueue/poll/output contract 
 `Bot.tools` reads the effective native team-file allow/deny selection, including
 team defaults. `BotInput.tools` is optional: omission preserves the existing YAML
 node. An explicit change writes only that node and preserves other bot fields,
-file references and unrelated profiles. Native draft preview/apply remains the
-existing `fyso-bots-plan` / `fyso-bots-apply` workflow, not an immediate API patch.
+file references and unrelated profiles. Accept uses the existing
+`fyso-bots-plan` and `fyso-bots-apply` workflows.
 The live native scope is used for initial form visibility when there is no draft;
 subsequent roster polling never overwrites a connector selection the person edited.
 

@@ -1,0 +1,246 @@
+// Node runs this adapter under the selected project's mise environment.
+import { existsSync, globSync, lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { createRequire } from "node:module";
+import { projectWorkflows, workflowCanRun } from "./lib.js";
+import { forward, gateway } from "./gateway.mjs";
+
+const require = createRequire(import.meta.url);
+
+const env = process.env;
+const [action, name, id, ...labels] = process.argv.slice(2);
+const encode = encodeURIComponent;
+const dag = "/dags/" + encode(name);
+const run = "/dag-runs/" + encode(name) + "/" + encode(id);
+
+// Every service call goes through the project's gateway with this person's session (gateway.mjs),
+// so the gateway's login and the Biz policy decide it exactly as for the web panel. No direct
+// Dagu, OpenMausBot or setup-service port is used here.
+const client = gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL });
+
+/** Dagu's API as the panel reaches it: /api/dagu/* on the panel host (Caddyfile, handle_path). */
+async function dagu(path, method = "GET") {
+  const answer = await client.request(method, "/api/dagu" + path, { timeout: 7, ...(method === "POST" ? { body: {} } : {}) });
+  if (answer.status < 200 || answer.status >= 300) throw Object.assign(new Error("Dagu request failed"), { status: answer.status });
+  return JSON.parse(answer.body);
+}
+
+const secrets = Object.entries(env)
+  .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && value)
+  .flatMap(([, value]) => [value, encode(value), Buffer.from(value).toString("base64")])
+  .sort((a, b) => b.length - a.length);
+
+function redact(value) {
+  value = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+  for (const secret of secrets) value = value.replaceAll(secret, "[redacted]");
+  return value.replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
+    .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
+}
+
+function print(value) {
+  console.log(JSON.stringify(value, (_, field) => typeof field === "string" ? redact(field) : field));
+}
+
+/** The openmausbot CLI against the gateway's OpenMausBot host, through a loopback forwarder that adds the session. */
+async function omb(args, input) {
+  const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar });
+  try {
+    return await new Promise((resolve) => {
+      const child = spawn("openmausbot", [...args, "--url", relay.url, "--json", "--quiet"], {
+        env: { ...env, OPENMAUSBOT_TOKEN: relay.token }, stdio: ["pipe", "pipe", "ignore"],
+      });
+      let stdout = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+      child.on("error", () => resolve({ status: 1, stdout: "" }));
+      child.on("close", (status) => resolve({ status: status ?? 1, stdout }));
+      child.stdin.on("error", () => {});
+      child.stdin.end(input ?? "");
+    });
+  } finally {
+    relay.close();
+  }
+}
+
+// Use the project's map and its pinned YAML reader. The fallback supports
+// installations created before project-map.cjs was shipped.
+function inventory() {
+  const mapFile = resolve("framework/scripts/project-map.cjs");
+  const cli = execFileSync("which", ["yaml"], { encoding: "utf8" }).trim();
+  const yaml = createRequire(realpathSync(cli))("yaml");
+  const parse = (file) => yaml.parse(readFileSync(file, "utf8").replaceAll("${FYSO_ROOT}", process.cwd()));
+  const map = existsSync(mapFile) ? require(mapFile).map(process.cwd()) : null;
+  const bots = map?.bots.declared ?? parse("project/bots/team.yaml").bots ?? [];
+  const entries = map?.workflows ?? globSync("project/workflows/*.yaml").map((file) => ({
+    name: basename(file, ".yaml"),
+    owner: lstatSync(file).isSymbolicLink() ? "framework" : "project",
+  }));
+  const workflows = projectWorkflows(entries).map(({ name, owner }) => {
+    let runnable = false;
+    try {
+      runnable = workflowCanRun(parse(join("project/workflows", name + ".yaml")));
+    } catch {}
+    return { name, owner, runnable };
+  });
+  return { bots: bots.map(({ name }) => ({ name })), workflows };
+}
+
+async function perform() {
+  switch (action) {
+    case "inventory": return inventory();
+    case "runs": {
+      const requests = JSON.parse(name);
+      return Promise.all(requests.map(async ({ name, id }) => {
+        try {
+          if (id) {
+            const { dagRunDetails } = await dagu("/dag-runs/" + encode(name) + "/" + encode(id));
+            return { id, status: dagRunDetails.statusLabel, finishedAt: dagRunDetails.finishedAt };
+          }
+          const response = await dagu("/dags/" + encode(name) + "/dag-runs?limit=1");
+          const first = (response.dagRuns ?? response.items ?? [])[0];
+          return first ? { id: first.dagRunId, status: first.statusLabel, finishedAt: first.finishedAt } : null;
+        } catch (error) {
+          return !id && error.status === 404 ? null : { unavailable: true };
+        }
+      }));
+    }
+    case "start": {
+      if (!["fyso-setup-check", "fyso-snapshot"].includes(name) &&
+          !inventory().workflows.some((workflow) => workflow.name === name && workflow.runnable)) {
+        throw new Error("workflow requires the panel");
+      }
+      const { dag: spec } = await dagu(dag);
+      const mode = name === "fyso-snapshot" || (spec?.maxActiveRuns ?? 1) === 1 ? "enqueue" : "start";
+      const { dagRunId } = await dagu(dag + "/" + mode, "POST");
+      if (!dagRunId) throw new Error("run id");
+      return { id: dagRunId, status: "queued" };
+    }
+    case "output": {
+      const { outputs } = await dagu(run + "/outputs");
+      if (name === "fyso-snapshot") {
+        const output = outputs?.result ?? outputs?.RESULT;
+        const value = typeof output === "string" ? output.trim() : null;
+        return value === "no changes" || /^committed [0-9a-f]{7,64}$/i.test(value) ? value : null;
+      }
+      if (name === "fyso-setup-check") {
+        const value = outputs?.check ?? outputs?.CHECK;
+        const check = typeof value === "string" ? JSON.parse(value) : value;
+        return {
+          engines: (check?.engines ?? []).map(({ id, label, ok, fixHint }) => ({ id, label, ok, fixHint })),
+          bots: check?.bots?.ok, dagu: check?.dagu?.ok,
+        };
+      }
+      return null;
+    }
+    case "log": {
+      const { dagRunDetails: detail } = await dagu(run);
+      for (const node of [...(detail.nodes ?? []), detail.onFailure].filter(Boolean)) {
+        const step = node.step?.name;
+        if (!step) continue;
+        try {
+          const { content } = await dagu(run + "/steps/" + encode(step) + "/log?tail=200");
+          console.log(redact(step + "\n" + (content ?? "")));
+        } catch {
+          console.log(labels[0]);
+        }
+      }
+      return;
+    }
+    case "process-log": {
+      const child = spawn("mise", ["run", "logs", "--", name], { stdio: ["ignore", "pipe", "pipe"] });
+      for (const input of [child.stdout, child.stderr]) {
+        createInterface({ input }).on("line", (line) => console.log(redact(line)));
+      }
+      const stop = () => child.kill();
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      try {
+        process.exitCode = await new Promise((resolve, reject) => {
+          child.once("error", reject);
+          child.once("close", (code) => resolve(code ?? 1));
+        });
+      } finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
+      return;
+    }
+    case "roster": {
+      // The panel's read-only roster route (action:bots:list): colour and mascot included.
+      const data = await client.json("GET", "/api/omb/bots", { timeout: 5 });
+      return { bots: data.bots.map((bot) => ({
+        id: bot.id, name: bot.name, title: bot.title, description: bot.description,
+        modelSelection: { model: bot.modelSelection?.model },
+        color: bot.color, mascotBody: bot.mascotBody, mascotFaceColor: bot.mascotFaceColor,
+        chiefOfStaff: bot.chiefOfStaff, busy: bot.busy,
+        waitingForTeammates: bot.waitingForTeammates, activity: bot.activity,
+      })) };
+    }
+    case "message": {
+      if (!name || /^[\x00-\x1f-]|[\x00-\x1f]/.test(name)) throw new Error("bot id");
+      const message = readFileSync(0, "utf8").trim();
+      if (!message) return;
+      const result = await omb(["run", "--bot", name, "-", "--timeout", "30m", "--on-input", "exit", "--on-timeout", "leave"], message);
+      if (result.status !== 0 && !result.stdout) throw new Error("message");
+      const reply = JSON.parse(result.stdout);
+      if (typeof reply.reply?.text === "string") {
+        console.log(redact(reply.reply.text));
+      }
+      if (result.status !== 0 || !reply.reply?.text) console.log(labels[0] ?? "");
+      process.exitCode = result.status ?? 1;
+      return;
+    }
+    case "consumption": {
+      // The panel's own file (action:observability:read); 404 until the first collection.
+      const answer = await client.request("GET", "/config/observability.json", { timeout: 5 });
+      if (answer.status === 404) return null;
+      if (answer.status !== 200) throw new Error("consumption");
+      const { from, to, collectedAt, usage, daily } = JSON.parse(answer.body);
+      const perDay = new Map();
+      for (const row of Array.isArray(daily) ? daily : []) {
+        if (typeof row?.day === "string" && Number.isFinite(row.turns)) perDay.set(row.day, (perDay.get(row.day) ?? 0) + row.turns);
+      }
+      return { from, to, collectedAt, usage: { totals: usage?.totals },
+        daily: [...perDay].map(([day, turns]) => ({ day, turns })) };
+    }
+    case "api": {
+      // Generic, session-carrying request to the project's gateway for the native screens
+      // (`api <METHOD> <path> [host] [body file]`). The body comes from a private file the caller
+      // wrote (never argv, so credentials stay out of the process list); it is deleted at once.
+      const method = String(name).toUpperCase();
+      const path = String(id ?? "");
+      const host = labels[0] === "omb" ? "omb" : "panel";
+      if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) throw new Error("method");
+      if (!/^\/(api|config)\/[A-Za-z0-9_\-./?=&%,:+@]*$/.test(path) || path.includes("..")) throw new Error("path");
+      let body;
+      if (labels[1]) {
+        const file = resolve(labels[1]);
+        if (!file.startsWith(join(env.FYSO_HERDR_HOME, "data", "fyso", "tmp") + "/")) throw new Error("body file");
+        try { body = readFileSync(file, "utf8"); } finally { try { unlinkSync(file); } catch {} }
+      }
+      const answer = await client.request(method, path, { host, body, timeout: 25 });
+      let parsed;
+      try { parsed = JSON.parse(answer.body); } catch { parsed = undefined; }
+      return { status: answer.status, json: parsed, text: parsed === undefined ? answer.body.slice(0, 200000) : undefined };
+    }
+    case "proc-logs": {
+      // The tail of one process's log from process-compose's own socket (`proc-logs <name> <limit> <socket>`).
+      const [socket] = labels;
+      if (!socket || !/^\/[\w./-]+\.sock$/.test(socket) || !/^[\w.@-]+$/.test(name)) throw new Error("process");
+      const limit = Math.max(1, Math.min(2000, Number(id) || 200));
+      const text = execFileSync("curl", ["-fsS", "--max-time", "5", "--unix-socket", socket,
+        `http://localhost/process/logs/${encode(name)}/0/${limit}`], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
+      return { lines: (JSON.parse(text).logs ?? []).map((line) => String(line)) };
+    }
+    default: throw new Error("operation");
+  }
+}
+
+try {
+  const value = await perform();
+  if (value !== undefined) print(value);
+} catch {
+  if (["log", "process-log", "message"].includes(action)) console.log(labels[0] ?? "");
+  process.exitCode = 1;
+}

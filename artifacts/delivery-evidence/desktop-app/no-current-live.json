@@ -1,0 +1,261 @@
+{
+  "startedAt": "2026-11-30T14:37:49.797Z",
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "perf": {
+    "launchToRenderedListMs": [
+      686
+    ],
+    "rows": 1,
+    "registryEnvironments": 1,
+    "budgetMs": 3000
+  },
+  "chromiumSandbox": {
+    "anyNoSandboxFlag": true,
+    "renderers": 1,
+    "renderersSandboxed": false,
+    "processes": [
+      {
+        "type": "browser",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "zygote",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "zygote",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "gpu-process",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "utility",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      },
+      {
+        "type": "renderer",
+        "noSandboxFlag": true,
+        "ownUserNamespace": false,
+        "seccomp": 0
+      }
+    ]
+  },
+  "rendererIsolation": {
+    "require": "undefined",
+    "process": "undefined",
+    "api": [
+      "act",
+      "biz",
+      "bizView",
+      "create",
+      "createView",
+      "onBiz",
+      "onCreate",
+      "onSnapshot",
+      "onView",
+      "snapshot",
+      "texts"
+    ],
+    "url": "app://fyso/"
+  },
+  "listMatchesRegistry": {
+    "environments": 1,
+    "states": [
+      "stopped"
+    ]
+  },
+  "start": {
+    "seen": [
+      "starting",
+      "running"
+    ],
+    "ms": 9687,
+    "listeners": [
+      11800,
+      11801,
+      11804,
+      11805,
+      11806,
+      11808,
+      11809
+    ],
+    "services": [
+      {
+        "port": 11800,
+        "listener": "caddy",
+        "bwrapAncestor": false,
+        "otherUserNamespace": false,
+        "FYSO_CONFINED": null,
+        "appImageEnv": [],
+        "hostSocketsMissingInside": []
+      },
+      {
+        "port": 11801,
+        "listener": "dagu",
+        "bwrapAncestor": true,
+        "otherUserNamespace": true,
+        "FYSO_CONFINED": "nc-uno",
+        "appImageEnv": [],
+        "hostSocketsMissingInside": [
+          "fyso-connectors-8420.sock",
+          "fyso-connectors-8440.sock",
+          "fyso-etendo-8440.sock",
+          "fyso-ext-biz-8400.sock",
+          "fyso-ext-biz-8440.sock",
+          "fyso-local-8420.sock",
+          "fyso-mcp-8420.sock",
+          "fyso-mcp-8440.sock"
+        ]
+      },
+      {
+        "port": 11804,
+        "listener": "MainThread",
+        "bwrapAncestor": true,
+        "otherUserNamespace": true,
+        "FYSO_CONFINED": "nc-uno",
+        "appImageEnv": [],
+        "hostSocketsMissingInside": [
+          "fyso-connectors-8420.sock",
+          "fyso-connectors-8440.sock",
+          "fyso-etendo-8440.sock",
+          "fyso-ext-biz-8400.sock",
+          "fyso-ext-biz-8440.sock",
+          "fyso-local-8420.sock",
+          "fyso-mcp-8420.sock",
+          "fyso-mcp-8440.sock"
+        ]
+      }
+    ]
+  },
+  "panelBehindLogin": {
+    "panelUrl": "http://panel.nc-uno-11800.localhost:11800",
+    "anonymousStatus": 302,
+    "loginStatus": 200,
+    "signedInStatus": 200,
+    "signedInTitle": "Fyso"
+  },
+  "openPanelAndFolder": [
+    [
+      "url",
+      "http://panel.nc-uno-11800.localhost:11800"
+    ],
+    [
+      "path",
+      "<spike-workspace>/projects/nc-uno"
+    ]
+  ],
+  "stop": {
+    "seen": [
+      "stopping",
+      "stopped"
+    ],
+    "ms": 266,
+    "listeners": []
+  },
+  "noCurrentInWindow": {
+    "actions": [
+      "start",
+      "open-panel",
+      "open-folder",
+      "remove"
+    ]
+  },
+  "tray": {
+    "trayItem": {
+      "ownerPid": "the app's main process"
+    },
+    "menuBefore": [
+      "NC Uno · Detenido >",
+      "    Abrir panel (disabled)",
+      "    Iniciar",
+      "    Abrir carpeta",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "menuWhileRunning": [
+      "NC Uno · En marcha >",
+      "    Abrir panel",
+      "    Detener",
+      "    Abrir carpeta",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "menuAfter": [
+      "NC Uno · Detenido >",
+      "    Abrir panel (disabled)",
+      "    Iniciar",
+      "    Abrir carpeta",
+      "Nuevo entorno…",
+      "Abrir Fyso",
+      "Salir de Fyso"
+    ],
+    "startFromSubmenu": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 9416
+    },
+    "openFromSubmenu": {
+      "calls": [
+        [
+          "url",
+          "http://panel.nc-uno-11800.localhost:11800"
+        ],
+        [
+          "path",
+          "<spike-workspace>/projects/nc-uno"
+        ]
+      ]
+    },
+    "stopFromSubmenu": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 269,
+      "listeners": []
+    },
+    "newEnvironmentOpensChoice": true
+  },
+  "closeKeepsAppInTray": {
+    "afterClose": "hidden, app alive",
+    "afterOpenFromTray": "visible"
+  },
+  "secondLaunchFocusesFirst": {
+    "secondExit": 0,
+    "secondExitMs": 356,
+    "firstWindow": {
+      "visible": true,
+      "focused": true
+    },
+    "trayStillOwnedByFirst": true
+  },
+  "registryCurrentUntouched": {
+    "before": null,
+    "after": null
+  },
+  "quit": {
+    "exited": true
+  },
+  "topBarWithoutApp": "ok",
+  "blockAfter": {
+    "listeners": []
+  },
+  "finishedAt": "2026-11-30T14:38:17.427Z",
+  "failures": []
+}

@@ -3,7 +3,6 @@
 // Reads the repository only: works with the stack stopped. Nothing here writes.
 const fs = require('node:fs');
 const path = require('node:path');
-const {createRequire} = require('node:module');
 const {execFileSync} = require('node:child_process');
 
 // Readable roots, relative to the project. Runtime data (.data), snapshots (state) and
@@ -18,7 +17,7 @@ function map(root, env = process.env) {
   const glob = pattern => [...fs.globSync(pattern, {cwd: root})].sort();
   const attempt = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   // The pinned `yaml` CLI package (mise), as panel-data.cjs loads it. Without it, names only.
-  const yaml = attempt(() => createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding: 'utf8'}).trim()))('yaml'), null);
+  const yaml = attempt(() => require('./which.cjs').yaml(), null);
   const parse = file => attempt(() => yaml.parse(fs.readFileSync(at(file), 'utf8').replaceAll('${FYSO_ROOT}', root)), null) || {};
   const text = value => typeof value === 'string' ? value : value && typeof value === 'object' ? value.es || value.en || Object.values(value)[0] : undefined;
 

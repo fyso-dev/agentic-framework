@@ -1,15 +1,16 @@
 // Fixed extension slots; no registry or secret values on disk.
 const fs = require('node:fs');
-const {createRequire} = require('node:module');
-const {execFileSync, spawnSync} = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const path = require('node:path');
+const {spawn} = require('node:child_process');
+const yaml = require('./which.cjs').yaml();
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
+const parse = text => yaml.parse(text);
 function setSource(file, source) {
   const answers = yaml.parseDocument(fs.readFileSync(file, 'utf8'));
   answers.set('_src_path', source);
   fs.writeFileSync(file, answers.toString());
 }
-const glob = pattern => [...fs.globSync(pattern)].sort();
+const glob = pattern => fs.globSync(pattern).map(file => file.split(path.sep).join('/')).sort();
 const validId = id => /^[a-z][a-z0-9-]{1,30}$/.test(id);
 function secrets(id) {
   const file = `extensions/${id}/secrets.yaml`;
@@ -55,7 +56,14 @@ function pages(id) {
     if(!fs.existsSync('.'+data.url))throw new Error(`${file}: missing page entry`);
     if(typeof data.name!=='string' && (!data.name || typeof data.name!=='object' || Array.isArray(data.name) || !Object.values(data.name).length || Object.values(data.name).some(v=>typeof v!=='string')))throw new Error(`${file}: invalid page name`);
     const name=typeof data.name==='string'?{name:data.name}:{name:data.name.es||data.name.en||Object.values(data.name)[0],name_i18n:data.name};
-    return {id:pageId,...name,url:data.url,icon:data.icon||'apps',...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
+    const icon=data.icon||'apps';
+    if(typeof icon!=='string')throw new Error(`${file}: invalid page icon`);
+    if(icon.includes('/') && (!icon.startsWith(`/extensions/${id}/panel/`) || !/^\/extensions\/[a-z][a-z0-9-]{1,30}\/panel\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:png|webp)$/.test(icon) || !fs.existsSync('.'+icon))) {
+      throw new Error(`${file}: invalid page icon asset`);
+    }
+    // Optional native Herdr view (slot C, extensions-contract §9): exactly `herdr/<page>`, a mod folder.
+    if(data.herdr!==undefined && (data.herdr!==`herdr/${pageId}` || !fs.existsSync(`extensions/${id}/${data.herdr}/mod.json`) || !fs.existsSync(`extensions/${id}/${data.herdr}/main.js`)))throw new Error(`${file}: invalid herdr view`);
+    return {id:pageId,...name,url:data.url,icon,...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
   });
 }
 /** Optional Setup step an extension adds (D51): `extensions/<ext>/setup.yaml` with a title and description. */
@@ -134,24 +142,79 @@ function extensionSocket(id, port = process.env.FYSO_HTTP_PORT) {
   if (!validId(id) || !/^[0-9]+$/.test(String(port || ''))) throw Error('extension socket needs a valid id and FYSO_HTTP_PORT');
   return `/tmp/fyso-ext-${id}-${port}.sock`;
 }
+const WINDOWS_BASICS = ['SystemRoot','SystemDrive','ComSpec','PATHEXT','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA',
+  'HOMEDRIVE','HOMEPATH','ProgramData','ProgramFiles','windir','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE',
+  'MISE_DATA_DIR','MISE_CACHE_DIR','MISE_STATE_DIR','MISE_SOPS_ROPS'];
 function run(id, command) {
   if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> -- <cmd…>');
   const absent = missing(id);
   if (absent.length) throw Error(`${id}: required secret(s) empty: ${absent.join(', ')}`);
-  const names = new Set(['PATH','HOME',...secrets(id).map(s => s.name)]);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FYSO_AUTH_') && (names.has(k) || k.startsWith('FYSO_'))));
+  const windows = process.platform === 'win32';
+  const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE',...secrets(id).map(s => s.name),
+    // What any program needs to start on Windows (variable names are case-insensitive there).
+    ...(windows ? WINDOWS_BASICS : [])].map(name => windows ? name.toUpperCase() : name));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FYSO_AUTH_') && (names.has(windows ? k.toUpperCase() : k) || k.startsWith('FYSO_'))));
   // The private socket behind /api/ext/<id>/ (D79); the extension creates it with mode 0600.
-  if (/^[0-9]+$/.test(process.env.FYSO_HTTP_PORT || '')) env.FYSO_EXT_SOCKET = extensionSocket(id);
-  const child = spawnSync(command[0],command.slice(1),{env,stdio:'inherit'});
-  if (child.error) throw child.error;
-  process.exit(child.status ?? 1);
+  // Native Windows has none: its supervisor gives the extension FYSO_EXT_LISTEN and FYSO_EXT_TOKEN.
+  if (!windows && /^[0-9]+$/.test(process.env.FYSO_HTTP_PORT || '')) env.FYSO_EXT_SOCKET = extensionSocket(id);
+  // The child leads its own process group so a signal reaches intermediate shells and their
+  // children too. Never block the event loop (spawnSync): a SIGTERM to this wrapper would kill
+  // it without reaching the service, which keeps running with the supervisor's pipes open.
+  // Windows has no process groups (and a detached child gets a console window): the supervisor
+  // stops the whole process tree there.
+  const child = spawn(command[0],command.slice(1),{env,stdio:'inherit',detached:!windows,windowsHide:true});
+  const forward = signal => {
+    try {if (windows) throw Error('no process groups'); process.kill(-child.pid,signal);} catch {try {child.kill(signal);} catch {/* already gone */}}
+  };
+  for (const signal of ['SIGTERM','SIGINT','SIGHUP']) process.on(signal,() => forward(signal));
+  child.on('error',error => {console.error(error.message); process.exit(1);});
+  child.on('exit',(code,signal) => {
+    // Mirror the child's status: re-raise its terminating signal, or exit with its code.
+    if (signal) {
+      for (const name of ['SIGTERM','SIGINT','SIGHUP']) process.removeAllListeners(name);
+      process.kill(process.pid,signal);
+    } else process.exit(code ?? 1);
+  });
 }
-module.exports = {read, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket};
+/** `run-ext.sh <id> -- <program> <file>`, or its Node entry under `mise exec` where there is no Bash. */
+function launcher(id, program, file, windows = process.platform === 'win32') {
+  return windows
+    ? ['mise', ['exec', '--', 'node', 'framework/scripts/extensions.cjs', 'run', id, '--', program, file]]
+    : ['framework/scripts/run-ext.sh', [id, '--', program, file]];
+}
+/**
+ * An extension's health check: `doctor.cjs` (Node, every system) wins over `doctor.sh` (Bash, which
+ * native Windows does not have), as connection hooks do. [program, file], or null when there is
+ * none to run here.
+ */
+function doctorScript(id, {root = '.', windows = process.platform === 'win32'} = {}) {
+  if (fs.existsSync(path.join(root, `extensions/${id}/doctor.cjs`))) return ['node', `extensions/${id}/doctor.cjs`];
+  if (!windows && fs.existsSync(path.join(root, `extensions/${id}/doctor.sh`))) return ['bash', `extensions/${id}/doctor.sh`];
+  return null;
+}
+/** Run one extension's check through its launcher: 'ok', 'failed', or 'none' (it has none to run here). */
+function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', spawn = require('node:child_process').spawnSync} = {}) {
+  const script = doctorScript(id, {windows});
+  if (!script) return 'none';
+  const [command, args] = launcher(id, ...script, windows);
+  const result = spawn(command, args, {stdio, windowsHide: true});
+  return !result.error && result.status === 0 ? 'ok' : 'failed';
+}
+module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));
     else if (process.argv[2] === 'check') {
       const errors = check(); errors.forEach(e => console.error(e)); process.exitCode = errors.length ? 1 : 0;
+    } else if (process.argv[2] === 'doctors') {
+      // `mise run doctor`: one line per check, `<ok|failed> <file>`; the checks' own output goes to stderr.
+      for (const id of installed().filter(validId)) {
+        const script = doctorScript(id);
+        if (!script) continue;
+        const state = doctor(id, {stdio: ['ignore', 2, 2]});
+        console.log(`${state} ${script[1]}`);
+        if (state === 'failed') process.exitCode = 1;
+      }
     } else throw Error('Unknown extension operation');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

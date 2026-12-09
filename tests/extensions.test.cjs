@@ -1,9 +1,9 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
-const {spawnSync}=require('node:child_process');
+const {spawn,spawnSync}=require('node:child_process');
 const source=path.resolve(__dirname,'../template');
-function fixture(fn) {
+async function fixture(fn) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-ext-'));
   const put=(file,text)=>{const p=path.join(root,file);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,text);};
   fs.cpSync(path.join(source,'framework/scripts'),path.join(root,'framework/scripts'),{recursive:true});
@@ -17,7 +17,7 @@ function fixture(fn) {
   const env={...ambient,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_HTTP_PORT:'19400'};
   // Run node directly: a mise shim would parse the fixture's untrusted conf.d files.
   const run=(args,extra={})=>spawnSync(args[0]==='node'?process.execPath:args[0],args.slice(1),{cwd:root,env:{...env,...extra},encoding:'utf8'});
-  try {fn({root,put,run,env});}finally{fs.rmSync(root,{recursive:true,force:true});}
+  try {await fn({root,put,run,env});}finally{fs.rmSync(root,{recursive:true,force:true});}
 }
 test('MCP merges framework, project and sorted extensions, preserving placeholders except project ports in URLs',()=>fixture(({root,put,run})=>{
   put('project/mcp.json',JSON.stringify({mcpServers:{project:{url:'${TOKEN}',headers:{'X-Port':'${FYSO_DAGU_PORT}'}}}}));
@@ -46,6 +46,58 @@ test('run-ext filters ambient variables and preserves declared multiline secrets
   assert.equal(data.env.USER,undefined);assert.equal(data.env.FYSO_EXT_SAMPLE_PORT,'19410');assert.deepEqual(data.args,['a b']);
   // D79: the private socket behind /api/ext/sample/, derived like the framework's other sockets.
   assert.equal(data.env.FYSO_EXT_SOCKET,'/tmp/fyso-ext-sample-19400.sock');
+}));
+test('run-ext forwards the SOPS age key file path while filtering other age variables',()=>fixture(({root,run})=>{
+  const keyFile=path.join(root,'custom keys','age.txt');
+  const result=run([
+    'bash','framework/scripts/run-ext.sh','sample','--',process.execPath,'-e',
+    'console.log(JSON.stringify({keyFile: process.env.SOPS_AGE_KEY_FILE, miseKeyFile: process.env.MISE_SOPS_AGE_KEY_FILE, miseRawKey: process.env.MISE_SOPS_AGE_KEY, rawKey: process.env.SOPS_AGE_KEY, keyCommand: process.env.SOPS_AGE_KEY_CMD}))',
+  ],{
+    SOPS_AGE_KEY_FILE:keyFile,
+    MISE_SOPS_AGE_KEY_FILE:keyFile,
+    MISE_SOPS_AGE_KEY:'private-mise-key-canary',
+    SOPS_AGE_KEY:'private-key-canary',
+    SOPS_AGE_KEY_CMD:'key-command-canary',
+  });
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),{keyFile,miseKeyFile:keyFile});
+}));
+/** Start run-ext.sh around a child script, wait for the child to publish its pid, signal the wrapper. */
+async function signalWrapper({root,put,env},script,signal='SIGTERM') {
+  put('child.sh',script);
+  const wrapper=spawn('bash',['framework/scripts/run-ext.sh','sample','--','bash','child.sh'],{cwd:root,env,stdio:'ignore'});
+  const exited=new Promise(resolve=>wrapper.on('exit',(code,sig)=>resolve({code,signal:sig})));
+  const pidFile=path.join(root,'child.pid');
+  for (let i=0;i<200&&!fs.existsSync(pidFile);i++) await new Promise(resolve=>setTimeout(resolve,50));
+  const pid=Number(fs.readFileSync(pidFile,'utf8'));
+  wrapper.kill(signal);
+  const result=await Promise.race([exited,new Promise(resolve=>setTimeout(()=>resolve('timeout'),10000))]);
+  const alive=() => {try {process.kill(pid,0);return true;} catch {return false;}};
+  if (result==='timeout'||alive()) {try {process.kill(pid,'SIGKILL');} catch {} wrapper.kill('SIGKILL');}
+  return {pid,result,alive:alive()};
+}
+test('run-ext propagates SIGTERM to the service and its process group',()=>fixture(async ctx=>{
+  // An intermediate shell (not exec'ing) with a grandchild: both must go away with the wrapper.
+  const out=await signalWrapper(ctx,'sleep 300 &\necho $! > child.pid\nwait\n');
+  assert.notEqual(out.result,'timeout','wrapper must exit after SIGTERM');
+  assert.equal(out.alive,false,'the real child must not outlive the wrapper');
+  assert.equal(out.result.signal,'SIGTERM','the child died of SIGTERM, so the wrapper mirrors it');
+}));
+test('run-ext forwards SIGINT and SIGHUP and exits with the status a handling child chooses',()=>fixture(async ctx=>{
+  for (const [signal,code] of [['SIGINT',130],['SIGHUP',129]]) {
+    fs.rmSync(path.join(ctx.root,'child.pid'),{force:true});
+    const out=await signalWrapper(ctx,`sleep 300 &\nsleep_pid=$!\ntrap 'kill $sleep_pid; exit ${code}' INT HUP TERM\necho $$ > child.pid\nwait\n`,signal);
+    assert.notEqual(out.result,'timeout',`wrapper must exit after ${signal}`);
+    assert.equal(out.alive,false);
+    assert.deepEqual(out.result,{code,signal:null},'the wrapper exits with the child status');
+  }
+}));
+test('run-ext exits with the child exit status',()=>fixture(({put,run})=>{
+  put('child.sh','exit 3\n');
+  const result=run(['bash','framework/scripts/run-ext.sh','sample','--','bash','child.sh']);
+  assert.equal(result.status,3,result.stderr);
+  const missing=run(['bash','framework/scripts/run-ext.sh','sample','--','/nonexistent/binary']);
+  assert.notEqual(missing.status,0);
 }));
 test('extension sockets accept only valid ids and numeric ports',()=>fixture(({run})=>{
   const script=`const {extensionSocket}=require("./framework/scripts/extensions.cjs");
@@ -185,4 +237,19 @@ test('a page may be listed only while its own extension API says so; anything el
     'visible: {api: /etc/passwd, field: x}\n','visible: {api: ../other/status, field: x}\n','visible: {api: "https://evil.test/x", field: x}\n',
     'visible: {api: status, field: "a.b"}\n','visible: {api: status}\n','visible: {api: status, field: x, url: /x}\n','visible: true\n',
   ]) { page(invalid); result=invoke(); assert.equal(result.status,1,invalid); assert.match(result.stderr,/invalid page visibility/); }
+}));
+
+test('a page may ship a native Herdr view at herdr/<page>; any other value or a missing mod is refused',()=>fixture(({put,run})=>{
+  put('.copier-answers.ext-biz.yml','_src_path: fixture\n');
+  put('extensions/biz/panel/index.html','<!doctype html>');
+  put('extensions/biz/herdr/overview/mod.json','{}');put('extensions/biz/herdr/overview/main.js','');
+  const page=herdr=>put('extensions/biz/pages/overview.yaml',`name: Biz\nurl: /extensions/biz/panel/index.html\n${herdr}`);
+  const invoke=()=>run(['node','-e','console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").inventory([])))']);
+  page('herdr: herdr/overview\n');
+  let result=invoke();assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout)[0].pages[0].herdr,'herdr/overview');
+  page('');result=invoke();assert.equal('herdr' in JSON.parse(result.stdout)[0].pages[0],false);
+  for (const invalid of ['herdr: herdr/other\n','herdr: ../x\n','herdr: /etc\n','herdr: true\n']) {
+    page(invalid);result=invoke();assert.equal(result.status,1,invalid);assert.match(result.stderr,/invalid herdr view/);
+  }
 }));

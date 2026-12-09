@@ -8,8 +8,12 @@
 	# The gateway is loopback HTTP in every mode. An HTTPS provider extension (D62)
 	# terminates TLS in front of it and sets the public scheme.
 	default_bind {$FYSO_BIND:127.0.0.1}
-	storage file_system {$FYSO_DATA}/caddy
+	storage file_system "{$FYSO_DATA}/caddy"
 }
+
+# Extension private APIs (D79): `fyso_ext_upstream` and `fyso_ext_forward_auth`, over Unix sockets,
+# or authenticated loopback where FYSO_EXT_NETWORK=tcp (native Windows). Panel API 6.
+import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 
 # Native session authentication; the snippet is the stable extension boundary.
 (fyso_browser_guard) {
@@ -33,21 +37,21 @@
 	@brandSvg path /favicon.svg /app-icon.svg
 	route @brandSvg {
 		rewrite * /icon.svg
-		root * {$FYSO_DATA}/brand
+		root * "{$FYSO_DATA}/brand"
 		header Cache-Control no-cache
 		file_server
 	}
 	@brandPng path /favicon.ico /favicon-96x96.png /apple-touch-icon.png /assets/favicon.ico
 	route @brandPng {
 		rewrite * /icon.png
-		root * {$FYSO_DATA}/brand
+		root * "{$FYSO_DATA}/brand"
 		header Cache-Control no-cache
 		file_server
 	}
 	# The project's photo when it has one, the drawn background otherwise.
 	@brandLogin path /fyso-brand/login-background /fyso-brand/login-background.svg
 	route @brandLogin {
-		root * {$FYSO_DATA}/brand
+		root * "{$FYSO_DATA}/brand"
 		try_files /login-background.jpg /login-background.svg
 		header Cache-Control no-cache
 		file_server
@@ -93,6 +97,23 @@
 			}
 		}
 		request_header @upstream Cookie "(^|;[ \t]*)tinyauth-session-[^=;]+=[^;]*" ""
+		# Extension authorization runs on the authenticated request before any app handler.
+		import "{$FYSO_ROOT}/extensions/*/authorize.caddy"
+	}
+}
+
+(fyso_mcp_forward_authorization) {
+	reverse_proxy {$FYSO_MCP_NETWORK:unix}/{$FYSO_MCP_SOCKET} {$FYSO_AUTH_UPSTREAM} {
+		header_up X-Fyso-Private-Mcp "{$FYSO_MCP_PROXY_TOKEN:}"
+		lb_policy first
+		lb_try_duration 2s
+		fail_duration 10s
+	}
+}
+
+(fyso_mcp_shared_authorization) {
+	reverse_proxy {$FYSO_AUTH_UPSTREAM} {
+		header_up -X-Fyso-Private-Mcp
 	}
 }
 
@@ -116,17 +137,15 @@ http://auth.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	# Registration (D91): the login's client for clients that register themselves.
 	@mcpAuthServer path /.well-known/oauth-authorization-server /oauth/register
 	route @mcpAuthServer {
-		reverse_proxy unix/{$FYSO_MCP_SOCKET}
+		reverse_proxy {$FYSO_MCP_NETWORK:unix}/{$FYSO_MCP_SOCKET} {
+			header_up X-Fyso-Private-Mcp "{$FYSO_MCP_PROXY_TOKEN:}"
+		}
 	}
 	# The answers that send the browser back to a client gain `iss` (RFC 9207, D91).
 	# When the MCP endpoint is down they go to the login directly, without it.
 	@authorizationResponse path /authorize /api/oidc/authorize-complete
 	route @authorizationResponse {
-		reverse_proxy unix/{$FYSO_MCP_SOCKET} {$FYSO_AUTH_UPSTREAM} {
-			lb_policy first
-			lb_try_duration 2s
-			fail_duration 10s
-		}
+		import {$FYSO_MCP_AUTHORIZATION_RESPONSE:fyso_mcp_forward_authorization}
 	}
 	reverse_proxy {$FYSO_AUTH_UPSTREAM}
 }
@@ -139,13 +158,25 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	# for /mcp (RFC 9728). One route: a second one changes how Caddy sorts the handles below.
 	@remoteMcp path /mcp /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp
 	route @remoteMcp {
-		reverse_proxy unix/{$FYSO_MCP_SOCKET}
+		reverse_proxy {$FYSO_MCP_NETWORK:unix}/{$FYSO_MCP_SOCKET} {
+			header_up X-Fyso-Private-Mcp "{$FYSO_MCP_PROXY_TOKEN:}"
+		}
 	}
 	import fyso_brand
 	import fyso_login
 	handle /api/session {
 		rewrite * /api/context/user
 		reverse_proxy {$FYSO_AUTH_UPSTREAM}
+	}
+	@panelAccess {
+		method GET
+		path /api/panel-access
+	}
+	handle @panelAccess {
+		route {
+			import "{$FYSO_ROOT}/extensions/*/panel-access.caddy"
+			respond 204
+		}
 	}
 	handle /api/session/logout {
 		@logout method POST
@@ -160,7 +191,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		@read method GET HEAD
 		handle @read {
 			uri strip_prefix /config
-			root * {$FYSO_DATA}/panel
+			root * "{$FYSO_DATA}/panel"
 			file_server
 		}
 		respond 405
@@ -169,7 +200,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		@read method GET HEAD
 		handle @read {
 			rewrite * /team.yaml
-			root * {$FYSO_ROOT}/project/bots
+			root * "{$FYSO_ROOT}/project/bots"
 			file_server
 		}
 		respond 405
@@ -208,21 +239,21 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	}
 	@managedMcp path_regexp managedMcp ^/api/connectors/mcp(/[a-z][a-z0-9_-]{0,31})?$
 	handle @managedMcp {
-		reverse_proxy unix/{$FYSO_CONNECTOR_SETUP_SOCKET} {
+		reverse_proxy {$FYSO_CONNECTOR_SETUP_NETWORK:unix}/{$FYSO_CONNECTOR_SETUP_SOCKET} {
 			header_up Authorization "{$FYSO_DAGU_AUTH}"
 		}
 	}
 	# Extension secrets (D50): same private glue; values never pass through Dagu.
 	@extensionSecrets path_regexp extensionSecrets ^/api/extensions/[a-z][a-z0-9-]{1,30}/secrets$
 	handle @extensionSecrets {
-		reverse_proxy unix/{$FYSO_CONNECTOR_SETUP_SOCKET} {
+		reverse_proxy {$FYSO_CONNECTOR_SETUP_NETWORK:unix}/{$FYSO_CONNECTOR_SETUP_SOCKET} {
 			header_up Authorization "{$FYSO_DAGU_AUTH}"
 		}
 	}
 	# Dedicated SOPS/native-activation glue; never send project keys through Dagu.
 	# Remote MCP connection commands (D65): same private glue, never through Dagu.
 	handle /api/agent/remote {
-		reverse_proxy unix/{$FYSO_CONNECTOR_SETUP_SOCKET} {
+		reverse_proxy {$FYSO_CONNECTOR_SETUP_NETWORK:unix}/{$FYSO_CONNECTOR_SETUP_SOCKET} {
 			header_up Authorization "{$FYSO_DAGU_AUTH}"
 		}
 	}
@@ -230,7 +261,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		respond 404
 	}
 	handle /api/composio/setup {
-		reverse_proxy unix/{$FYSO_CONNECTOR_SETUP_SOCKET} {
+		reverse_proxy {$FYSO_CONNECTOR_SETUP_NETWORK:unix}/{$FYSO_CONNECTOR_SETUP_SOCKET} {
 			header_up Authorization "{$FYSO_DAGU_AUTH}"
 		}
 	}
@@ -252,7 +283,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		respond 404
 	}
 	# Extension APIs (D79): same-origin reads and actions behind the web session, to the
-	# extension's own private socket (mode 0600). The extension receives only the path
+	# extension's own private socket (mode 0600; authenticated loopback on native Windows). The extension receives only the path
 	# after its id; cookies, Authorization and forged identity headers are already gone.
 	# One regexp-matched block (not `handle /api/ext/*`): a path handle here would be re-sorted
 	# by Caddy ahead of the extension page route below.
@@ -261,7 +292,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		@extensionApi path_regexp extensionApi ^/api/ext/([a-z][a-z0-9-]{1,30})/(.*)$
 		handle @extensionApi {
 			rewrite * /{re.extensionApi.2}
-			reverse_proxy unix//tmp/fyso-ext-{re.extensionApi.1}-{$FYSO_HTTP_PORT}.sock
+			import fyso_ext_upstream {re.extensionApi.1}
 		}
 		respond 404
 	}
@@ -271,12 +302,30 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 			header_up Authorization "{$FYSO_DAGU_AUTH}"
 		}
 	}
+	# A top-level OAuth return needs a navigation path outside the cross-site API guard.
+	@extensionOAuthCallback {
+		method GET
+		path_regexp extensionOAuthCallback ^/extensions/([a-z][a-z0-9-]{1,30})/oauth/callback$
+	}
+	handle @extensionOAuthCallback {
+		rewrite * /profile/callback?{query}
+		import fyso_ext_upstream {re.extensionOAuthCallback.1}
+	}
+	# The same for the sign-in page a policy redirects to: Firefox labels that redirect cross-site.
+	@extensionSignIn {
+		method GET
+		path_regexp extensionSignIn ^/extensions/([a-z][a-z0-9-]{1,30})/sign-in$
+	}
+	handle @extensionSignIn {
+		rewrite * /profile/sign-in
+		import fyso_ext_upstream {re.extensionSignIn.1}
+	}
 	# Only extension-owned public page assets are exposed, never other slots.
 	@extensionPage path_regexp extensionPage ^/extensions/[a-z][a-z0-9-]{1,30}/panel/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$
 	handle @extensionPage {
 		@extensionRead method GET HEAD
 		handle @extensionRead {
-			root * {$FYSO_ROOT}
+			root * "{$FYSO_ROOT}"
 			header Cache-Control no-cache
 			file_server
 		}
@@ -286,7 +335,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		respond 404
 	}
 	handle {
-		root * {$FYSO_PANEL_ROOT}
+		root * "{$FYSO_PANEL_ROOT}"
 		try_files {path} /index.html
 		# Asset names carry no hash (stable diffs in git), so always revalidate (ETag).
 		header Cache-Control no-cache
@@ -317,8 +366,8 @@ http://omb.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 }
 
 # Project apps and extensions add their own routes here.
-import {$FYSO_ROOT}/project/apps/*/Caddyfile
-import {$FYSO_ROOT}/extensions/*/Caddyfile
+import "{$FYSO_ROOT}/project/apps/*/Caddyfile"
+import "{$FYSO_ROOT}/extensions/*/Caddyfile"
 
 # Bookmarks from earlier templates keep working; redirects preserve no credentials.
 http://panel.localhost:{$FYSO_HTTP_PORT} {

@@ -5,6 +5,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# Install pinned tools only when one is missing. Panel steps run confined (D93), where
+# any real `mise install` fails: it always rebuilds shims and runtime symlinks in the
+# user's mise data folder, outside the project, which the sandbox cannot write.
+install_tools() {
+  mise install --dry-run-code >/dev/null 2>&1 || MISE_YES=1 mise install >&2
+}
+
 require_env() {
   local v
   for v in "$@"; do
@@ -30,20 +37,46 @@ clean_exec() {
 # The age key that opens this developer's or server's secrets (setup.sh).
 admin_age_key() { printf '%s' "${MISE_SOPS_AGE_KEY_FILE:-${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}}"; }
 
-# Like clean_exec, but the command runs confined to this project's folder (D93,
-# confine.cjs): it cannot read the home folder, other projects or the shared age key.
-# FYSO_CONFINE=off runs it as clean_exec does. Same arguments: NAME=value…, then the command.
+# One value of secrets.enc.yaml, decrypted now: process-compose keeps the environment of its
+# first start, so a service reads a secret changed since then here. Empty when it is not there.
+project_secret() {
+  [ -f secrets.enc.yaml ] && grep -q "^$1:" secrets.enc.yaml || return 0
+  SOPS_AGE_KEY_FILE="$(admin_age_key)" sops decrypt --extract "[\"$1\"]" secrets.enc.yaml
+}
+
+# Claude Code's long-lived token (D100) as NAME=value, when the project holds one: confined
+# processes cannot reach a login Claude Code keeps in the macOS Keychain.
+claude_token_env() {
+  local token; token=$(project_secret CLAUDE_CODE_OAUTH_TOKEN)
+  [ -z "$token" ] || printf 'CLAUDE_CODE_OAUTH_TOKEN=%s' "$token"
+}
+
+# Like clean_exec, but with FYSO_CONFINE=strict the command runs confined to this project's
+# folder (D93, confine.cjs): it cannot read the home folder, other projects or the shared age
+# key. Off by default (D103): it then runs as clean_exec does. Same arguments: NAME=value…, then the command.
 confined_exec() {
   local vars=()
   while [ $# -gt 0 ] && [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do vars+=("$1"); shift; done
   [ $# -gt 0 ] || fail "confined_exec: no command"
-  [ "${FYSO_CONFINE:-strict}" != off ] || clean_exec ${vars[@]+"${vars[@]}"} "$@"
+  [ "${FYSO_CONFINE:-off}" != off ] || clean_exec ${vars[@]+"${vars[@]}"} "$@"
   local keys=(--shared-key "$(admin_age_key)" --shared-key "$HOME/.config/mise/age.txt")
-  clean_exec ${vars[@]+"${vars[@]}"} FYSO_CONFINE="${FYSO_CONFINE:-strict}" \
+  clean_exec ${vars[@]+"${vars[@]}"} FYSO_CONFINE="${FYSO_CONFINE:-off}" \
+    FYSO_SANDBOX_RUNTIME="${FYSO_SANDBOX_RUNTIME:-}" \
     node "$FYSO_ROOT/framework/scripts/confine.cjs" run \
     --root "$FYSO_ROOT" --data "$FYSO_DATA" --project "${FYSO_PROJECT:-}" --port "${FYSO_HTTP_PORT:-}" \
     "${keys[@]}" --allow-read "${FYSO_CONFINE_ALLOW_READ:-}" --allow-write "${FYSO_CONFINE_ALLOW_WRITE:-}" \
     -- "$@"
+}
+
+# A host-wide mise shim is not an installed Pi executable for this project.
+pi_path() {
+  local pi mise_path
+  pi=$(command -v pi) || return 1
+  mise_path=$(command -v mise || true)
+  if [ -n "$mise_path" ] && [ "$pi" -ef "$mise_path" ]; then
+    pi=$(mise which pi 2>/dev/null) || return 1
+  fi
+  printf '%s\n' "$pi"
 }
 
 port_in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }

@@ -12,6 +12,7 @@ const PROJECT: Project = {
   name: "Foo project",
   slug: "foo-project",
   env: "local",
+  engine: "claude",
   urls: { dagu: "http://dagu.localhost:8400", omb: "http://omb.localhost:8400" },
   framework: { commit: "58f57cf", src: "https://github.com/fyso-dev/agentic-framework.git" },
   brand: {
@@ -212,7 +213,7 @@ type MockRun = {
   id: string;
   createdAt: number;
   duration: number;
-  outcome: "succeeded" | "failed";
+  outcome: "succeeded" | "failed" | "aborted";
   error?: string;
   outputs: () => Record<string, unknown>;
   onDone?: () => void;
@@ -409,7 +410,7 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
           add({
             dag, id, createdAt, duration: 3800, outcome: fail ? "failed" : "succeeded",
             error: fail ? "error: the project has uncommitted changes; commit or discard them before upgrading" : undefined,
-            outputs: () => ({ result: JSON.stringify({ id: ext, mode: params?.MODE ?? "add", version: latest, commit: "5e0c1aa" }) }),
+            outputs: () => ({ result: JSON.stringify({ id: ext, mode: params?.MODE ?? "add", version: latest, changed: true, commit: "5e0c1aa" }) }),
             onDone: () => {
               installed.add(ext);
               if (latest) versions.set(ext, latest);
@@ -462,6 +463,18 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
           });
           break;
         }
+        case DAGS.setupFix: {
+          const body = "## Summary\nCodex is not signed in on the server, so the bots that use it cannot answer.\n\n## Environment\nmacOS arm64, framework 58f57cf, engine claude.\n\n## Steps to reproduce\n1. Open Puesta a punto.\n2. Verify.\n\n## Cause\n`codex login status` exits 1: no session in ~/.codex.\n\n## Fix\nNothing changed locally: signing in needs a person. Run `codex login --device-auth` on the server.\n\n## Log excerpt\n```\ncodex login status: Not logged in\n```";
+          add({ dag, id, createdAt, duration: 6000, outcome: "succeeded", outputs: () => ({ report: JSON.stringify({
+            report: { title: "Codex is not signed in on the server", body },
+            url: `https://github.com/fyso-dev/agentic-framework/issues/new?title=Codex&body=${encodeURIComponent(body)}`, truncated: false,
+            publishable: scenario !== "failed", reason: scenario === "failed" ? "unauthenticated" : null,
+          }) }) });
+          break;
+        }
+        case DAGS.setupFixPublish:
+          add({ dag, id, createdAt, duration: 1500, outcome: "succeeded", outputs: () => ({ result: JSON.stringify({ kind: "published", url: "https://github.com/fyso-dev/agentic-framework/issues/1" }) }) });
+          break;
         default:
           throw new Error(`mock: unknown DAG ${dag}`);
       }
@@ -484,6 +497,23 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
       await sleep(180);
       const r = latest.get(dag);
       return r ? status(r) : null;
+    },
+
+    async stepLog(_dag, runId) {
+      await sleep(80);
+      const r = runs.get(runId);
+      if (!r) return "";
+      const lines = ["→ Read: .data/logs/omb.log", "→ Bash: codex login status", "Codex has no session on this server.", "→ Write: report.md"];
+      return lines.slice(0, Math.min(lines.length, Math.floor((Date.now() - r.createdAt) / 1200))).join("\n");
+    },
+
+    async stop(_dag, runId) {
+      await sleep(80);
+      const r = runs.get(runId);
+      if (r && !r.done) {
+        r.outcome = "aborted";
+        r.duration = Math.max(0, Date.now() - r.createdAt);
+      }
     },
 
     async probe(url) {

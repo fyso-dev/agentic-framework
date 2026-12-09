@@ -1,8 +1,6 @@
 // YAML parsing uses the small, explicitly pinned yaml CLI package from mise.
 const fs = require('node:fs');
-const { createRequire } = require('node:module');
-const { execFileSync } = require('node:child_process');
-const yaml = createRequire(fs.realpathSync(execFileSync('which', ['yaml'], {encoding:'utf8'}).trim()))('yaml');
+const yaml = require('./which.cjs').yaml();
 const read = file => yaml.parse(fs.readFileSync(file, 'utf8'));
 const env = process.env;
 const readTeam = () => yaml.parse(fs.readFileSync('project/bots/team.yaml', 'utf8').replaceAll('${FYSO_ROOT}', env.FYSO_ROOT));
@@ -14,7 +12,7 @@ const urls = Object.fromEntries(['panel','auth','dagu','omb'].map(app => [app, w
 if (process.argv[2] === 'config') {
   require('./bot-versioning.cjs').write();
   const extensions = require('./extensions.cjs');
-  const appFiles = [...fs.globSync('framework/apps/*.yaml'), ...fs.globSync('project/apps/*/app.yaml'), ...extensions.glob('extensions/*/app.yaml')];
+  const appFiles = ['framework/apps/*.yaml', 'project/apps/*/app.yaml', 'extensions/*/app.yaml'].flatMap(extensions.glob);
   const apps = appFiles.map(file => {
     const substitute = value => typeof value === 'string' ? value.replace(/\$\{(FYSO_[A-Za-z0-9_]+)\}/g, (match,name) => env[name] ?? match) :
       Array.isArray(value) ? value.map(substitute) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k,v]) => [k,substitute(v)])) : value;
@@ -33,7 +31,7 @@ if (process.argv[2] === 'config') {
   const answers = fs.existsSync('.copier-answers.yml') ? read('.copier-answers.yml') : {};
   const framework = {commit:answers._commit ? String(answers._commit) : null, src:answers._src_path || null};
   const brandLib = require('./brand.cjs'), brand = brandLib.panel(brandLib.resolve(env), env);
-  fs.writeFileSync('.data/panel/project.json', JSON.stringify({name:env.FYSO_PROJECT_NAME, slug:env.FYSO_PROJECT, env:env.FYSO_ENV || 'local', urls, framework, brand}));
+  fs.writeFileSync('.data/panel/project.json', JSON.stringify({name:env.FYSO_PROJECT_NAME, slug:env.FYSO_PROJECT, env:env.FYSO_ENV || 'local', engine:env.FYSO_FRAMEWORK_ENGINE || null, urls, framework, brand}));
   fs.writeFileSync('.data/panel/apps.json', JSON.stringify(apps));
   require('./skills.cjs').writePanel();
   fs.writeFileSync('.data/panel/extensions.json', JSON.stringify(extensions.inventory(apps.map((app,i) => ({id:app.id,file:appFiles[i]})))));
@@ -56,11 +54,16 @@ if (process.argv[2] === 'config') {
   // framework's default engines when they are ready to be picked in the bot form.
   const used = new Set(usedEngines(team));
   const defaults = new Set(['claude', 'claudeApi', 'codex', 'pi']);
-  const engines = models.instances.map(e => ({
+  const instances = models.instances || [];
+  if (used.has('pi') && !instances.some(e => e.instanceId === 'pi')) {
+    instances.push({instanceId: 'pi', displayName: 'Pi', access: 'subscription'});
+  }
+  const piHint = env.FYSO_PI_INSTALLED === 'false' ? 'mise run engine:pi' : 'pi auth login openai-codex';
+  const engines = instances.map(e => ({
     id:e.instanceId, label:e.displayName, kind:e.access === 'subscription' ? 'subscription':'api',
     ok:e.instanceId === 'claude' ? env.FYSO_CLAUDE_OK === 'true' : e.instanceId === 'codex' ? env.FYSO_CODEX_OK === 'true' : e.instanceId === 'pi' ? env.FYSO_PI_OK === 'true' : e.snapshot?.state === 'available',
     models:(e.models?.options || []).map(m => m.id),
-    ...(['claude','codex','pi'].includes(e.instanceId) ? {fixHint:e.instanceId === 'claude' ? 'claude /login' : e.instanceId === 'pi' ? 'pi auth login openai-codex' : 'codex login --device-auth'} : {})
+    ...(['claude','codex','pi'].includes(e.instanceId) ? {fixHint:e.instanceId === 'claude' ? 'claude /login' : e.instanceId === 'pi' ? piHint : 'codex login --device-auth'} : {})
   })).filter(e => used.has(e.id) || (defaults.has(e.id) && e.ok));
   const extensions = (process.argv[5] && fs.existsSync(process.argv[5]) ? fs.readFileSync(process.argv[5], 'utf8') : '')
     .split('\n').filter(Boolean).map(line => line.split('\t')).filter(([, state]) => ['done','pending','failed'].includes(state)).map(([id, state]) => ({id, state}));

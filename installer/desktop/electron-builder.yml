@@ -1,0 +1,101 @@
+# The desktop app's packages (plan F6): `mise run package` writes this system's to .data/dist
+# (Linux: AppImage and .deb; macOS: .dmg and .zip for the runner's architecture; Windows: an
+# NSIS installer). Each is built on its own system (.github/workflows/desktop.yml).
+# The app runs from its TypeScript sources exactly as in development (Electron's Node strips
+# the types), so there is no compile step; install.py and its workflow ride along as plain
+# files because python3 cannot read inside app.asar.
+appId: dev.fyso.desktop
+productName: Fyso
+executableName: fyso
+# The version is package.json's (0.0.0), or the release build's (scripts/package.ts,
+# FYSO_DESKTOP_VERSION). Nothing is uploaded from a build (`--publish never`): this only names
+# the feed the installed app reads its updates from (app-update.yml in the package; D105), and
+# makes the build write the feed files (latest.yml, latest-mac.yml, latest-linux.yml) that the
+# release workflow publishes next to the packages.
+publish:
+  provider: generic
+  url: https://github.com/fyso-dev/agentic-framework/releases/download/desktop-preview
+directories:
+  output: .data/dist
+  buildResources: build
+# The Electron binary npm already fetched (pinned in package.json, checksummed by its installer).
+electronDist: node_modules/electron/dist
+files:
+  - package.json
+  - src/**
+  - locales/**
+extraResources:
+  # The panel's fonts and mark, the one copy in the repository (served as app://fyso/assets/).
+  - from: ../../template/framework/panel/src/assets
+    to: brand
+    filter:
+      - "fonts/*.woff2"
+      - "brand/*.png"
+  - from: node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2
+    to: brand/fonts/jetbrains-mono-latin-400-normal.woff2
+  # The launcher icon the AppImage writes for itself (src/main/desktop-entry.ts).
+  - from: build/icon.png
+    to: icon.png
+toolsets:
+  # The static AppImage runtime: no libfuse2, which stock Ubuntu 24.04 does not install.
+  appimage: "1.0.3"
+linux:
+  extraResources:
+    - &installer
+      from: .data/installer/package/packages/dev.fyso.setup/data
+      to: installer
+      filter:
+        - "**/*"
+        - "!windows.ps1"
+  target:
+    - AppImage
+    - deb
+  icon: build/icon.png
+  category: Development
+  synopsis: Local agent environments
+  description: Create, start and stop Fyso environments on this computer.
+  # The Qt wizard's publisher; there is no published contact address yet.
+  maintainer: Fyso
+  # Never --no-sandbox in the launcher; electron-builder adds it by default to AppImages.
+  executableArgs: []
+  desktop:
+    entry:
+      Name: Fyso
+      StartupWMClass: Fyso
+appImage:
+  executableArgs: []
+  artifactName: Fyso-${version}-${arch}.AppImage
+deb:
+  artifactName: fyso_${version}_${arch}.deb
+# macOS: the environments run natively, created by the same install.py as on Linux. Unsigned
+# builds are signed ad hoc on the command line (`-c.mac.identity=-`), never here, so a real
+# certificate (CSC_LINK) is used when one is configured.
+mac:
+  extraResources:
+    - *installer
+  target:
+    - dmg
+    - zip
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  artifactName: Fyso-${version}-mac-${arch}.${ext}
+dmg:
+  artifactName: Fyso-${version}-${arch}.dmg
+# Windows: the desktop installer delegates project creation and setup to PowerShell.
+win:
+  extraResources:
+    - from: ../windows
+      to: installer
+      filter:
+        - "*Native*.ps1"
+    - from: ../qt/runtime/runtime.py
+      to: installer/runtime.py
+  target:
+    - nsis
+  icon: build/icon.png
+# A per-user install: no administrator rights, nothing outside the person's profile.
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: Fyso-Setup-${version}-${arch}.${ext}
+npmRebuild: false

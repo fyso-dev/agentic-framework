@@ -4,6 +4,7 @@
     "unavailable": "Could not verify the session"
   },
   "common": {
+    "accessDenied": "You do not have access to this screen.",
     "newTab": "(opens in a new tab)",
     "copy": "Copy",
     "copied": "Copied",
@@ -33,6 +34,7 @@
   },
   "top": {
     "logo": "Fyso",
+    "edition": { "free": "Free", "pro": "Pro" },
     "env": {
       "local": "local",
       "server": "server"
@@ -53,7 +55,20 @@
     "ombShort": "Agents",
     "attention": "{{name}}: {{count}}",
     "switchInstance": "Switch instance",
-    "instances": "Instances"
+    "instances": "Instances",
+    "environments": "Environments",
+    "switchEnvironment": "Switch environment",
+    "newEnvironment": "Create a new environment",
+    "allEnvironments": "All environments",
+    "envOpening": "Opening…",
+    "envState": {
+      "starting": "Starting",
+      "stopping": "Stopping",
+      "stopped": "Stopped",
+      "failed": "Failed",
+      "missing": "Unavailable",
+      "running": "Running"
+    }
   },
   "nav": {
     "label": "Sections",
@@ -89,6 +104,29 @@
       "never": "Not checked",
       "checking": "Verifying…",
       "loading": "Loading…"
+    },
+    "fix": {
+      "start": "Let {{engine}} fix it",
+      "lead": "{{engine}} can look at this step: it reads the logs, fixes what it can inside the project and writes a report. It publishes nothing.",
+      "running": "{{engine}} is looking at the step…",
+      "waiting": "Waiting for the first lines…",
+      "cancel": "Stop",
+      "cancelling": "Stopping…",
+      "failedNoReport": "{{engine}} finished without writing the report.",
+      "failedCancelled": "You stopped {{engine}} before it wrote the report.",
+      "again": "Try again with {{engine}}",
+      "done": "{{engine}}'s report",
+      "doneHelp": "The home folder, the user name and anything that looks like a key were taken out. Nothing is published unless you ask. If {{engine}} fixed something, verify the step again.",
+      "publish": "Publish on GitHub",
+      "publishing": "Publishing…",
+      "open": "Open on GitHub",
+      "copy": "Copy report",
+      "copied": "Report copied",
+      "reason_no-gh": "gh was not found on the server. “Open on GitHub” opens the form with the report for you to publish.",
+      "reason_unauthenticated": "gh is not signed in to GitHub on the server (gh auth login). “Open on GitHub” opens the form with the report for you to publish.",
+      "truncated": "The report is long and the form cuts it: copy it and paste it whole.",
+      "published": "Published on GitHub:",
+      "publishFailed": "GitHub did not accept the report: {{message}}"
     },
     "engines": {
       "title": "Engines authenticated",
@@ -176,6 +214,7 @@
     "runtimeOpen": "Open agents",
     "configurationTitle": "Configuration and drafts",
     "version": {
+      "chief": "Configured in Agents",
       "syncing": "Refreshing configuration",
       "project": "In project",
       "snapshot": "In snapshot",
@@ -188,6 +227,7 @@
     "versionUnavailable": "Git status could not be verified. Import is disabled.",
     "versionHint": "“In project” and “In snapshot” indicate a definition saved in the latest commit; later native edits may not be saved.",
     "importDirtyHint": "Project configuration has uncommitted changes. Commit or discard them before importing.",
+    "chiefHint": "This is OpenMausBot's main agent. Change its instructions, memory and connectors in Agents; its model and approval live in project/bots/team.yaml.",
     "editAction": "Edit",
     "team": {
       "none": "General",
@@ -256,8 +296,7 @@
     "deleteShort": "Delete",
     "deleteTitle": "Delete “{{name}}”?",
     "deleteBody": "The bot is marked for removal. Applying the changes permanently deletes the bot and its conversation history in Agents.",
-    "saveNote": "Saving does not apply: it stays pending until “Review and apply”.",
-    "save": "Save",
+    "accept": "Accept",
     "errors_one": "Check {{count}} field before saving.",
     "errors_other": "Check {{count}} fields before saving.",
     "errNameRequired": "Enter a name.",
@@ -445,6 +484,7 @@
     "pricingSource": "Price source"
   },
   "ext": {
+    "advanced": "Advanced",
     "title": "Installed extensions",
     "ready": "Ready",
     "missing_one": "{{count}} secret missing",
@@ -596,9 +636,11 @@
     "versionsUnavailable": "Versions could not be checked",
     "githubAccess": "This project's host cannot access the GitHub repository. Check its account or configure a read credential with access to that repository.",
     "done": "{{id}} {{version}} is installed and committed ({{commit}}). If it needs keys, set them on its card, under Installed.",
+    "upToDate": "{{id}} was already at {{version}}, the latest release: nothing changed.",
     "hint": "Installing commits only the extension's files; upgrading works on a clean copy of the last commit. Neither touches your uncommitted changes, and both load processes and routes without a restart. From the terminal too:",
     "hintCommand": "mise run ext:add <id>",
     "tags": "Tags",
+    "allInstalled": "All catalog extensions are installed.",
     "catalogTitle": "Catalog",
     "search": "Search",
     "searchLabel": "Search extensions",
@@ -920,9 +962,18 @@
     "unsaved": "Unsaved",
     "discard": "Discard",
     "saveFailed": "Could not save the accesses",
-    "saveTipApps": "Application accesses apply on save; everything else stays pending until “Review and apply”."
+    "applyFailed": "Could not apply the agent changes",
+    "resolveDraft": "Apply or discard the team draft first"
   },
   "mcp": {
+    "personal": {
+      "description": "Create an individual credential for your remote MCP client. Creating a new credential replaces the previous one.",
+      "issue": "Create credential",
+      "failed": "Could not create the remote MCP credential.",
+      "endpoint": "Remote MCP address",
+      "token": "Bearer token. Expires {{expiry}}.",
+      "unavailable": "Individual remote MCP credentials require an HTTPS project."
+    },
     "title": "Run the project from your AI",
     "intro": "Connect Claude or Codex to this project's MCP to create agents, install extensions and check its status by chatting.",
     "serverTip": "MCP server name in your app",

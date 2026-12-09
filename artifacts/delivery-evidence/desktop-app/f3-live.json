@@ -1,0 +1,262 @@
+{
+  "startedAt": "2026-11-29T16:30:01.205Z",
+  "source": {
+    "source": "<repo>",
+    "ref": "75696d6e8e7c75f596d0f966866068010baf8811",
+    "described": "v0.1.13-21-g75696d6",
+    "uncommittedTrackedChanges": false
+  },
+  "chromiumOsSandbox": "off (chrome-sandbox not root-owned 4755; --no-sandbox)",
+  "devOnly": "FYSO_DESKTOP_SKIP_PREFLIGHT=1 and FYSO_CONFINE=off written by the driver, except in the confinement scenario",
+  "confinement": {
+    "msToMessage": 76,
+    "message": [
+      "No se puede crear el entorno: a esta computadora le falta lo que Fyso usa para aislar a los agentes de cada entorno. No se creó nada.",
+      "Falta socat.",
+      "El sistema no deja crear espacios de nombres de usuario (user namespaces), que bubblewrap necesita.",
+      "Para resolverlo, en una terminal: sudo apt install bubblewrap socat python3. En Ubuntu 24.04 o posterior, además: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0. Luego vuelve a intentarlo."
+    ],
+    "createdOnDisk": "nothing (no project folder, no installer state, no log)"
+  },
+  "create": {
+    "port": 9520,
+    "create": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 53
+        },
+        {
+          "stage": "generating",
+          "atMs": 310
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4485
+        },
+        {
+          "stage": "starting",
+          "atMs": 6523
+        },
+        {
+          "stage": "checking",
+          "atMs": 20101
+        }
+      ],
+      "ms": 21381,
+      "final": "done"
+    },
+    "argvSamples": {
+      "samples": 86,
+      "leaks": []
+    },
+    "confineOffWrittenTo": [
+      "<run>/create/projects/f3-live"
+    ],
+    "registered": {
+      "name": "F3 Live",
+      "folder": "<run>/create/projects/f3-live",
+      "port": 9520,
+      "origin": {
+        "kind": "local"
+      },
+      "current": true
+    },
+    "listedAfterCreate": {
+      "seen": [
+        "running"
+      ],
+      "ms": 3
+    },
+    "copierAnswers": {
+      "_commit": "v0.1.13-21-g75696d6",
+      "_src_path": "<repo>",
+      "port_base": "9520",
+      "project_slug": "f3-live"
+    },
+    "doctor": {
+      "exit": 0,
+      "ms": 1555,
+      "tail": [
+        "  ✓ web login service answers",
+        "  ✓ gateway denies unauthenticated access",
+        "Unauthenticated pages redirect to login; APIs deny access without browser challenges.",
+        "  ✓ web session boundary (authenticated browser E2E is a separate check)",
+        "  ✓ bots match project/bots/team.yaml",
+        "",
+        "All checks passed.",
+        "[doctor] $ framework/scripts/doctor.sh"
+      ],
+      "warnings": [
+        "  ! OMB and Dagu are not confined (FYSO_CONFINE=off)"
+      ]
+    },
+    "stop1": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 264
+    },
+    "start": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 8375
+    },
+    "panel": {
+      "panelUrl": "http://panel.f3-live-9520.localhost:9520",
+      "anonymousStatus": 302,
+      "loginStatus": 200,
+      "signedInStatus": 200,
+      "signedInTitle": "Fyso"
+    },
+    "stop2": {
+      "seen": [
+        "stopping",
+        "stopped"
+      ],
+      "ms": 263
+    },
+    "portsAfterStop": [],
+    "passwordFoundIn": []
+  },
+  "cancel": {
+    "port": 9540,
+    "untilCancel": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 51
+        },
+        {
+          "stage": "generating",
+          "atMs": 308
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4392
+        },
+        {
+          "stage": "starting",
+          "atMs": 6178
+        }
+      ],
+      "ms": 6178,
+      "final": "running"
+    },
+    "listenersBeforeCancel": [
+      9541,
+      9546,
+      9549
+    ],
+    "cancelledAtMs": 8193,
+    "partialAtMs": 10525,
+    "partialView": [
+      "Cancelaste la creación de F3 Cancel",
+      "Quedó una carpeta a medio crear en <run>/cancel/projects/f3-cancel, detenida y fuera de tu lista. No se puede completar: elimínala y vuelve a crear el entorno.",
+      "Registro: <run>/cancel/<fyso-home>/logs/create-2026-11-29T16-30-36-361Z.log",
+      "Eliminar lo creado"
+    ],
+    "pending": {
+      "outcome": "cancelled",
+      "phase": "workflow",
+      "folder": "<run>/cancel/projects/f3-cancel",
+      "slug": "f3-cancel",
+      "port": 9540
+    },
+    "inInstallPyRegistry": false,
+    "portsAfterCancel": [],
+    "socketAfterCancel": false,
+    "leftOnDisk": {
+      "folder": true,
+      "entries": [
+        ".copier-answers.yml",
+        ".data",
+        ".git",
+        ".gitignore",
+        ".mcp.json",
+        ".sops.yaml",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "Caddyfile",
+        "README.md",
+        "framework",
+        "mise.local.toml",
+        "mise.toml",
+        "process-compose.yaml",
+        "project",
+        "secrets.enc.yaml",
+        "state"
+      ],
+      "git": true
+    },
+    "nextLaunch": {
+      "registryEnvironments": 0,
+      "listNotice": "La creación de F3 Cancel quedó sin terminar. Ver"
+    },
+    "removeCalls": [
+      [
+        "message-box",
+        "¿Eliminar lo que se creó de F3 Cancel?"
+      ],
+      [
+        "trash",
+        "<run>/cancel/projects/f3-cancel"
+      ]
+    ],
+    "afterRemove": {
+      "pendingRecord": false,
+      "registryEnvironments": 0,
+      "folderMovedTo": "<run>/trash/f3-cancel"
+    }
+  },
+  "failure": {
+    "port": 9560,
+    "progress": {
+      "stages": [
+        {
+          "stage": "preparing",
+          "atMs": 57
+        },
+        {
+          "stage": "generating",
+          "atMs": 315
+        },
+        {
+          "stage": "configuring",
+          "atMs": 4397
+        },
+        {
+          "stage": "starting",
+          "atMs": 6182
+        }
+      ],
+      "ms": 8739,
+      "final": "partial"
+    },
+    "partialView": [
+      "No se pudo terminar de crear F3 Failure",
+      "Quedó una carpeta a medio crear en <run>/failure/projects/f3-failure, detenida y fuera de tu lista. No se puede completar: elimínala y vuelve a crear el entorno.",
+      "Paso con error: start.",
+      "Registro: <run>/failure/<fyso-home>/logs/create-2026-11-29T16-30-50-192Z.log",
+      "Eliminar lo creado"
+    ],
+    "pending": {
+      "outcome": "failed",
+      "phase": "workflow",
+      "failedStep": "start",
+      "message": null
+    },
+    "portsAfterFailure": [],
+    "confineLineInLog": "{\"time\":\"2026-11-29T13:30:56.996167506-03:00\",\"level\":\"ERROR\",\"msg\":\"Failed to execute dag-run\",\"dag\":\"fyso-install\",\"run-id\":\"03565TbKhgfba5FFQmeEFe\",\"err\":\"exit status 1\\nrecent stderr (tail):\\n[up] $ framework/scripts/up.sh\\nconfine: sandbox prerequisites missing: socat not installed (apt install bubblewrap socat; dnf install bubblewrap socat)\\n[up] ERROR task failed\\n\"}",
+    "afterRemove": {
+      "pendingRecord": false,
+      "registryEnvironments": 0
+    }
+  },
+  "leftRunning": [],
+  "finishedAt": "2026-11-29T16:31:00.887Z",
+  "failures": []
+}

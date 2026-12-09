@@ -4,9 +4,13 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 require_env FYSO_DATA FYSO_ROOT FYSO_ADMIN_USER FYSO_ADMIN_PASSWORD FYSO_DAGU_PORT FYSO_OMB_PORT OPENMAUSBOT_URL
 mkdir -p "$FYSO_DATA/dagu"
-# Workflow steps and harness.run execute agent code: Dagu runs confined (D93). Inside,
+claude_env=()
+claude_token=$(claude_token_env)
+[ -z "$claude_token" ] || claude_env+=("$claude_token")
+# Workflow steps and harness.run execute agent code: with FYSO_CONFINE=strict Dagu runs confined (D93, D103). Inside,
 # the age key paths below point at the project's own key.
 confined_exec \
+  ${claude_env[@]+"${claude_env[@]}"} \
   DAGU_HOME="$FYSO_DATA/dagu" \
   DAGU_UI_NAVBAR_TITLE="$(node "$FYSO_ROOT/framework/scripts/brand.cjs" title)" \
   DAGU_DAGS_DIR="$FYSO_ROOT/project/workflows" \
@@ -20,7 +24,7 @@ confined_exec \
   DAGU_COORDINATOR_HEALTH_PORT="$FYSO_DAGU_COORDINATOR_HEALTH_PORT" \
   DAGU_PEER_INSECURE=true \
   DAGU_DAG_DISCOVERY_SYMLINKS=true \
-  DAGU_ENV_PASSTHROUGH_PREFIXES=TMPDIR,FYSO_,OPENMAUSBOT_,ALLOW_INSECURE_HTTP,MISE_DATA_DIR,MISE_CACHE_DIR,MISE_STATE_DIR,MISE_TRUSTED_CONFIG_PATHS,MISE_SOPS_AGE_KEY_FILE,SOPS_AGE_KEY_FILE,CLAUDE_CONFIG_DIR,CODEX_HOME,PI_CODING_AGENT_DIR \
+  DAGU_ENV_PASSTHROUGH_PREFIXES=TMPDIR,CLAUDE_CODE_TMPDIR,FYSO_,OPENMAUSBOT_,ALLOW_INSECURE_HTTP,MISE_DATA_DIR,MISE_CACHE_DIR,MISE_STATE_DIR,MISE_TRUSTED_CONFIG_PATHS,MISE_SOPS_AGE_KEY_FILE,SOPS_AGE_KEY_FILE,CLAUDE_CONFIG_DIR,CLAUDE_CODE_OAUTH_TOKEN,CODEX_HOME,PI_CODING_AGENT_DIR \
   FYSO_COMPOSIO_AGE_KEY_FILE="${MISE_SOPS_AGE_KEY_FILE:-${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}}" \
   FYSO_PROJECT="$FYSO_PROJECT" FYSO_HTTP_PORT="$FYSO_HTTP_PORT" \
   FYSO_DAGU_PORT="$FYSO_DAGU_PORT" FYSO_ADMIN_USER="$FYSO_ADMIN_USER" FYSO_ADMIN_PASSWORD="$FYSO_ADMIN_PASSWORD" \

@@ -26,17 +26,22 @@ function version(tag) {
   const m = /^v?(\d+(?:\.\d+)*)(?:-|$)/.exec(tag || '');
   return m ? m[1].split('.').map(Number) : null;
 }
+/** A release: `v1.2.0`, not a pre-release such as `v1.3.0-beta.1`. */
+const stable = tag => /^v?\d+(?:\.\d+)*$/.test(tag || '');
 function compare(a, b) {
   const x = version(a), y = version(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
     const d = (x[i] ?? 0) - (y[i] ?? 0);
     if (d) return d;
   }
-  return 0;
+  // Same numbers: a pre-release comes before its release (v1.3.0-beta.1 < v1.3.0).
+  return Number(stable(a)) - Number(stable(b));
 }
+/** The newest release. Pre-releases are left out, as Copier does without --prereleases,
+ *  so the version the panel offers is the one an install or update gets. */
 function latestTag(src) {
   const tags = git(['ls-remote', '--tags', '--refs', gitUrl(src)]).split('\n')
-    .map(line => line.split('refs/tags/')[1]).filter(t => t && version(t));
+    .map(line => line.split('refs/tags/')[1]).filter(t => t && stable(t));
   return tags.sort(compare).at(-1) ?? null;
 }
 
@@ -47,12 +52,19 @@ function sources() {
   return list;
 }
 
-/** Shallow-clone one catalog and read its marketplace.yaml. */
+/**
+ * Shallow-clone one catalog and read its marketplace.yaml.
+ * Bare and without hook templates: Dagu steps run confined (D93), and sandbox-runtime
+ * always denies writes under a `.git/` folder, which a normal clone needs.
+ */
 function loadCatalog(source) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-catalog-'));
   try {
-    git(['clone', '--quiet', '--depth', '1', gitUrl(source), dir]);
-    const data = read(path.join(dir, 'marketplace.yaml')) || {};
+    const repo = path.join(dir, 'catalog.git');
+    git(['-c', 'init.templateDir=', 'clone', '--quiet', '--bare', '--depth', '1', gitUrl(source), repo]);
+    const file = path.join(dir, 'marketplace.yaml');
+    fs.writeFileSync(file, git(['--git-dir', repo, 'show', 'HEAD:marketplace.yaml']));
+    const data = read(file) || {};
     const entries = Array.isArray(data.extensions) ? data.extensions : [];
     for (const e of entries) {
       if (!validId(e.id) || typeof e.src !== 'string') throw Error(`marketplace.yaml: invalid entry ${JSON.stringify(e.id)}`);
@@ -113,7 +125,7 @@ function resolve(id) {
   throw Error([`${id} is not in any catalog of project/marketplaces.yaml`, ...errors].join('\n'));
 }
 
-module.exports = {gitUrl, version, compare, collect, resolve};
+module.exports = {gitUrl, version, stable, compare, collect, resolve};
 if (require.main === module) {
   try {
     const [cmd, arg] = process.argv.slice(2);

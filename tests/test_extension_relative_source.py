@@ -1,9 +1,12 @@
 """Real Copier upgrade with local paths, preserving answers and unrelated changes."""
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -13,7 +16,7 @@ COPIER = ['uvx', '--from', 'copier==9.19.1', 'copier']
 
 class RelativeExtensionSource(unittest.TestCase):
     def test_upgrade_paths_with_replacement_metacharacters(self):
-        for name in ['plain', 'R&D', 'release#1', 'R&D #1', 'quoted: path']:
+        for name in ['plain', 'R&D', 'release#1', 'R&D #1', 'quoted: path', 'archive']:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp) / name
                 base.mkdir()
@@ -49,7 +52,7 @@ class RelativeExtensionSource(unittest.TestCase):
                 run(COPIER + ['copy', '--trust', '--defaults', '../' + source.name, '.'])
                 scripts = project / 'framework/scripts'
                 scripts.mkdir(parents=True)
-                for script in ['ext.sh', 'lib.sh', 'extensions.cjs']:
+                for script in ['ext.sh', 'ext.cjs', 'lib.sh', 'extensions.cjs', 'which.cjs', 'github-auth.cjs']:
                     shutil.copy2(ROOT / 'template/framework/scripts' / script, scripts)
                 for script in ['mcp-config.cjs', 'panel-data.cjs']:
                     (scripts / script).write_text('process.exit(0);\n')
@@ -59,6 +62,35 @@ class RelativeExtensionSource(unittest.TestCase):
                 (toolbin / 'mise').chmod(0o755)
                 yaml_path = shutil.which('yaml')
                 self.assertIsNotNone(yaml_path, 'yaml CLI must be on PATH')
+                if name == 'archive':
+                    # Check the real Copier invocation's working directory. Copier itself
+                    # uses additional scratch directories to render its merge inputs.
+                    env['FIXTURE_REAL_UVX'] = shutil.which('uvx')
+                    launcher = toolbin / 'uvx'
+                    launcher.write_text('#!/usr/bin/env bash\nset -eu\n'
+                                        'case " $* " in *" copier update "*) '
+                                        'test -f framework/.fyso-archive.json;; esac\n'
+                                        'exec "$FIXTURE_REAL_UVX" "$@"\n')
+                    launcher.chmod(0o755)
+                    bootstrap = project / 'bootstrap'
+                    bootstrap.mkdir()
+                    shutil.copy2(ROOT / 'template/bootstrap/framework.py', bootstrap)
+                    (project / '.gitignore').write_text('framework/\n.data/\n')
+                    artifact = base / 'fyso-framework-first.tar.gz'
+                    with tarfile.open(artifact, 'w:gz') as archive:
+                        for entry in (
+                            'scripts/doctor.sh', 'panel/dist/index.html', 'bots/souls/builder.md',
+                            'workflows/dev-task.yaml', '.engines/codex/bots/souls/builder.md',
+                            '.engines/codex/workflows/dev-task.yaml',
+                        ):
+                            info = tarfile.TarInfo('framework/' + entry)
+                            info.size = 2
+                            archive.addfile(info, io.BytesIO(b'ok'))
+                    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+                    cache = project / '.data/framework-archives' / digest
+                    cache.mkdir(parents=True)
+                    shutil.move(artifact, cache)
+                    (project / 'framework-pin.json').write_text(json.dumps({'version': 'first', 'sha256': digest}))
                 run(['git', 'init', '-q'])
                 commit(project)
                 initial = run(['git', 'rev-parse', 'HEAD']).strip()

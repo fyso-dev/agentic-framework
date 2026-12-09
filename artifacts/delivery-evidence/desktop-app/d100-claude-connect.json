@@ -1,0 +1,107 @@
+{
+  "startedAt": "2026-12-01T19:40:16.000Z",
+  "ref": "3a7ad9c29064314e81ea67deec9c21e77409c908",
+  "port": 8720,
+  "engineStep": {
+    "claude": "signed-out",
+    "text": "Sin conectar. Conectalo una vez y lo usan todos tus entornos, los que ya tenés y los que crees.",
+    "connectOffered": true,
+    "continueEnabled": true
+  },
+  "connected": {
+    "saved": "Claude quedó conectado. El próximo entorno que crees lo va a usar.",
+    "claude": "ready",
+    "continueEnabled": true
+  },
+  "create": {
+    "final": "done",
+    "seconds": 30
+  },
+  "secrets": {
+    "holds": true,
+    "isTheDummy": true,
+    "committed": true,
+    "createLogSaysSaved": true,
+    "doctorInCreateLog": 1
+  },
+  "inside": {
+    "omb": {
+      "pid": 917087,
+      "token": "set",
+      "matches": 1
+    },
+    "dagu": {
+      "start": 200,
+      "output": "token=set\nconfined=claude-connect\n  \"loggedIn\": true,\n  \"authMethod\": \"oauth_token\","
+    }
+  },
+  "doctor": [
+    "✓ OMB and Dagu confined to <run>/projects/claude-connect (1 outside paths, Unix sockets, project key)",
+    "✓ claude signed in"
+  ],
+  "panelEngines": [
+    {
+      "id": "claude",
+      "label": "Claude",
+      "kind": "subscription",
+      "ok": true,
+      "models": [
+        "claude-fable-5-1",
+        "claude-fable-5",
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5",
+        "claude-haiku-5-5",
+        "claude-haiku-4-5"
+      ],
+      "fixHint": "claude /login"
+    }
+  ],
+  "card": {
+    "text": "Claude no está conectado en este entorno: sus agentes no pueden usarlo.\nConectar Claude"
+  },
+  "afterCard": {
+    "saved": "Claude quedó conectado en tus entornos (1). Los que estaban encendidos se reinician solos para usarlo.",
+    "restart": {
+      "seen": [
+        "starting",
+        "running"
+      ],
+      "ms": 9131
+    },
+    "isTheSecondDummy": true,
+    "cardNoticeGone": true,
+    "omb": {
+      "pid": 919663,
+      "token": "set",
+      "matches": 2
+    },
+    "dagu": {
+      "start": 200,
+      "output": "token=set\nconfined=claude-connect\n  \"loggedIn\": true,\n  \"authMethod\": \"oauth_token\","
+    },
+    "panelEngines": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "kind": "subscription",
+        "ok": true,
+        "models": [
+          "claude-fable-5-1",
+          "claude-fable-5",
+          "claude-opus-5-5",
+          "claude-opus-5",
+          "claude-sonnet-5-5",
+          "claude-sonnet-5",
+          "claude-haiku-5-5",
+          "claude-haiku-4-5"
+        ],
+        "fixHint": "claude /login"
+      }
+    ]
+  },
+  "tokenInAppOutput": false,
+  "issued": 2,
+  "finishedAt": "2026-12-01T19:41:07.913Z"
+}

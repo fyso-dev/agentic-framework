@@ -21,8 +21,11 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 
 | Topic | Where |
 |---|---|
-| Decisions log (D1–D89; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
-| Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay |
+| Decisions log (D1–D113; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
+| Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) |
+| Windows test preview by PowerShell (D108) | [Try the Windows preview](../installer/desktop/README.md#try-the-windows-preview) |
+| "Que lo arregle {engine}": the AI engine fixes a failed environment creation (desktop) or a failed Setup step (panel) inside the project and writes a redacted report, published only on click (D109) | [Desktop](../installer/desktop/README.md#let-the-engine-fix-it) · [panel spec](panel-spec.md#2-puesta-a-punto-home-setup-checklist) · [panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109) |
+| Prebuilt framework archive (opt-in beta) | [ADR 0006](adr/0006-compiled-framework.md) |
 
 ## Layer 2 — Architecture
 *How the pieces fit together.*
@@ -38,15 +41,23 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 
 | Topic | Where |
 |---|---|
+| Fyso in Herdr (D110, D111, D112, D113 proposed) | [Agent shell integration](herdr-shell.md), [ADR 0007: gateway and per-person session](adr/0007-herdr-shell-gateway-session.md), [ADR 0008: remote environments over SSH](adr/0008-herdr-remote-environments-ssh.md) |
 | Install from the private GitHub repository: prerequisites, startup, updates and recovery | [installation.md](installation.md) |
 | Publish a running panel via Fyso Biz | [Managed panel publication brief](biz-panel-publication.md) |
 | End-user installer: verified macOS swiftDialog prototype (D35); selected Linux Qt Installer Framework direction and proposed Windows/WSL2 architecture (D38); project creation without compiling the web login, bundled macOS binary and timings (D87) | [installer.md](installer.md) |
+| Windows command-line installation and project operations via Ubuntu on WSL 2 | [Windows guide](../installer/windows/README.md) |
+| Native Windows runtime prerequisites and integration test | [Native Windows runtime](windows-native.md) |
 | macOS menu bar app and `fyso` CLI: one native app lists, opens, creates, switches, starts and stops instances; Biz edition with sign-in hand-off, signing/notarization, updates from GitHub Releases (D85, D86) | [ADR 0003](adr/0003-menu-bar-app.md) · [installer.md](installer.md#menu-bar-app-and-cli--d85) |
 | Configuration (native formats only) | [PLAN §5](PLAN.md#5-configuration--native-formats-only) |
 | Versioning: snapshot, memory, replication | [PLAN §6](PLAN.md#6-versioning--the-simple-model) |
+| Instance feedback: report issues and corrections to GitHub through Biz | [Agent surface](agent-surface.md#instance-feedback-format) · [Coordinated delivery and activation](biz-feedback-delivery.md) |
 | Bots and the `dev-task` flow | [PLAN §7](PLAN.md#7-bots) |
+| Recover a failed extension installation or update from the host | [Operations assistant](owner-extensions.md#ops-assistant) |
 | Engine and model selection: Pi beta integration in progress (D77), switching, mixed providers and recommendations (open issue) | [engine-selection.md](engine-selection.md) |
 | Local web users, shared sessions, application ACLs and future identity providers (D40) | [web-auth.md](web-auth.md) |
+| Desktop app: one Electron app for every OS, first-run choice between a local and a Fyso Business environment, switching (plan and status: F1 registry, F2 window and tray, F3 create a local environment, F4 first-run choice and Fyso Business import by organization and department, F5 switching and persistence across both origins, F6 packages for Linux, macOS and Windows built and smoke-run in CI, environments inside WSL2 on Windows, a rolling `desktop-preview` prerelease on merge that the installed app updates from (D105), a permanent `desktop-v<version>` release per build and the winget package `Fyso.Desktop` (D106); proposed, not merged) | [desktop-app-plan.md](desktop-app-plan.md) · [installer/desktop/README.md](../installer/desktop/README.md) |
+| Desktop local and Fyso Business environment creation and lifecycle checks (Playwright UI and headless runner) | [Workbench](../installer/desktop/README.md#workbench) |
+| Biz-managed access: delivery scope, identity proof and [access by department](biz-access-delivery.md#access-by-department-replaces-project-binding) | [Delivery brief](biz-access-delivery.md) · [proposed policy capability slot](extensions-contract.md#proposed-policy-capability-slot) |
 | Private HTTPS with Cloudflare DNS-01 (D78; implementation in progress) | [cloudflare-extension.md](cloudflare-extension.md) |
 | Shared-access people directory, a page of the human-requests extension, without login accounts (D76) | [people-directory.md](people-directory.md) |
 | Human requests: extension published as [fyso-ext-human-requests v0.1.0](https://github.com/fyso-dev/fyso-ext-human-requests/releases/tag/v0.1.0) in the official catalog, with inbox, structured requests, questions to the agent and a menu counter (D76; beta) | [proposal](human-requests-proposal.md) · [Dagu spike](adr/spikes/human-requests.md) · [historical brief](human-requests-next-steps.md) |
@@ -57,7 +68,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Human requests: experimental HTTP return contract | [extension guide](../template/framework/extensions/human-requests/extensions/human-requests/HTTP.md) |
 | Human requests: proposed test-only approval scenario | [scenario](../template/framework/extensions/human-requests/extensions/human-requests/docs/approval-case.md) |
 | Human requests: experimental native OpenMausBot send identifiers | [experiment](adr/human-requests-send-id-experiment.md) |
-| Confinement of OMB and Dagu to the project folder: sandbox, project age key, engine credentials, Unix sockets (D93) | [confinement.md](confinement.md) |
+| Confinement of OMB and Dagu to the project folder: sandbox, project age key, engine credentials, Unix sockets (D93); off by default, opt-in with `FYSO_CONFINE=strict` (D103) | [confinement.md](confinement.md) |
 | Isolating XDG state in clean service execution | [spike](adr/spikes/clean-exec-xdg.md) |
 | Auth (subscription and API keys) and health checks | [PLAN §8](PLAN.md#8-auth-and-health-checks) |
 | Panel: customization layer over OMB, rules and i18n | [PLAN §9](PLAN.md#9-panel-customization-layer--launcher-the-only-real-custom-code) |
@@ -107,10 +118,253 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 | 7.3 | Menu bar app: native `Fyso.app` + `fyso` CLI over the installer's registry, Biz edition (D85, supersedes the SwiftBar plugin D34); release pipeline, Biz hand-off, updates (D86) | 🟡 release candidate: verified with ad-hoc signing; Developer ID notarization and a real fyso.biz sign-in pending · [ADR 0003](adr/0003-menu-bar-app.md) |
 | 7.4 | Linux/Windows installers: Qt wizard + shared Dagu workflow (D38) | 🟡 implementation and Linux runtime routes verified; real engine and Windows-host acceptance pending |
 | 8 | Multi-host: execution hosts over SSH (Dagu workers, OMB computers) | ⬜ not started |
+| Herdr shell | Fyso as a Herdr desktop integration: design, gateway session and permissions, native screens, extensions and slot C (D110–D113) | 🟡 verified live as owner on `skalo`; click tests, restricted member and Biz view on live data pending · [status and open items](herdr-shell.md#status-and-open-items-2026-12-07) |
 
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-07 — **Herdr remote environments over SSH (D113, proposed).** Against `~/Fyso/skalo` on a Mac mini added with `hc machine`: remote commands, files and the process-compose socket work through herdr-core (`on:`); mise is not on `hc exec`'s `PATH`; Herdr has no port forwarding, and an `ssh -L` tunnel to the loopback gateway with the environment's `Host` works; the password login read over SSH succeeds, but curl drops the `Secure` cookie over the plain tunnel. Biz-managed projects log in with fyso.biz OAuth whose callback is fixed at `auth.<domain>`, so without a public URL the shell needs a local native Biz sign-in and a bearer slot in the gateway. Critical experiment passed: a helper-registered public client got `framework_access` from fyso.biz by PKCE and loopback, and userinfo returned `sub` and the project's organization. [ADR 0008](adr/0008-herdr-remote-environments-ssh.md), [brief](herdr-shell.md#remote-environments-over-ssh-d113-proposed)
+
+2026-12-07 — **Herdr extensions and the view slot (Phase 2B).** Extensiones, extension detail, sidebar entries with counters and visibility, a browser stub for pages without a Herdr view, and slot C: an extension ships `herdr/<page>/` (declared with `herdr:` in its page file), the shell syncs it into the Herdr app home and the view reaches the project only through `ext-host.mjs` with the person's session. Fyso Biz is the first consumer (its own repo). Verified live on `skalo`; clicks were not driven (no mouse API) and Biz's grant is currently refused by fyso.biz. [Extensions and slot C](herdr-shell.md#extensions-and-the-herdr-view-slot-phase-2b-d112), [contract](extensions-contract.md#herdr-view-slot-c-d112)
+
+2026-12-07 — **Herdr native screens (Phase 2A).** Bots, Flujos, Procesos, Registros, Consumo, Puesta a punto, Conectores, Conectar tu IA, Skills and Apps are screens of the Fyso mod (page registry, per-page strings, generic gateway `api` action and Dagu client). Verified live on `skalo` as owner; Registros uses process-compose's log API (v1.124.0). Findings: Herdr refuses `InputState.new` and `ScrollHandle.new` during render (inputs are created right after it); step logs have no Biz capability. [Native screens](herdr-shell.md#native-screens-phase-2a)
+
+2026-12-07 — **Herdr goes through the gateway (D112).** Inicio, workflows and the OMB chat now use the panel's gateway routes with the person's session (web login, then Biz claim or loopback hand-off), never Dagu or OpenMausBot ports. Owner run verified live on the managed `skalo` project (Inicio, a workflow run and the chat through the gateway, also with the direct ports pointed at a dead port). Signed-out state and fail-closed reads verified live on the managed `skalo` project; member, expired, revoked and waiting states shown with a fixture. Findings: the browser guard lets the helper through unchanged; Biz names `framework:machine:read|write` and `framework:shell` (`:ask` variants); Herdr's mod runtime has no `Array.prototype.at`. [Identity and access](herdr-shell.md#identity-and-access-d112)
+
+2026-12-07 — **Fyso design on Herdr.** The approved Inicio artboards are implemented as a dark and light Herdr theme, the `fyso` layout, mod parts for sidebar, tabs, status, home, palette and bot card, and a toast mod. Geist ships with Herdr, so no font is bundled. Verified in the secondary window; the platform limits that leave small deviations are listed. [Design, theme keys and data mapping](herdr-shell.md#fyso-design-on-herdr-2026-12-07)
+
+2026-12-06 — **Herdr daily actions.** The mod uses existing Dagu workflows, OpenMausBot's one-shot CLI, and the local observability summary. Test2's saved month and declared inventory were readable. The managed sandbox denied Test2 startup at `.mcp.json.tmp` and denied loopback probes, so live actions remain pending. [Checkpoint and evidence](herdr-shell.md#current-checkpoint)
+
+2026-12-06 — **OpenMausBot chat (D111).** The Fyso mod opens herdr-chat with the bot ID and explicit project port. Test2 passed all five live chat checks via the same `tab.new` call used by Conversar. Manual verification of the button click is pending. [Installation and acceptance](herdr-shell.md#openmausbot-chat-d111)
+
+2026-12-06 — **Fyso in Herdr (D110).** The personal layout and mod installer passed fixture updates. Test2 and Test3 project metadata produced the gateway addresses printed by their installed `up.sh`. The managed sandbox denied the secondary window's control socket and app-home writes, so native acceptance remains pending. [Checkpoint and evidence](herdr-shell.md#current-checkpoint)
+
+2026-12-04: **"Que lo arregle {engine}" in the panel (D109).** Every failed Setup step offers the project's engine when it is signed in. Dagu 2.24.0 already serves what the panel needs: a step's stdout through `GET /dag-runs/{name}/{id}/steps/{step}/log?tail=N` (stderr is a separate file, so the glue keeps the engine's raw stream in `agent.log` and prints only short lines) and `POST …/stop`. `continue_on: failure` on the engine step lets the report step run after the engine exits with an error (the run ends `partially_succeeded`), checked with the pinned Dagu in an isolated `DAGU_HOME`. The glue (`setup-fix.cjs`) is tested with a fake `claude` on `PATH`. Not verified yet: a real engine run from a live project's panel, the stop on Windows, `gh issue create` from a project. [Panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109)
+
+2026-12-04: **Desktop environment creation workbench.** Playwright UI and the headless reporter drive the shared local and Fyso Business CI flows. The Biz workbench puts the age key in the disposable Unix home so scheduled Dagu workflows can find it after the service clears custom environment variables. The default Biz target is a per-case fake. The local stack target checks health and the seed before login. Each create gets a fresh port block because the Unix installer can reject a recently stopped block with connections in TIME_WAIT. [Workbench](../installer/desktop/README.md#workbench)
+
+2026-12-04: **The Windows runtime bundle shipped without the framework workflow links.** `fyso-runtime-ff890e684136` held 2 of the 19 files in `template-source/template/project/workflows`: the 17 Git symlinks were lost between the runner checkout and the ZIP. Projects the desktop app created from it had no `fyso-bot-architect`, and the Fyso Business connection failed with a 404 from Dagu. That bundle also predates the startup restore above, so republishing from `main` already covers new projects. The Windows bundle build now writes every template symlink as its target text from Git, which Windows startup turns into workflows.
+
+2026-12-03: **Script-installed Desktop preview (D108).** The release runtime ZIP supplies both the template and its framework archive. The preview checks the manifest revision against its own build, so replacing the prerelease cannot silently change what an older app creates. The unpacked macOS arm64 package started and quit cleanly after local checksum verification and extraction. Windows packaging, project doctor and panel sign-in are checked by the prerelease workflow on a fresh Windows runner.
+
+2026-12-03: **Lighter generated projects (D107).** Mise 2026.10.6 loads `mise.pi.toml` when selected in `.miserc.toml`. The common toolset excludes Pi and sandbox-runtime. Tinyauth installation reuses a verified per-user cache.
+
+2026-12-03: **Prebuilt framework archive prototype.** The generated framework is under 4 MiB. Pi and the sandbox runtime account for about 172 MiB in the pinned shared installs. A checksum-verified archive preserves native paths with a prebuilt panel. [ADR 0006](adr/0006-compiled-framework.md)
+
+2026-12-02: **Missing framework workflows on native Windows.** A generated project contained the framework workflow sources but omitted their symlinks in `project/workflows`. Setup received a 404 for `fyso-setup-check`. Windows startup now creates missing framework workflow copies and preserves existing project edits.
+
+2026-12-03: **The desktop app goes to winget as `Fyso.Desktop` (D106).** Each release build also stays in a permanent prerelease `desktop-v<version>` with the same packages, because `desktop-preview` loses its files at the next build and winget's manifests need a fixed address and hash. The first manifest (0.1.11) is a pull request to `microsoft/winget-pkgs`; later versions are one pull request each. Checked: the publish script's dry run lists the permanent release next to `desktop-preview`. [desktop README](../installer/desktop/README.md#windows-package-manager)
+2026-12-01: **The desktop app updates itself, or says a new version exists (D105).** The installed launcher checks the `desktop-preview` release (electron-updater, generic provider) 15 seconds after start and every six hours. Release builds are versioned `0.1.<run number>`; the release publishes the update feeds and block maps. Windows and the AppImage download in the background and install on "Reiniciar y actualizar"; the `.deb` and an unsigned Mac show "Hay una versión nueva" and open the release page. Finding: an ad hoc-signed Mac app downloaded 0.1.2 from a local feed and Squirrel.Mac refused it ("code failed to satisfy specified code requirement(s)"), so the app now reads its own signature and, without a team's, only announces. Verified on macOS arm64 with two locally packaged builds against a local feed: unsigned 0.1.1 found 0.1.2, showed the notice and fetched only `latest-mac.yml`; the packaged app read the real feed address (404 until the first release with feeds). Unit tests: the update states, the tray entry, the macOS feed merge, the signature check. Not verified: an automatic install on Windows or an AppImage, a signed Mac. [desktop README](../installer/desktop/README.md#updates)
+The Windows desktop runtime bundle can exceed the Win32 path limit while Copier reads the installed template, even when the project destination uses extended paths. The installer stages the template under a short temporary path. The Windows runtime bundle build checks this with bundled Copier, a source path longer than 260 characters, and the canonical update metadata.
+
+2026-12-01: **Confinement off by default, opt-in module (D103).** New and updated projects run OpenMausBot and Dagu unconfined (`FYSO_CONFINE = "off"` in the generated `mise.toml`); `FYSO_CONFINE = "strict"` restores D93. The desktop app reads one switch (`src/create/confinement.ts`): its preflight drops the sandbox prerequisites and its AI engine step treats a Keychain Claude login as ready. Verified: `tests/confine.test.cjs` (default without the variable runs plainly) and the desktop app's typecheck and 197 tests. Not verified: a generated project started from this branch, the packaged app.
+
+2026-12-01: **A Fyso Business panel opens inside the desktop app after one sign-in in the browser (D104).** The Biz panel needs the extension's own panel session, and the app's window had no Biz session, so the person signed in twice (or without their SSO). Opening the Biz panel in the browser was tried and rejected: the panel must stay in the app. The window now signs in to the web login with the local password, gets the Biz authorization address from fyso-ext-biz's new loopback handoff (`POST /api/ext/biz/profile/handoff`, RFC 8252), opens it in the browser and brings the code back to the extension's own callback from the window. Verified live on macOS against fyso.biz with an environment brought from Fyso Business, driven over CDP: the browser approved with the existing Biz session without asking anything, the code reached the app's loopback, and the window loaded the panel with `GET /api/ext/biz/profile/status` → `{"connected":true}` and the person's capabilities in `/api/panel-access`. Needs fyso-ext-biz v0.8.9. Then, creating one from scratch still opened the browser twice (the connection at creation, the panel session on first open) and left two app windows (the list and the panel). Now the create's browser tab authorizes both grants one after the other, the app leaves the panel session's grant for fyso-ext-biz to open on first use (`POST /api/ext/biz/profile/handoff/claim`, v0.8.10), and the panel is a view in the app's own window with "Todos los entornos" to go back to the list. Verified: desktop tests (the chained authorization against the fake Biz: one trip, two grants with one owner each, a refused or abandoned second authorization leaving the first usable, both revoked on every way out) and fyso-ext-biz tests; not yet verified live end to end.
+
+2026-12-01: **The desktop app opens the panel inside the app, signed in, and switches environments from it (D102).** "Abrir panel" now opens one app window instead of the browser. It signs in through Tinyauth's `POST /api/user/login` with the password the project keeps (D64), read in memory. In that window the project name in the panel's top bar lists the app's environments and "Crear entorno nuevo". Finding: inside Electron, Chromium resolved `*.localhost` to `::1` and did not fall back to the gateway's 127.0.0.1 (`ERR_CONNECTION_REFUSED`), so the app maps `*.localhost` to 127.0.0.1. Verified live on macOS with two running environments, driven over CDP:
+- the panel loads signed in;
+- `window.fysoDesktop` is there and Node is not;
+- the menu lists both environments, and choosing the other one loads it signed in, in the same window;
+- a stopped environment is started and opened (12 s);
+- "Crear entorno nuevo" shows the app's create screen.
+
+Unit tests: the desktop app's and `tests/instance-switcher.test.cjs`. Not verified: Fyso Business environments, WSL2 and native Windows, the packaged app. [desktop README](../installer/desktop/README.md#panel-inside-the-app)
+
+2026-12-01: **Fyso Business environments and extensions on native Windows, with no visible window (D101, proposed).** Rebuilt on main's native Windows create (#135) and panel password (#138): main already created, started and stopped Windows environments; this adds bringing one from Fyso Business, installing, updating and removing extensions from the panel, `ext:update`, extension checks, the extension's scheduled workflows, and no console window. The shared glue is Node for every system (`ext.cjs`, `connect-extensions.cjs`, `panel-actions.cjs`, `snapshot.cjs`, `check-paths.cjs`, `omb-cli.cjs`); extensions get an authenticated loopback port and token on Windows (panel API 6). The x64 runner's first `mise install` sometimes rejected a downloaded archive (`failed to open zip archive`, ripgrep, 3 of 5 creates); the install now retries twice and logs what the download held. The Linux runner failed the same way on sops and ripgrep; this matches jdx/mise#16284 (GitHub's CDN answering status 618, fixed in mise 2026.12.0), so the install workflow's tool steps retry too until the mise pin moves. The native create now gives a new project a Git identity when Git has none (a Biz create ended partial on `Author identity unknown`). Needs fyso-ext-biz v0.8.8. Green on Linux, macOS and Windows x64 in [run 46731074904](https://github.com/fyso-dev/agentic-framework/actions/runs/46731074904) (Windows on a re-run after a download flake). [ADR 0005](adr/0005-desktop-app-electron.md#fyso-business-and-extensions-on-native-windows-d100) · [Native Windows runtime](windows-native.md)
+2026-12-01: **"Conectar Claude": one Claude Code connection for every environment (D100).** A macOS tester signed in to Claude Code still saw "Claude: no hay una sesión iniciada" in each environment: the login is in the Keychain, which the sandbox cannot reach. The documented workaround (`CLAUDE_CODE_OAUTH_TOKEN` in `secrets.enc.yaml`) could not work either: `clean_exec` starts OpenMausBot and Dagu with `env -i` and passed only named variables. Findings:
+
+- `claude setup-token` (2.1.333) needs a terminal: with a pipe for stdin it cannot take a pasted code. Under util-linux `script -qec` with stdin a pipe it opens the browser, prints the sign-in URL and a "Paste code here" prompt; a 400-column terminal keeps the token on one line. `claude auth status` exits 0 with `authMethod: oauth_token` for any non-empty token, offline.
+- The skills import failure the tester reported is not explained by the login: the import's scan is OpenMausBot's static `scanSkillText`, with no engine.
+- Driven live on Linux, confinement on, with `CLAUDE_CONFIG_DIR` empty and a stub for `setup-token` only (`driver/claude-connect.ts`, evidence `d100-claude-connect.json`).
+
+2026-12-01: **"Copiar contraseña" only where the panel takes it, cleared after 30 seconds; a local create may take a chosen password.** A Fyso Business environment whose panel signs in with Fyso Business (fyso-ext-biz's provider fragment plus `oauth.autoRedirect: fyso-biz` in `project/auth/tinyauth.yaml`) has no copy on its card, tray submenu or done screen; one brought with fyso-ext-biz v0.8.6 and every local one keep it. The main process clears the clipboard 30 seconds after a copy if it still holds the password. The local form offers "Prefiero elegir mi contraseña" (D99). Findings:
+
+- Driven live on Linux, confinement on (`driver/create.ts`, scenario chosen): a too-short password is refused on the form; the chosen one signs in to the panel (200), is in no argv, plain file or app output, and "Copiar contraseña" gives it back. Read from outside the app (xclip) with the window hidden, the copy is still there at 25 s and gone at 31 s; something another program copied after it stays.
+- `driver/sign-in.ts` against fixture folders (PR fyso-ext-biz#40's real `tinyauth.yaml` output): the card and the tray drop the copy only for the Biz environment that signs in with Fyso Business.
+- Electron 45's main-process `clipboard.readText()` is asynchronous; quitting waits for the clear.
+- Not proven: against a real Fyso Business environment with fyso-ext-biz#40 installed; the clipboard clear on macOS and Windows (unit-tested only).
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/confined/f3-live.json) · [sign-in](../artifacts/delivery-evidence/desktop-app/sign-in.json) · [installer/desktop/README.md](../installer/desktop/README.md#panel-password)
+
+2026-12-01: **The desktop app asks for no panel password, comes back on its own after the Fyso Business sign-in, and opens Apple's installer.** A tester on macOS returned from authorizing in the browser to the environment list: showing the window (Dock, second launch, tray icon) always sent it to the list. Now it keeps the screen, or shows the sign-in or install under way, and the browser's callback brings the window to the front on the organization. The form no longer has a panel user or password: the app generates one and "Copiar contraseña" reads it back into the clipboard (D99). On macOS, missing Command Line Tools get a button that runs `xcode-select --install` and a "Ya terminó" that checks again. Findings:
+
+- Driven live on Linux, confinement on: the generated password copied from the done screen and the card signs in to the panel (200), is in no process's argv, no plain file and no app output; an environment created with a typed password copies that one. `driver/return.ts` passes here and fails on the previous `main`.
+- Not proven: macOS focus stealing (`app.focus({ steal: true })`) and Apple's dialog, which no runner can drive; only the command is unit-tested. The Biz drivers against a real Fyso Business were type-checked, not run.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/confined/f3-live.json) · [return](../artifacts/delivery-evidence/desktop-app/return.json) · [installer/desktop/README.md](../installer/desktop/README.md#panel-password)
+
+2026-12-01: **Confined workflows failed on macOS when a home-folder PATH entry went through a link.** Seatbelt checks the link itself, and `toolchain()` allowed only where it leads. Node's spawn by name stops with EPERM at the first PATH entry it cannot look into, so every Dagu step that started `which` (or `git`, `sops`, `openmausbot`) failed with `spawnSync which EPERM`. The Bot Architect, the setup check and snapshots were affected. On macOS the links themselves are now readable; nothing beside them is, as a macOS 15 runner showed. Not on Linux, where a denied entry looks empty (ENOENT, skipped) and bubblewrap would bind the link's whole target. Framework scripts find `yaml` and `srt` in-process (`which.cjs`, which also took over the native Windows `yaml` lookup through `mise where npm:yaml`). Existing environments need `copier update`, then `mise run down && mise run up`.
+
+Desktop Windows integration uses the native runtime for new local projects and retains the WSL transport for registered WSL projects. The desktop release workflow runs the native lifecycle on Windows x64 before publication. [Desktop installer](../installer/desktop/README.md)
+
+Windows startup now recovers supervisor state left by an interrupted run when the stored loopback port refuses the connection. Startup also uses the same unauthenticated API route as doctor to detect gateway readiness. [Native Windows runtime](windows-native.md)
+
+The hosted Windows x64 installer run found that Git Bash can put GNU tar ahead of Windows tar. Native dependency and Tinyauth extraction now select Windows tar explicitly so drive-letter archive paths are read locally. [Native Windows runtime](windows-native.md)
+
+The Windows supervisor starts in a hidden console that its children inherit. An isolated Process Compose run confirmed the child's console was hidden, the supervisor stayed running after the launcher exited, and the stop task shut it down. [Native Windows runtime](windows-native.md)
+
+2026-11-28: The native Windows investigation found pinned ARM64 builds of Dagu and process-compose. Tinyauth packaging, private service transport and agent confinement remain open. [Native Windows runtime](windows-native.md)
+
+2026-11-28: Added a PowerShell and Bash entry point for the existing Copier and mise installation flow inside WSL 2. Windows runtime acceptance remains pending. [Windows guide](../installer/windows/README.md)
+
+2026-11-30: **The desktop app builds, installs and runs on macOS and Windows, proven on CI runners.** Every pull request that touches it builds the packages on Ubuntu 24.04, macOS 15 (arm64 and Intel) and Windows Server 2025, installs each and opens it with fresh data folders; on demand it also creates a local environment from the installed app and starts and stops it from the list. On Windows the environment lives in WSL2, which the hosted runner runs. Merging to `main` replaces the `desktop-preview` prerelease with the seven files. Findings:
+
+- electron-builder skips all signing in pull requests, ad hoc included, which left the macOS bundle's seal broken ("damaged" when downloaded). Pull requests now sign ad hoc like the release, and the job checks the seal.
+- `windows.ps1 -Mode Check` refused a ready distribution: Windows PowerShell 5.1 passed its quoted shell command to `wsl.exe` unescaped. Fixed for the app and the Qt wizard.
+- mise colours its output on CI, which hid doctor's failed checks from the app; they are read without the colour codes now.
+- The registry lock returned EPERM instead of EEXIST on Windows while another process released it; it is retried.
+- Not proven: a person opening a downloaded copy (Gatekeeper, SmartScreen), the panel in a Windows browser, the release publication (it first runs on merge; its dry run passes).
+
+[Run](https://github.com/fyso-dev/agentic-framework/actions/runs/46469812479) · [plan](desktop-app-plan.md#f6a-design-macos-and-windows) · [installer/desktop/README.md](../installer/desktop/README.md)
+
+2026-11-30: **The desktop app no longer has a current environment.** "Usar como actual", the "Actual" pill, the row's accent edge and the tray's `✓` are gone; each environment keeps its own actions in its row and its tray submenu. The registry file still carries `current` for the macOS app and the framework's tools; the app keeps the value it finds. Rows now fit their four actions on one line at the minimum window width. Tray scenario and screenshots run live and isolated on port 11800.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/no-current.md) · [plan](desktop-app-plan.md#f5-switching-and-persistence-across-both-origins)
+
+2026-11-30: **The desktop app's tray menu gives each environment its own submenu.** Clicking an environment used to only make it current. Now it opens "Abrir panel", start or stop, "Abrir carpeta" and "Usar como actual", with the window's rules. Driven live through the same D-Bus calls the GNOME AppIndicator extension makes, isolated on ports 11600–11639. Findings:
+- Electron cannot export a check and a submenu on one menu item (a checkbox item loses its submenu), so the current environment is marked with a check in its label.
+- The drivers read the menu with `busctl --json`, which keeps the submenu nesting that the flat `gdbus` text parse lost.
+- The open menu itself could not be captured without synthesizing pointer input on a live desktop session.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/tray-submenus.md) · [plan](desktop-app-plan.md#f2-app-shell-list-start-stop-open)
+
+2026-11-30: **In Firefox, a Biz-bound panel answered 403 right after the local login; fixed by serving extension sign-in pages outside `/api/`.** The policy redirects a person without a profile session from `/` to `/api/ext/biz/profile/sign-in`. Firefox (Playwright 159 and stock 157) sends that redirected navigation with `Sec-Fetch-Site: cross-site`, and the browser guard refuses cross-site `/api/*`; Chromium sends `same-site`. Reproduced with the real Tinyauth login in both engines, before and after.
+- The gateway now routes `GET /extensions/<ext>/sign-in` to the extension's `/profile/sign-in`, like the OAuth return. Access API 2 announces it; a policy extension redirects there only when the project has it. The guard is unchanged.
+- A stale `fyso_biz_profile` cookie from an earlier environment at the same address plays no part.
+- An existing environment needs both updates and a restart: the extension update does not restart the extension's process.
+- Browser checks that only drive Chromium miss `Sec-Fetch-*` differences between engines.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/panel-signin-403.md) · [contract](extensions-contract.md#2-slots)
+
+2026-11-30: **The desktop app's window follows the Fyso design system.** Same tokens, fonts and mark as the framework panel, light and dark following the system theme, Spanish copy in voseo, no behaviour change; checked in both themes at the minimum size and at 1920 px, live and from the package. Findings:
+- The app reads the panel's fonts and mark from `template/framework/panel/src/assets` instead of keeping copies; a token parity test ties its stylesheet to the panel's.
+- A `default-src 'none'` policy without `font-src` silently drops self-hosted fonts; the window's policy now allows `font-src 'self'`.
+- The remove confirmations are native message boxes in the main process, so they cannot take the design system's dialog without a new IPC round trip.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/design.md) · [plan](desktop-app-plan.md#d1-the-window-in-the-fyso-design-system)
+
+2026-11-30: **The desktop app and fyso-ext-biz work together by organization.** Driven live against a local Fyso Business with an extension build that answers `GET /access`, confinement on, unpackaged and from the rebuilt AppImage: an admin brings the organization (doctor green, teams managed and not left pending), the panel's Biz session survives a stop and start from the app, and the access line tells "no responde" from "Sin acceso" for an environment brought by a department member. Findings:
+- A member left without departments makes the extension answer `no_access` at the next check. The app's line still spoke of a "level"; fixed to name departments in both locales.
+- A revoked connection's remedy is the one the app names: Fyso Biz → Desconectar, then Conectar con Fyso Business, which a member who is not admin may do; done live, access came back. Setup's "Volver a autorizar" renews the person's panel sign-in, not the environment's connection.
+- With that extension build the panel socket is removed on stop, so F4's leftover-socket issue is gone there.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/integration-ported.md) · [plan](desktop-app-plan.md#f5-switching-and-persistence-across-both-origins)
+
+2026-11-30: **The desktop app brings a Fyso Business environment by organization and department, not by project.** Fyso Business grants access by department and no longer creates framework projects, so an app that listed projects found none. It now reads `departamentos_framework`, shows the organization with the departments and the role in each (or "Administras …"), and installs fyso-ext-biz bound to the organization only, as the macOS app does. Proven live against a local Fyso Business and fyso-ext-biz `main`, confinement on, and from the rebuilt AppImage. Findings:
+- The app tells an admin apart by `contexto`'s answer, which also gives the organization's display name. If that text changes, the screen still lists the departments and drops the admin line.
+- When Fyso Business refuses the grant on every call, the app shows Biz's own words and no create action, instead of "try again later".
+- On fyso-ext-biz `main` with the organization only: the departments' teams arrive and are managed, people do not sync (`biz_people_project` follows the empty project), the panel's "Continuar con Fyso Biz" works in Chromium, and `GET /access` does not exist, so the app shows no access line.
+- Registry version 2 (a Biz environment may have no project); version 1 still reads.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f4-department.md) · [plan](desktop-app-plan.md#f4-first-run-choose-local-or-fyso-business)
+
+2026-11-29: **The desktop app keeps a local and a Fyso Business environment across relaunches and tells lost Biz access from an outage (F5).** Quitting leaves environments running; the relaunch lists both with their origin, in 542 ms. Switching then was a selection, as in the Swift app: 50 ms median. Each panel reopened after the relaunch without a sign-in prompt, because the session is the browser's. Findings:
+- The only Biz credential that can be checked without the person's browser is the environment's own `mcp` connection; a panel session is sealed under the person's cookie. fyso-ext-biz answers `GET /access` on its panel socket with a closed verdict, asked live; the app reads it for running Biz environments in the background and never calls Biz.
+- Measured against a local Fyso Business: removed access shows as "Sin acceso" (an admin must restore it); a revoked connection fails its refresh (`invalid_grant`, shown as revoked); Biz down is a connection failure, never shown as lost access.
+- The Biz panel asks "Continuar con Fyso Biz" again when the server's panel session ends, 8 hours today (inferred, not run).
+- An environment can now be removed from the list (never while running; the folder stays), and a deleted or moved folder shows as missing instead of "stopped".
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f5-live.md) · [plan](desktop-app-plan.md#f5-switching-and-persistence-across-both-origins)
+
+2026-11-29: **A Fyso Business environment no longer fails to start when Biz refuses or is unreachable.** Every start of a Biz environment exited 1 while Fyso Business refused the environment's grant. `up.sh` ran the extension connection hooks under `set -e`, and the Biz hook's team delivery was fatal by accident. Findings:
+- `mise run up` now reports a failed connection hook and exits 0. Access stays fail-closed because the extension asks Biz on every request, so offline the stack and bots run but the panel answers 503 until Biz is back. Measured offline start: exit 0 in 19.0 s, doctor red, and the next start with Biz back syncs.
+- A fresh environment from the desktop app creates, passes doctor, syncs people and the team, answers `biz:check`, and restarts.
+- The extension reported Biz's refusals as `connection_failed`. It now keeps Biz's code and message.
+- Copier copies a dirty local extension checkout, so a dev install takes the committed HEAD only when the checkout is clean.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/biz-start.md) · [plan](desktop-app-plan.md#f4-first-run-choose-local-or-fyso-business)
+
+2026-11-29: **The desktop app ships as a Linux AppImage and .deb (F6b).** `mise -C installer/desktop run package` builds both with electron-builder 26.18.1 and publishes nothing. The packaged AppImage, with Chromium's sandbox on, created a confined environment, started it, opened the panel, stopped it, drove the tray and focused itself on a second launch. Findings:
+- electron-builder's AppImage launcher adds `--no-sandbox` by itself wherever `unshare -Ur` fails, and its default desktop entry adds it too. A packaged app now refuses `--no-sandbox` and names the fix. On stock Ubuntu 24.04, the .deb, whose postinst installs an AppArmor `userns` profile, is the package that opens.
+- The AppImage launcher puts its mount on `PATH` and `LD_LIBRARY_PATH`, which stacks that outlive the app would inherit. Everything the app starts now drops those entries.
+- A truly clean account needs git (absent from the Ubuntu 24.04 desktop manifest, as are socat and curl; git is now in the preflight) and a coding engine that is installed and signed in. Without an engine, every local create ends as a partial install at doctor. The window now lists doctor's reasons; how to help a person sign in is a product decision.
+- A package creating from the default source gets published `main`, which lacks the confinement selftest and restart fixes above (measured on a shallow clone).
+- Cold start: the AppImage takes 1.19 s against 0.58 s for the unpacked tree. The difference is the squashfs mount, not the app.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f6-linux.md) · [plan](desktop-app-plan.md#f6-packaging-and-updates)
+
+2026-11-29: **Desktop app environments run confined on Linux.** With `bubblewrap`, `socat` and unprivileged user namespaces on the host, the app's preflight passes and a local and a Fyso Business environment were created, started and stopped with the default confinement and no dev bypass. Findings:
+- Every generated project failed `mise run doctor` on Linux with confinement on: the selftest probed the project's parent, which bubblewrap rebuilds as an empty folder around the project, so listing it succeeds. Nothing outside the project was readable. Fixed in `confine.cjs`; siblings are still probed one by one.
+- Every confined stop SIGKILLed OpenMausBot and Dagu: process-compose signalled the group, bubblewrap died first and, with `--die-with-parent`, killed the sandbox. OpenMausBot's lease stayed, and its lease check treats another PID namespace as another machine, so restarts failed in 3 of 8 tries after 4 minutes, and a Biz environment's start took 38 s instead of 19. Fixed with `shutdown.parent_only` for `dagu` and `omb` and signal forwarding in `confine.cjs`.
+- Linux confinement (D93) now holds in practice: Dagu and OpenMausBot run in a bubblewrap sandbox in their own user namespace, the home folder is an empty tmpfs with only the toolchain and credential links, other projects' sockets are hidden, and the workflows (setup check, observability, snapshot, Bot Architect, the Biz dispatcher, `hello`) succeed.
+- A socket created after the sandbox starts (an extension installed while running) is not visible inside; PATH links into personal folders make those folders readable.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f3-confined.md) · [F4 evidence](../artifacts/delivery-evidence/desktop-app/f4-confined.md) · [plan](desktop-app-plan.md#f3-create-a-local-environment)
+
+2026-11-29: **Desktop app brings an environment from Fyso Business (F4).** A first run opens on the choice between a local environment and one from Fyso Business. The Biz path signs in through the browser, reads the person's access and installs `fyso-ext-biz` through F3's install path. This first build bound the environment to a project; access by department replaced that on 2026-11-30 (above). Findings:
+- The grant the app gets is the environment's own connection: one new client per environment, handed to the project, nothing kept by the app. Two environments from one Biz web session cost one consent click each and do not disconnect each other (measured: two refresh rotations of the first after the second).
+- A sign-in that never comes back to the app (a closed tab, or an authorization the person declined) ends at the app's timeout, whose copy says what to do.
+- With the fyso-ext-biz fixes and the Bot Architect keep-alive fix, a fresh Biz environment completed its first setup in one `ext:add` (people created, team applied, not `pending`), measured in three runs.
+- `mise run down` of a Biz environment leaves `/tmp/fyso-ext-biz-<port>.sock`; install.py's `free_block` then refuses that port block as "reserved or in use". Three live runs failed on it before the cause was found.
+- Copier writes an extension's answers before `ext.sh` activates it, so an answers file is not proof that an extension is usable. A cancelled Biz install is remove-only.
+- Playwright's Electron `close()` hung after the app had exited, keeping the driver alive; the F4 driver bounds it and exits explicitly.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f4-live.md) · [plan](desktop-app-plan.md#f4-first-run-choose-local-or-fyso-business)
+
+2026-11-29: **Desktop app creates a local environment (F3).** "Nuevo entorno…" drives `install.py` over stdin, follows the install workflow's stages, cancels, and registers only a finished install. Findings:
+- Dagu 2.24 logs `Step started` as JSON on stderr with `DAGU_LOG_FORMAT=json` (there is no `--log-format` flag); a failed step shows only in the closing summary (`├─<step> (…) [failed]`). install.py now passes that through when the request asks for `"events": true`.
+- `confine.cjs check` (sandbox-runtime's dependency check) looks for `bwrap` and `socat` only. A host with both but with AppArmor's user-namespace restriction passes it and then loops for 4 minutes at `up` (F0). The app's preflight runs `bwrap --unshare-user` itself.
+- install.py's `free_block` binds each port without `SO_REUSEADDR`, so a block whose server side has connections in `TIME_WAIT` (a project stopped seconds ago that served the panel) is "reserved or in use" for about a minute.
+- The window's `form` and `main` display rules beat the `hidden` attribute, so hidden views stayed visible (F2's list showed under the placeholder too). `[hidden] { display: none !important; }` fixes it.
+- A cancel during the workflow's `start` step leaves process-compose running (F0); one `mise run down` after the cancel stopped it every time here, and the app checks the socket again 1.5 s later.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f3-live.md) · [plan](desktop-app-plan.md#f3-create-a-local-environment)
+
+2026-11-27: **Desktop app shell (F2).** The Electron app lists the environments with their real state, starts, stops and opens them, and switches the current one from a window and a GNOME tray icon. Findings:
+- Electron 45's Node strips TypeScript in the main process, but a sandboxed preload exposed nothing when written in TypeScript. It stays plain JS checked by `tsc`.
+- npm 11.12 did not run Electron's install script.
+- Electron's tray menu on Linux is a `com.canonical.dbusmenu` object. A driver can read it and click it over D-Bus the way the GNOME extension does.
+- `new Tray()` never fails on a desktop without a StatusNotifierItem host, so the app asks the session bus instead.
+- Stock Ubuntu 24.04 needs `--no-sandbox` for an unpackaged Electron.
+
+[Evidence](../artifacts/delivery-evidence/desktop-app/f2-live.md) · [plan](desktop-app-plan.md#f2-app-shell-list-start-stop-open)
+2026-11-27: Bot Architect's first apply on a fresh Biz environment. The Biz extension's first
+setup failed with `fetch failed` (undici `other side closed`) after the bots commit; a second run
+passed. `bot-architect.cjs` reuses Node's pooled keep-alive connections to OpenMausBot across
+`execFileSync` steps (snapshot, CLI, git). While a step blocks the event loop, undici cannot expire
+an idle socket and OpenMausBot closes it (keep-alive 5 s plus Node's 1 s buffer). The next request
+reuses the closed socket. Measured on Node 24.15.0 against OpenMausBot 0.1.141: a socket idle across
+a 7 s block fails, 4.5 s passes; Node 22 happened not to reuse it. Every request in the script now
+sends `connection: close`. A project generated from a local template clone also failed the same apply
+at `check-paths.sh`, which scanned the whole tree and found the clone's `_src_path`. Bot Architect now
+checks only `project/bots/team.yaml`, the file it commits, as the snapshot does since D88. Both are
+covered by a regression test in `tests/bot-architect.test.cjs`.
+2026-11-28: Distribution previews include a fingerprint of the distributable inputs, so successive edits to the same listed file invalidate confirmation. [Dry-run contract](distribution.md#9-publish-dry-run)
+
+2026-11-25: Stack recovery under host load. process-compose probes had no `timeout_seconds`
+(default 1 s), so on a loaded host (load average 40–60) `health.sh` was killed, `web-auth` was
+restarted, and Caddy and the apps got SIGTERM, exited 0 and stayed `Completed`, because
+`restart: on_failure` ignores a clean exit. The gateway returned 502 until someone restarted it by
+hand. `process-compose.yaml`, the extension template and the bundled Silverbullet extension now give
+every probe `timeout_seconds: 10` and every process `restart: always`; the extension contract states the rule. Seen on a generated project on macOS.
+
+2026-11-24: Biz-managed instances. `Fyso Biz.app` now lists the signed-in person's
+assigned Biz projects and binds the new instance to the selected project. The
+extension applies that project's teams. The core locks those bots through
+`project/bots/managed.json`, and the person can still add their own bots. A
+generated stack verified the refusals and the allowed operations through the real
+Dagu and OpenMausBot, and `doctor` passed. Live acceptance with fyso.biz remains.
+[Delivery](biz-access-delivery.md#managed-instance-from-a-biz-project)
+
+2026-11-26: Biz access by department. `Fyso Biz.app` no longer asks for a project: it
+connects with the organization and the Biz extension reads the person's departments and
+framework freedom policy. The project form stays as a fallback for an older Biz. The policy
+capabilities (shell, publish, AI, extensions, MCP servers) are documented as a proposed core
+contract slot and are not enforced by the core yet.
+[Delivery](biz-access-delivery.md#access-by-department-replaces-project-binding)
+
+See the [feedback delivery checkpoint](biz-feedback-delivery.md#checkpoint) for gateway verification and deployment status.
+
+On 2026-11-21, an isolated project recovered an installed extension through
+the authenticated Dagu API and passed `doctor`. Dagu rejected an operation
+outside the maintenance allowlist with HTTP 400. The extension install DAG
+passes the project age key path explicitly so mise can load its encrypted
+configuration on the host. [Operations assistant](owner-extensions.md#ops-assistant)
+
+2026-11-21: The individual agent form accepts edits in one action using the native plan and apply workflows. Pending team drafts and bot removal continue through explicit review. [Panel contract](panel-contract.md#4-editing-teamyaml-in-the-browser)
+
+2026-11-21: The panel uses extension IDs from the installed inventory to exclude those cards from catalog discovery. Available extensions drive the catalog count and search. Updates and install results are shown on the installed card. Verified in Chrome with the panel mock backend.
 
 2026-11-16: Fyso Biz's OAuth server already accepts native-app clients (dynamic registration, PKCE, RFC 8252 loopback with any port), so the menu bar app signs in on its own `127.0.0.1` callback and hands the grant to the Biz extension of a new instance. [D86](PLAN.md#2-decisions-log).
 
@@ -332,3 +586,6 @@ stays in Auditor by explicit request. See [Cloudflare evidence](cloudflare-exten
 | 2026-11-19 | **The project identity is editable, with an extension (D92).** The panel takes the identity itself (top bar, favicon, tab title, accent, type and corners) and the core saves it with `brand.cjs operate`, which commits `project/brand.json` and its images and reinstalls them for every app. The editor (name, a palette or custom colour, type, corners, icon and login background photo, previewed live on the whole panel) is opt-in: `fyso-ext-biz` adds it as a page, enabled only for a Fyso Biz session, through panel API 4. Verified on a generated project through the real panel, Caddy and Dagu: the save commits, the favicon route serves the new icon and the login background takes the colour. [Decision](PLAN.md) · [contract](panel-contract.md) |
 | 2026-11-19 | **One project identity: apps inside the panel (D92).** Dagu and OpenMausBot open inside the panel frame at `#/apps/<id>`; the gateway allows only the panel to frame them (`frame-ancestors`), replacing their `DENY`. Opened directly they show the project's name (Dagu title, Tinyauth login title and dark violet background) and the Fyso mark on every favicon path; one glue script resolves the identity, with an optional `project/brand.json` override. Finding: OpenMausBot applies its `brand.json` only with a `whitelabel` licence (`OMB_LICENSE_KEY`), so without one it still reads "MausBot". Verified on a generated project: real Caddy, Tinyauth 5.2.0, Dagu and OMB; login with the project title, both apps working inside the panel with the shared session, favicon routes, `frame-ancestors` headers and `mise run doctor` green. [Decision](PLAN.md) · [contract](panel-contract.md) |
 | 2026-11-16 | **Workflow usage artifacts.** Any Dagu workflow can report model consumption as `usage/<step>.jsonl` in its artifacts directory; the collector scans every workflow, groups it under the workflow name (`Builder` stays for `fyso-dev-task`) and fetches runs with usage that fall outside the 100-run list (bounded). [Contract](observability.md#workflow-usage-artifacts) |
+| 2026-11-28 | **Custom age key files in extension processes.** The extension environment filter dropped `SOPS_AGE_KEY_FILE`, preventing distribution tasks launched by extensions from reaching a configured key outside the default location. The wrapper now allowlists that path. [Extension process environment](extensions-contract.md#3-processes-and-secrets) |
+
+Archive delivery contract and historical macOS sizing baseline are recorded in [ADR 0006](adr/0006-compiled-framework.md).

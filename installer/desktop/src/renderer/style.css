@@ -1,0 +1,360 @@
+/* The window, in the "Fyso Panel" design system: the panel's tokens (template/framework/panel/src/
+   styles.css, .fy-light and .fy-dark; test/main/design.test.ts keeps them equal), its fonts and
+   mark (served from the panel's assets, see main.ts), and the same component shapes. */
+
+@font-face { font-family: Gilroy; font-weight: 400; font-display: swap; src: url("assets/fonts/Gilroy-Regular.woff2") format("woff2"); }
+@font-face { font-family: Gilroy; font-weight: 700; font-display: swap; src: url("assets/fonts/Gilroy-Bold.woff2") format("woff2"); }
+@font-face { font-family: Demo; font-weight: 700; font-display: swap; src: url("assets/fonts/Demo-Bold.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url("assets/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); }
+
+:root {
+  --font-sans: Gilroy, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: Demo, Gilroy, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --fy-radius-md: 8px;
+  --fy-radius-lg: 12px;
+  --fy-radius-xl: 16px;
+  --fy-radius-pill: 999px;
+  --fy-ease: cubic-bezier(0.6, 0, 0.2, 1);
+  --page: 880px;
+}
+
+/* Light theme (panel .fy-light). */
+:root {
+  --fy-bg: #f5f5f6;
+  --fy-surface: #ffffff;
+  --fy-surface-2: #f5f5f6;
+  --fy-text: #26252d;
+  --fy-mute: #6b6a75;
+  --fy-line: rgba(38, 37, 45, 0.12);
+  --fy-line-2: rgba(38, 37, 45, 0.24);
+  --fy-accent: #6e1fff;
+  --fy-accent-hover: #5a14d6;
+  --fy-accent-text: #6e1fff;
+  --fy-accent-soft: #e0d0ff;
+  --fy-ok: #126b42;
+  --fy-ok-soft: #e3f3ea;
+  --fy-warn: #8a5100;
+  --fy-warn-soft: #fcf0d9;
+  --fy-down: #b42323;
+  --fy-down-soft: #fbe6e6;
+  --fy-unk: #6b6a75;
+  --fy-unk-soft: rgba(38, 37, 45, 0.07);
+  --fy-focus: #6e1fff;
+  --fy-on-accent: #ffffff;
+  --fy-on-accent-soft: #5a14d6;
+  --fy-on-down: #ffffff;
+  --fy-shadow-card: 0 1px 2px rgba(10, 10, 15, 0.06), 0 8px 24px -16px rgba(10, 10, 15, 0.18);
+  --fy-edge: transparent;
+  color-scheme: light;
+}
+
+/* Dark theme (panel .fy-dark), following the system. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fy-bg: #0e0e12;
+    --fy-surface: #26252d;
+    --fy-surface-2: rgba(255, 255, 255, 0.07);
+    --fy-text: #ffffff;
+    --fy-mute: #9c9ba5;
+    --fy-line: rgba(255, 255, 255, 0.10);
+    --fy-line-2: rgba(255, 255, 255, 0.20);
+    --fy-accent: #6e1fff;
+    --fy-accent-hover: #8f55ff;
+    --fy-accent-text: #e0d0ff;
+    --fy-accent-soft: rgba(110, 31, 255, 0.30);
+    --fy-ok: #4cc38a;
+    --fy-ok-soft: rgba(76, 195, 138, 0.14);
+    --fy-warn: #f0b24a;
+    --fy-warn-soft: rgba(240, 178, 74, 0.12);
+    --fy-down: #ff7a7a;
+    --fy-down-soft: rgba(255, 122, 122, 0.12);
+    --fy-unk: #9c9ba5;
+    --fy-unk-soft: rgba(255, 255, 255, 0.07);
+    --fy-focus: #e0d0ff;
+    --fy-on-accent: #ffffff;
+    --fy-on-accent-soft: #e0d0ff;
+    --fy-on-down: #26252d;
+    --fy-shadow-card: none;
+    --fy-edge: rgba(255, 255, 255, 0.10);
+    color-scheme: dark;
+  }
+}
+
+/* ---------- Base ---------- */
+/* Author display rules (main, form) would otherwise beat the hidden attribute. */
+[hidden] { display: none !important; }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh; background: var(--fy-bg); color: var(--fy-text);
+  font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p, ul, ol { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--fy-focus); outline-offset: 2px; }
+.mono, output, pre { font-family: var(--font-mono); }
+.grow { flex-grow: 1; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
+h1 { font-size: 22px; }
+#new-view h2 { font-size: 20px; }
+h3 { font-size: 17px; }
+.lead, .muted { color: var(--fy-mute); }
+
+@keyframes fy-spin { to { transform: rotate(360deg); } }
+/* The spinner: an accent ring with a gap, before a gerund. */
+.spin::before, button[data-busy]::before, .state-starting::before, .state-stopping::before, .access[data-access="checking"]::before, .stages li.now::before, #create-pending.is-running::before {
+  content: ""; width: 12px; height: 12px; flex-shrink: 0; border-radius: var(--fy-radius-pill);
+  border: 2px solid currentColor; border-right-color: transparent; animation: fy-spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---------- Buttons (PanelButton) ---------- */
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; padding: 0 16px; border: 0; border-radius: var(--fy-radius-pill);
+  font-weight: 700; font-size: 14px; line-height: 1; white-space: nowrap; cursor: pointer;
+  background: var(--fy-surface-2); color: var(--fy-text);
+  transition: background-color 220ms var(--fy-ease), color 220ms var(--fy-ease);
+}
+button:hover:not(:disabled) { background: var(--fy-line-2); }
+button.primary { background: var(--fy-accent); color: var(--fy-on-accent); }
+button.primary:hover:not(:disabled) { background: var(--fy-accent-hover); }
+button.ghost { background: transparent; }
+button.ghost:hover:not(:disabled) { background: var(--fy-surface-2); }
+button.danger-text { background: transparent; color: var(--fy-down); padding: 0 12px; }
+button.danger-text:hover:not(:disabled) { background: var(--fy-down-soft); }
+button.small { height: 32px; padding: 0 14px; font-size: 13px; }
+button:disabled { background: var(--fy-surface-2); color: var(--fy-mute); cursor: default; }
+button.ghost:disabled, button.danger-text:disabled { background: transparent; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ---------- Top bar ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 10;
+  background: var(--fy-surface); border-bottom: 1px solid var(--fy-line);
+}
+.topbar-inner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  max-width: calc(var(--page) + 48px); min-height: 56px; margin: 0 auto; padding: 8px 24px;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+/* The Fyso mark, never redrawn: gradient on light, white on dark. */
+.logo { width: 28px; height: auto; display: block; }
+.logo-on-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  .logo-on-light { display: none; }
+  .logo-on-dark { display: block; }
+}
+.brand-name { font-weight: 700; font-size: 15px; }
+/* What is fine stays quiet: a small dot and grey text. */
+.summary { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fy-mute); white-space: nowrap; }
+.summary::before { content: ""; width: 7px; height: 7px; border-radius: var(--fy-radius-pill); background: var(--fy-unk); }
+.summary[data-running="true"]::before { background: var(--fy-ok); }
+@media (max-width: 640px) { .summary { display: none; } }
+
+/* ---------- Page ---------- */
+.page { max-width: calc(var(--page) + 48px); margin: 0 auto; padding: 24px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
+.page-head { padding: 0 4px; }
+body:has(#new-view:not([hidden])) .page-head { display: none; }
+.card { background: var(--fy-surface); border: 1px solid var(--fy-edge); border-radius: var(--fy-radius-lg); box-shadow: var(--fy-shadow-card); }
+
+/* ---------- Pills and states (StatusPill) ---------- */
+.pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px;
+  border-radius: var(--fy-radius-pill); font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--fy-mute); }
+.state-running::before { content: ""; width: 7px; height: 7px; border-radius: var(--fy-radius-pill); background: var(--fy-ok); }
+.state-stopped::before { content: "−"; font-family: var(--font-mono); color: var(--fy-unk); }
+.state-starting, .state-stopping { color: var(--fy-accent-text); font-weight: 700; }
+.state-failed, .state-missing { height: 22px; padding: 0 9px; border-radius: var(--fy-radius-pill); font-size: 12px; font-weight: 700; }
+.state-failed { background: var(--fy-down-soft); color: var(--fy-down); }
+.state-failed::before { content: "×"; font-family: var(--font-mono); }
+.state-missing { background: var(--fy-warn-soft); color: var(--fy-warn); }
+.state-missing::before { content: "!"; font-family: var(--font-mono); }
+
+/* ---------- Alerts (Alert): soft state background, a glyph, one sentence ---------- */
+.alert, .error {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--fy-radius-md);
+  font-size: 13px; overflow-wrap: anywhere;
+}
+/* An error may hold several lines (one <p> each): they stack beside the glyph. */
+.error { display: block; position: relative; padding-left: 34px; }
+.error::before { position: absolute; left: 14px; top: 10px; }
+.alert::before, .error::before { font-family: var(--font-mono); font-weight: 700; flex-shrink: 0; line-height: 1.5; }
+.alert.is-warn { background: var(--fy-warn-soft); }
+.alert.is-warn::before { content: "!"; color: var(--fy-warn); }
+.alert.is-down, .error { background: var(--fy-down-soft); }
+.alert.is-down::before, .error::before { content: "×"; color: var(--fy-down); }
+.alert.is-accent { background: var(--fy-accent-soft); align-items: center; }
+.alert.is-accent::before { content: "→"; color: var(--fy-on-accent-soft); }
+#create-pending.is-running::before { content: ""; margin: 0 1px; color: var(--fy-on-accent-soft); }
+.alert > span { flex: 1; min-width: 0; }
+.error p + p { margin-top: 4px; }
+.alert > button { margin-left: auto; }
+
+/* ---------- Environments (ActionCard rows in a list) ---------- */
+#list { display: flex; flex-direction: column; overflow: hidden; }
+#list:has(.environment) { background: var(--fy-surface); border: 1px solid var(--fy-edge); border-radius: var(--fy-radius-lg); box-shadow: var(--fy-shadow-card); }
+.environment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; }
+.environment + .environment { border-top: 1px solid var(--fy-line); }
+.env-main { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.heading h2 { font-family: var(--font-sans); font-size: 15px; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Inline on one wrapping line: the drivers read state and origin as one line of text. */
+.meta { font-size: 13px; color: var(--fy-mute); line-height: 22px; }
+.meta .state { vertical-align: top; }
+.meta .sep { margin: 0 6px; }
+.ports { font-family: var(--font-mono); font-size: 12px; }
+.environment > .access, .environment > .hint { flex: 1 1 100%; }
+.access { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--fy-mute); }
+.access::before { flex-shrink: 0; font-family: var(--font-mono); line-height: 1.5; }
+.access[data-access="checking"]::before { margin-top: 2px; }
+.access[data-access="connected"]::before { content: ""; width: 7px; height: 7px; margin-top: 5px; border-radius: var(--fy-radius-pill); background: var(--fy-ok); }
+.access[data-access="unreachable"] { color: var(--fy-warn); }
+.access[data-access="unreachable"]::before { content: "!"; }
+.access[data-access="not-connected"]::before { content: "?"; }
+.access.lost { padding: 10px 14px; border-radius: var(--fy-radius-md); background: var(--fy-down-soft); color: var(--fy-text); font-size: 13px; }
+.access.lost::before { content: "×"; color: var(--fy-down); font-weight: 700; }
+.hint { padding: 8px 12px; border-radius: var(--fy-radius-md); font-size: 13px; overflow-wrap: anywhere; background: var(--fy-down-soft); }
+.hint.is-warn { background: var(--fy-warn-soft); }
+
+/* ---------- Empty list (EmptyState) ---------- */
+.empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 40px 24px; }
+.empty-icon {
+  width: 44px; height: 44px; border-radius: var(--fy-radius-pill); display: inline-flex; align-items: center; justify-content: center;
+  background: var(--fy-accent-soft); color: var(--fy-on-accent-soft); font-family: var(--font-mono); font-size: 20px; font-weight: 700;
+}
+.empty p { color: var(--fy-mute); max-width: 420px; }
+
+/* ---------- New environment ---------- */
+#new-view { padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 20px; }
+.view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+#biz-flow, #create-local, [data-biz-view], #create-running, #create-done, #create-partial { display: flex; flex-direction: column; gap: 14px; }
+
+/* The two ways in (RadioCard): each card acts on click. */
+.choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+button.option {
+  height: auto; display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 6px 12px; padding: 16px 18px;
+  text-align: left; white-space: normal; line-height: 1.45; border-radius: var(--fy-radius-lg);
+  background: var(--fy-surface); border: 1px solid var(--fy-line-2); font-weight: 400;
+  transition: border-color 220ms var(--fy-ease), background-color 220ms var(--fy-ease);
+}
+button.option:hover:not(:disabled) { border-color: var(--fy-accent); background: var(--fy-accent-soft); }
+button.option::after { content: "→"; grid-column: 2; grid-row: 1; color: var(--fy-accent-text); font-weight: 700; }
+.option strong { font-size: 15px; grid-column: 1; grid-row: 1; }
+.option span { grid-column: 1 / -1; color: var(--fy-mute); font-size: 13px; }
+
+/* Lists of departments and projects. */
+.projects { list-style: none; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--fy-line-2); border-radius: var(--fy-radius-lg); overflow: hidden; }
+.projects li + li { border-top: 1px solid var(--fy-line); }
+#biz-departments li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding: 12px 16px; }
+.projects small { font-size: 12px; font-weight: 400; color: var(--fy-mute); }
+.projects button {
+  width: 100%; height: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px;
+  border-radius: 0; background: transparent; text-align: left; white-space: normal; line-height: 1.4;
+}
+.projects button::after { content: none; }
+.projects button:hover:not(:disabled) { background: var(--fy-accent-soft); }
+#biz-org-session { font-size: 12px; color: var(--fy-mute); }
+
+/* ---------- Create form (Field, RadioCard) ---------- */
+form { display: flex; flex-direction: column; gap: 16px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.field.wide { grid-column: 1 / -1; }
+.label { font-size: 13px; font-weight: 700; padding: 0; }
+.help { font-size: 12px; color: var(--fy-mute); }
+input {
+  height: 38px; padding: 0 12px; width: 100%; border-radius: var(--fy-radius-md); border: 1px solid var(--fy-line-2);
+  background: var(--fy-surface); color: var(--fy-text); transition: border-color 220ms var(--fy-ease);
+}
+input:hover { border-color: var(--fy-mute); }
+input::placeholder { color: var(--fy-mute); }
+input[name="port"] { font-family: var(--font-mono); font-size: 13px; max-width: 200px; }
+.folder-row { display: flex; gap: 8px; align-items: center; }
+.folder-row output {
+  flex: 1; min-width: 0; min-height: 38px; display: flex; align-items: center; padding: 6px 12px; border-radius: var(--fy-radius-md);
+  background: var(--fy-surface-2); font-size: 12px; overflow-wrap: anywhere;
+}
+.engines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.engine {
+  position: relative; display: flex; align-items: center; min-height: 48px; padding: 0 14px;
+  border-radius: var(--fy-radius-md); border: 1px solid var(--fy-line-2); background: var(--fy-surface); font-weight: 700; cursor: pointer;
+  transition: border-color 220ms var(--fy-ease), background-color 220ms var(--fy-ease);
+}
+/* The real radio covers its card, so pointer, keyboard and form.elements behave as a radio. */
+.engine input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.engine:hover { border-color: var(--fy-mute); }
+.engine:has(input:checked) { border: 1.5px solid var(--fy-accent); background: var(--fy-accent-soft); padding: 0 13.5px; }
+.engine:has(input:focus-visible) { outline: 2px solid var(--fy-focus); outline-offset: 2px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; width: fit-content; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--fy-accent); cursor: pointer; }
+input[name="chosen-password"] { max-width: 360px; }
+.form-foot { padding-top: 16px; border-top: 1px solid var(--fy-line); }
+#create-biz-project { justify-content: space-between; }
+
+/* ---------- Install progress (StepList) ---------- */
+.stages { list-style: none; padding: 0; border: 1px solid var(--fy-line-2); border-radius: var(--fy-radius-lg); }
+.stages li { display: flex; align-items: center; gap: 12px; padding: 11px 16px; color: var(--fy-mute); }
+.stages li + li { border-top: 1px solid var(--fy-line); }
+.stages li::before {
+  content: ""; width: 24px; height: 24px; flex-shrink: 0; border-radius: var(--fy-radius-pill);
+  display: inline-flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 12px;
+  border: 1.5px dashed var(--fy-line-2);
+}
+.stages li.past { color: var(--fy-text); }
+.stages li.past::before { content: "✓"; border: 0; background: var(--fy-ok-soft); color: var(--fy-ok); }
+.stages li.now { color: var(--fy-text); font-weight: 700; }
+.stages li.now::before { width: 16px; height: 16px; margin: 0 4px; color: var(--fy-accent-text); border-style: solid; border-right-color: transparent; }
+.progress-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--fy-mute); overflow-wrap: anywhere; }
+#create-elapsed { font-family: var(--font-mono); }
+#create-target { min-width: 0; }
+#create-details summary { cursor: pointer; font-weight: 700; font-size: 13px; color: var(--fy-accent-text); width: fit-content; }
+#create-tail {
+  margin: 8px 0 0; padding: 10px 12px; max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 12px; line-height: 1.6; background: var(--fy-surface-2); border-radius: var(--fy-radius-md);
+}
+
+/* ---------- Done and unfinished ---------- */
+#create-done { align-items: center; text-align: center; padding: 16px 0 8px; }
+#create-done::before {
+  content: "✓"; width: 52px; height: 52px; border-radius: var(--fy-radius-pill); display: inline-flex; align-items: center; justify-content: center;
+  background: var(--fy-ok-soft); color: var(--fy-ok); font-size: 24px; font-weight: 700;
+}
+#create-done p { color: var(--fy-mute); max-width: 460px; }
+#create-partial-checks { padding: 10px 14px; border-radius: var(--fy-radius-md); background: var(--fy-surface-2); font-size: 13px; }
+#create-partial-checks ul { margin: 6px 0 0; padding-left: 18px; font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+#create-partial-log { font-size: 12px; color: var(--fy-mute); overflow-wrap: anywhere; }
+
+/* ---------- AI engines and "Conectar Claude" (D100) ---------- */
+#engine-step, .claude-connect, [data-claude-view] { display: flex; flex-direction: column; gap: 12px; }
+.engine-list { display: flex; flex-direction: column; border: 1px solid var(--fy-line-2); border-radius: var(--fy-radius-lg); overflow: hidden; }
+.engine-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; }
+.engine-row + .engine-row { border-top: 1px solid var(--fy-line); }
+.engine-row:has(input:checked) { background: var(--fy-accent-soft); }
+.engine-row label { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; cursor: pointer; }
+.engine-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--fy-accent); cursor: pointer; flex-shrink: 0; }
+.engine-row .engine-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.engine-row strong { font-size: 14px; }
+.engine-row small { font-size: 12px; color: var(--fy-mute); overflow-wrap: anywhere; }
+.engine-row[data-state="ready"] small { color: var(--fy-ok); }
+.engine-row[data-state="keychain"] small, .engine-row[data-state="signed-out"] small { color: var(--fy-warn); }
+.claude-connect { padding: 14px 16px; border-radius: var(--fy-radius-lg); border: 1px solid var(--fy-line-2); background: var(--fy-surface); }
+#claude-card-slot .claude-connect { margin-bottom: 12px; }
+.claude-connect summary { cursor: pointer; font-size: 13px; color: var(--fy-mute); }
+.claude-connect details[open] { display: flex; flex-direction: column; gap: 8px; }
+#create-engine-name { font-size: 14px; font-weight: 700; }
+.environment > .claude-note { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+
+/* "Que lo arregle <engine>" (D109): the agent's lines and its report. */
+.fix { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--fy-border, rgba(127,127,127,.25)); }
+.fix-lines, .fix-report {
+  margin: 8px 0 0; padding: 10px 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 12px; border-radius: var(--fy-radius-md); background: var(--fy-surface-2, rgba(127,127,127,.08));
+}
+.fix-report { max-height: 320px; }
+button.link { background: none; border: none; padding: 0; text-decoration: underline; cursor: pointer; color: inherit; }
