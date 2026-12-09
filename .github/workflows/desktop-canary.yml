@@ -1,0 +1,30 @@
+name: Desktop app canary release
+# Only a dispatch point on main. The canary release (the "Fyso Canary" desktop app, its runtime
+# and the rolling `desktop-canary` prerelease) is built by the version of this file on the rolling
+# integration branch `canary`, which is where the channel code lives until it is promoted to main
+# by its own pull request. GitHub lists a dispatchable workflow only when it exists on the default
+# branch, so this file keeps the same inputs as canary's. Dispatch it with `--ref canary`
+# (canary-sync.yml does: gh workflow run desktop-canary.yml --ref canary).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build the canary from
+        type: string
+        default: canary
+      live:
+        description: Create an environment from each package through the canary runtime first
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  dispatch-on-canary:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Use the canary branch
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          echo "::error::This is main's placeholder. Run it from the canary branch: gh workflow run desktop-canary.yml --ref canary (this run used $BRANCH)."
+          exit 1
