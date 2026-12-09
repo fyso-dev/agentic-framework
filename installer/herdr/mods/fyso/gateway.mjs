@@ -175,7 +175,10 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
   async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false, revoking = false } = {}) {
     let local;
     try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "", url }; }
+    // Every request (the first, a retry after a 401, one after a renewal) is checked right before it
+    // leaves: a removal that starts meanwhile sends nothing more. Only `forget`'s revocation passes.
     const send = (target, state) => new Promise((resolve) => {
+      if (!revoking && !admitted()) return resolve({ status: 0, body: "" });
       const address = new URL(target);
       const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
         headers: { Host: address.host, Accept: "application/json", ...headers }, timeout: timeout * 1000 };

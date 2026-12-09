@@ -247,6 +247,49 @@ test("remote gateway: a bearer grant replaces cookies, refreshes on 401 and keep
   }
 });
 
+test("remote gateway: a removal that starts while the token is renewed sends nothing more", async () => {
+  const { gateway, sessionFiles } = await load("gateway.mjs");
+  const { grantFiles, writeGrant } = await load("native-auth.mjs");
+  const dir = home();
+  const id = "env-r";
+  const session = sessionFiles(dir, id);
+  const seen = [];
+  const server = await listen((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      seen.push([req.method, req.url, req.headers.authorization]);
+      if (req.url === "/extensions/biz/native/token") {
+        // `forget` marks the environment removed while the renewal is answered.
+        fs.writeFileSync(session.removed, "");
+        return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ access_token: "new-access", token_type: "Bearer", expires_in: 3600, refresh_token: "new-refresh" }));
+      }
+      res.writeHead(req.headers.authorization === "Bearer new-access" ? 200 : 401).end("{}");
+    });
+  });
+  try {
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "e", life: "one" }));
+    writeGrant(grantFiles(dir, id), { access_token: "old-access", refresh_token: "old-refresh", expires_at: Date.now() + 3600_000,
+      token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
+    const client = gateway({ home: dir, id, panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: async () => server.address().port });
+    const answer = await client.request("POST", "/api/dagu/dags/build/start", { body: {} });
+    assert.equal(answer.status, 0);
+    assert.deepEqual(seen, [
+      ["POST", "/api/dagu/dags/build/start", "Bearer old-access"],
+      ["POST", "/extensions/biz/native/token", undefined],
+    ], "the start is not retried with the renewed token after the removal");
+    // Nor does any later request leave; `forget`'s own revocation still does.
+    assert.equal((await client.request("GET", "/api/panel-access")).status, 0);
+    assert.equal(seen.length, 2);
+    await client.revoker("POST", "/extensions/biz/native/logout");
+    assert.deepEqual(seen.at(-1), ["POST", "/extensions/biz/native/logout", undefined]);
+  } finally {
+    server.close();
+    finish(dir);
+  }
+});
+
 // ---- native sign-in ---------------------------------------------------------------------------
 
 const discovery = {
@@ -774,6 +817,33 @@ test("a remote process log tab redacts each line on the remote machine", async (
     assert.match(run.stdout, /Cookie: \[redacted\]/);
     assert.match(run.stdout, /Set-Cookie: \[redacted\]/);
     assert.doesNotMatch(run.stdout, /hunter2|abc\.def|s3cr3t|pw-json|ck-\d|leak/);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a remote process log masks the project's secret values on that machine, even on a line with no label", async () => {
+  const REMOTE_PROCESS_LOG = fs.readFileSync(path.join(modDir, "project.js"), "utf8").match(/REMOTE_PROCESS_LOG = String\.raw`([\s\S]*?)`;/)[1];
+  const dir = home();
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    const secret = "Adm1n Pw/9+x";
+    const lines = [`started with ${secret}`, `url ${encodeURIComponent(secret)}`, `b64 ${Buffer.from(secret).toString("base64")}`];
+    fs.writeFileSync(path.join(bin, "mise"), `#!/bin/sh\ncat "${path.join(dir, "plain.log")}"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, "plain.log"), lines.join("\n") + "\n");
+    // process-compose's tail, as curl prints it from the socket.
+    fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\necho "$*" > "${path.join(dir, "curl.args")}"\ncat "${path.join(dir, "tail.json")}"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, "tail.json"), JSON.stringify({ logs: lines }));
+    const { spawnSync } = require("node:child_process");
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FYSO_ADMIN_PASSWORD: secret };
+    const stream = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy"], { env, encoding: "utf8" });
+    assert.equal(stream.status, 0, stream.stderr);
+    assert.equal(stream.stdout, "started with [redacted]\nurl [redacted]\nb64 [redacted]\n");
+    const tail = spawnSync(process.execPath, ["-e", REMOTE_PROCESS_LOG, "caddy", "50", "/run/pc.sock"], { env, encoding: "utf8" });
+    assert.equal(tail.status, 0, tail.stderr);
+    assert.deepEqual(JSON.parse(tail.stdout), { lines: ["started with [redacted]", "url [redacted]", "b64 [redacted]"] });
+    assert.match(fs.readFileSync(path.join(dir, "curl.args"), "utf8"), /--unix-socket \/run\/pc\.sock http:\/\/localhost\/process\/logs\/caddy\/0\/50/);
   } finally {
     finish(dir);
   }
