@@ -73,6 +73,7 @@ mise run ext:add gh:org/fyso-ext-foo -- --vcs-ref v1   # or any Copier source
 mise install && mise run up                            # load its tools, processes and routes
 mise run ext:list                                      # id, source, version
 mise run ext:update foo                                # commit after each upgrade
+mise run ext:follow canary                             # extensions follow their repos' canary branch when they have one
 mise run ext:remove foo                                # keeps .data/ext/foo and secret values
 ```
 

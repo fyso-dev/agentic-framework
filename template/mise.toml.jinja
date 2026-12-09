@@ -217,6 +217,10 @@ run = "node framework/scripts/ext.cjs add"
 description = "Update project extensions"
 run = "node framework/scripts/ext.cjs update"
 
+[tasks."ext:follow"]
+description = "Install and update every catalog's extensions at a branch or tag of their repos when they have it: mise run ext:follow <ref>"
+run = "node framework/scripts/ext.cjs follow"
+
 [tasks."ext:list"]
 description = "List project extensions"
 run = "node framework/scripts/ext.cjs list"

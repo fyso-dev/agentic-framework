@@ -31,7 +31,7 @@ import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type
 import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
 import { atLaunch, canResume, clearPending, readPending, writePending, type PendingCreate } from "./pending.ts";
 import { missingPrerequisites, prerequisitesFix, type HostFacts } from "./preflight.ts";
-import { generatePanelPassword, parseForm, requestLine, type CreateForm, type Engine, type InstallSource } from "./request.ts";
+import { generatePanelPassword, parseForm, requestLine, type CreateForm, type Engine, type InstallChannel, type InstallSource } from "./request.ts";
 
 const TAIL_LINES = 20;
 /** The agent's lines kept for the window (D109). */
@@ -43,6 +43,8 @@ export type CreatorDeps = {
   readonly resources: string;
   readonly lang: "es" | "en";
   readonly source: InstallSource;
+  /** Canary only (D114): its port range and install.py state folder. Absent for stable. */
+  readonly installChannel?: InstallChannel | null;
   readonly platform: NodeJS.Platform;
   /** Create new environments through the packaged native Windows adapter. */
   readonly nativeWindows?: boolean;
@@ -54,6 +56,11 @@ export type CreatorDeps = {
   readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
   readonly trash: (folder: string) => Promise<void>;
   readonly mise?: (place: Place, task: MiseTask, log: string) => Promise<number>;
+  /**
+   * D114: an app built for a channel makes each new environment follow its extension ref
+   * (`mise run ext:follow <ref>`) before any extension is installed. Absent (stable): nothing runs.
+   */
+  readonly follow?: ((place: Place, log: string) => Promise<number>) | null;
   /** The panel password of a new environment; generatePanelPassword unless a test fixes it. */
   readonly password?: () => string;
   /**
@@ -606,7 +613,7 @@ export class Creator {
       running.run = await runInstall({
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
-        request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution) }),
+        request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution), channel: this.#deps.installChannel ?? null }),
         env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py"), FYSO_FRAMEWORK_DIST: frameworkDist } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
         log,
         onEvent: (event) => this.#onEvent(running, event),
@@ -618,6 +625,7 @@ export class Creator {
       });
       if (running.cancelling) running.run.cancel(); // cancelled while it was being spawned
       const code = await running.run.exited;
+      if (code === 0 && running.target && !running.cancelling) await this.#follow(this.#place(running.target.folder), log);
       const connected = code === 0 && running.target && bring && !running.cancelling ? await this.#connect(running, running.target, bring) : code;
       if (connected === 0 && running.target && claudeToken && !running.cancelling) await this.#giveClaude(running.target.folder, log, claudeToken);
       await this.#finish(running, connected);
@@ -671,7 +679,18 @@ export class Creator {
     if ((await mise(place, "down", log).catch(() => -1)) === 0) await mise(place, "up", log).catch(() => -1);
   }
 
-  /** The Biz step: hand the grant to the project and install fyso-ext-biz bound to it. */
+  /**
+   * Make the environment follow the channel's extension ref (D114). Idempotent (no change, no
+   * commit), so a resumed install runs it again. A failure is written to the log and the
+   * environment goes on: its extensions then follow their releases, as in a stable app.
+   */
+  async #follow(place: Place, log: string): Promise<void> {
+    if (!this.#deps.follow) return;
+    const code = await this.#deps.follow(place, log).catch(() => -1);
+    if (code !== 0) await appendFile(log, `[${new Date().toISOString()}] ext:follow failed (exit ${code}): this environment's extensions follow their releases\n`).catch(() => {});
+  }
+
+    /** The Biz step: hand the grant to the project and install fyso-ext-biz bound to it. */
   async #connect(s: Running, target: Target, bring: Bring): Promise<number | null> {
     s.phase = "extension";
     s.stage = "connecting";
@@ -821,6 +840,7 @@ export class Creator {
     if (claudeToken && (await exists(join(this.#local(pending.folder), "secrets.enc.yaml")))) {
       if (await this.#deps.writeClaudeToken?.(this.#local(pending.folder), claudeToken).catch(() => false)) this.#deps.claudeShared?.();
     }
+    await this.#follow(place, pending.log);
     const up = await mise(place, "up", pending.log).catch(() => -1);
     const connected = up === 0 && origin.kind === "biz" ? await mise(place, "connect", pending.log).catch(() => -1) : up;
     const doctor = connected === 0 ? await mise(place, "doctor", pending.log).catch(() => -1) : -1;

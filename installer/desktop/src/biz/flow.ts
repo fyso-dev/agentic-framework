@@ -62,6 +62,8 @@ export type Bring = {
 export type BizFlowDeps = {
   readonly target: BizTarget;
   readonly timeoutMs: number;
+  /** The app's name in Fyso Business's consent page; "Fyso desktop" unless the channel's differs (D114). */
+  readonly clientName?: string;
   readonly openBrowser: (url: string) => Promise<void>;
   /** The page the browser shows after the callback, in the person's language. */
   readonly page: (ok: boolean) => string;
@@ -195,7 +197,7 @@ export class BizFlow {
     try {
       const held = await signIn({
         origin: target.url,
-        clientName: "Fyso desktop",
+        clientName: this.#deps.clientName ?? "Fyso desktop",
         timeoutMs: this.#deps.timeoutMs,
         open: this.#deps.openBrowser,
         panel: true,

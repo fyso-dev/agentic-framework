@@ -3,9 +3,10 @@
 // one stays installer/qt/runtime/install.py; bringing one from Fyso Business adds fyso-ext-biz.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { access, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PANEL_GRANT_FILE, extensionArgs, extensionSource, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
+import { PANEL_GRANT_FILE, extensionArgs, extensionSource, followArgs, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
 import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
 import { bizTarget } from "../biz/origin.ts";
@@ -19,17 +20,18 @@ import { ClaudeConnect, type ConnectTarget } from "../engines/connect.ts";
 import { credentialFiles, findOnPath, hostEngineFacts } from "../engines/engines.ts";
 import { configureNativeMise, personPath, spawnMise } from "../environments/mise.ts";
 import { readPanelPassword } from "../environments/password.ts";
-import { localFolder } from "../environments/wsl.ts";
+import { localFolder, type Place } from "../environments/wsl.ts";
 import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
 import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
+import { readBuild } from "../shared/channel.ts";
 import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type UpdateCommand, type UpdateView, type View, UPDATE_COMMANDS } from "../shared/api.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import electronUpdater from "electron-updater";
-import { DOWNLOAD_PAGE, macSigned, Updates, updateMode } from "./updates.ts";
+import { downloadPage, macSigned, Updates, updateMode } from "./updates.ts";
 import { desktopEntryPaths, ensureDesktopEntry } from "./desktop-entry.ts";
 import { Environments } from "./environments.ts";
-import { createI18n, loadResources, pickLanguage } from "./i18n.ts";
+import { createI18n, loadResources, pickLanguage, textDefaults } from "./i18n.ts";
 import { desktopTraits } from "./platform.ts";
 import { traySupported } from "./tray-support.ts";
 import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
@@ -39,15 +41,19 @@ import { PanelWindows } from "./panel-windows.ts";
 const root = join(import.meta.dirname, "..", "..");
 const packaging = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
   scriptInstall?: boolean; previewTag?: string; previewRevision?: string;
+  fysoChannel?: unknown; fysoTemplateRef?: unknown; fysoExtensionRef?: unknown;
 };
+// The release channel (D114) the package was built for; stable unless it says canary.
+const build = readBuild(packaging, process.env, app.isPackaged);
+const canary = build.channel === "canary";
 const preview = packaging.previewTag && packaging.previewRevision
   ? { tag: packaging.previewTag, revision: packaging.previewRevision } : undefined;
 const rendererDir = join(root, "src", "renderer");
 const ORIGIN = "app://fyso";
-const dataDir = appDataDir();
+const dataDir = appDataDir(process.env, process.platform, homedir(), build.traits.dataFolder);
 const traits = desktopTraits(process.platform);
 const nativeWindows = process.platform === "win32";
-if (nativeWindows) app.setAppUserModelId("dev.fyso.desktop");
+if (nativeWindows) app.setAppUserModelId(build.traits.appId);
 // Started from PowerShell 7, the app inherits its module path, and the Windows PowerShell 5.1
 // that environments run (powershell.exe) then fails to load built-in modules such as Set-Acl.
 // Without the variable, Windows PowerShell builds its own default.
@@ -66,6 +72,12 @@ if (nativeWindows) configureNativeMise(join(installerResources, "Invoke-FysoNati
 // A test or live check that sets FYSO_HOME keeps Chromium's own files there too, so it never
 // writes in the person's profile, and its single-instance lock is its own.
 if (process.env.FYSO_HOME) app.setPath("userData", join(process.env.FYSO_HOME, "chromium"));
+// Canary's own Chromium profile and single-instance lock: its data folder, as stable's is its own
+// ("Fyso"). A package's productName already names it; this also holds for a development run.
+else if (canary) app.setPath("userData", dataDir);
+// The app menu ("About …", "Quit …") and the macOS About panel read the app's name. A package's
+// productName already is the channel's; a development run of canary names itself the same way.
+if (canary) app.setName(build.traits.productName);
 
 // Each environment's gateway listens on 127.0.0.1 only (FYSO_BIND). Chromium answers
 // *.localhost with ::1 and, unlike a browser, the embedded panel did not fall back to IPv4:
@@ -146,16 +158,17 @@ async function main(): Promise<void> {
   const t0 = performance.now();
   const resources = loadResources(join(root, "locales"));
   const lng = pickLanguage(app.getPreferredSystemLanguages(), process.env.FYSO_LANG);
-  const i18n = await createI18n(lng, resources);
+  const i18n = await createI18n(lng, resources, build.traits.productName);
   const t = i18n.t.bind(i18n) as (key: string, values?: Record<string, string | number>) => string;
   // An AppImage run by hand has no launcher entry, so the dock shows a generic icon: write one.
   // Not under FYSO_HOME (tests and live checks never write in the person's profile).
   if (traits.desktopEntry && app.isPackaged && !process.env.FYSO_HOME) {
     void ensureDesktopEntry({
       appImage: process.env.APPIMAGE,
-      iconSource: join(process.resourcesPath, "icon.png"),
-      paths: desktopEntryPaths(process.env, app.getPath("home")),
+      iconSource: join(process.resourcesPath, build.traits.iconResource),
+      paths: desktopEntryPaths(process.env, app.getPath("home"), build.traits.executableName),
       comment: t("app.description"),
+      ...(canary ? { app: { name: build.traits.productName, id: build.traits.executableName } } : {}),
     });
   }
 
@@ -180,7 +193,7 @@ async function main(): Promise<void> {
   // registry as it is; the window then shows whatever can be read.
   // An install the app has not finished is left out until it completes or is removed.
   const unfinished = await Creator.unfinishedFolders(dataDir).catch(() => []);
-  await reconcile(dataDir, legacySources(dataDir), unfinished).catch((error) => console.error("reconcile:", error));
+  await reconcile(dataDir, legacySources(dataDir, process.env, homedir(), build.traits.stateFolder), unfinished).catch((error) => console.error("reconcile:", error));
 
   const hasTray = await traySupported();
   let window: BrowserWindow | null = null;
@@ -196,7 +209,7 @@ async function main(): Promise<void> {
   const clipboardClear = new ClipboardClear(clipboard);
   // The page the browser shows after a Fyso Business sign-in returns to the app.
   const bizReturnPage = (ok: boolean, completed = "biz.page_done") =>
-    `<!doctype html><meta charset="utf-8"><title>Fyso</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? completed : "biz.page_failed"))}</p></body>`;
+    `<!doctype html><meta charset="utf-8"><title>${escapeHtml(t("app.title"))}</title><body style="font:16px system-ui,sans-serif;margin:4em;text-align:center"><p>${escapeHtml(t(ok ? completed : "biz.page_failed"))}</p></body>`;
   const panels = new PanelWindows({
     window: () => {
       if (!window) createWindow();
@@ -287,6 +300,7 @@ async function main(): Promise<void> {
   // the extension from the public catalog unless FYSO_EXT_BIZ_SOURCE names a local checkout.
   const target = bizTarget(process.env);
   const extension = extensionSource(process.env);
+  const extensionRef = build.extensionRef;
   if ("invalid" in target) console.warn("fyso: FYSO_BIZ_URL is not an HTTPS origin (HTTP only on localhost); Fyso Business sign-in is refused");
   else if (target.dev) console.warn("fyso: FYSO_BIZ_URL points at a development Fyso Business");
   if (extension.kind === "checkout") console.warn("fyso: FYSO_EXT_BIZ_SOURCE installs fyso-ext-biz from a local checkout (development only)");
@@ -295,6 +309,7 @@ async function main(): Promise<void> {
     target,
     // Development checks may shorten it; five minutes as the Swift app otherwise.
     timeoutMs: Number(process.env.FYSO_BIZ_SIGN_IN_TIMEOUT_MS) || 5 * 60_000,
+    clientName: `${build.traits.productName} desktop`,
     openBrowser: (url) => shell.openExternal(url),
     page: bizReturnPage,
     connect: async (folder, log, grant, origin, panel) => {
@@ -319,9 +334,13 @@ async function main(): Promise<void> {
     dataDir,
     resources: installerResources,
     lang: lng,
-    source: installSource(preview ? {} : process.env),
+    source: installSource(preview ? {} : process.env, build.templateRef),
+    ...(canary ? { installChannel: { portRange: build.traits.portRange, stateFolder: build.traits.stateFolder } } : {}),
+    // Its extensions keep following the canary ref on every later install and update (ext:follow).
+    ...(canary && extensionRef ? { follow: async (place: Place, log: string) => (await spawnMise(place, followArgs(extensionRef), log)).exited } : {}),
     ...(preview ? { frameworkDist: "archive" as const } : {}),
-    ...(app.isPackaged ? { prepareRuntime: (signal, progress) => prepareRuntime(dataDir, join(installerResources, "runtime.py"), signal, progress, preview) } : {}),
+    ...(app.isPackaged ? { prepareRuntime: (signal, progress) => prepareRuntime(dataDir, join(installerResources, "runtime.py"), signal, progress, preview,
+      { tag: build.traits.runtimeChannel, ...(build.templateRef ? { revision: build.templateRef } : {}) }) } : {}),
     platform: process.platform,
     nativeWindows,
     path: appPath,
@@ -379,7 +398,7 @@ async function main(): Promise<void> {
   function update(command: UpdateCommand): void {
     if (!updates) return;
     if (command === "restart") updates.restart();
-    else void shell.openExternal(DOWNLOAD_PAGE);
+    else void shell.openExternal(downloadPage(build.traits.updateRelease));
   }
 
   /**
@@ -530,7 +549,7 @@ async function main(): Promise<void> {
     return true;
   });
 
-  ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources } : null));
+  ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources, defaults: textDefaults(build.traits.productName) } : null));
   ipcMain.handle("fyso:panel-toolbar-visible", (event) =>
     fromApp(event) && event.sender === window?.webContents && panels.toolbarVisible);
   ipcMain.handle("fyso:return-to-panel", (event) => {

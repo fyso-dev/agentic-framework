@@ -43,12 +43,20 @@ try {
     if ([Environment]::OSVersion.Version.Build -lt 22000) { throw 'Fyso requires Windows 11 or newer.' }
     $parent = [IO.Path]::GetFullPath($request.folder)
     if ($parent.StartsWith('\\')) { throw 'Choose a folder on a local Windows drive.' }
+    # A canary desktop app (D114) sends its own port range; others look from 8400 to 9900.
+    $first, $end = 8400, 9900
+    if ($null -ne $request.port_range) {
+        $first, $end = [int]$request.port_range[0], [int]$request.port_range[1]
+        if (@($request.port_range).Count -ne 2 -or $first -lt 1030 -or $first -ge $end -or $end -gt 65540 -or $first % 10 -ne 0) {
+            throw 'Invalid project port range.'
+        }
+    }
     $port = [int]$request.port
     if (!$port) {
-        for ($port = 8400; $port -lt 9900; $port += 20) {
+        for ($port = $first; $port -lt $end; $port += 20) {
             if (Test-PortBlock $port $request.excluded_ports) { break }
         }
-        if ($port -ge 9900) { throw 'No project port block is available.' }
+        if ($port -ge $end) { throw 'No project port block is available.' }
     } elseif (!(Test-PortBlock $port $request.excluded_ports)) {
         throw "Project port block $port is unavailable."
     }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, stat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { CHECKOUT_LINK, extensionArgs, extensionSource, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
+import { CHECKOUT_LINK, extensionArgs, extensionSource, followArgs, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
 import { BizFlow, type BizView } from "../../src/biz/flow.ts";
 import type { Grant } from "../../src/biz/oauth.ts";
 import { parseBizUrl, PRODUCTION_BIZ, type BizUrl } from "../../src/biz/origin.ts";
@@ -192,6 +192,15 @@ test("the install request for a Biz environment: the organization only, the proj
   assert.deepEqual(extensionArgs({ kind: "checkout", path: "/src/x" }, local), [
     "run", "ext:add", CHECKOUT_LINK, "--", "--defaults", "--vcs-ref", "HEAD",
     "-d", "biz_url=http://localhost:3000", "-d", "biz_access_organization=acme",
+  ]);
+});
+
+test("a canary environment follows its extension ref with one task; Biz then installs through the catalog, committed", () => {
+  // The followed ref lives in project/marketplaces.yaml (ext:follow), so `apply add` resolves it.
+  assert.deepEqual(followArgs("canary"), ["run", "ext:follow", "canary"]);
+  const binding = { bizUrl: PRODUCTION_BIZ as BizUrl, organization: "acme", projectId: null };
+  assert.deepEqual(extensionArgs(extensionSource({}), binding), [
+    "exec", "--", "framework/scripts/ext.sh", "apply", "add", "biz", "--", "-d", "biz_access_organization=acme",
   ]);
 });
 

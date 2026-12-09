@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {read, glob, validId} = require('./extensions.cjs');
+const yaml = require('./which.cjs').yaml();
 const {gitEnv} = require('./github-auth.cjs');
 
 const OFFICIAL = 'gh:fyso-dev/fyso-extensions';
@@ -39,17 +40,87 @@ function compare(a, b) {
 }
 /** The newest release. Pre-releases are left out, as Copier does without --prereleases,
  *  so the version the panel offers is the one an install or update gets. */
-function latestTag(src) {
-  const tags = git(['ls-remote', '--tags', '--refs', gitUrl(src)]).split('\n')
-    .map(line => line.split('refs/tags/')[1]).filter(t => t && stable(t));
-  return tags.sort(compare).at(-1) ?? null;
+function latestTag(tags) {
+  return [...tags.keys()].filter(stable).sort(compare).at(-1) ?? null;
 }
 
+/** An extension repo's branches and tags, each with the commit it names (annotated tags peeled). */
+function remoteRefs(src) {
+  const heads = new Map(), tags = new Map();
+  for (const line of git(['ls-remote', '--heads', '--tags', gitUrl(src)]).split('\n')) {
+    const [sha, ref] = line.split('\t');
+    if (!sha || !ref) continue;
+    if (ref.startsWith('refs/heads/')) heads.set(ref.slice('refs/heads/'.length), sha);
+    else if (ref.startsWith('refs/tags/')) {
+      const name = ref.slice('refs/tags/'.length);
+      if (name.endsWith('^{}')) tags.set(name.slice(0, -3), sha);
+      else if (!tags.has(name)) tags.set(name, sha);
+    }
+  }
+  return {heads, tags};
+}
+
+/** A branch or tag name a catalog may follow: what git and Copier's --vcs-ref accept, nothing else. */
+const validRef = ref => typeof ref === 'string' && /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/.test(ref) &&
+  !ref.endsWith('.lock') && !ref.endsWith('/');
+
+/**
+ * project/marketplaces.yaml: catalog sources in order. An item is a git source, or
+ * `{source, follow}`: the extensions of that catalog then install and update at the branch or
+ * tag `follow` of their own repo when it has one, and at their latest release when it does not.
+ */
 function sources() {
   const file = 'project/marketplaces.yaml';
   const list = fs.existsSync(file) ? read(file) : [OFFICIAL];
-  if (!Array.isArray(list) || list.some(s => typeof s !== 'string')) throw Error(`${file}: expected a list of git sources`);
-  return list;
+  if (!Array.isArray(list)) throw Error(`${file}: expected a list of git sources`);
+  return list.map(item => {
+    if (typeof item === 'string') return {source:item, follow:null};
+    const keys = item && typeof item === 'object' && !Array.isArray(item) ? Object.keys(item) : ['?'];
+    if (typeof item?.source !== 'string' || keys.some(k => !['source', 'follow'].includes(k)) ||
+      (item.follow !== undefined && !validRef(item.follow))) throw Error(`${file}: expected a list of git sources`);
+    return {source:item.source, follow:item.follow ?? null};
+  });
+}
+
+/**
+ * The ref an extension installs and updates at: the catalog's followed branch or tag when its repo
+ * has it, else its latest release. `commit` is the followed ref's commit, null for a release.
+ */
+function target(refs, follow) {
+  const commit = follow ? refs.heads.get(follow) ?? refs.tags.get(follow) ?? null : null;
+  return commit ? {ref:follow, commit} : {ref:latestTag(refs.tags), commit:null};
+}
+
+/**
+ * Whether an install (`_commit`: Copier's `git describe --tags`, such as `v1.2.0-3-gabc1234`,
+ * `v1.2.0` or `abc1234`) already is `commit`.
+ */
+function sameCommit(installed, commit, tags) {
+  if (!installed || !commit) return false;
+  const described = /-g([0-9a-f]{4,40})$/.exec(installed)?.[1] ?? (/^[0-9a-f]{4,40}$/.test(installed) ? installed : null);
+  if (described) return commit.startsWith(described);
+  return tags.get(installed) === commit;
+}
+
+/**
+ * `ext.cjs follow <ref>`'s edit: every catalog of the file (the official one when there is none)
+ * follows `ref`. Comments and order are kept.
+ */
+function followText(text, ref) {
+  if (!validRef(ref)) throw Error(`invalid ref: ${ref}`);
+  const doc = yaml.parseDocument(text ?? `# Extension catalogs: git repos with a marketplace.yaml at the root (D31).\n- ${OFFICIAL}\n`);
+  const list = doc.contents;
+  if (!yaml.isSeq(list)) throw Error('project/marketplaces.yaml: expected a list of git sources');
+  list.items = list.items.map(item => {
+    if (yaml.isMap(item)) { item.set('follow', ref); return item; }
+    const source = yaml.isScalar(item) ? item.value : null;
+    if (typeof source !== 'string') throw Error('project/marketplaces.yaml: expected a list of git sources');
+    const node = doc.createNode({source, follow:ref});
+    node.commentBefore = item.commentBefore;
+    node.comment = item.comment;
+    return node;
+  });
+  return doc.toString();
 }
 
 /**
@@ -89,43 +160,45 @@ function installed() {
 /** The panel's view: every catalog entry with its latest tag and install state. */
 function collect() {
   const local = installed(), seen = new Set(), catalogs = [], extensions = [];
-  for (const source of sources()) {
+  for (const {source, follow} of sources()) {
     let catalog;
     try { catalog = loadCatalog(source); } catch (e) { catalogs.push({source, name:source, ...failure(e,source)}); continue; }
-    catalogs.push({source, name:catalog.name});
+    catalogs.push({source, name:catalog.name, ...(follow && {follow})});
     for (const e of catalog.entries) {
       if (seen.has(e.id)) continue; // the first catalog that lists an id wins
       seen.add(e.id);
       const name = text(e.name || e.id), description = text(e.description);
-      let latest = null, error;
-      try { latest = latestTag(e.src); } catch (err) { error = failure(err,e.src); }
+      let latest = null, followed = null, refs = null, error;
+      try { refs = remoteRefs(e.src); ({ref:latest, commit:followed} = target(refs, follow)); } catch (err) { error = failure(err,e.src); }
       const current = local[e.id]?.version ?? null;
+      // A followed branch has no version to compare: it is an update when it moved past the install.
+      const update = !!local[e.id] && (followed ? !sameCommit(current, followed, refs.tags)
+        : !!(latest && version(current) && compare(latest, current) > 0));
       extensions.push({id:e.id, src:e.src, catalog:catalog.name,
         name:name.text, ...(name.i18n && {name_i18n:name.i18n}),
         description:description.text, ...(description.i18n && {description_i18n:description.i18n}),
         tags:Array.isArray(e.tags) ? e.tags.map(String) : [],
         ...(typeof e.homepage === 'string' && {homepage:e.homepage}),
-        latest, installed:!!local[e.id], version:current,
-        update:!!(local[e.id] && latest && version(current) && compare(latest, current) > 0),
+        latest, ...(followed && {follows:latest}), installed:!!local[e.id], version:current, update,
         ...(error || {})});
     }
   }
   return {collectedAt:new Date().toISOString(), catalogs, extensions};
 }
 
-/** `id` → `src<TAB>latest tag` from the first catalog that lists it. */
+/** `id` → `src<TAB>ref` from the first catalog that lists it: its followed ref, or its latest tag. */
 function resolve(id) {
   const errors = [];
-  for (const source of sources()) {
+  for (const {source, follow} of sources()) {
     let entries;
     try { entries = loadCatalog(source).entries; } catch (e) { errors.push(`${source}: ${message(e)}`); continue; }
     const entry = entries.find(e => e.id === id);
-    if (entry) return [entry.src, latestTag(entry.src) ?? ''];
+    if (entry) return [entry.src, target(remoteRefs(entry.src), follow).ref ?? ''];
   }
   throw Error([`${id} is not in any catalog of project/marketplaces.yaml`, ...errors].join('\n'));
 }
 
-module.exports = {gitUrl, version, stable, compare, collect, resolve};
+module.exports = {gitUrl, version, stable, compare, collect, resolve, sources, validRef, sameCommit, followText};
 if (require.main === module) {
   try {
     const [cmd, arg] = process.argv.slice(2);
