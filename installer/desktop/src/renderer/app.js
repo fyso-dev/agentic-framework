@@ -23,7 +23,7 @@ const fyso = window.fyso;
 const PORT_BLOCK = 20;
 
 const texts = await fyso.texts();
-await i18next.init({ lng: texts.lng, fallbackLng: "es", resources: texts.resources, interpolation: { escapeValue: false } });
+await i18next.init({ lng: texts.lng, fallbackLng: "es", resources: texts.resources, interpolation: { escapeValue: false, defaultVariables: texts.defaults } });
 const t = i18next.t.bind(i18next);
 document.documentElement.lang = texts.lng;
 document.title = t("app.title");
@@ -37,6 +37,19 @@ const newView = /** @type {HTMLElement} */ (document.getElementById("new-view"))
 function byId(id) {
   return /** @type {HTMLElement} */ (document.getElementById(id));
 }
+
+const returnToPanel = /** @type {HTMLButtonElement} */ (byId("return-to-panel"));
+/** @param {boolean} visible */
+function showPanelToolbar(visible) {
+  document.body.classList.toggle("panel-open", visible);
+  returnToPanel.hidden = !visible;
+}
+fyso.onPanelToolbarVisible(showPanelToolbar);
+void fyso.panelToolbarVisible().then(showPanelToolbar);
+returnToPanel.addEventListener("click", () => {
+  returnToPanel.disabled = true;
+  void fyso.returnToPanel().finally(() => { returnToPanel.disabled = false; });
+});
 
 /** @type {"list" | "new"} */
 let currentView = "list";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authOrigin, inPanelSite, signInToPanel, type SignInDeps } from "../../src/environments/panel-sign-in.ts";
+import { authOrigin, inPanelSite, isBizConnectionLogin, signInToPanel, type SignInDeps } from "../../src/environments/panel-sign-in.ts";
 import type { PasswordRead } from "../../src/environments/password.ts";
 
 const PANEL = "http://panel.demo-8500.localhost:8500";
@@ -33,6 +33,14 @@ test("the environment's own site stays in the window; anything else goes to the 
   assert.equal(inPanelSite("http://evil.localhost:8500/?x=.demo-8500.localhost", PANEL), false);
   assert.equal(inPanelSite("https://fyso.biz/oauth", PANEL), false);
   assert.equal(inPanelSite("javascript:alert(1)", PANEL), false);
+});
+
+test("the Biz connection starts in the external browser, separate from the panel login", () => {
+  assert.equal(isBizConnectionLogin("http://biz.demo-8500.localhost:8500/login", PANEL), true);
+  assert.equal(isBizConnectionLogin("https://biz.example.org/login", "https://panel.example.org"), true);
+  assert.equal(isBizConnectionLogin("http://auth.demo-8500.localhost:8500/login", PANEL), false);
+  assert.equal(isBizConnectionLogin("http://biz.demo-8500.localhost:8500/callback", PANEL), false);
+  assert.equal(isBizConnectionLogin("http://biz.demo-8500.localhost:8501/login", PANEL), false);
 });
 
 test("a session the panel already accepts is used as it is, without reading the password", async () => {

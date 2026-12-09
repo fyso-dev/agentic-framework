@@ -140,6 +140,10 @@ button.ghost:disabled, button.danger-text:disabled { background: transparent; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   max-width: calc(var(--page) + 48px); min-height: 56px; margin: 0 auto; padding: 8px 24px;
 }
+/* The native panel view begins below this bar (see panel-windows.ts). */
+.panel-open .topbar { height: 56px; }
+.panel-open .topbar-inner { height: 100%; min-height: 0; max-width: none; flex-wrap: nowrap; }
+.panel-open :is(.page, #summary, #attention, #new) { display: none; }
 .brand { display: flex; align-items: center; gap: 10px; }
 /* The Fyso mark, never redrawn: gradient on light, white on dark. */
 .logo { width: 28px; height: auto; display: block; }

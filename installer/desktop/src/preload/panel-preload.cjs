@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld("fysoDesktop", {
   environments: () => ipcRenderer.invoke("fyso-panel:environments"),
   open: (/** @type {string} */ id) => ipcRenderer.invoke("fyso-panel:open", String(id)),
   create: () => ipcRenderer.invoke("fyso-panel:create"),
+  recoverSession: () => ipcRenderer.invoke("fyso-panel:recover-session"),
   home: () => ipcRenderer.invoke("fyso-panel:home"),
 });

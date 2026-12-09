@@ -1,8 +1,18 @@
 name: Framework checks
 on:
+  # Lets a person (or a script) run the checks on any branch, such as the rolling canary.
+  workflow_dispatch:
   pull_request:
   push:
-    branches: [main]
+    # canary: the rolling integration branch (D114); its merges by hand are checked too.
+    branches: [main, canary]
+  # desktop-canary.yml checks the commit it publishes before anything is built from it.
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to check; empty is the triggering one
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -10,6 +20,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: 24.15.0
@@ -26,15 +38,23 @@ jobs:
           for suite in tests/owner-extensions.test.cjs tests/skills.test.cjs; do
             if [ -f "$suite" ]; then suites+=("$suite"); fi
           done
-          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs
+          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs
       - name: Check the Workbench launcher
         run: node --test installer/desktop/test/workbench/launcher.test.ts
+      - name: Test Herdr shell
+        env:
+          NODE_PATH: ${{ github.workspace }}/template/framework/panel/node_modules
+        run: |
+          export PATH="$PWD/template/framework/panel/node_modules/.bin:$PATH"
+          node --test tests/herdr-*.test.cjs tests/bearer-slot.test.cjs
       - run: bash scripts/check-paths.sh
       - run: git diff --check
   distribution:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.11.2

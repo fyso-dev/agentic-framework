@@ -11,8 +11,8 @@
 // Biz session is (../environments/panel-biz-session.ts).
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
 import { loopback } from "../biz/oauth.ts";
-import { bizPanelSession } from "../environments/panel-biz-session.ts";
-import { inPanelSite, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
+import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
+import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 
 export type PanelTarget = {
@@ -38,13 +38,20 @@ const external = (url: string) => {
   if (/^https?:\/\//.test(url)) void shell.openExternal(url);
 };
 
+function panelOrigin(url: string, panelUrl: string): boolean {
+  return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
+}
+
 /** The size the window grows to, at least, when it shows a panel (the list is smaller). */
+// Keep this in sync with the desktop renderer’s panel toolbar height.
+const TOOLBAR_HEIGHT = 56;
 const PANEL_SIZE = { width: 1280, height: 860 };
 
 export class PanelWindows {
   #view: WebContentsView | null = null;
   #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
+  readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
   #shown = false;
   readonly #window: () => BrowserWindow;
   readonly #appTitle: () => string;
@@ -73,46 +80,100 @@ export class PanelWindows {
     return this.#shown ? (this.#target?.id ?? null) : null;
   }
 
+  get toolbarVisible(): boolean {
+    const contents = this.#view?.webContents;
+    return this.#shown && !!this.#target && !!contents && !contents.isDestroyed()
+      && !panelOrigin(contents.getURL(), this.#target.panelUrl);
+  }
+
   /** Whether an IPC call comes from the panel while it shows its environment's site. */
   isPanel(sender: WebContents, frameUrl: string | undefined): boolean {
     const view = this.#view;
     return !!view && !view.webContents.isDestroyed() && sender === view.webContents && !!this.#target && !!frameUrl && inPanelSite(frameUrl, this.#target.panelUrl);
   }
 
-  async open(target: PanelTarget): Promise<PanelSignIn | "shown"> {
+  async open(target: PanelTarget, { reset = false } = {}): Promise<PanelSignIn | "shown"> {
     const view = this.#ensure();
-    if (this.#target?.id === target.id && view.webContents.getURL()) {
-      this.#show();
-      return "shown";
-    }
+    const reuse = !reset && this.#target?.id === target.id && panelOrigin(view.webContents.getURL(), target.panelUrl);
     this.#target = target;
     const ses = view.webContents.session;
-    const result = await signInToPanel(target.panelUrl, target.user, {
-      check: async (url) => {
-        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
-        return { status: response.status, url: response.url };
-      },
-      password: target.password,
-      login: async (url, body) =>
-        (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
-    });
+    const result = await this.#signIn(view, target);
+    let reload = !reuse || result !== "already";
     if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
     else if (target.biz && this.#target === target) {
-      const biz = await bizPanelSession(target.panelUrl, target.biz.bizUrl, {
-        request: async (url, method) => {
-          const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
-          return { status: response.status, body: await response.text() };
-        },
-        loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
-        openBrowser: (url) => shell.openExternal(url),
-      });
+      const biz = await this.#signInToBiz(view, target);
       if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
     }
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
     if (view.webContents.isDestroyed() || this.#target !== target || this.#view !== view) return result;
-    await view.webContents.loadURL(target.panelUrl).catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
+    if (reload) await view.webContents.loadURL(target.panelUrl).catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
+    if (view.webContents.isDestroyed() || this.#target !== target || this.#view !== view) return result;
     this.#show();
-    return result;
+    return reload ? result : "shown";
+  }
+
+  /** Use the registered panel URL even when an embedded app took over the whole view. */
+  async returnToPanel(): Promise<void> {
+    if (this.#shown && this.#target) await this.open({ ...this.#target }, { reset: true });
+  }
+
+  /** Renew only the current panel's gateway session, using the registered environment. */
+  async recoverSession(sender: WebContents, frameUrl: string): Promise<void> {
+    const view = this.#view;
+    const target = this.#target;
+    if (!view || !target || !this.isPanel(sender, frameUrl) || !panelOrigin(frameUrl, target.panelUrl)) return;
+    await this.#signIn(view, target);
+  }
+
+  #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
+    const ses = view.webContents.session;
+    return signInToPanel(target.panelUrl, target.user, {
+      check: async (url) => {
+        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
+        return { status: response.status, url: response.url };
+      },
+      password: () => this.#target === target ? target.password() : Promise.resolve({ kind: "failed" }),
+      login: async (url, body) =>
+        (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
+    });
+  }
+
+  #signInToBiz(view: WebContentsView, target: PanelTarget, reauthorize = false): Promise<BizPanelSession> {
+    const pending = this.#bizSignIns.get(target.panelUrl);
+    if (pending) return pending;
+    const ses = view.webContents.session;
+    const signIn = bizPanelSession(target.panelUrl, target.biz?.bizUrl ?? null, {
+      request: async (url, method) => {
+        const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
+        return { status: response.status, body: await response.text() };
+      },
+      finishCallback: async (url) => {
+        const panel = new URL(target.panelUrl);
+        const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+        const sessionCookie = async () =>
+          (await ses.cookies.get({ url: panel.origin, name })).find((cookie) => cookie.hostOnly && cookie.path === "/")?.value;
+        const before = await sessionCookie();
+        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
+        await response.body?.cancel().catch(() => {});
+        if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
+        const after = response.ok ? await sessionCookie() : undefined;
+        return { status: response.status, cookieChanged: Boolean(after && after !== before) };
+      },
+      loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
+      openBrowser: (url) => shell.openExternal(url),
+    }, { reauthorize }).finally(() => this.#bizSignIns.delete(target.panelUrl));
+    this.#bizSignIns.set(target.panelUrl, signIn);
+    return signIn;
+  }
+
+  async #resumeBizSignIn(view: WebContentsView, target: PanelTarget): Promise<void> {
+    const result = await this.#signInToBiz(view, target, true);
+    if (this.#view !== view || this.#target !== target || view.webContents.isDestroyed() || !this.#shown) return;
+    if (result === "already" || result === "claimed" || result === "signed-in") {
+      await view.webContents.loadURL(target.panelUrl).catch(() => console.warn("Fyso Business: could not reload the signed-in panel"));
+      return;
+    }
+    console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);
   }
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
@@ -121,6 +182,7 @@ export class PanelWindows {
     this.#shown = false;
     if (this.#host && !this.#host.isDestroyed() && this.#view) {
       this.#host.contentView.removeChildView(this.#view);
+      this.#host.webContents.send("fyso:panel-toolbar-visible", false);
       this.#host.setTitle(this.#appTitle());
       this.#host.webContents.focus();
     }
@@ -141,8 +203,8 @@ export class PanelWindows {
       this.#shown = true;
       this.#grow(host);
       host.contentView.addChildView(view);
-      this.#fit();
     }
+    this.#updateToolbar();
     this.#title(view.webContents.getTitle());
     if (host.isMinimized()) host.restore();
     host.show();
@@ -165,11 +227,18 @@ export class PanelWindows {
     return host;
   }
 
+  #updateToolbar(): void {
+    if (!this.#shown || !this.#host || this.#host.isDestroyed()) return;
+    this.#fit();
+    this.#host.webContents.send("fyso:panel-toolbar-visible", this.toolbarVisible);
+  }
+
   #fit(): void {
     const host = this.#host;
     if (!host || host.isDestroyed() || !this.#view) return;
     const { width, height } = host.getContentBounds();
-    this.#view.setBounds({ x: 0, y: 0, width, height });
+    const y = this.toolbarVisible ? TOOLBAR_HEIGHT : 0;
+    this.#view.setBounds({ x: 0, y, width, height: Math.max(0, height - y) });
   }
 
   /** The list's window is small for a panel: it grows once, within the screen it is on. */
@@ -206,14 +275,25 @@ export class PanelWindows {
     view.setBackgroundColor(this.#background());
     this.#view = view;
     const contents = view.webContents;
+    contents.on("did-navigate", () => this.#updateToolbar());
     contents.on("page-title-updated", (_event, title) => this.#title(title));
+    const staysInPanel = (url: string) => {
+      const panelUrl = this.#target?.panelUrl;
+      return !!panelUrl && inPanelSite(url, panelUrl) && !isBizConnectionLogin(url, panelUrl);
+    };
     contents.setWindowOpenHandler(({ url }) => {
-      if (this.#target && inPanelSite(url, this.#target.panelUrl)) void contents.loadURL(url);
+      if (staysInPanel(url)) void contents.loadURL(url);
       else external(url);
       return { action: "deny" };
     });
     contents.on("will-navigate", (event, url) => {
-      if (this.#target && inPanelSite(url, this.#target.panelUrl)) return;
+      const target = this.#target;
+      if (target?.biz && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
+        event.preventDefault();
+        void this.#resumeBizSignIn(view, target);
+        return;
+      }
+      if (staysInPanel(url)) return;
       event.preventDefault();
       external(url);
     });

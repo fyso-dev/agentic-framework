@@ -36,6 +36,14 @@ on:
       windows_preview:
         type: boolean
         default: false
+      # The canary channel (D114, desktop-canary.yml): build the bundles from this commit and
+      # point fyso-runtime-canary at them. Empty: the stable behavior above, unchanged.
+      channel:
+        type: string
+        default: ""
+      revision:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -63,6 +71,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          # Empty (every stable run): the triggering commit.
+          ref: ${{ inputs.revision }}
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         if: runner.os != 'Windows'
         with:
@@ -89,6 +99,7 @@ jobs:
 
   publish:
     if: >-
+      inputs.channel != 'canary' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
       !inputs.windows_preview &&
       github.repository == 'fyso-dev/agentic-framework' && github.ref == 'refs/heads/main'
@@ -123,24 +134,87 @@ jobs:
             esac
           fi
           tag="fyso-runtime-${GITHUB_SHA:0:12}"
-          base="https://github.com/$GH_REPO/releases/download/$tag"
-          for platform in windows linux macos; do
-            for arch in x64 arm64; do
-              asset="fyso-runtime-$platform-$arch.zip"
-              sha256sum -c "$asset.sha256" >&2
-              jq -n --arg platform "$platform" --arg arch "$arch" --arg url "$base/$asset" \
-                --arg sha256 "$(cut -d' ' -f1 "$asset.sha256")" \
-                '{platform:$platform,architecture:$arch,url:$url,sha256:$sha256}'
-            done
-          done | jq -s --arg version "$tag" --arg revision "$GITHUB_SHA" \
-            '{schemaVersion:1,version:$version,frameworkRevision:$revision,assets:.}' > runtime-manifest.json
-          gh release create "$tag" runtime-manifest.json fyso-runtime-*.zip* \
-            --target "$GITHUB_SHA" --title "Fyso runtime ${GITHUB_SHA:0:12}" \
-            --latest=false --notes "Versioned runtimes for Windows, Linux and macOS, for framework revision $GITHUB_SHA."
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            # A canary run (D114) already published this commit's bundles: use them as they are.
+            gh release download "$tag" --pattern runtime-manifest.json --clobber
+            jq -e --arg revision "$GITHUB_SHA" '.frameworkRevision == $revision' runtime-manifest.json >/dev/null
+          else
+            base="https://github.com/$GH_REPO/releases/download/$tag"
+            for platform in windows linux macos; do
+              for arch in x64 arm64; do
+                asset="fyso-runtime-$platform-$arch.zip"
+                sha256sum -c "$asset.sha256" >&2
+                jq -n --arg platform "$platform" --arg arch "$arch" --arg url "$base/$asset" \
+                  --arg sha256 "$(cut -d' ' -f1 "$asset.sha256")" \
+                  '{platform:$platform,architecture:$arch,url:$url,sha256:$sha256}'
+              done
+            done | jq -s --arg version "$tag" --arg revision "$GITHUB_SHA" \
+              '{schemaVersion:1,version:$version,frameworkRevision:$revision,assets:.}' > runtime-manifest.json
+            gh release create "$tag" runtime-manifest.json fyso-runtime-*.zip* \
+              --target "$GITHUB_SHA" --title "Fyso runtime ${GITHUB_SHA:0:12}" \
+              --latest=false --notes "Versioned runtimes for Windows, Linux and macOS, for framework revision $GITHUB_SHA."
+          fi
           if gh release view "$channel" --json tagName >/dev/null 2>&1; then
             gh release upload "$channel" runtime-manifest.json --clobber
           else
             gh release create "$channel" runtime-manifest.json --target "$GITHUB_SHA" \
               --prerelease --latest=false --title "Current Fyso runtime manifest" \
               --notes "Points to the verified versioned runtime for Desktop clients."
+          fi
+
+  # The canary channel (D114): the bundles of the dispatched commit, as a versioned release like
+  # stable's (reused when that commit already has one), and the rolling manifest
+  # fyso-runtime-canary that canary desktop builds read. Never touches fyso-runtime-current.
+  publish-canary:
+    if: inputs.channel == 'canary' && github.repository == 'fyso-dev/agentic-framework'
+    needs: bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: fyso-runtime-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: fyso-runtime-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the canary runtime release and its manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          cd dist
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::revision must be a full commit SHA"; exit 1; }
+          channel=fyso-runtime-canary
+          tag="fyso-runtime-${REVISION:0:12}"
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            # Already published (by main or an earlier canary): point at its assets as they are.
+            gh release download "$tag" --pattern runtime-manifest.json --clobber
+            jq -e --arg revision "$REVISION" '.frameworkRevision == $revision' runtime-manifest.json >/dev/null
+          else
+            base="https://github.com/$GH_REPO/releases/download/$tag"
+            for platform in windows linux macos; do
+              for arch in x64 arm64; do
+                asset="fyso-runtime-$platform-$arch.zip"
+                sha256sum -c "$asset.sha256" >&2
+                jq -n --arg platform "$platform" --arg arch "$arch" --arg url "$base/$asset" \
+                  --arg sha256 "$(cut -d' ' -f1 "$asset.sha256")" \
+                  '{platform:$platform,architecture:$arch,url:$url,sha256:$sha256}'
+              done
+            done | jq -s --arg version "$tag" --arg revision "$REVISION" \
+              '{schemaVersion:1,version:$version,frameworkRevision:$revision,assets:.}' > runtime-manifest.json
+            gh release create "$tag" runtime-manifest.json fyso-runtime-*.zip* \
+              --target "$REVISION" --title "Fyso runtime ${REVISION:0:12}" \
+              --latest=false --notes "Versioned runtimes for Windows, Linux and macOS, for framework revision $REVISION."
+          fi
+          if gh release view "$channel" --json tagName >/dev/null 2>&1; then
+            gh release upload "$channel" runtime-manifest.json --clobber
+          else
+            gh release create "$channel" runtime-manifest.json --target "$REVISION" \
+              --prerelease --latest=false --title "Canary Fyso runtime manifest" \
+              --notes "Points to the runtime the newest Fyso Canary desktop build was made from (D114)."
           fi

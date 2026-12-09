@@ -649,6 +649,29 @@ class BizDistributionTests(DistBase):
         self.assertEqual((c / "state/memory/Global/MEMORY.md").read_text(), "# Global memory\n")
         self.assertIn("Mkt Agent", (p / "project/bots/team.yaml").read_text())
 
+    def test_preview_identifies_moves_from_both_committed_rosters(self):
+        p, pe = self.publisher, self.publisher_env
+        write(p, "project/distribution.yaml", "repo: biz\n")
+        write(p, "project/bots/team.yaml",
+              "bots: [{name: Snapshot}, {name: Declared}, {name: Deleted}, {name: Stays}]\n")
+        self.commit(p, pe, "First roster")
+        self.run_dist(p, pe, "publish")
+
+        write(p, "project/bots/team.yaml",
+              "bots: [{name: Snapshot}, {name: Declared, team: Platform}, {name: Stays}]\n")
+        write(p, "state/bots/team.yaml", "bots: [{name: Snapshot, team: Marketing}]\n")
+        self.commit(p, pe, "Move two bots and delete one")
+        _, report = self.dry_run(p, pe, "--json")
+        self.assertEqual(report["bots"]["moved"], [
+            {"name": "Declared", "team": "Platform"},
+            {"name": "Snapshot", "team": "Marketing"},
+        ])
+        self.assertEqual(report["bots"]["removed"], ["Declared", "Deleted", "Snapshot"])
+        human = self.dry_run(p, pe)[0].stdout
+        self.assertIn("Bots moved to teams (2):\n  Declared → Platform\n  Snapshot → Marketing", human)
+        self.assertIn("Bots removed (1):\n  Deleted", human)
+        self.assertEqual(self.biz.setup["version"], "v1")
+
     def test_preview_identifies_an_agent_when_only_its_icon_color_changes(self):
         p, pe = self.publisher, self.publisher_env
         appearance = "state/bots/appearance.json"

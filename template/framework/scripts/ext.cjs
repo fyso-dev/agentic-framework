@@ -8,6 +8,7 @@
 //   node framework/scripts/ext.cjs apply <add|update|remove|recover> <id> [-- -d key=value ...]   prints JSON
 //                                  (no arguments: MODE and ID from the environment, as Dagu passes them)
 //   node framework/scripts/ext.cjs configured <id>                                               prints JSON
+//   node framework/scripts/ext.cjs follow <ref>       every catalog follows <ref> (§8), one commit
 //   node framework/scripts/ext.cjs remove <id> | list | search [text] | refresh | activate
 const fs = require('node:fs');
 const path = require('node:path');
@@ -366,6 +367,24 @@ function configured([id] = []) {
   console.log(JSON.stringify({missing: ext.missing(id), check: ext.doctor(id)}));
 }
 
+/**
+ * `ext.cjs follow <ref>`: every catalog of project/marketplaces.yaml follows the branch or tag
+ * `ref`, so `ext:add`, `ext:update` and the panel install and update each extension at that ref of
+ * its repo when it has one (marketplace.cjs). One commit of that file only. A desktop app built for
+ * a channel (D114, canary) runs it when it creates an environment.
+ */
+function follow([ref] = []) {
+  const {followText, validRef} = require('./marketplace.cjs');
+  if (!validRef(ref)) fail('Usage: ext.cjs follow <branch or tag>');
+  const file = 'project/marketplaces.yaml';
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, followText(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null, ref));
+  git(['add', '--', file], {out: 2});
+  if (git(['diff', '--cached', '--quiet', '--', file], {check: false}) !== 0) {
+    git(['commit', '-q', '-m', `ext: follow ${ref}`, '--', file], {out: 2});
+  }
+}
+
 async function applyThroughConnector([mode = process.env.MODE, id = process.env.ID, ...rest]) {
   if (rest.length) fail('Options for extension installation require a terminal');
   const port = process.env.FYSO_HTTP_PORT;
@@ -390,7 +409,7 @@ async function applyThroughConnector([mode = process.env.MODE, id = process.env.
   });
 }
 
-module.exports = {add, apply, update, remove, configured, refresh, activate, slots};
+module.exports = {add, apply, update, remove, configured, refresh, activate, slots, follow};
 if (require.main === module) void (async()=>{
   try {
     const [operation, ...argv] = process.argv.slice(2);
@@ -402,11 +421,12 @@ if (require.main === module) void (async()=>{
     }
     else if (operation === 'configured') configured(argv);
     else if (operation === 'remove') remove(argv);
+    else if (operation === 'follow') follow(argv);
     else if (operation === 'list') node(['framework/scripts/ext-lifecycle.cjs', 'list']);
     else if (operation === 'search') node(['framework/scripts/marketplace.cjs', 'search', ...argv]);
     else if (operation === 'refresh') refresh();
     else if (operation === 'activate') activate();
-    else fail('Usage: ext.cjs <add|update|apply|configured|remove|list|search|refresh|activate>');
+    else fail('Usage: ext.cjs <add|update|apply|configured|follow|remove|list|search|refresh|activate>');
   } catch (error) {
     console.error(`error: ${error.message}`);
     process.exitCode = 1;
