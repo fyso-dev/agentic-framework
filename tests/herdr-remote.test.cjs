@@ -52,6 +52,30 @@ test("the tunnel's local socket lives in a fresh directory only this user can en
   }
 });
 
+test("a long TMPDIR still yields a private socket path ssh can bind", async () => {
+  const { tunnelSocketDir, privateSocket, tunnelArgv, SOCKET_PATH_MAX } = await load("tunnel.mjs");
+  const deep = path.join(home(), "x".repeat(60), "y".repeat(60));
+  fs.mkdirSync(deep, { recursive: true });
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = deep;
+  let socket;
+  try {
+    assert.equal(os.tmpdir(), deep);
+    socket = tunnelSocketDir();
+    assert.ok(Buffer.byteLength(socket) <= SOCKET_PATH_MAX, socket);
+    assert.ok(!socket.startsWith(deep), socket);
+    assert.equal(mode(path.dirname(socket)), 0o700);
+    assert.equal(privateSocket(socket), true);
+    assert.doesNotThrow(() => tunnelArgv({ target: "host", socket, remotePort: 2 }));
+    // A path past the limit never reaches ssh.
+    assert.throws(() => tunnelArgv({ target: "host", socket: path.join(deep, "fyso-tunnel-abcdef", "s"), remotePort: 2 }));
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+    if (socket) fs.rmSync(path.dirname(socket), { recursive: true, force: true });
+    finish(path.dirname(path.dirname(deep)));
+  }
+});
+
 function fakeSsh() {
   const children = [];
   const spawned = [];

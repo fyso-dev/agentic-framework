@@ -38,12 +38,29 @@ export function tunnelFiles(home, id) {
 const SOCKET_NAME = "s";
 
 /**
- * A new private directory for one supervisor's local socket: `mkdtemp` creates it (mode 0700, a name
- * nobody can claim first) under the system temp dir, which keeps the path short enough for a Unix
- * socket (about 100 bytes) whatever the Herdr home is.
+ * The longest Unix socket path, in bytes, ssh can bind: `sun_path` is 104 bytes on macOS (108 on
+ * Linux) including the terminating NUL. A longer `-L` path makes ssh exit 255 before it connects.
  */
-export function tunnelSocketDir() {
-  return join(mkdtempSync(join(tmpdir(), "fyso-tunnel-")), SOCKET_NAME);
+export const SOCKET_PATH_MAX = 103;
+const SOCKET_PREFIX = "fyso-tunnel-";
+/** A short base for the private directory when the system temp dir is too deep for a socket path. */
+const SHORT_TMP = "/tmp";
+
+/**
+ * A new private directory for one supervisor's local socket: `mkdtemp` creates it (mode 0700, a name
+ * nobody can claim first) under the system temp dir, or under `/tmp` when a long TMPDIR would push the
+ * socket path past SOCKET_PATH_MAX. The private directory keeps the isolation either way.
+ */
+export function tunnelSocketDir(base = tmpdir()) {
+  // mkdtemp appends six characters to the prefix.
+  const length = (dir) => Buffer.byteLength(join(dir, `${SOCKET_PREFIX}XXXXXX`, SOCKET_NAME));
+  const parent = length(base) <= SOCKET_PATH_MAX ? base : SHORT_TMP;
+  const socket = join(mkdtempSync(join(parent, SOCKET_PREFIX)), SOCKET_NAME);
+  if (Buffer.byteLength(socket) > SOCKET_PATH_MAX) {
+    rmSync(dirname(socket), { recursive: true, force: true });
+    throw new Error("socket path too long");
+  }
+  return socket;
 }
 
 /**
@@ -67,7 +84,7 @@ export function privateSocket(socket) {
  */
 export function tunnelArgv({ target, socket, remotePort }) {
   if (!TARGET.test(target ?? "") || target.startsWith("-")) throw new Error("ssh target");
-  if (typeof socket !== "string" || !isAbsolute(socket) || /[:\s]/.test(socket)) throw new Error("socket");
+  if (typeof socket !== "string" || !isAbsolute(socket) || /[:\s]/.test(socket) || Buffer.byteLength(socket) > SOCKET_PATH_MAX) throw new Error("socket");
   if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) throw new Error("port");
   return ["-N", "-L", `${socket}:127.0.0.1:${remotePort}`, "-v",
     "-o", "StreamLocalBindUnlink=yes", "-o", "StreamLocalBindMask=0177",
@@ -171,7 +188,7 @@ const realDeps = {
   socket: tunnelSocketDir,
   /** Removes the private directory of a socket made by `tunnelSocketDir`, and nothing else. */
   dropSocket(socket) {
-    if (privateSocket(socket) && basename(dirname(socket)).startsWith("fyso-tunnel-")) rmSync(dirname(socket), { recursive: true, force: true });
+    if (privateSocket(socket) && basename(dirname(socket)).startsWith(SOCKET_PREFIX)) rmSync(dirname(socket), { recursive: true, force: true });
   },
 };
 
