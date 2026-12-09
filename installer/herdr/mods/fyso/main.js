@@ -807,8 +807,11 @@ export default class Fyso extends View {
     if (!this.allows(project, "app:omb")) return this.lockedNotice("app:omb");
     cx.spawn(async (cx) => {
       const name = `${this.t("message")} · ${bot.name}`;
-      if (project.machine || !(await botChatConfig())) {
-        notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
+      // Without `framework:shell` and no open space, the chat's space can only start with a command
+      // (Herdr's space.new takes no mod): the message helper, as without herdr-chat.
+      const viewerOnly = !this.projectSpaces(project).length && !this.hostAllows(project, "shell");
+      if (project.machine || viewerOnly || !(await botChatConfig())) {
+        if (!viewerOnly) notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
         this.openTab(cx, project, name,
           messageTab(project, bot.id, this.t("messagePrompt"), this.t("actionUnavailable"), this.t("closeTab")), null, null, true);
         return;
@@ -850,18 +853,29 @@ export default class Fyso extends View {
   /**
    * A tab of the environment's space. `local` is for tabs that run this computer's helper (workflow
    * logs, bot messages): a remote environment's go to a local companion space, since its own space
-   * runs on the other machine.
+   * runs on the other machine. Herdr's space.new always starts a terminal, so a space this creates
+   * for a viewer (the companion, or any space without `framework:shell`) starts with the viewer's
+   * own command and holds no interactive terminal.
    */
   openTab(cx, project, name, argv, task, modTab, local = false) {
     const companion = local && project.machine;
     cx.spawn(async (cx) => {
       const projectSpaces = this.projectSpaces(project);
-      const space = companion ? await this.companionSpace(cx, project) : this.spaceId
+      const folder = companion ? appHome() : project.folder;
+      const viewer = !modTab && argv && (companion || !this.hostAllows(project, "shell"));
+      let space = companion ? this.companionSpace(project) : this.spaceId
         ? projectSpaces.find(({ id }) => id === this.spaceId)
-        : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project);
-      if (space) {
+        : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project) ?? projectSpaces[0];
+      if (!space && viewer) {
+        space = await this.viewerSpace(cx, companion ? `${project.name} (local)` : name,
+          folder, companion ? "" : project.machine ?? "", name, argv, task);
+        if (space) {
+          if (this.overlay) closeOverlay(this.overlay);
+          return;
+        }
+      } else if (space) {
         const before = new Set(space.tabs.map(({ id }) => id));
-        run("tab.new", { space: space.id, folder: companion ? appHome() : project.folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
+        run("tab.new", { space: space.id, folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const current = spaces().find(({ id }) => id === space.id);
           const opened = current?.tabs.find((tab) => tab.name === name && !before.has(tab.id));
@@ -877,15 +891,21 @@ export default class Fyso extends View {
     });
   }
 
-  /** The local terminal space of a remote environment ("<name> (local)"), created once. */
-  async companionSpace(cx, project) {
+  /** The local space of a remote environment ("<name> (local)"), once a viewer created it. */
+  companionSpace(project) {
     const name = `${project.name} (local)`;
-    const find = () => spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
-    if (!find()) {
-      run("space.new", { name, folder: appHome(), machine: "" });
-      for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
-    }
-    return find();
+    return spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
+  }
+
+  /** A space whose first and only process is `argv` (a log viewer, the message helper); its tab is `tab`. */
+  async viewerSpace(cx, name, folder, machine, tab, argv, task) {
+    const find = () => spaces().find((space) => (space.machine || "") === machine && space.name === name && space.folder === folder);
+    run("space.new", { name, folder, machine, argv, ...(task ? { task } : {}) });
+    for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
+    const space = find();
+    const first = space?.tabs?.[0];
+    if (first && first.name !== tab) run("tab.rename", { id: first.id, name: tab });
+    return space;
   }
 
   /**

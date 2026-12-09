@@ -297,7 +297,7 @@ department and offers "Cambiar de cuenta" and "Cerrar sesión".
 | Procesos, Registros, process logs | `framework:machine:read` |
 | Start, stop, restart | `framework:machine:write` |
 | New agent, roles, doctor, engine fix | `framework:shell` |
-| Opening the environment's space | `framework:shell` (Herdr's `space.new` always starts a terminal on the space's machine; without it Home opens as a mod window, with no space, terminal or agent) |
+| Opening the environment's space | `framework:shell` (Herdr's `space.new` always starts a terminal on the space's machine; without it Home opens as a mod window, with no space, terminal or agent; a viewer opened without it (process or workflow logs, the bot message helper) gets a space whose first and only process is that viewer, never a shell) |
 
 The last three rows follow the freedom policy only when Biz sends one, and `:ask` counts
 as granted (the click is the ask). They are UI policy: the shell runs as the OS user, so the

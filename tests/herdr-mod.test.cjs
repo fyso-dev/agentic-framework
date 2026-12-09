@@ -398,6 +398,73 @@ test("opening a new remote environment starts a terminal only with framework:she
   }
 });
 
+test("without framework:shell a viewer opens in a space that starts with the viewer, never a shell", async () => {
+  const vm = require("node:vm");
+  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+    .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
+  for (const machine of [undefined, "box"]) {
+    const commands = [];
+    const notices = [];
+    const created = [];
+    const project = { id: "r", folder: "/env", name: "Env", machine, engine: "claude", state: "running",
+      panelUrl: "http://panel.env-8434.localhost:8434" };
+    const Fyso = vm.runInNewContext(sources.join("\n") + "\nFyso", {
+      View: class {},
+      Map, Set,
+      appHome: () => "/app-home",
+      json: JSON.parse,
+      readTextFile: async () => JSON.stringify({ host: "h", providers: ["omb"] }),
+      randomUUID: () => "chat-id",
+      spaces: () => created,
+      panes: () => [],
+      notify: (notice) => notices.push(notice),
+      openOverlay: () => {},
+      closeOverlay: () => {},
+      run(name, args) {
+        commands.push({ name, args });
+        // Herdr's space.new always starts a terminal: the given argv, else the machine's shell.
+        if (name === "space.new") created.push({ id: `s${created.length}`, name: args.name, folder: args.folder,
+          machine: args.machine, tabs: [{ id: `t${created.length}`, name: "auto", terminal: args.argv ?? ["$SHELL"] }] });
+        if (name === "tab.rename") created.flatMap((space) => space.tabs).find((tab) => tab.id === args.id).name = args.name;
+      },
+    });
+    const view = new Fyso();
+    view.projectSpaces = () => created.filter((space) => space.folder === project.folder);
+    view.t = (key) => key;
+    view.accessOf = () => ({ state: "signed-in", capabilities: ["app:panel", "app:omb", "framework:machine:read"], policy: {} });
+    const pending = [];
+    const cx = { spawn: (job) => pending.push(job(cx)), sleep: async () => {} };
+    if (!machine) {
+      // Home's process logs with no space open: the log viewer is the space's first process.
+      view.openTab(cx, project, "logs · api", vm.runInNewContext("(...a) => a", {})("node", "services.mjs", "process-log", "api"));
+      while (pending.length) await Promise.all(pending.splice(0));
+      const space = commands.find(({ name }) => name === "space.new").args;
+      assert.deepEqual(Array.from(space.argv), ["node", "services.mjs", "process-log", "api"]);
+      assert.equal(space.folder, "/env");
+      assert.equal(created[0].tabs[0].name, "logs · api");
+    }
+    view.openBotChat(cx, project, { id: "bot-1", name: "Builder" });
+    while (pending.length) await Promise.all(pending.splice(0));
+    const spacesNew = commands.filter(({ name }) => name === "space.new").map(({ args }) => args);
+    for (const args of spacesNew) assert.ok(Array.isArray(args.argv) || args.argv?.length, "every new space starts with a viewer");
+    if (machine) {
+      // The remote chat's local companion space starts with the message helper, with no extra shell tab.
+      assert.equal(spacesNew.length, 1);
+      assert.equal(spacesNew[0].name, "Env (local)");
+      assert.deepEqual(Array.from(spacesNew[0].argv.slice(-4)), ["message", "bot-1", "", "actionUnavailable"]);
+      assert.equal(commands.some(({ name }) => name === "tab.new"), false);
+      assert.equal(created[0].tabs.length, 1);
+    } else {
+      // The existing viewer space takes the chat as a tab: no second space, no shell.
+      assert.equal(spacesNew.length, 1);
+      const tab = commands.find(({ name }) => name === "tab.new")?.args;
+      assert.equal(tab?.space, created[0].id);
+      assert.ok(tab.argv || tab.mod);
+    }
+    assert.equal(notices.some((notice) => notice.title === "access.locked"), false);
+  }
+});
+
 test("design data: roster identity, usage days, elapsed time, chips and palette filter", async () => {
   const lib = await load();
   const [bot] = lib.botRoster({ bots: [{ id: "a", name: "Chief", title: "", description: "Does things", color: "chrome",
