@@ -47,18 +47,25 @@ const SOCKET_PREFIX = "fyso-tunnel-";
 const SHORT_TMP = "/tmp";
 
 /**
+ * Whether ssh can take `socket` as the local end of `-L <socket>:host:port`: absolute, no `:` (the
+ * forward separator) or whitespace, and short enough for `sun_path`.
+ */
+function sshSocketPath(socket) {
+  return typeof socket === "string" && isAbsolute(socket) && !/[:\s]/.test(socket) && Buffer.byteLength(socket) <= SOCKET_PATH_MAX;
+}
+
+/**
  * A new private directory for one supervisor's local socket: `mkdtemp` creates it (mode 0700, a name
- * nobody can claim first) under the system temp dir, or under `/tmp` when a long TMPDIR would push the
- * socket path past SOCKET_PATH_MAX. The private directory keeps the isolation either way.
+ * nobody can claim first) under the system temp dir, or under `/tmp` when the TMPDIR socket path would
+ * be one ssh rejects (too long, `:` or whitespace). The private directory keeps the isolation either way.
  */
 export function tunnelSocketDir(base = tmpdir()) {
   // mkdtemp appends six characters to the prefix.
-  const length = (dir) => Buffer.byteLength(join(dir, `${SOCKET_PREFIX}XXXXXX`, SOCKET_NAME));
-  const parent = length(base) <= SOCKET_PATH_MAX ? base : SHORT_TMP;
+  const parent = sshSocketPath(join(base, `${SOCKET_PREFIX}XXXXXX`, SOCKET_NAME)) ? base : SHORT_TMP;
   const socket = join(mkdtempSync(join(parent, SOCKET_PREFIX)), SOCKET_NAME);
-  if (Buffer.byteLength(socket) > SOCKET_PATH_MAX) {
+  if (!sshSocketPath(socket)) {
     rmSync(dirname(socket), { recursive: true, force: true });
-    throw new Error("socket path too long");
+    throw new Error("socket path");
   }
   return socket;
 }
@@ -84,7 +91,7 @@ export function privateSocket(socket) {
  */
 export function tunnelArgv({ target, socket, remotePort }) {
   if (!TARGET.test(target ?? "") || target.startsWith("-")) throw new Error("ssh target");
-  if (typeof socket !== "string" || !isAbsolute(socket) || /[:\s]/.test(socket) || Buffer.byteLength(socket) > SOCKET_PATH_MAX) throw new Error("socket");
+  if (!sshSocketPath(socket)) throw new Error("socket");
   if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) throw new Error("port");
   return ["-N", "-L", `${socket}:127.0.0.1:${remotePort}`, "-v",
     "-o", "StreamLocalBindUnlink=yes", "-o", "StreamLocalBindMask=0177",

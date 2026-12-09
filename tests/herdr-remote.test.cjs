@@ -76,6 +76,26 @@ test("a long TMPDIR still yields a private socket path ssh can bind", async () =
   }
 });
 
+test("a short TMPDIR with a space or ':' still yields a socket path ssh accepts", async () => {
+  const { tunnelSocketDir, privateSocket, tunnelArgv } = await load("tunnel.mjs");
+  for (const name of ["a b", "a:b"]) {
+    const base = home();
+    const odd = path.join(base, name);
+    fs.mkdirSync(odd);
+    let socket;
+    try {
+      assert.throws(() => tunnelArgv({ target: "host", socket: path.join(odd, "fyso-tunnel-abcdef", "s"), remotePort: 2 }));
+      socket = tunnelSocketDir(odd);
+      assert.ok(!socket.startsWith(odd), socket);
+      assert.equal(privateSocket(socket), true);
+      assert.doesNotThrow(() => tunnelArgv({ target: "host", socket, remotePort: 2 }));
+    } finally {
+      if (socket) fs.rmSync(path.dirname(socket), { recursive: true, force: true });
+      finish(base);
+    }
+  }
+});
+
 function fakeSsh() {
   const children = [];
   const spawned = [];
