@@ -31,7 +31,7 @@ powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://git
 
 ## Download
 
-Every change to this folder on `main` replaces the prerelease **desktop-preview** on the repository's Releases page (`.github/workflows/desktop-release.yml`). There is one file per system:
+Every change to this folder on `main` replaces the release **desktop-latest** on the repository's Releases page (`.github/workflows/desktop-release.yml`; it is never marked as the repository's latest release, which is the framework's). There is one file per system:
 
 | System | File | The environments run |
 | --- | --- | --- |
@@ -40,36 +40,38 @@ Every change to this folder on `main` replaces the prerelease **desktop-preview*
 | macOS Intel | `Fyso-*-x64.dmg` (`.zip` too) | natively, confined with Seatbelt |
 | Windows x64 | `Fyso-Setup-*-x64.exe` | natively on Windows 11 |
 
-The builds are not signed with a certificate.
+The macOS app and disk image are signed with a Developer ID certificate and notarized by Apple (see [Signing](#signing)); the Windows installer and the Linux packages are not signed.
 
-Each build also stays in a permanent prerelease **desktop-v\<version>** (for example `desktop-v0.1.11`) with the same packages and no update feeds: `desktop-preview` loses its files at the next build, and package managers need an address that never changes (D106).
+Each build also stays in a permanent release **desktop-v\<version>** (for example `desktop-v0.1.11`) with the same packages and no update feeds: `desktop-latest` loses its files at the next build, and package managers need an address that never changes (D106).
+
+Apps installed before the rename (D110) read `desktop-preview`. Until they have updated once, the publish script (`scripts/publish-release.sh`) also replaces `desktop-preview` with the same files, a migration mirror to remove later.
 
 `main` is the stable line. Work in progress is integrated on the rolling branch **canary**: `main` plus in-progress branches merged into it by hand, never merged back into `main`; each change reaches `main` only through its own pull request. `main` carries only the automation that GitHub must find on the default branch: `.github/workflows/canary-sync.yml` (daily at 06:00 UTC, on every push to `main` and on dispatch) checks out `canary`, merges `main` into it with `main`'s `scripts/canary-sync.sh`, pushes it, and dispatches `desktop-canary.yml` on `canary` (`gh workflow run desktop-canary.yml --ref canary`), so `canary`'s version of that workflow tests canary and publishes the "Fyso Canary" app. GitHub lists a dispatchable workflow only when it exists on the default branch, so `main` keeps `desktop-canary.yml` too ([Canary channel](#canary-channel)).
 
 ### Windows Package Manager
 
-`winget install Fyso.Desktop` installs the Windows installer of a `desktop-v<version>` release. The manifests live in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/f/Fyso/Desktop); each version is a pull request there that points to its permanent release's `Fyso-Setup-<version>-x64.exe` and its SHA-256, and Microsoft's pipeline validates and scans it before merging. A file downloaded by winget carries no browser download mark, so SmartScreen does not stop it, though the installer is still unsigned. After installing, the app updates itself from `desktop-preview` as any other Windows install does; winget shows the version it installed until the manifest for a newer one is merged.
+`winget install Fyso.Desktop` installs the Windows installer of a `desktop-v<version>` release. The manifests live in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/f/Fyso/Desktop); each version is a pull request there that points to its permanent release's `Fyso-Setup-<version>-x64.exe` and its SHA-256, and Microsoft's pipeline validates and scans it before merging. A file downloaded by winget carries no browser download mark, so SmartScreen does not stop it, though the installer is still unsigned. After installing, the app updates itself from `desktop-latest` as any other Windows install does; winget shows the version it installed until the manifest for a newer one is merged.
 
 ### Updates
 
-The installed app checks the `desktop-preview` release for a newer build 15 seconds after it starts and every six hours (D105, `src/main/updates.ts`). Each release build has its own version, `0.1.<run number>` of `desktop-release.yml`; local and pull-request packages stay `0.0.0` and never check. The release carries electron-builder's update feeds next to the packages (`latest.yml`, `latest-linux.yml`, `latest-mac.yml` with both macOS architectures, and the `.blockmap` files for differential downloads), and the app reads them with electron-updater from the address in `electron-builder.yml`'s `publish`.
+The installed app checks the `desktop-latest` release for a newer build 15 seconds after it starts and every six hours (D105, `src/main/updates.ts`). Each release build has its own version, `0.1.<run number>` of `desktop-release.yml`; local and pull-request packages stay `0.0.0` and never check. The release carries electron-builder's update feeds next to the packages (`latest.yml`, `latest-linux.yml`, `latest-mac.yml` with both macOS architectures, and the `.blockmap` files for differential downloads; the macOS disk image is not in the feed, the updater reads the zip), and the app reads them with electron-updater from the address in `electron-builder.yml`'s `publish`.
 
 | Package | What the app does |
 | --- | --- |
 | Windows installer, AppImage, macOS signed with a Developer ID | Downloads the new version in the background; "Reiniciar y actualizar" in the window or the tray installs it (or it installs on quit). |
-| `.deb`, macOS without a certificate | Says "Hay una versión nueva" and "Descargar" opens the release page. Squirrel.Mac refuses a new bundle that is not signed by the same team (seen with an ad hoc build: "code failed to satisfy specified code requirement(s)"), so an unsigned Mac app never downloads it. |
+| `.deb`, a macOS app installed from an unsigned (ad hoc) build | Says "Hay una versión nueva" and "Descargar" opens the release page. Squirrel.Mac refuses a new bundle that is not signed by the same team (seen with an ad hoc build: "code failed to satisfy specified code requirement(s)"), so an unsigned Mac app never downloads it. |
 
 A download or install that fails falls back to the release page for the rest of the session. Only the feed request leaves the computer.
 
 ### Opening an unsigned build
 
-**macOS** (13 Ventura or later). Apple's steps for an app it cannot verify ([Apple Support](https://support.apple.com/en-us/102445)):
+Released macOS builds are signed with Developer ID but not notarized, so macOS 15 and later also ask for these steps on first open; they apply as well to the ad hoc builds of forks and pull requests. **macOS** (13 Ventura or later). Apple's steps for an app it cannot verify ([Apple Support](https://support.apple.com/en-us/102445)):
 
 1. Open the `.dmg`, drag Fyso to Applications and open it. macOS says it cannot verify the app: click **Done**.
 2. Open **System Settings > Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the message about Fyso. The button is there for about an hour after the first attempt.
 3. Click **Open** and enter your login password if asked. Fyso is then an exception, and opens normally from now on.
 
-Since macOS 15, Control-click > Open no longer skips this. The browser marks the download with the quarantine attribute, which is what makes macOS ask. The macOS builds are signed ad hoc (no certificate), which an Apple silicon Mac needs to run them at all. If macOS instead says the app "is damaged and can't be opened", the step above is not offered; removing the quarantine attribute in Terminal opens it (`xattr -dr com.apple.quarantine /Applications/Fyso.app`). Neither dialog has been seen on a person's Mac yet: CI builds are never quarantined.
+Since macOS 15, Control-click > Open no longer skips this. The browser marks the download with the quarantine attribute, which is what makes macOS ask. Those builds are signed ad hoc (no certificate), which an Apple silicon Mac needs to run them at all. If macOS instead says the app "is damaged and can't be opened", the step above is not offered; removing the quarantine attribute in Terminal opens it (`xattr -dr com.apple.quarantine /Applications/Fyso.app`). Neither dialog has been seen on a person's Mac yet: CI builds are never quarantined.
 
 **Windows** (11 or later, x64). If SmartScreen shows "Windows protected your PC" when you run the installer, click **More info**, then **Run anyway**. The installer puts Fyso in your account only (`%LOCALAPPDATA%\Programs`) and needs no administrator rights.
 
@@ -83,7 +85,7 @@ Since macOS 15, Control-click > Open no longer skips this. The browser marks the
 | Packages | `Fyso-*`, `fyso_*.deb` | `Fyso-Canary-*`, `fyso-canary_*.deb` (package `fyso-canary`) |
 | Data folder (`environments.json`, Chromium profile, single-instance lock) | `Fyso` | `Fyso Canary` |
 | install.py state (`projects.txt`, lock, Dagu home) under `XDG_STATE_HOME` | `fyso` | `fyso-canary` |
-| Update feed | `desktop-preview` | `desktop-canary` |
+| Update feed | `desktop-latest` | `desktop-canary` |
 | Runtime bundle manifest | `fyso-runtime-current` | `fyso-runtime-<sha>`, the versioned release of the build's own commit (`fyso-runtime-canary` points at the newest) |
 | Template of new environments | the runtime's revision, or `main` | the exact commit the build was made from |
 | Extensions of its environments (Fyso Business included) | each one's latest release | each one's `canary` branch when its repo has one (`ext:follow canary`), else its latest release |
@@ -111,9 +113,9 @@ FYSO_CHANNEL=canary FYSO_HOME="$PWD/.data/canary-home" mise -C installer/desktop
 
 A local package bakes the checkout's HEAD. Push that commit before creating environments with the package, because install.py can only fetch a commit that GitHub has. Its runtime manifest must also be published for that commit. A development run (`mise run app`) also reads `FYSO_CHANNEL`, `FYSO_CANARY_TEMPLATE_REF` and `FYSO_CANARY_EXTENSION_REF` from the environment.
 
-Publish one: run **Desktop app canary release** (`.github/workflows/desktop-canary.yml`) with the `ref` to build (default `canary`). It resolves the ref to one commit, builds the runtime bundles of that commit and points `fyso-runtime-canary` at them (`runtime-bundle.yml`). It reuses the versioned `fyso-runtime-<sha>` release when that commit already has one. Then it builds and smoke-runs every system with `desktop.yml` and `FYSO_CHANNEL=canary`. With `live` (the default), the packages are built after that runtime is published, and each system creates an environment from its installed package through it. Then it replaces the rolling prerelease **desktop-canary**, which is never marked latest and has no permanent `desktop-v*` copy (`scripts/publish-preview.sh --canary`). Canary versions are `0.<days since 2026-01-01>.<seconds of the UTC day / 2>`, so they grow whoever publishes, and the installed canary compares them only with its own feed.
+Publish one: run **Desktop app canary release** (`.github/workflows/desktop-canary.yml`) with the `ref` to build (default `canary`). It resolves the ref to one commit, builds the runtime bundles of that commit and points `fyso-runtime-canary` at them (`runtime-bundle.yml`). It reuses the versioned `fyso-runtime-<sha>` release when that commit already has one. Then it builds and smoke-runs every system with `desktop.yml` and `FYSO_CHANNEL=canary`. With `live` (the default), the packages are built after that runtime is published, and each system creates an environment from its installed package through it. Then it replaces the rolling prerelease **desktop-canary**, which is never marked latest and has no permanent `desktop-v*` copy (`scripts/publish-release.sh --canary`). Canary versions are `0.<days since 2026-01-01>.<seconds of the UTC day / 2>`, so they grow whoever publishes, and the installed canary compares them only with its own feed.
 
-**Canary sync.** `.github/workflows/canary-sync.yml` keeps `canary` current: daily at 06:00 UTC, on every push to `main` and on dispatch, it merges `main` into `canary` (`main`'s `scripts/canary-sync.sh`, run in the `canary` checkout, `--no-ff`) and pushes. When only the built panel (`template/framework/panel/dist`) conflicts, the sync rebuilds it and commits it; a failed rebuild counts as a conflict. Any other conflict pushes nothing and opens or updates the issue "canary: conflict merging main" (label `canary`), which lists the files and the `main` commit. Resolve it by hand on `canary`. Then the sync dispatches this publication on `canary`, which first runs `framework-checks.yml` on the commit. A failure opens "canary: tests failing". Each issue closes on the next run that does not have the problem. A push to `main` that `canary` already contains runs nothing. The daily and dispatched runs test and publish `canary` even without a new merge, so branches merged into it by hand are published too. fyso-ext-biz has the same sync for its own `canary`. The icon is regenerated with `python3 installer/desktop/scripts/canary-icon.py`, which is deterministic. macOS canary builds are not notarized yet, the same as stable.
+**Canary sync.** `.github/workflows/canary-sync.yml` keeps `canary` current: daily at 06:00 UTC, on every push to `main` and on dispatch, it merges `main` into `canary` (`main`'s `scripts/canary-sync.sh`, run in the `canary` checkout, `--no-ff`) and pushes. When only the built panel (`template/framework/panel/dist`) conflicts, the sync rebuilds it and commits it; a failed rebuild counts as a conflict. Any other conflict pushes nothing and opens or updates the issue "canary: conflict merging main" (label `canary`), which lists the files and the `main` commit. Resolve it by hand on `canary`. Then the sync dispatches this publication on `canary`, which first runs `framework-checks.yml` on the commit. A failure opens "canary: tests failing". Each issue closes on the next run that does not have the problem. A push to `main` that `canary` already contains runs nothing. The daily and dispatched runs test and publish `canary` even without a new merge, so branches merged into it by hand are published too. fyso-ext-biz has the same sync for its own `canary`. The icon is regenerated with `python3 installer/desktop/scripts/canary-icon.py`, which is deterministic. macOS canary builds go through the same `desktop.yml` signing as stable's (D110): Developer ID signed, notarized when the `MACOS_NOTARY_*` secrets exist, and a published canary build fails without the certificate.
 
 ## What each system needs
 
@@ -157,8 +159,8 @@ mise -C installer/desktop run app       # run from source (set FYSO_HOME and XDG
 Pull requests run the Workbench launcher regression in Framework checks. The full Desktop
 matrix runs after relevant changes reach `main`, or when started manually. It runs the
 Desktop unit tests, type check, packaging and installed smoke tests on Linux, macOS and
-Windows. The release workflow runs the matrix before updating the preview. A push that
-rebuilds the preview also runs the packaged local create check on Windows. A manual run
+Windows. The release workflow runs the matrix before updating the release. A push that
+rebuilds the release also runs the packaged local create check on Windows. A manual run
 can exercise the packaged create and lifecycle check and the fake Fyso Business environment
 flow (`driver/live-create.ts` and `driver/live-biz.ts`).
 
@@ -247,10 +249,10 @@ HTML report local. They may contain the generated password of the disposable pan
 
 ## Signing
 
-Nothing is signed with a certificate today. The workflows are ready for it: when these repository secrets exist, electron-builder uses them, and when they do not, the build stays unsigned (macOS: ad hoc). A macOS build signed with a Developer ID updates itself ([Updates](#updates)); the app tells from its own signature at start.
+The macOS app and disk image released from `main` are signed with a Developer ID certificate (D110). Notarization is optional and off until the `MACOS_NOTARY_*` secrets exist: without it Gatekeeper still blocks the first open of a download (see [Opening an unsigned build](#opening-an-unsigned-build)); with it the download opens without extra steps. Either way the app updates itself ([Updates](#updates); it tells from its own signature at start). The release build (`desktop-release.yml`) fails on macOS when the certificate is missing (it only warns when the notarization key is missing), so a released disk image is never ad hoc signed. Without the secrets (forks, pull requests) the build stays ad hoc signed on macOS and unsigned on Windows, and is not notarized.
 
-| Secret | What |
-| --- | --- |
+electron-builder 26.18.1 signs with the hardened runtime and its default entitlements (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-validation`), notarizes the app with `@electron/notarize` (notarytool), only when `APPLE_API_KEY` (the `.p8` file's path), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set (all three `MACOS_NOTARY_*` secrets present), and staples it. The workflow writes the key to a private file under the runner's temp folder and removes it after. The disk image is signed (`dmg.sign`), then, when notarizing, notarized and stapled by the workflow with `notarytool` and `stapler`. The installed-package step checks that a signed app carries the `Developer ID Application` authority and a `TeamIdentifier` and that the disk image's signature verifies; `spctl` and `stapler validate` run only when notarized (`spctl` rejects an un-notarized app). The disk image is not in the update feeds (`dmg.writeUpdateInfo: false`), so stapling it changes no hash a feed carries.
+
 | `DESKTOP_MAC_CSC_LINK`, `DESKTOP_MAC_CSC_KEY_PASSWORD` | A "Developer ID Application" certificate (Apple Developer Program) as a base64 `.p12`, and its password. |
 | `DESKTOP_WIN_CSC_LINK`, `DESKTOP_WIN_CSC_KEY_PASSWORD` | A Windows code-signing certificate as a base64 `.pfx`, and its password. SmartScreen still warns until the certificate has a reputation. |
-| `DESKTOP_APPLE_ID`, `DESKTOP_APPLE_APP_SPECIFIC_PASSWORD`, `DESKTOP_APPLE_TEAM_ID` | macOS notarization, so Gatekeeper opens the app without the steps above. |
+| `MACOS_NOTARY_KEY_BASE64`, `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER_ID` | Optional. macOS notarization with an App Store Connect API key: the `.p8` file as base64, its key ID and the issuer ID. |

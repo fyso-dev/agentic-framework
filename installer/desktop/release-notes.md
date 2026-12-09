@@ -1,4 +1,4 @@
-**Preview build** of the Fyso desktop app, built from commit `@COMMIT@` on @DATE@. It is replaced by every change to the app on `main`. It is not signed with a certificate. The installed app checks this release for a newer build: on Windows and with the AppImage it downloads it and installs it when you restart; on macOS (until the app is signed) and with the `.deb` it says so and opens this page.
+**Fyso desktop app**, built from commit `@COMMIT@` on @DATE@. It is replaced by every change to the app on `main`. The macOS app is signed with a Developer ID certificate; the Windows installer and the Linux packages are not signed. The installed app checks this release for a newer build: on Windows, on macOS and with the AppImage it downloads it and installs it when you restart; with the `.deb` (and a macOS app installed before it was signed) it says so and opens this page.
 
 The app creates, starts and stops Fyso environments on this computer and brings environments from Fyso Business. How it works: [installer/desktop/README.md](https://github.com/fyso-dev/agentic-framework/blob/main/installer/desktop/README.md).
 
@@ -6,12 +6,12 @@ When creating an environment fails, "Que lo arregle {engine}" lets the AI engine
 
 ### macOS (Apple silicon: `Fyso-*-arm64.dmg`; Intel: `Fyso-*-x64.dmg`)
 
-1. Open the `.dmg` and drag Fyso to Applications. Open Fyso.
-2. macOS says it cannot verify the app. Click **Done**.
-3. Open **System Settings > Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the message about Fyso. The button stays there for about an hour after step 2.
-4. Click **Open**, and enter your login password if asked. Later launches open normally.
+Open the `.dmg` and drag Fyso to Applications. Open Fyso. The app is signed by the Developer ID of its publisher, but it is not notarized by Apple, so the first time macOS 15 or later may say it cannot verify the app. If it does:
 
-If macOS says instead that Fyso "is damaged and can't be opened", run `xattr -dr com.apple.quarantine /Applications/Fyso.app` in Terminal and open it again.
+1. Click **Done**, open **System Settings > Privacy & Security** and scroll to **Security**.
+2. Click **Open Anyway** next to the message about Fyso, then **Open** (enter your login password if asked). Fyso opens normally from then on.
+
+A copy of Fyso installed from an earlier unsigned build says it is not verified: replace it with this one.
 
 Needs macOS 13 (Ventura) or later, as Electron 45 does, and Apple's Command Line Tools (the app says so and how to install them). The first environment builds the web login from source once; on a CI runner the whole first create took about 2.5 minutes.
 
