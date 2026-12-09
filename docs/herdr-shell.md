@@ -571,7 +571,7 @@ The shell is generic over extensions; it has no code for any extension by name.
   (`#/extensions/<ext>/<page>`) and *Copiar enlace*.
 - **Slot C**: an extension ships `extensions/<ext>/herdr/<page>/` and declares `herdr: herdr/<page>`
   in its page file ([contract](extensions-contract.md#herdr-view-slot-c-d112)). `ext-views.mjs`
-  copies it to `mods/fyso-x-<ext>-<page>/` whenever the shell reads the extensions (content hash
+  copies it to `mods/fyso-x-<ext>-<page>-<env>/` whenever the shell reads the extensions (content hash
   compare, staging plus rename; copies of removed extensions are deleted only when their marker
   names this environment). The sidebar entry opens it as a tab with props
   `{ext, page, project, panelUrl, lang, host}`; `host` is the command prefix of `ext-host.mjs`, the

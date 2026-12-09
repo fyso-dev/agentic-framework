@@ -437,8 +437,10 @@ The folder is Herdr's own mod format as-is; there is no Fyso UI schema, and no p
 code is reused.
 
 **Install.** The Herdr shell syncs the folder into the Herdr app home as
-`mods/fyso-x-<ext>-<page>/` whenever it reads the project's extensions (every 30 s and when
-the person opens the page), so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
+`mods/fyso-x-<ext>-<page>-<env>/` (`<env>`: the first 8 hex digits of the environment id's SHA-256, so
+environments that install the same extension keep separate copies) whenever it reads the project's
+extensions (every 30 s and when the person opens the page), taking the pages the project's inventory
+(`extensions.cjs`) accepts, so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
 panel's installer all end in the same files. The copy is replaced only when its content differs, and a
 `.fyso-extension.json` marker (`{ext, page, version, project}`) records where it came from. When the
 extension is removed from the project, the shell removes its copies on the next read. Herdr hot-reloads

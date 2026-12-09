@@ -30,4 +30,3 @@ if [[ -z $repo ]]; then
 fi
 [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "$github: repo must be owner/repo, got '$repo'" >&2; exit 1; }
 node framework/scripts/github-auth.cjs check "gh:$repo"
-

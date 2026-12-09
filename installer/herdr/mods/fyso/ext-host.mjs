@@ -13,8 +13,9 @@
 // imports bots needs), the panel's access answer and the bot roster. Anything else is refused here.
 // Request bodies come from a private file under `<app home>/data/fyso/tmp/` (never argv), deleted at once.
 // Nothing here prints a cookie or a request body; answers are JSON on stdout.
-import { readFileSync, unlinkSync } from "node:fs";
+import { readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { gateway } from "./gateway.mjs";
 
 const EXT = /^[a-z][a-z0-9-]{1,30}$/;
@@ -124,7 +125,7 @@ export async function perform(env, [ext, op, ...args]) {
 }
 
 // Only when run as a program (the tests import `permitted` and `accessFrom`).
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     console.log(JSON.stringify(await perform(process.env, process.argv.slice(2))));
   } catch {

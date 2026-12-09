@@ -92,36 +92,63 @@ test("host CLI: a view reaches only its own extension, its workflows and the pan
   assert.equal(accessFrom({ status: 0, body: "" }).state, "unreachable");
 });
 
-test("installer: slot C views are copied only when declared and changed, and removed with their extension", async () => {
-  const { sync, herdrKey } = await load("ext-views.mjs");
-  assert.equal(herdrKey("name: x\nherdr: herdr/overview # native\n"), "herdr/overview");
-  assert.equal(herdrKey("name: x\n# herdr: herdr/overview\n"), null);
+test("installer: slot C views are copied only when declared and changed, kept per environment and removed with their extension", async () => {
+  const { sync, envKey } = await load("ext-views.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fyso-views-"));
-  try {
-    const root = path.join(dir, "project"), home = path.join(dir, "home");
+  const project = (name) => {
+    const root = path.join(dir, name);
     const put = (file, text) => { const p = path.join(root, file); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+    for (const file of ["extensions.cjs", "which.cjs"]) put(`framework/scripts/${file}`, fs.readFileSync(path.join(__dirname, "..", "template", "framework", "scripts", file)));
     put(".copier-answers.ext-biz.yml", "_commit: v1\n");
-    put("extensions/biz/pages/overview.yaml", "name: Biz\nurl: /extensions/biz/panel/index.html\nherdr: herdr/overview\n");
-    put("extensions/biz/pages/other.yaml", "name: O\nurl: /x.html\nherdr: herdr/elsewhere\n");
+    put("extensions/biz/panel/index.html", "<p>biz</p>\n");
+    put("extensions/biz/panel/other.html", "<p>other</p>\n");
+    // Quoted, as the inventory's YAML parser accepts it.
+    put("extensions/biz/pages/overview.yaml", "name: Biz\nurl: /extensions/biz/panel/index.html\nherdr: \"herdr/overview\"\n");
+    put("extensions/biz/pages/other.yaml", "name: O\nurl: /extensions/biz/panel/other.html\n");
     put("extensions/biz/herdr/overview/mod.json", "{}");
     put("extensions/biz/herdr/overview/main.js", "export default 1;\n");
     put("extensions/biz/herdr/overview/locales/es.json", "{}");
-    const first = sync({ root, home, id: "p1" });
-    assert.deepEqual(first.views, [{ ext: "biz", page: "overview", mod: "fyso-x-biz-overview", changed: true }]);
-    const mod = path.join(home, "mods", "fyso-x-biz-overview");
-    assert.ok(fs.existsSync(path.join(mod, "locales", "es.json")));
-    assert.equal(JSON.parse(fs.readFileSync(path.join(mod, ".fyso-extension.json"), "utf8")).project, "p1");
-    assert.equal(sync({ root, home, id: "p1" }).views[0].changed, false);
-    put("extensions/biz/herdr/overview/main.js", "export default 2;\n");
-    assert.equal(sync({ root, home, id: "p1" }).views[0].changed, true);
-    // Another environment's copies and unrelated mods are never removed.
-    fs.mkdirSync(path.join(home, "mods", "fyso-x-other-page"), { recursive: true });
-    fs.writeFileSync(path.join(home, "mods", "fyso-x-other-page", ".fyso-extension.json"), JSON.stringify({ project: "p2" }));
-    fs.mkdirSync(path.join(home, "mods", "chat"), { recursive: true });
-    fs.rmSync(path.join(root, ".copier-answers.ext-biz.yml"));
-    const gone = sync({ root, home, id: "p1" });
-    assert.deepEqual(gone, { views: [], removed: ["fyso-x-biz-overview"] });
-    assert.ok(fs.existsSync(path.join(home, "mods", "fyso-x-other-page")) && fs.existsSync(path.join(home, "mods", "chat")));
+    return { root, put };
+  };
+  try {
+    const home = path.join(dir, "Herdr App");
+    const p1 = project("one"), p2 = project("two");
+    const mod1 = `fyso-x-biz-overview-${envKey("p1")}`, mod2 = `fyso-x-biz-overview-${envKey("p2")}`;
+    assert.notEqual(mod1, mod2);
+    const first = sync({ root: p1.root, home, id: "p1" });
+    assert.deepEqual(first.views, [{ ext: "biz", page: "overview", mod: mod1, changed: true }]);
+    assert.equal(sync({ root: p2.root, home, id: "p2" }).views[0].mod, mod2);
+    const copy = (mod) => path.join(home, "mods", mod);
+    assert.ok(fs.existsSync(path.join(copy(mod1), "locales", "es.json")));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(copy(mod1), ".fyso-extension.json"), "utf8")).project, "p1");
+    assert.equal(sync({ root: p1.root, home, id: "p1" }).views[0].changed, false);
+    // Updating one environment's view leaves the other environment's copy as it was.
+    p2.put("extensions/biz/herdr/overview/main.js", "export default 2;\n");
+    assert.equal(sync({ root: p2.root, home, id: "p2" }).views[0].changed, true);
+    assert.equal(fs.readFileSync(path.join(copy(mod2), "main.js"), "utf8"), "export default 2;\n");
+    assert.equal(fs.readFileSync(path.join(copy(mod1), "main.js"), "utf8"), "export default 1;\n");
+    assert.equal(sync({ root: p1.root, home, id: "p1" }).views[0].changed, false);
+    // A page the inventory rejects hides the extension's views, as the inventory does.
+    p1.put("extensions/biz/pages/broken.yaml", "name: X\nurl: /x.html\n");
+    assert.deepEqual(sync({ root: p1.root, home, id: "p1" }), { views: [], removed: [mod1] });
+    fs.rmSync(path.join(p1.root, "extensions/biz/pages/broken.yaml"));
+    assert.equal(sync({ root: p1.root, home, id: "p1" }).views[0].changed, true);
+    // Uninstalling in one environment removes only its own copies; unrelated mods stay.
+    fs.mkdirSync(copy("chat"), { recursive: true });
+    fs.rmSync(path.join(p1.root, ".copier-answers.ext-biz.yml"));
+    assert.deepEqual(sync({ root: p1.root, home, id: "p1" }), { views: [], removed: [mod1] });
+    assert.ok(fs.existsSync(path.join(copy(mod2), "main.js")) && fs.existsSync(copy("chat")));
+    // Run as a program from a folder with a space (the Herdr app home), it still answers JSON.
+    const mods = path.join(home, "mods", "fyso");
+    fs.mkdirSync(mods, { recursive: true });
+    for (const file of ["ext-views.mjs", "ext-host.mjs", "gateway.mjs"]) fs.copyFileSync(path.join(modDir, file), path.join(mods, file));
+    const { spawnSync } = require("node:child_process");
+    const env = { ...process.env, FYSO_HERDR_HOME: home, FYSO_HERDR_ENV: "p2" };
+    const cli = spawnSync(process.execPath, [path.join(mods, "ext-views.mjs"), "sync"], { cwd: p2.root, env, encoding: "utf8" });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(JSON.parse(cli.stdout).views, [{ ext: "biz", page: "overview", mod: mod2, changed: false }]);
+    // The host CLI runs too: a malformed call fails instead of exiting 0 without an answer.
+    assert.equal(spawnSync(process.execPath, [path.join(mods, "ext-host.mjs"), "../evil", "access"], { env, encoding: "utf8" }).status, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

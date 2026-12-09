@@ -1,16 +1,21 @@
 // Slot C installer (docs/extensions-contract.md, "Herdr view"): copies each installed extension's
-// `extensions/<ext>/herdr/<page>/` mod folder into the Herdr app home as `mods/fyso-x-<ext>-<page>/`
-// and removes the copies of extensions that are gone from this project.
+// `extensions/<ext>/herdr/<page>/` mod folder into the Herdr app home as
+// `mods/fyso-x-<ext>-<page>-<env>/` (`<env>`: 8 hex of the environment id's SHA-256, so two
+// environments with the same extension never share a copy) and removes the copies of extensions that
+// are gone from this project.
 //
 //   node ext-views.mjs sync            (cwd: the project folder; FYSO_HERDR_HOME, FYSO_HERDR_ENV)
 //
 // Prints `{views: [{ext, page, mod, changed}], removed: [mod]}`. A page declares its view with
-// `herdr: herdr/<page>` in `extensions/<ext>/pages/<page>.yaml`; anything else is ignored. The copy
+// `herdr: herdr/<page>` in `extensions/<ext>/pages/<page>.yaml`, read and validated by the project's
+// own inventory (framework/scripts/extensions.cjs `pages`); an extension it rejects has no views. The copy
 // is replaced only when the folder's content hash differs (the marker `.fyso-extension.json` keeps
 // it), through a staging folder and a rename, so Herdr's hot reload never sees a half-written mod.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const ID = /^[a-z][a-z0-9-]{1,30}$/;
 const MARKER = ".fyso-extension.json";
@@ -32,39 +37,39 @@ export function hashOf(dir) {
   return hash.digest("hex");
 }
 
-/** The `herdr:` value of a page file: a one-line scalar, read without a YAML parser. */
-export function herdrKey(yamlText) {
-  const m = /^herdr:[ \t]*([^\s#]+)[ \t]*(?:#.*)?$/m.exec(String(yamlText));
-  return m ? m[1].replace(/^["']|["']$/g, "") : null;
-}
-
-/** The views the project's extensions declare: `{ext, page, dir}` for each valid one. */
+/** The views the project's extensions declare: `{ext, page, dir}` for each page the inventory accepts. */
 export function declared(root) {
   const found = [];
   const base = join(root, "extensions");
   if (!existsSync(base)) return found;
-  for (const ext of readdirSync(base)) {
-    if (!ID.test(ext) || !existsSync(join(root, `.copier-answers.ext-${ext}.yml`))) continue;
-    const pages = join(base, ext, "pages");
-    if (!existsSync(pages)) continue;
-    for (const file of readdirSync(pages).filter((name) => name.endsWith(".yaml"))) {
-      const page = file.slice(0, -5);
-      if (!ID.test(page)) continue;
-      const value = herdrKey(readFileSync(join(pages, file), "utf8"));
-      if (value !== `herdr/${page}`) continue;
-      const dir = join(base, ext, "herdr", page);
-      if (existsSync(join(dir, "mod.json")) && existsSync(join(dir, "main.js")) && statSync(dir).isDirectory()) found.push({ ext, page, dir });
+  const { pages } = createRequire(join(root, "framework", "scripts", "extensions.cjs"))("./extensions.cjs");
+  const cwd = process.cwd();
+  process.chdir(root); // extensions.cjs resolves the project's files from the working directory.
+  try {
+    for (const ext of readdirSync(base).sort()) {
+      if (!ID.test(ext) || !existsSync(join(root, `.copier-answers.ext-${ext}.yml`))) continue;
+      let list;
+      try { list = pages(ext); } catch { continue; }
+      for (const { id: page, herdr } of list) {
+        const dir = join(base, ext, "herdr", page);
+        if (herdr === `herdr/${page}` && statSync(dir).isDirectory()) found.push({ ext, page, dir });
+      }
     }
+  } finally {
+    process.chdir(cwd);
   }
   return found;
 }
+
+/** The suffix that keeps each environment's copies apart. */
+export const envKey = (id) => createHash("sha256").update(String(id)).digest("hex").slice(0, 8);
 
 export function sync({ root, home, id }) {
   const mods = join(home, "mods");
   mkdirSync(mods, { recursive: true });
   const views = [], wanted = new Set();
   for (const { ext, page, dir } of declared(root)) {
-    const mod = `${PREFIX}${ext}-${page}`;
+    const mod = `${PREFIX}${ext}-${page}-${envKey(id)}`;
     wanted.add(mod);
     const target = join(mods, mod);
     const hash = hashOf(dir);
@@ -94,7 +99,7 @@ export function sync({ root, home, id }) {
   return { views, removed };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const { FYSO_HERDR_HOME: home, FYSO_HERDR_ENV: id } = process.env;
     if (process.argv[2] !== "sync" || !home?.startsWith("/") || !/^[A-Za-z0-9_-]{1,64}$/.test(id ?? "")) throw new Error("usage");
