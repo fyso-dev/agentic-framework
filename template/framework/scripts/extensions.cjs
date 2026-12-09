@@ -200,7 +200,7 @@ function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', s
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
 }
-module.exports = {read, parse, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
+module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));

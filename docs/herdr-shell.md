@@ -571,12 +571,12 @@ The shell is generic over extensions; it has no code for any extension by name.
   (`#/extensions/<ext>/<page>`) and *Copiar enlace*.
 - **Slot C**: an extension ships `extensions/<ext>/herdr/<page>/` and declares `herdr: herdr/<page>`
   in its page file ([contract](extensions-contract.md#herdr-view-slot-c-d112)). `ext-views.mjs`
-  copies it to `mods/fyso-x-<ext>-<page>/` whenever the shell reads the extensions (content hash
+  copies it to `mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: hash of the tuple environment, extension, page) whenever the shell reads the extensions (content hash
   compare, staging plus rename; copies of removed extensions are deleted only when their marker
   names this environment). The sidebar entry opens it as a tab with props
   `{ext, page, project, panelUrl, lang, host}`; `host` is the command prefix of `ext-host.mjs`, the
   view's only road to the project: `access`, `api`, `run`, all through the gateway with the
-  person's session and narrowed to `/api/ext/<ext>/**`, `ext-<ext>-*` workflows, the bot plan/apply
+  person's session and narrowed to `/api/ext/<ext>/**`, the extension's workflows as the inventory lists them (exact names, not a prefix), the bot plan/apply
   workflows, `/api/panel-access`, `/api/omb/bots` and `/config/project.json`. The view never
   sees cookies, the socket or secrets.
 - **Biz** ships its view in its own repo (`extensions/biz/herdr/overview/`); the shell is unchanged for it.
