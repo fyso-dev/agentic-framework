@@ -390,6 +390,40 @@ test("native refresh: concurrent renewals run one at a time and a refusal never 
   }
 });
 
+test("native logout: a renewal in flight cannot restore the grant, and the renewed pair is the one revoked", async () => {
+  const { grantFiles, writeGrant, readGrant, refresh, logout } = await load("native-auth.mjs");
+  const dir = home();
+  try {
+    const files = grantFiles(dir, "env-8");
+    writeGrant(files, { access_token: "a-old", refresh_token: "r-old", expires_at: 1, token_path: discovery.token_path, logout_path: discovery.logout_path });
+    const calls = [];
+    let renewing;
+    const started = new Promise((resolve) => { renewing = resolve; });
+    const transport = async (method, p, { headers } = {}) => {
+      calls.push({ path: p, headers });
+      if (p === discovery.token_path) {
+        renewing();
+        await new Promise((r) => setTimeout(r, 50));
+        return { status: 200, body: JSON.stringify({ access_token: "a-new", refresh_token: "r-new", token_type: "Bearer", expires_in: 3600 }) };
+      }
+      return { status: 204, body: "" };
+    };
+    const renewal = refresh({ transport, files, rejected: "a-old" });
+    await started;
+    await logout({ transport, files });
+    assert.equal((await renewal).access_token, "a-new");
+    assert.equal(readGrant(files), null);
+    assert.deepEqual(calls.map((c) => c.path), [discovery.token_path, discovery.logout_path]);
+    assert.equal(calls[1].headers.Authorization, "Bearer a-new");
+    // A renewal that starts after the logout finds nothing to renew.
+    assert.equal(await refresh({ transport, files, rejected: "a-new" }), null);
+    assert.equal(readGrant(files), null);
+    assert.equal(fs.existsSync(`${files.file}.lock`), false);
+  } finally {
+    finish(dir);
+  }
+});
+
 test("a workflow log printed by services.mjs redacts secret-named keys in JSON", async () => {
   const dir = home();
   try {

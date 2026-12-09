@@ -202,11 +202,17 @@ export async function accessToken({ transport, files, now = Date.now }) {
   return (await refresh({ transport, files, now, rejected: grant.access_token }))?.access_token ?? null;
 }
 
-/** Revokes the token at the extension (best effort) and deletes the grant. */
+/**
+ * Revokes the token at the extension (best effort, skipped without a `transport`) and deletes the
+ * grant. It holds the same lock as `refresh`, so a renewal in flight finishes first and its pair is
+ * the one revoked and deleted; a renewal that starts later finds no grant.
+ */
 export async function logout({ transport, files }) {
-  const grant = readGrant(files);
-  if (grant && safePath(grant.logout_path)) {
-    await transport("POST", grant.logout_path, { headers: { Authorization: `Bearer ${grant.access_token}` }, body: "{}" }).catch(() => null);
-  }
-  forgetGrant(files);
+  return withGrantLock(files, async () => {
+    const grant = readGrant(files);
+    if (transport && grant && safePath(grant.logout_path)) {
+      await transport("POST", grant.logout_path, { headers: { Authorization: `Bearer ${grant.access_token}` }, body: "{}" }).catch(() => null);
+    }
+    forgetGrant(files);
+  });
 }

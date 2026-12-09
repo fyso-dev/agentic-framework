@@ -226,10 +226,8 @@ async function forget() {
   const id = env.FYSO_HERDR_ENV;
   const grant = grantFiles(home, id);
   const session = sessionFiles(home, id);
-  if (remote && readGrant(grant)) {
-    try { await logout({ transport: client.raw, files: grant }); } catch {}
-  }
-  forgetGrant(grant);
+  // Under the grant lock, so a renewal in flight cannot write the grant back after it is gone.
+  try { await logout({ transport: remote ? client.raw : null, files: grant }); } catch { forgetGrant(grant); }
   if (env.FYSO_HERDR_REMOTE) stopTunnel({ home, id });
   rmSync(session.jar, { force: true });
   rmSync(session.state, { force: true });
