@@ -390,6 +390,9 @@ export default class Fyso extends View {
       return notify({ title: this.t("remote.addFailed", { name: machine }), level: "error" });
     }
     if (!added) return notify({ title: this.t("remote.exists"), level: "info" });
+    // Added again after a removal: its status reads may run again (session.mjs `retired`).
+    const id = remoteId(machine, remoteFolder({ machine, folder: folder.trim() }, cache?.homes ?? {}));
+    await exec("rm", ["-f", `${appHome()}/data/fyso/sessions/${id}.removed`]).catch(() => null);
     if (cache) cache.at = 0;
     notify({ title: this.t("remote.added", { name: machine }), level: "success" });
   }

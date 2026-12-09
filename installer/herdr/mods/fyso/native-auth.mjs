@@ -250,12 +250,15 @@ export async function accessToken({ transport, files, now = Date.now }) {
  * sign-in still waiting for the browser: its exchange finishes without writing a grant.
  */
 export async function logout({ transport, files }) {
-  return withGrantLock(files, async () => {
-    cancelPending(files);
-    const grant = readGrant(files);
-    if (transport && grant && safePath(grant.logout_path)) {
-      await transport("POST", grant.logout_path, { headers: { Authorization: `Bearer ${grant.access_token}` }, body: "{}" }).catch(() => null);
-    }
-    forgetGrant(files);
-  });
+  return withGrantLock(files, () => revoke({ transport, files }));
+}
+
+/** `logout` for a caller that already holds the grant lock. */
+export async function revoke({ transport, files }) {
+  cancelPending(files);
+  const grant = readGrant(files);
+  if (transport && grant && safePath(grant.logout_path)) {
+    await transport("POST", grant.logout_path, { headers: { Authorization: `Bearer ${grant.access_token}` }, body: "{}" }).catch(() => null);
+  }
+  forgetGrant(files);
 }

@@ -959,7 +959,9 @@ test("a sign-in cancelled by removal and answered after the same environment was
     const removal = await runSession("forget", env);
     assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
     await exited;
-    // The same environment is added again: its tunnel is up and a status read completes.
+    // The same environment is added again (main.js deletes its removed mark): its tunnel is up and a status read completes.
+    assert.equal(fs.existsSync(session.removed), true, "the removal is remembered");
+    fs.rmSync(session.removed);
     fs.mkdirSync(tunnel.dir, { recursive: true });
     fs.writeFileSync(tunnel.state, record(second));
     const read = await runSession("status", env);
@@ -976,6 +978,69 @@ test("a sign-in cancelled by removal and answered after the same environment was
     release();
     first.kill();
     second.kill();
+    server.close();
+    finish(dir);
+  }
+});
+
+test("a status read that starts while the removal's revocation is pending writes no state and opens no tunnel", async () => {
+  const { spawn } = require("node:child_process");
+  const { grantFiles, writeGrant } = await load("native-auth.mjs");
+  const { tunnelFiles, processIdentity } = await load("tunnel.mjs");
+  const { sessionFiles } = await load("gateway.mjs");
+  const dir = home();
+  const requests = [];
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const server = await listen(async (req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    // The revocation waits until the status read has started.
+    if (req.url === "/extensions/biz/native/logout") await held;
+    res.writeHead(204).end();
+  });
+  const supervisor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  try {
+    const id = "r-m-11";
+    const grant = grantFiles(dir, id);
+    writeGrant(grant, { access_token: "opaque", refresh_token: "r", expires_at: Date.now() + 3600_000,
+      token_path: "/extensions/biz/native/token", logout_path: "/extensions/biz/native/logout" });
+    const session = sessionFiles(dir, id);
+    fs.mkdirSync(session.dir, { recursive: true });
+    fs.writeFileSync(session.state, JSON.stringify({ state: "signed-in", epoch: "old" }));
+    const tunnel = tunnelFiles(dir, id);
+    fs.mkdirSync(tunnel.dir, { recursive: true });
+    fs.writeFileSync(tunnel.state, JSON.stringify({ pid: supervisor.pid, identity: processIdentity(supervisor.pid), port: server.address().port, target: "u@h", remotePort: 8500 }));
+    // A new tunnel (`ssh`) or a remote password read (`hc`) is logged and fails.
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls.log");
+    fs.mkdirSync(bin);
+    for (const name of ["ssh", "hc"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho ${name} >> "${calls}"\nexit 255\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: id, FYSO_HERDR_FOLDER: "/srv/skalo",
+      FYSO_HERDR_PANEL: "https://panel.skalo.example", FYSO_HERDR_REMOTE: JSON.stringify({ machine: "m", target: "u@h", port: 8500 }) };
+    const removing = runSession("forget", env);
+    for (const start = Date.now(); !requests.includes("POST /extensions/biz/native/logout"); ) {
+      if (Date.now() - start > 15_000) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const reading = runSession("status", env);
+    // Give the read time to reach the grant lock the removal holds.
+    await new Promise((r) => setTimeout(r, 500));
+    release();
+    const removal = await removing;
+    assert.match(removal.stdout, /"result":"forgotten"/, removal.stderr);
+    const run = await reading;
+    assert.match(run.stdout, /"state":"signed-out"/, run.stderr);
+    for (const file of [grant.file, session.jar, session.state, tunnel.state]) assert.equal(fs.existsSync(file), false, file);
+    assert.deepEqual(fs.existsSync(grant.dir) ? fs.readdirSync(grant.dir) : [], []);
+    assert.equal(fs.existsSync(calls), false, "no new tunnel and no password read");
+    assert.deepEqual(requests, ["POST /extensions/biz/native/logout"]);
+    // Later automatic reads still write nothing until the environment is added again.
+    const later = await runSession("status", env);
+    assert.match(later.stdout, /"state":"signed-out"/, later.stderr);
+    assert.equal(fs.existsSync(session.state), false);
+  } finally {
+    release();
+    supervisor.kill();
     server.close();
     finish(dir);
   }

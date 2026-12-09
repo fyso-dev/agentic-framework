@@ -712,7 +712,10 @@ delivery brief.
   target, so a machine gone from `hc` can still be removed, and the shell confirms only after the
   files are gone and the list read back has no entry. A sign-in or status read of that environment
   still running in another helper holds a pending mark that the removal deletes: from then on it opens
-  no tunnel, reads no password, sends no login and writes no state. Tests: `tests/herdr-remote.test.cjs`.
+  no tunnel, reads no password, sends no login and writes no state. Before revoking anything the
+  removal also writes a removed mark (`data/fyso/sessions/<id>.removed`) that stays after it: a status
+  read that starts later, even while the revocation is still pending, opens no tunnel and writes no
+  state. Adding the environment again (or an explicit sign-in) deletes the mark. Tests: `tests/herdr-remote.test.cjs`.
 - **Session generation:** the environment's state file carries an `epoch`, replaced by every
   sign-in and sign-out (a new random value) and removed with the state by a removal. Each helper
   operation (status read, sign-in with its code exchange) takes it when it starts and writes state,

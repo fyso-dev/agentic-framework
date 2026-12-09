@@ -25,7 +25,8 @@ const MARK = "\n<<fyso-gateway>>";
 export function sessionFiles(home, id) {
   if (typeof home !== "string" || !home.startsWith("/") || !ID.test(id ?? "")) throw new Error("session");
   const dir = join(home, "data", "fyso", "sessions");
-  return { dir, jar: join(dir, `${id}.cookies`), state: join(dir, `${id}.state.json`) };
+  // `removed`: the environment was removed (session.mjs `forget`) and not added again since.
+  return { dir, jar: join(dir, `${id}.cookies`), state: join(dir, `${id}.state.json`), removed: join(dir, `${id}.removed`) };
 }
 
 function ensureDir(dir) {
