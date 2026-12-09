@@ -676,6 +676,27 @@ test("a remote environment's log and message tabs run the local helper through t
   assert.match(main, /companion \? appHome\(\) : project\.folder/);
 });
 
+test("processLogs of a remote environment hands the remote script's lines to its consumer", async () => {
+  const dir = home();
+  try {
+    fs.mkdirSync(path.join(dir, "node_modules", "herdr"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules", "herdr", "package.json"), JSON.stringify({ name: "herdr", main: "index.js" }));
+    // The machine answers as REMOTE_PROCESS_LOG does: login-shell noise, then `{lines: [...]}`.
+    fs.writeFileSync(path.join(dir, "node_modules", "herdr", "index.js"),
+      "const calls = [];\nexports.calls = calls;\nexports.appHome = () => '/srv/app-home';\n" +
+      "exports.exec = async (command, argv, options) => { calls.push({ command, argv, options }); " +
+      "return { code: 0, stdout: 'motd\\n' + JSON.stringify({ lines: ['caddy started', 'token=abc'] }) + '\\n' }; };\n" +
+      "exports.readTextFile = async () => null;\nexports.writeTextFile = async () => {};\n");
+    for (const file of ["project.js", "lib.js"]) fs.copyFileSync(path.join(modDir, file), path.join(dir, file));
+    fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+    const mod = await import(pathToFileURL(path.join(dir, "project.js")).href);
+    const remote = { id: "r-m-1", machine: "m", target: "u@h", port: 8500, folder: "/srv/skalo", panelUrl: "https://panel.skalo.example", socket: "/tmp/fyso-s-8500.sock" };
+    assert.deepEqual(await mod.processLogs(remote, "caddy", 8), { lines: ["caddy started", "token=[redacted]"] });
+  } finally {
+    finish(dir);
+  }
+});
+
 test("removing a remote environment: list entry gone, tunnel stopped, grant, jar and state deleted", async () => {
   const { removeRemote, addRemote, remoteId } = await load("lib.js");
   let list = addRemote(addRemote([], "m", "~/a"), "m", "/srv/b");
