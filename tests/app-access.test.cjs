@@ -69,3 +69,34 @@ test('orphaned app access is never assigned to a same-named bot in another team'
   assert.equal((await operate('restore',{},env,request,()=>{})).restored,0);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+test('Composio saved from the panel is listed to bots as their available apps (#185)',async()=>{
+ const {configure}=require('../template/framework/scripts/composio-setup.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-app-access-panel-')),key='ak_fixture-panel-key-not-a-credential';
+ const env={...process.env,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_OMB_PORT:'19446'};
+ fs.writeFileSync(path.join(root,'secrets.enc.yaml'),'original encrypted data');
+ // Native OMB: unconfigured until PATCH /api/config; then the project account inventory is native.
+ let omb=null;const bots=[{id:'bot',name:'Assistant'},{id:'off',name:'Muted',composio:false}];
+ const request=async(url,options={})=>{
+  if(url.startsWith('https://backend.composio.dev/'))return {ok:true,json:async()=>({items:[]})};
+  assert.ok(url.startsWith('http://127.0.0.1:19446/api/'));
+  if(url.endsWith('/api/config')&&options.method==='PATCH'){omb=JSON.parse(options.body).composio.apiKey;return {ok:true,json:async()=>({composio:{configured:true,mode:'self-hosted'}})};}
+  if(url.endsWith('bots?messages=0'))return {ok:true,json:async()=>({bots:structuredClone(bots)})};
+  if(url.endsWith('connectors/connected'))return {ok:true,json:async()=>omb?{configured:true,inventoryComplete:true,services:{gmail:{connected:true,status:'ACTIVE'},slack:{connected:false,pending:true}}}:{configured:false,services:{}}};
+  throw Error('unexpected '+url);
+ };
+ const command=(bin,args)=>{if(bin==='sops')fs.writeFileSync(args[2],'new encrypted data');if(args[0]==='diff')throw Error('changed');return '';};
+ try{
+  const before=await operate('read',{botId:'bot'},env,request);
+  assert.equal(before.configured,false);assert.deepEqual(before.available,[]);
+  assert.deepEqual(await configure({apiKey:key},env,request,command),{saved:true,active:true});
+  assert.equal(omb,key);
+  // Untouched native bot: null scopes mean every connected app; the read must say which.
+  const after=await operate('read',{botId:'bot'},env,request);
+  assert.equal(after.connectorScopes,null);assert.equal(after.configured,true);assert.equal(after.inventoryComplete,true);
+  assert.deepEqual(after.available,['gmail']);
+  assert.deepEqual(after.apps,[{slug:'gmail',connected:true,access:'write'},{slug:'slack',connected:false,access:'write'}]);
+  assert.notEqual(after.revision,before.revision);
+  assert.deepEqual((await operate('read',{botId:'off'},env,request)).available,[]);
+  assert.ok(!JSON.stringify([before,after]).includes(key));
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

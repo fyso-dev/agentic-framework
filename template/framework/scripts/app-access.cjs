@@ -10,6 +10,14 @@ function access(bot,slug) {
   if(bot.connectorTools&&!Object.hasOwn(bot.connectorTools,slug))return 'off';
   return bot.connectorScopes?.apps[slug]||'write';
 }
+// The bot's effective applications: native null scopes mean "every connected app", so a
+// reader needs the account inventory too. The panel merges both; agents get the merged list.
+function effectiveApps(bot,services,configured=true) {
+  if(!configured)return [];
+  const slugs=new Set([...Object.entries(services).filter(([,s])=>s?.connected||s?.pending||s?.accounts?.length).map(([slug])=>slug),
+    ...Object.keys(bot.connectorScopes?.apps||{}),...Object.keys(bot.connectorTools||{})]);
+  return [...slugs].filter(slug=>slugPattern.test(slug)).sort().map(slug=>({slug,connected:services[slug]?.connected===true,access:access(bot,slug)}));
+}
 function patchFor(bot,services,changes) {
   if(!changes||typeof changes!=='object'||Array.isArray(changes)||!Object.keys(changes).length||Object.keys(changes).length>200)throw Error('invalid app changes');
   const patch=permissions(bot),apps=bot.composio===false?{}:structuredClone(bot.connectorScopes?.apps||Object.fromEntries([...new Set([...Object.keys(services),...Object.keys(bot.connectorTools||{})])].filter(slug=>access(bot,slug)!=='off').map(slug=>[slug,'write'])));
@@ -66,8 +74,10 @@ async function operate(op,input={},env=process.env,request=fetch,verify) {
     return {bot,accounts,file,revision,availability};
   }
   if(op==='read') {
-    const current=await read(input.botId);
-    return {botId:current.bot.id,revision:current.revision,...permissions(current.bot)};
+    const current=await read(input.botId),configured=current.accounts.configured===true;
+    const apps=effectiveApps(current.bot,current.accounts.services||{},configured);
+    return {botId:current.bot.id,revision:current.revision,...permissions(current.bot),configured,inventoryComplete:configured&&current.accounts.inventoryComplete!==false,
+      apps,available:apps.filter(app=>app.connected&&app.access!=='off').map(app=>app.slug)};
   }
   if(op==='plan') {
     const current=await read(input.botId);clean(current.file);
@@ -104,4 +114,4 @@ async function operate(op,input={},env=process.env,request=fetch,verify) {
   } finally {fs.rmdirSync(lock);}
 }
 if(require.main===module)operate(process.argv[2]||process.env.OP||'read',{botId:process.env.BOT_ID,revision:process.env.REVISION,planId:process.env.PLAN_ID,changes:JSON.parse(Buffer.from(process.env.CHANGES_B64||'e30=','base64').toString('utf8'))}).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('App permission action failed. Refresh and request a new preview; inspect local logs if the problem persists.');process.exitCode=1;});
-module.exports={operate,patchFor,access,permissions};
+module.exports={operate,patchFor,access,permissions,effectiveApps};
