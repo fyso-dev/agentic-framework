@@ -355,6 +355,80 @@ test("native sign-in: a denied or refused exchange leaves no grant; a refused re
   }
 });
 
+test("native refresh: concurrent renewals run one at a time and a refusal never deletes a newer grant", async () => {
+  const { grantFiles, writeGrant, readGrant, refresh } = await load("native-auth.mjs");
+  const dir = home();
+  try {
+    const files = grantFiles(dir, "env-7");
+    const old = { access_token: "a-old", refresh_token: "r-old", expires_at: 1, token_path: discovery.token_path, logout_path: discovery.logout_path };
+    writeGrant(files, old);
+    // The first renewal wins; a second one with the same stale grant would be refused (401).
+    let calls = 0;
+    const transport = async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 50));
+      return calls === 1
+        ? { status: 200, body: JSON.stringify({ access_token: "a-new", refresh_token: "r-new", token_type: "Bearer", expires_in: 3600 }) }
+        : { status: 401, body: "{}" };
+    };
+    const [first, second] = await Promise.all([
+      refresh({ transport, files, rejected: "a-old" }),
+      refresh({ transport, files, rejected: "a-old" }),
+    ]);
+    assert.equal(calls, 1);
+    assert.equal(first.access_token, "a-new");
+    assert.equal(second.access_token, "a-new");
+    assert.equal(readGrant(files).access_token, "a-new");
+    assert.equal(fs.existsSync(`${files.file}.lock`), false);
+    // A grant written meanwhile (another sign-in) survives the refusal of the one that was sent.
+    writeGrant(files, old);
+    const fresh = { ...old, access_token: "a-signin", refresh_token: "r-signin", expires_at: Date.now() + 3600_000 };
+    assert.equal(await refresh({ files, rejected: "a-old", transport: async () => { writeGrant(files, fresh); return { status: 401, body: "{}" }; } }), null);
+    assert.equal(readGrant(files).access_token, "a-signin");
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a workflow log printed by services.mjs redacts secret-named keys in JSON", async () => {
+  const dir = home();
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    // A curl stand-in for the gateway: Dagu's run detail, then the step log with JSON secrets.
+    fs.writeFileSync(path.join(bin, "curl"), `#!${process.execPath}
+const url = process.argv.at(-1);
+const body = url.includes("/steps/")
+  ? { content: ${JSON.stringify(['{"user":"a","password":"pw-json-leak"}', ...ESCAPED_SECRETS, '{"api_key" : "k-leak"} token: t-leak'].join("\n"))} }
+  : { dagRunDetails: { nodes: [{ step: { name: "build" } }] } };
+process.stdout.write(JSON.stringify(body) + "\\n<<fyso-gateway>>200 " + url);
+`, { mode: 0o755 });
+    const { spawnSync } = require("node:child_process");
+    const run = spawnSync(process.execPath, [path.join(modDir, "services.mjs"), "log", "flow", "run-1", "unavailable"], {
+      env: { PATH: `${bin}:${process.env.PATH}`, NODE_NO_WARNINGS: "1", FYSO_HERDR_HOME: dir, FYSO_HERDR_ENV: "env-log",
+        FYSO_HERDR_PANEL: "https://panel.skalo.example" }, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /^build$/m);
+    assert.match(run.stdout, /"password":"\[redacted\]"/);
+    assert.doesNotMatch(run.stdout, /leak/);
+  } finally {
+    finish(dir);
+  }
+});
+
+test("a remote environment's workflow start is checked against that machine's inventory, not this computer's", () => {
+  const services = fs.readFileSync(path.join(modDir, "services.mjs"), "utf8");
+  assert.match(services, /!client\.remote &&\s*!inventory\(\)/);
+  const project = fs.readFileSync(path.join(modDir, "project.js"), "utf8");
+  const body = project.slice(project.indexOf("export async function startWorkflow("), project.indexOf("/** The person's session"));
+  assert.match(body, /project\.machine/);
+  assert.match(body, /await inventory\(project\)/);
+  assert.match(body, /workflow\.runnable/);
+  assert.match(body, /service\(project, "start", name\)/);
+  const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
+  assert.doesNotMatch(main, /service\(project, "start"/);
+});
+
 // ---- host side ---------------------------------------------------------------------------------
 
 test("remote commands: quoted word by word, run in the machine's interactive login shell, password never in argv", async () => {
@@ -780,8 +854,21 @@ test("a refresh waiting on SSH does not write back an environment removed meanwh
   assert.deepEqual(parseRemoteList(file), []);
   // main.js reads the list inside the lock for every edit: resolution, addition and removal.
   const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
-  assert.equal((main.match(/lockRemoteList\(async \(\) => \{\s*const (?:list|current) = parseRemoteList\(await readTextFile\(this\.remoteListPath\)/g) ?? []).length, 3);
-  assert.equal((main.match(/readTextFile\(this\.remoteListPath\)/g) ?? []).length, 4);
+  assert.equal((main.match(/lockRemoteList\(async \(\) => \{\s*const (?:list|current) = parseRemoteList\(await readTextFile\(this\.remoteListPath\)/g) ?? []).length, 2);
+  assert.match(main, /lockRemoteList\(async \(\) => \{\s*\/\/[^\n]*\n\s*const text = await readTextFile\(this\.remoteListPath\)/);
+  assert.equal((main.match(/readTextFile\(this\.remoteListPath\)/g) ?? []).length, 5);
+});
+
+test("adding a remote environment keeps the list on a failed read and confirms only after a valid read-back", () => {
+  const main = fs.readFileSync(path.join(modDir, "main.js"), "utf8");
+  const body = main.slice(main.indexOf("async addRemoteEnvironment("), main.indexOf("async loadPage(cx) {"));
+  // Only a missing file starts an empty list; any other read error or invalid content aborts the edit.
+  assert.match(body, /exec\("test", \["-e", this\.remoteListPath\]\)[^\n]*code === 1\) return null;\s*throw error;/);
+  assert.match(body, /json\(text\) === null\) throw/);
+  assert.doesNotMatch(body, /writeTextFile\([^)]*\)\.catch/);
+  assert.match(body, /after\.length !== next\.length\) throw/);
+  assert.match(body, /catch \{\s*return notify\(\{ title: this\.t\("remote\.addFailed"/);
+  assert.ok(body.indexOf('"remote.added"') > body.indexOf('"remote.addFailed"'));
 });
 
 test("removing a remote environment keeps the entry on a failed cleanup and confirms only after a valid read-back", () => {

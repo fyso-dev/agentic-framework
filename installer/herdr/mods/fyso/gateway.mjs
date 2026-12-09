@@ -187,7 +187,7 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     for (let hops = 0; ; hops += 1) {
       let answer = await send(target, state);
       if (grant && answer.status === 401 && state.token) {
-        const renewed = await refresh({ transport: raw, files: grant });
+        const renewed = await refresh({ transport: raw, files: grant, rejected: state.token });
         if (renewed) { state.token = renewed.access_token; answer = await send(target, state); }
       }
       if (follow && answer.location && answer.status >= 300 && answer.status < 400 && hops < 5) {

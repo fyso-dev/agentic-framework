@@ -14,7 +14,7 @@ import {
   botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
   addRemote, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList, serialized,
 } from "./lib.js";
-import { api, copyText, hostExec, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
+import { api, copyText, hostExec, inventory, startWorkflow as startProjectWorkflow, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
 import { PAGES, pageById } from "./pages/index.js";
 import { openExtensionPage, sidebarEntries } from "./pages/extensions.js";
@@ -367,14 +367,28 @@ export default class Fyso extends View {
     const cache = this.remoteCache;
     const info = cache?.machines.find(({ name }) => name === machine);
     if (!info?.operable) return notify({ title: this.t("remote.notOperable", { name: machine }), level: "error" });
-    const added = await lockRemoteList(async () => {
-      const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-      const next = addRemote(current, machine, folder.trim());
-      if (next.length === current.length) return false;
-      await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
-      await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
-      return true;
-    });
+    let added;
+    try {
+      added = await lockRemoteList(async () => {
+        // Only a missing list starts empty: an unreadable or invalid one stays as it is.
+        const text = await readTextFile(this.remoteListPath).catch(async (error) => {
+          if ((await exec("test", ["-e", this.remoteListPath]).catch(() => null))?.code === 1) return null;
+          throw error;
+        });
+        if (text != null && json(text) === null) throw new Error("remote list");
+        const current = parseRemoteList(text);
+        const next = addRemote(current, machine, folder.trim());
+        if (next.length === current.length) return false;
+        await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
+        await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
+        // Confirmed only once the list reads back with the new entry.
+        const after = parseRemoteList(await readTextFile(this.remoteListPath));
+        if (after.length !== next.length) throw new Error("remote list");
+        return true;
+      });
+    } catch {
+      return notify({ title: this.t("remote.addFailed", { name: machine }), level: "error" });
+    }
     if (!added) return notify({ title: this.t("remote.exists"), level: "info" });
     if (cache) cache.at = 0;
     notify({ title: this.t("remote.added", { name: machine }), level: "success" });
@@ -489,7 +503,7 @@ export default class Fyso extends View {
     daily.pending.add(name);
     cx.notify();
     cx.spawn(async (cx) => {
-      const run = await service(project, "start", name);
+      const run = await startProjectWorkflow(project, name);
       if (run) daily.runs.set(name, run);
       else notify({ title: this.t("workflowStartFailed"), level: "error" });
       daily.pending.delete(name);

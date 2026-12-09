@@ -10,7 +10,7 @@
 // body (the code, the verifier, a refresh token) is never in argv. The grant is one file per
 // environment under the Herdr app home: `data/fyso/grants/<env-id>.json`, folder 0700, file 0600.
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -145,17 +145,53 @@ export async function signIn({ transport, doc, files, loopback, openBrowser, now
   return "signed-in";
 }
 
-/** Trades the refresh token for a new pair; the old grant is kept when the extension refuses for another reason than "invalid". */
-export async function refresh({ transport, files, now = Date.now }) {
-  const grant = readGrant(files);
-  if (!grant?.refresh_token || !safePath(grant.token_path)) return null;
-  const answer = await transport("POST", grant.token_path, {
-    body: JSON.stringify({ grant_type: "refresh_token", refresh_token: grant.refresh_token }),
-  }).catch(() => ({ status: 0, body: "" }));
-  const next = tokens(answer, grant, now());
-  if (next) { writeGrant(files, next); return next; }
-  if (answer.status === 400 || answer.status === 401 || answer.status === 403) forgetGrant(files);
-  return null;
+/**
+ * Runs `task` holding this environment's grant lock (`<grant>.lock`, a directory: atomic across the
+ * helper processes). A lock left by a crashed process is taken over after a minute.
+ */
+async function withGrantLock(files, task, { wait = 100, stale = 60_000 } = {}) {
+  const lock = `${files.file}.lock`;
+  mkdirSync(files.dir, { recursive: true, mode: 0o700 });
+  for (;;) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      try { if (Date.now() - statSync(lock).mtimeMs > stale) rmdirSync(lock); } catch {}
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+  try {
+    return await task();
+  } finally {
+    try { rmdirSync(lock); } catch {}
+  }
+}
+
+const sameGrant = (a, b) => a?.access_token === b?.access_token && a?.refresh_token === b?.refresh_token;
+
+/**
+ * Trades the refresh token for a new pair; the old grant is kept when the extension refuses for
+ * another reason than "invalid". `rejected` is the access token the caller found stale or refused.
+ * Renewals of one environment run one at a time across processes: the grant is read again under the
+ * lock, a pair another process already renewed is used as is, and a refusal deletes the grant only
+ * while the file still holds the version that was refused.
+ */
+export async function refresh({ transport, files, now = Date.now, rejected }) {
+  const seen = rejected ?? readGrant(files)?.access_token;
+  return withGrantLock(files, async () => {
+    const grant = readGrant(files);
+    if (grant && grant.access_token !== seen && (!grant.expires_at || grant.expires_at - REFRESH_SKEW_MS > now())) return grant;
+    if (!grant?.refresh_token || !safePath(grant.token_path)) return null;
+    const answer = await transport("POST", grant.token_path, {
+      body: JSON.stringify({ grant_type: "refresh_token", refresh_token: grant.refresh_token }),
+    }).catch(() => ({ status: 0, body: "" }));
+    const next = tokens(answer, grant, now());
+    if (next) { writeGrant(files, next); return next; }
+    if ((answer.status === 400 || answer.status === 401 || answer.status === 403) && sameGrant(readGrant(files), grant)) forgetGrant(files);
+    return null;
+  });
 }
 
 /** The access token to send, refreshed first when it expires within the skew; null without a usable grant. */
@@ -163,7 +199,7 @@ export async function accessToken({ transport, files, now = Date.now }) {
   const grant = readGrant(files);
   if (!grant) return null;
   if (!grant.expires_at || grant.expires_at - REFRESH_SKEW_MS > now()) return grant.access_token;
-  return (await refresh({ transport, files, now }))?.access_token ?? null;
+  return (await refresh({ transport, files, now, rejected: grant.access_token }))?.access_token ?? null;
 }
 
 /** Revokes the token at the extension (best effort) and deletes the grant. */

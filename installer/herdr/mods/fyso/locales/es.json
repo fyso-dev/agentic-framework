@@ -233,6 +233,7 @@
   "remote.machines": "Máquinas",
   "remote.viaHint": "añadida con --via: aún no operable",
   "remote.notOperable": "{name} no es una máquina SSH que este shell pueda operar.",
+  "remote.addFailed": "{name}: no se pudo añadir el entorno. Vuelve a intentarlo.",
   "remote.exists": "Ese entorno ya está en la lista.",
   "remote.added": "Entorno añadido en {name}.",
   "remote.noPublicUrl": "Este entorno no tiene dirección pública; su panel no se puede abrir desde este equipo.",

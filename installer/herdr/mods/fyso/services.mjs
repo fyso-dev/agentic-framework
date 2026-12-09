@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { projectWorkflows, workflowCanRun } from "./lib.js";
+import { projectWorkflows, redactText, workflowCanRun } from "./lib.js";
 import { clientFromEnv, forward } from "./gateway.mjs";
 
 const require = createRequire(import.meta.url);
@@ -32,11 +32,11 @@ const secrets = Object.entries(env)
   .flatMap(([, value]) => [value, encode(value), Buffer.from(value).toString("base64")])
   .sort((a, b) => b.length - a.length);
 
+/** This environment's secret values, then the shared filter (lib.js redactText: quoted JSON keys too). */
 function redact(value) {
-  value = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+  value = String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   for (const secret of secrets) value = value.replaceAll(secret, "[redacted]");
-  return value.replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
-    .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^\s,;]+)/gi, "$1=[redacted]");
+  return redactText(value);
 }
 
 function print(value) {
@@ -107,7 +107,9 @@ async function perform() {
       }));
     }
     case "start": {
-      if (!["fyso-setup-check", "fyso-snapshot"].includes(name) &&
+      // A remote environment's project is on its machine, not here: the caller checked the workflow
+      // against that machine's inventory (project.js startWorkflow); the gateway decides the run.
+      if (!["fyso-setup-check", "fyso-snapshot"].includes(name) && !client.remote &&
           !inventory().workflows.some((workflow) => workflow.name === name && workflow.runnable)) {
         throw new Error("workflow requires the panel");
       }

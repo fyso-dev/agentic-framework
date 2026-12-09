@@ -94,6 +94,18 @@ export async function service(project, action, ...args) {
   return result?.code === 0 ? json(result.stdout) : undefined;
 }
 
+/**
+ * Starts a workflow run. A remote environment's workflow is checked against that machine's own
+ * inventory here, since the helper runs on this computer, away from the project's files.
+ */
+export async function startWorkflow(project, name) {
+  if (project.machine && !["fyso-setup-check", "fyso-snapshot"].includes(name)) {
+    const data = await inventory(project);
+    if (!data?.workflows.some((workflow) => workflow.name === name && workflow.runnable)) return undefined;
+  }
+  return service(project, "start", name);
+}
+
 /** The person's session with the environment (session.mjs): status, sign-in or sign-out. */
 export async function session(project, command) {
   const [program, ...argv] = nodeArgs(project, "session.mjs", [command]);
