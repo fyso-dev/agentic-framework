@@ -714,8 +714,9 @@ export default class Fyso extends View {
     if (project.machine && project.runtime?.scheme !== "https" && sameSite(url, project.panelUrl)) return this.openUrl(url);
     if (!commands().some((command) => command.name === "web.open") || !["darwin", "macos"].includes(this.platform)) return this.openUrl(url);
     cx.spawn(async (cx) => {
-      const space = project.machine ? await this.ensureCompanionSpace(cx, project) : await this.projectSpace(cx, project);
-      if (!space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
+      const space = await this.paneSpace(cx, project);
+      // No pane is possible: the page still opens in the browser, as without web.open.
+      if (!space) return this.openUrl(url);
       run("web.open", { url, name, key: JSON.stringify([project.id, "extension", key ?? url]), space: space.id, ...(sameSite(url, project.panelUrl) ? { cookieJar: sessionJar(project) } : {}) });
       if (this.overlay) closeOverlay(this.overlay);
     });
@@ -745,7 +746,7 @@ export default class Fyso extends View {
           if (this.overlay) closeOverlay(this.overlay);
           return;
         }
-        const space = project.machine ? await this.ensureCompanionSpace(cx, project) : await this.projectSpace(cx, project);
+        const space = await this.paneSpace(cx, project);
         if (!space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
         run("tab.new", { space: space.id, name: this.t("githubProject.tasks"), focus: true, mod: "fyso-github-project",
           props: { lang: this.lang, project: { id: project.id, name: project.name, folder: project.folder, panelUrl: project.panelUrl, machine: project.machine ?? null } } });
@@ -989,6 +990,26 @@ export default class Fyso extends View {
       const name = `${project.name} (local)`;
       const holder = ["sh", "-c", 'printf "%s\\n" "$0"; exec tail -f /dev/null', this.t("remote.companionHolder", project)];
       companionsOpening.set(project.id, this.viewerSpace(cx, name, appHome(), "", this.t("remote.companionTab"), holder)
+        .finally(() => companionsOpening.delete(project.id)));
+    }
+    return companionsOpening.get(project.id);
+  }
+
+  /**
+   * The space for a native pane (web page, GitHub Project tab), which needs no terminal. A remote
+   * environment's is the companion; a local one reuses an open space of the environment, else
+   * creates the project space with `framework:shell`, else a space whose only process prints what it
+   * is for and waits, with no shell to type into.
+   */
+  paneSpace(cx, project) {
+    if (project.machine) return this.ensureCompanionSpace(cx, project);
+    const open = this.projectSpaces(project);
+    const existing = open.find((space) => space.active) ?? open[0];
+    if (existing) return Promise.resolve(existing);
+    if (this.hostAllows(project, "shell")) return this.projectSpace(cx, project);
+    if (!companionsOpening.has(project.id)) {
+      const holder = ["sh", "-c", 'printf "%s\\n" "$0"; exec tail -f /dev/null', this.t("paneHolder", project)];
+      companionsOpening.set(project.id, this.viewerSpace(cx, project.name, project.folder, "", this.t("paneTab"), holder)
         .finally(() => companionsOpening.delete(project.id)));
     }
     return companionsOpening.get(project.id);

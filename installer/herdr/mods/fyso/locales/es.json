@@ -253,5 +253,7 @@
   "githubProject.tasks": "Tareas en curso",
   "remote.removeFailed": "No se pudo quitar {name} por completo. Vuelve a intentarlo.",
   "remote.companionHolder": "Las vistas de {name} que corren en esta computadora se abren en este espacio.",
-  "remote.companionTab": "Esta computadora"
+  "remote.companionTab": "Esta computadora",
+  "paneHolder": "Las vistas de {name} se abren en este espacio.",
+  "paneTab": "Vistas"
 }

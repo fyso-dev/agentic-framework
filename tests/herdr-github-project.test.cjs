@@ -169,7 +169,7 @@ test("dedicated board tab is reused after rename and never replaces the Home tab
       if (name === "tab.new") { space.tabs.push({ id: "board", name: args.name }); paneList.push({ mod: args.mod, tab: "board" }); }
     } };
   vm.runInNewContext(`globalThis.methods = {${source.slice(start, end)}}`, scope);
-  const view = { projectSpaces: () => [space], projectSpace: async () => space, t: (key) => key, lang: "es",
+  const view = { projectSpaces: () => [space], paneSpace: async () => space, t: (key) => key, lang: "es",
     routeOf: () => ({ id: "github-project" }), goto(_project, page) { assert.equal(page, "home"); } };
   const cx = { spawn(fn) { pending.push(fn(cx)); }, sleep: async () => {} };
   scope.methods.openGithubProject.call(view, cx, project);

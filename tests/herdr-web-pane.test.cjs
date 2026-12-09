@@ -209,3 +209,58 @@ test("SSH: an extension link with a public URL opens a pane on the first try in 
   await settle();
   assert.equal(spaces.length, 1, "the companion space is reused");
 });
+
+const local = { id: "local-a", name: "Local", folder: "/work/local", panelUrl: "http://panel.local.localhost:8430", urls: {} };
+const noShell = () => ({ state: "signed-in", policy: true, capabilities: ["app:panel"] });
+
+test("local without `framework:shell`: the board opens on the first try in a space with no shell, then reuses it", async () => {
+  const { calls, notices, spaces, host } = remoteHost();
+  const { view, cx, settle } = fixtureView(loadMod(host));
+  view.projects = [local];
+  view.routeOf = () => ({ id: "home" });
+  view.accessOf = noShell;
+  view.openGithubProject(cx, local);
+  await settle();
+  assert.deepEqual(notices, []);
+  assert.equal(spaces.length, 1);
+  assert.equal(spaces[0].folder, "/work/local");
+  const holder = calls.find(({ name }) => name === "space.new").args.argv;
+  assert.equal(holder[0], "sh");
+  assert.equal(holder.includes("bash") || holder.includes("zsh") || holder.includes("claude"), false);
+  const tab = calls.find(({ name }) => name === "tab.new");
+  assert.equal(tab.args.space, spaces[0].id);
+  assert.equal(tab.args.mod, "fyso-github-project");
+  calls.length = 0;
+  view.openGithubProject(cx, local);
+  await settle();
+  assert.deepEqual(calls.map(({ name }) => name), ["space.select", "tab.select"]);
+});
+
+test("local without `framework:shell`: an extension page opens a pane on the first try, reusing that space", async () => {
+  const { calls, notices, spaces, host } = remoteHost();
+  const { view, cx, settle } = fixtureView(loadMod(host));
+  view.projects = [local];
+  view.accessOf = noShell;
+  view.openEmbeddedPage(cx, local, { url: "http://ext.local.localhost:8430/page", name: "Docs", key: "docs" });
+  await settle();
+  assert.deepEqual(notices, []);
+  assert.equal(spaces.length, 1);
+  const open = calls.find(({ name }) => name === "web.open");
+  assert.equal(open.args.space, spaces[0].id);
+  view.openEmbeddedPage(cx, local, { url: "http://ext.local.localhost:8430/other", name: "Other", key: "other" });
+  await settle();
+  assert.equal(spaces.length, 1, "the space is reused");
+});
+
+test("an extension page whose pane cannot open still opens in the browser", async () => {
+  const opened = [];
+  const { notices, host } = remoteHost();
+  const { view, cx, settle } = fixtureView(loadMod({ ...host, run() {},
+    exec: async (cmd, args) => { opened.push([cmd, ...args]); return { code: 0 }; } }));
+  view.projects = [local];
+  view.accessOf = noShell;
+  view.openEmbeddedPage(cx, local, { url: "http://ext.local.localhost:8430/page", name: "Docs", key: "docs" });
+  await settle();
+  assert.deepEqual(opened, [["open", "http://ext.local.localhost:8430/page"]]);
+  assert.equal(notices.some(({ title }) => title.startsWith("spaceFailed")), false);
+});
