@@ -34,6 +34,9 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     `brew ${'/' + 'opt/homebrew'}/bin/node`,
     `win C:\\Users\\otro\\Fyso\\demo`,
     `mixed C:\\Users\\otro/Fyso/demo/run.log`,
+    `spaced C:\\Users\\Jane Doe/Fyso/demo/run.log`,
+    `spaced-win C:\\Users\\Jane Doe\\Fyso\\demo`,
+    `bare C:\\Users\\otro done`,
     `nested ${H}/build${H}/app/data`,
   ].join('\n');
   const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
@@ -46,6 +49,9 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'brew ${HOMEBREW_PREFIX}/bin/node',
     'win ${HOME}\\Fyso\\demo',
     'mixed ${HOME}/Fyso/demo/run.log',
+    'spaced ${HOME}/Fyso/demo/run.log',
+    'spaced-win ${HOME}\\Fyso\\demo',
+    'bare ${HOME} done',
     'nested ${HOME}${HOME}/data',
   ].join('\n'));
 });
