@@ -37,6 +37,7 @@ import { traySupported } from "./tray-support.ts";
 import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
 import { signInReturned, viewOnShow } from "./window-view.ts";
 import { PanelWindows } from "./panel-windows.ts";
+import { latestSwitch } from "./panel-toolbar.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const packaging = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
@@ -225,8 +226,10 @@ async function main(): Promise<void> {
     dataDir,
     hasTray,
     {
-      panel: async (environment, name, panelUrl, signIn) => {
+      panel: async (environment, name, panelUrl, signIn, latest) => {
         const user = answers((await readOptional(join(localFolder(environment), ".copier-answers.yml"))) ?? "").get("admin_user") || "admin";
+        // A switch checks again after the reads above: a later choice may have started meanwhile.
+        if (latest && !latest()) return;
         // Fyso Business-managed access: the window signs in with the local password, then opens the
         // Biz panel session through the person's browser, where their Biz session already is.
         const fromBiz = environment.origin.kind === "biz" ? environment.origin.bizUrl : null;
@@ -516,6 +519,18 @@ async function main(): Promise<void> {
   // The panel window's instance switcher (D102, panel-preload.cjs): only that window, only on
   // its environment's own site. Ids are checked against the snapshot; nothing else comes in.
   const fromPanel = (event: IpcMainInvokeEvent) => panels.isPanel(event.sender, event.senderFrame?.url);
+  // The panel's switcher and the window's toolbar selector open an environment the same way;
+  // the latest choice wins.
+  const switchTo = latestSwitch({
+    snapshot: () => environments.snapshot,
+    start: (id) => environments.act("start", id),
+    refresh: () => environments.refresh(),
+    openPanel: (id, latest) => environments.act("open-panel", id, latest),
+    // Published with the toolbar: the selector, reload and the browser all read this one state.
+    onPending: (id) => {
+      panels.pending = id;
+    },
+  });
   ipcMain.handle("fyso-panel:environments", (event) => {
     if (!fromPanel(event)) return null;
     const current = panels.current;
@@ -524,16 +539,7 @@ async function main(): Promise<void> {
       canCreate: true,
     };
   });
-  ipcMain.handle("fyso-panel:open", async (event, id: unknown) => {
-    if (!fromPanel(event) || typeof id !== "string") return false;
-    const found = environments.snapshot.environments.find((e) => e.id === id);
-    if (!found || found.state === "missing") return false;
-    // A stopped environment is started first; its panel opens once it runs.
-    if (found.state !== "running") await environments.act("start", id);
-    if ((await environments.refresh()).environments.find((e) => e.id === id)?.state !== "running") return false;
-    await environments.act("open-panel", id);
-    return true;
-  });
+  ipcMain.handle("fyso-panel:open", (event, id: unknown) => (fromPanel(event) ? switchTo(id) : false));
   ipcMain.handle("fyso-panel:recover-session", (event) => {
     const frame = event.senderFrame;
     if (frame && frame === event.sender.mainFrame) return panels.recoverSession(event.sender, frame.url);
@@ -550,11 +556,23 @@ async function main(): Promise<void> {
   });
 
   ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources, defaults: textDefaults(build.traits.productName) } : null));
-  ipcMain.handle("fyso:panel-toolbar-visible", (event) =>
-    fromApp(event) && event.sender === window?.webContents && panels.toolbarVisible);
+  // The window's toolbar over a panel: only the app's own window asks.
+  const fromWindow = (event: IpcMainInvokeEvent) => fromApp(event) && event.sender === window?.webContents;
+  ipcMain.handle("fyso:panel-toolbar", (event) => (fromWindow(event) ? panels.toolbar : null));
   ipcMain.handle("fyso:return-to-panel", (event) => {
-    if (fromApp(event) && event.sender === window?.webContents) return panels.returnToPanel();
+    if (fromWindow(event)) return panels.returnToPanel();
   });
+  // While a switch is under way (from the selector or the panel's switcher) the toolbar publishes
+  // its environment and the selector names it: reload and the browser act on that same one.
+  ipcMain.handle("fyso:reload-panel", (event) => {
+    if (fromWindow(event)) return panels.reload(panels.toolbar.pending);
+  });
+  ipcMain.handle("fyso:open-panel-in-browser", async (event) => {
+    if (!fromWindow(event)) return;
+    const pending = panels.toolbar.pending;
+    return panels.openInBrowser(pending && pending !== panels.toolbar.current ? await environments.panelUrl(pending) : undefined);
+  });
+  ipcMain.handle("fyso:switch-panel", (event, id: unknown) => (fromWindow(event) ? switchTo(id) : false));
   ipcMain.handle("fyso:snapshot", (event) => (fromApp(event) ? environments.snapshot : null));
   ipcMain.handle("fyso:act", async (event, kind: unknown, id: unknown) => {
     if (!fromApp(event) || !ACTION_KINDS.includes(kind as ActionKind) || typeof id !== "string") return;

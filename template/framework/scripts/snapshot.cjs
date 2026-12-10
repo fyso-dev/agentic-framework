@@ -38,7 +38,7 @@ function snapshot(step, env = process.env) {
       }
       console.log(`memory saved: ${bot.name}`);
     }
-    node(['framework/scripts/portable-state.cjs', 'state/memory']);
+    node(['framework/scripts/portable-state.cjs', 'state/memory', '--residual']);
   } else if (step === 'commit') {
     run('git', ['add', '-A', '--', ...PATHS]);
     if (run('git', ['diff', '--cached', '--quiet', '--', ...PATHS], {check: false}) === 0) {

@@ -29,7 +29,7 @@ skill.write_text('Root: '+os.environ['FYSO_ROOT']+'\\nHome: '+os.environ['HOME']
 """)
             omb.chmod(0o755)
             preload = root / "fake-native-api.cjs"
-            preload.write_text("global.fetch=async()=>({ok:true,json:async()=>({skills:[{name:'test',origin:'imported'},{name:'ambient',origin:'native'}]})});")
+            preload.write_text("global.fetch=async()=>({ok:true,json:async()=>({bots:[{id:'fixture-bot',name:'A'}],skills:[{name:'test',origin:'imported'},{name:'ambient',origin:'native'}]})});")
             env = dict(os.environ, NODE_OPTIONS="--require " + str(preload), FYSO_ROOT=str(root), FYSO_DATA=str(root / ".data"),
                        FYSO_OMB_PORT="19244", PATH=str(tools) + os.pathsep + os.environ["PATH"])
             command = [str(root / "framework/scripts/snapshot.sh"), "bots"]
@@ -63,6 +63,59 @@ skill.write_text('Root: '+os.environ['FYSO_ROOT']+'\\nHome: '+os.environ['HOME']
             (root / "state/bad.md").write_text(f"{host}/notes\n")
             git("add", "-A")
             self.assertEqual(subprocess.run([check, "state"], cwd=root, capture_output=True).returncode, 1)
+
+    def test_memory_logs_with_foreign_host_paths_snapshot_and_commit(self):
+        # A memory log may name paths of another account or temp dirs that match neither
+        # FYSO_ROOT nor HOME; portable-state must sanitize them so check-paths lets the commit through.
+        with tempfile.TemporaryDirectory(prefix="fyso-snapshot-memory-") as directory:
+            root = Path(directory)
+            git = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True, text=True)
+            git("init", "-q")
+            git("config", "user.email", "snapshot@example.invalid")
+            git("config", "user.name", "snapshot")
+            shutil.copytree(ROOT / "template/framework/scripts", root / "framework/scripts")
+            for tracked in ("README.md", "project/workflows/.keep", "project/wiki/.keep"):
+                (root / tracked).parent.mkdir(parents=True, exist_ok=True)
+                (root / tracked).write_text("fixture\n")
+            git("add", "-A")
+            git("commit", "-qm", "init")
+            tools = root / "bin"
+            tools.mkdir()
+            (tools / "openmausbot").write_text("#!/bin/sh\necho '{\"bots\":[{\"id\":\"bot-1\",\"name\":\"A\"}]}'\n")
+            (tools / "gitleaks").write_text("#!/bin/sh\nexit 0\n")
+            (tools / "yaml").write_text("#!/bin/sh\nexit 0\n")
+            for name in ("openmausbot", "gitleaks", "yaml"):
+                (tools / name).chmod(0o755)
+            library = tools / "node_modules/yaml"
+            library.mkdir(parents=True)
+            (library / "index.js").write_text("module.exports={parse:()=>({})};\n")
+            # Split so this file passes check-paths itself.
+            foreign = ["/" + "Users/otro/x", "/" + "home/otro/x", "/" + "private/tmp/x", "/" + "var/folders/ab/cd/T/x",
+                       "/" + "home/build" + "/" + "home/app/data"]
+            log = root / ".data/omb/workspaces/bot-1/memory/log/2026-12-09.md"
+            log.parent.mkdir(parents=True)
+            log.write_text("\n".join(foreign) + "\n")
+            # Dotfiles and dot-dirs are copied by the snapshot and tracked by git, so they are sanitized too.
+            hidden = ["log/.hidden.md", "log/.archive/older.md"]
+            for name in hidden:
+                (log.parent.parent / name).parent.mkdir(parents=True, exist_ok=True)
+                (log.parent.parent / name).write_text("\n".join(foreign) + "\n")
+            env = dict(os.environ, FYSO_ROOT=str(root), FYSO_DATA=str(root / ".data"), FYSO_OMB_PORT="19244",
+                       HOME=str(root / ".data/confine/home"), PATH=str(tools) + os.pathsep + os.environ["PATH"])
+            script = str(root / "framework/scripts/snapshot.cjs")
+            subprocess.run(["node", script, "memory"], cwd=root, env=env, check=True, capture_output=True)
+            copy = (root / "state/memory/A/memory/log/2026-12-09.md").read_text()
+            for copied in [copy] + [(root / "state/memory/A/memory" / name).read_text() for name in hidden]:
+                for path in foreign:
+                    self.assertNotIn(path, copied)
+            self.assertIn(foreign[0], log.read_text())  # live OMB data stays untouched
+            commit = subprocess.run(["node", script, "commit"], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(commit.returncode, 0, commit.stderr)
+            committed = git("show", "--name-only", "--format=", "HEAD").stdout
+            for name in ["log/2026-12-09.md"] + hidden:
+                self.assertIn("state/memory/A/memory/" + name, committed)
+            check = subprocess.run(["node", str(root / "framework/scripts/check-paths.cjs"), "state"], cwd=root, capture_output=True)
+            self.assertEqual(check.returncode, 0)
 
     def test_render_preserves_instruction_placeholders_and_resolves_only_file_paths(self):
         with tempfile.TemporaryDirectory(prefix="fyso-team-render-") as directory:
