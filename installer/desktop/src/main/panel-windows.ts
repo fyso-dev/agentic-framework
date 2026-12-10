@@ -47,6 +47,9 @@ function panelOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
+/** An opening environment's load after signing in; `fresh` once a reload replaced it. */
+type PanelLoad = { readonly target: PanelTarget; promise: Promise<void> | null; fresh: boolean };
+
 /** The size the window grows to, at least, when it shows a panel (the list is smaller). */
 const PANEL_SIZE = { width: 1280, height: 860 };
 
@@ -58,6 +61,11 @@ export class PanelWindows {
   #opening: PanelTarget | null = null;
   /** "Reload" was pressed while this environment was still opening: it loads without the cache. */
   #reloadOpening: PanelTarget | null = null;
+  /**
+   * The load of the environment opening, once it is signed in: a "Reload" then replaces it at
+   * once with a load without the cache, instead of waiting for it to finish.
+   */
+  #load: PanelLoad | null = null;
   /** "Reload" was pressed while a switch to this environment had not reached the window yet. */
   #reloadNext: string | null = null;
   /** The environment a switch under way is opening (main.ts), published with the toolbar. */
@@ -131,8 +139,12 @@ export class PanelWindows {
       if (this.#reloadNext === target.id) this.#reloadOpening = target;
       this.#reloadNext = null;
     }
-    this.#attach();
+    const host = this.#attach();
     this.#updateToolbar();
+    // The toolbar serves the opening from now on: a window hidden in the tray or minimized shows
+    // it while signing in, not only once the panel has loaded.
+    if (host.isMinimized()) host.restore();
+    if (!host.isVisible()) host.show();
     try {
       return await this.#open(view, target, reuse);
     } finally {
@@ -155,22 +167,37 @@ export class PanelWindows {
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
     const stale = () => view.webContents.isDestroyed() || this.#target !== target || this.#view !== view;
     if (stale()) return result;
-    // "Reload" pressed while it was opening, even during this load: this environment's address
-    // again, without the HTTP cache, and with the session it just got.
-    let fresh = false;
-    do {
-      fresh ||= this.#reloadOpening === target;
-      this.#reloadOpening = null;
-      if (reload || fresh) {
-        await (fresh ? loadFresh(view.webContents, target.panelUrl) : view.webContents.loadURL(target.panelUrl))
-          .catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
+    // "Reload" pressed while it was opening: this environment's address again, without the HTTP
+    // cache, and with the session it just got. Pressed during this load, it replaces the load at
+    // once (reload() → #loadFresh), so a load that stalls cannot hold it back.
+    const load: PanelLoad = { target, promise: null, fresh: false };
+    this.#load = load;
+    try {
+      if (this.#reloadOpening === target) this.#loadFresh(view, load);
+      else if (reload) load.promise = this.#loading(view.webContents.loadURL(target.panelUrl), target);
+      while (load.promise) {
+        const current = load.promise;
+        await current;
+        if (stale()) return result;
+        if (load.promise === current) load.promise = null;
       }
-      if (stale()) return result;
-      reload ||= fresh;
-      fresh = false;
-    } while (this.#reloadOpening === target);
+    } finally {
+      if (this.#load === load) this.#load = null;
+    }
     this.#show();
-    return reload ? result : "shown";
+    return reload || load.fresh ? result : "shown";
+  }
+
+  /** Load the opening environment's address without the HTTP cache now, replacing its load. */
+  #loadFresh(view: WebContentsView, load: PanelLoad): void {
+    if (this.#reloadOpening === load.target) this.#reloadOpening = null;
+    load.fresh = true;
+    load.promise = this.#loading(loadFresh(view.webContents, load.target.panelUrl), load.target);
+  }
+
+  /** A panel load that does not throw: an error, or a load replaced by a later one, is logged. */
+  #loading(promise: Promise<unknown>, target: PanelTarget): Promise<void> {
+    return promise.then(() => {}, (error) => console.error(`panel ${target.id}:`, (error as Error).message));
   }
 
   /** Use the registered panel URL even when an embedded app took over the whole view. */
@@ -195,7 +222,9 @@ export class PanelWindows {
       return;
     }
     if (this.#opening === target) {
-      this.#reloadOpening = target;
+      // Signed in and loading: replace the load now; still signing in: it loads fresh once done.
+      if (view && !view.webContents.isDestroyed() && this.#load?.target === target) this.#loadFresh(view, this.#load);
+      else this.#reloadOpening = target;
       return;
     }
     if (!view || view.webContents.isDestroyed()) {
