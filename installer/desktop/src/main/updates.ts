@@ -72,6 +72,8 @@ export class Updates {
   readonly #updater: Updater;
   readonly #onChange: (view: UpdateView) => void;
   readonly #log: (message: string) => void;
+  /** Gives the quit back when the install that `restart` started fails: the app keeps running. */
+  #abandoned: (() => void) | null = null;
 
   constructor(updater: Updater, mode: UpdateMode, onChange: (view: UpdateView) => void, log: (message: string) => void = (m) => console.warn(m)) {
     this.#updater = updater;
@@ -125,11 +127,13 @@ export class Updates {
    * "Reiniciar y actualizar": only with a downloaded version. `quitting` runs first, before
    * quitAndInstall: on macOS Electron closes every window before it emits `before-quit`, so a
    * window that hides to the tray must already know the app is quitting, or it vetoes its close
-   * and the old process stays alive with the new version staged.
+   * and the old process stays alive with the new version staged. `abandoned` undoes it if the
+   * updater then reports an error, so the window hides to the tray again.
    */
-  restart(quitting: () => void): boolean {
+  restart(quitting: () => void, abandoned: () => void): boolean {
     if (this.#view.kind !== "ready") return false;
     quitting();
+    this.#abandoned = abandoned;
     // Silent and opened again afterwards: Windows' per-user installer shows no wizard.
     this.#updater.quitAndInstall(true, true);
     return true;
@@ -145,6 +149,9 @@ export class Updates {
 
   #failed(error: unknown): void {
     this.#log(`update: ${error instanceof Error ? error.message : String(error)}`);
+    const abandoned = this.#abandoned;
+    this.#abandoned = null;
+    abandoned?.();
     // An automatic update that cannot download or install (an unsigned macOS app, a read-only
     // install) becomes a download link, for this version and the rest of the session.
     if (this.#view.kind === "downloading" || this.#view.kind === "ready") {

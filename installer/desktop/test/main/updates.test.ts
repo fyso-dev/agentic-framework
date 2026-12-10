@@ -56,7 +56,7 @@ test("automatic: a newer version downloads by itself and waits for the restart",
   ]);
   await updates.check();
   assert.deepEqual(f.calls, ["check", "download"], "no check while a version waits for the restart");
-  assert.equal(updates.restart(() => f.calls.push("quitting")), true);
+  assert.equal(updates.restart(() => f.calls.push("quitting"), () => f.calls.push("abandoned")), true);
   assert.deepEqual(f.calls.slice(-2), ["quitting", "install true true"], "the app knows it is quitting before the install closes its windows");
 });
 
@@ -68,7 +68,7 @@ test("manual: a newer version is only announced, never downloaded", async () => 
   f.emit("update-available", { version: "0.1.7" });
   assert.deepEqual(views, [{ kind: "available", version: "0.1.7" }]);
   assert.deepEqual(f.calls, ["check"]);
-  assert.equal(updates.restart(() => f.calls.push("quitting")), false, "nothing to install");
+  assert.equal(updates.restart(() => f.calls.push("quitting"), () => f.calls.push("abandoned")), false, "nothing to install");
   assert.ok(!f.calls.includes("quitting"), "no update, no quit");
   f.emit("update-not-available", {});
   assert.deepEqual(updates.view, { kind: "none" }, "a withdrawn release clears the notice");
@@ -89,8 +89,12 @@ test("a download or install that fails becomes the download link for the rest of
   const r = track(ready.updater, "auto");
   ready.emit("update-available", { version: "0.1.7" });
   ready.emit("update-downloaded", { version: "0.1.7" });
+  let quitting = false;
+  assert.equal(r.updates.restart(() => (quitting = true), () => (quitting = false)), true);
+  assert.equal(quitting, true);
   ready.emit("error", new Error("Squirrel refused the bundle"));
   assert.deepEqual(r.updates.view, { kind: "available", version: "0.1.7" });
+  assert.equal(quitting, false, "a failed install gives the quit back: closing the window hides it to the tray again");
 });
 
 test("a failed check changes nothing, and a malformed version is ignored", async () => {
