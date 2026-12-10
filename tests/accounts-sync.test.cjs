@@ -2,7 +2,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), http = require('node:http');
-const {routing, reconcile, planLines, sync} = require('../template/framework/scripts/accounts-sync.cjs');
+const {routing, reconcile, planLines, sync, watch} = require('../template/framework/scripts/accounts-sync.cjs');
 const {materialize, forget} = require('../template/framework/scripts/account-env.cjs');
 
 const acct = (id, engine, priority, extra = {}) => ({id, engine, kind: 'subscription', origin: 'local', priority, cap: {}, credential: {type: 'login'}, ...extra});
@@ -182,7 +182,8 @@ test('materialize never puts a secret in its error; forget removes only secret d
 
 // ---- sync against a fake OpenMausBot ----
 
-function fakeOmb({bots, busy = new Set()}) {
+function fakeOmb({bots, busy = new Set(), plan = {providers: []}}) {
+  const ctl = {down: false};
   const instances = [
     {instanceId: 'claude', displayName: 'Claude', driverKind: 'claudeAgent'},
     {instanceId: 'codex', displayName: 'Codex', driverKind: 'codex'},
@@ -200,7 +201,7 @@ function fakeOmb({bots, busy = new Set()}) {
       calls.push({method: req.method, path: url.pathname, body: data});
       if (req.method === 'GET' && url.pathname === '/api/instances') return json(200, {instances});
       if (req.method === 'GET' && url.pathname === '/api/bots') return json(200, {bots});
-      if (req.method === 'GET' && url.pathname === '/api/plan-usage') return json(200, {providers: []});
+      if (req.method === 'GET' && url.pathname === '/api/plan-usage') { if (ctl.down) return json(503, {error: 'down'}); return json(200, plan); }
       if (req.method === 'POST' && url.pathname === '/api/instances/claude-accounts') {
         const id = `claude-${++n}`;
         instances.push({instanceId: id, displayName: data.displayName, driverKind: 'claudeAgent', configDir: data.configDir});
@@ -229,7 +230,7 @@ function fakeOmb({bots, busy = new Set()}) {
       json(404, {error: 'not found'});
     });
   });
-  return {srv, calls, instances, listen: () => new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv.address().port)))};
+  return {srv, calls, instances, plan, ctl, listen: () => new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv.address().port)))};
 }
 
 const YAML = `version: 1
@@ -500,4 +501,94 @@ test('materialize: a Codex account switched from API key to login loses the API-
   const r = materialize(key, {dataDir, secrets: {get: () => 'sk-openai'}, cli: '/usr/bin/true'});
   materialize({...key, kind: 'subscription', credential: {type: 'login'}}, {dataDir});
   for (const f of ['auth.json', 'bin', '.fyso-secret']) assert.equal(fs.existsSync(path.join(r.dir, f)), false, f);
+});
+
+// ---- cap watcher ----
+
+const writes = calls => calls.filter(c => c.method !== 'GET');
+const MIN = 60 * 1000, T0 = Date.parse('2026-12-10T12:00:00Z');
+const pw = p => ({available: true, usedPercent: p, resetsAt: '2026-12-10T17:00:00Z'});
+const WOPTS = (root, dataDir, port) => ({root, dataDir, port, secrets: SECRETS, cli: {claude: '/usr/bin/true', codex: '/usr/bin/true'}});
+
+test('watch: no accounts.yaml is a silent no-op that writes nothing and never calls OpenMausBot', async () => {
+  const root = projectRoot(null), dataDir = path.join(root, '.data');
+  const out = await watch({root, dataDir, port: 1});
+  assert.equal(out.noop, true);
+  assert.deepEqual(out.errors, []);
+  assert.equal(fs.existsSync(dataDir), false);
+});
+
+test('watch: an unchanged order never applies; a cap crossing applies once; a reset applies again', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const root = projectRoot(), dataDir = path.join(root, '.data');
+  const opts = WOPTS(root, dataDir, port);
+  try {
+    const first = await watch({...opts, now: new Date(T0)});
+    assert.deepEqual(first.errors, []);
+    assert.ok(first.lines.some(l => /bot "Helper"/.test(l)), first.lines.join('\n'));
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+
+    const mark = omb.calls.length;
+    const idle = await watch({...opts, now: new Date(T0 + 6 * MIN)});
+    assert.deepEqual(idle.lines, ['accounts: order unchanged']);
+    assert.deepEqual(writes(omb.calls.slice(mark)), []);
+
+    omb.plan.providers = [{id: 'claude-1', driver: 'claude', ok: true, fiveHour: pw(100), weekly: pw(10)}];
+    const mark2 = omb.calls.length;
+    const crossed = await watch({...opts, now: new Date(T0 + 12 * MIN)});
+    assert.ok(crossed.lines.some(l => /bot "Helper"/.test(l)), crossed.lines.join('\n'));
+    assert.equal(writes(omb.calls.slice(mark2)).filter(c => c.path.startsWith('/api/bots/')).length, 1);
+    assert.notEqual(bots[0].modelSelection.instanceId, 'claude-1');
+    const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'accounts', 'state.json'), 'utf8'));
+    assert.ok(!state.order.claude.includes('claude-main'));
+
+    omb.plan.providers = [{id: 'claude-1', driver: 'claude', ok: true, fiveHour: pw(10), weekly: pw(10)}];
+    const reset = await watch({...opts, now: new Date(T0 + 18 * MIN)});
+    assert.ok(reset.lines.some(l => /bot "Helper"/.test(l)), reset.lines.join('\n'));
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    assert.doesNotMatch(JSON.stringify([first, idle, crossed, reset, omb.calls]), /TOPSECRET/);
+  } finally { omb.srv.close(); }
+});
+
+test('watch: usage data unavailable (stale) never applies and keeps the last good state', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const root = projectRoot(), dataDir = path.join(root, '.data');
+  const opts = WOPTS(root, dataDir, port);
+  try {
+    await watch({...opts, now: new Date(T0)});
+    const stateFile = path.join(dataDir, 'accounts', 'state.json');
+    const good = fs.readFileSync(stateFile, 'utf8');
+    omb.ctl.down = true;
+    const mark = omb.calls.length;
+    const out = await watch({...opts, now: new Date(T0 + 6 * MIN)});
+    assert.deepEqual(out.lines, ['accounts: order unchanged']);
+    assert.deepEqual(writes(omb.calls.slice(mark)), []);
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), good);
+  } finally { omb.srv.close(); }
+});
+
+test('watch: bots left pending (busy) are retried on the next run even when the order is unchanged', async () => {
+  const bots = [bot('Busy', 'claude', 'm')];
+  const busy = new Set(['b-busy']);
+  const omb = fakeOmb({bots, busy});
+  const port = await omb.listen();
+  const root = projectRoot(), dataDir = path.join(root, '.data');
+  const opts = WOPTS(root, dataDir, port);
+  try {
+    const first = await watch({...opts, now: new Date(T0)});
+    assert.ok(first.lines.some(l => /pending \(busy\)/.test(l)));
+    assert.deepEqual(first.pending, ['Busy']);
+    assert.equal(bots[0].modelSelection.instanceId, 'claude');
+    busy.clear();
+    const retry = await watch({...opts, now: new Date(T0 + 6 * MIN)});
+    assert.ok(retry.lines.some(l => /bot "Busy"/.test(l)), retry.lines.join('\n'));
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    assert.equal(fs.existsSync(path.join(dataDir, 'accounts', 'pending.json')), false);
+    const idle = await watch({...opts, now: new Date(T0 + 12 * MIN)});
+    assert.deepEqual(idle.lines, ['accounts: order unchanged']);
+  } finally { omb.srv.close(); }
 });

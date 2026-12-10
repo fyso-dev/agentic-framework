@@ -5,6 +5,7 @@
 //
 //   node accounts-sync.cjs plan            show what would change (writes nothing)
 //   node accounts-sync.cjs apply [--quiet] apply it; a busy bot is left for the next run
+//   node accounts-sync.cjs watch           the scheduled cap watcher: apply only when the order changed
 //   node accounts-sync.cjs status          the order and usage of every account (never a secret)
 //   node accounts-sync.cjs login <id>      sign in a login account with the engine's own CLI
 //   node accounts-sync.cjs localize <file> point a rendered team's routed bots at their accounts
@@ -297,7 +298,7 @@ async function sync(o) {
   fs.mkdirSync(path.dirname(lock), {recursive: true, mode: 0o700});
   try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, {force: true}); } catch { /* no lock */ }
   try { fs.writeFileSync(lock, String(process.pid), {flag: 'wx', mode: 0o600}); }
-  catch { return {lines: ['accounts: another sync is running; skipped'], notes: [], errors: [], pending: []}; }
+  catch { return {lines: ['accounts: another sync is running; skipped'], notes: [], errors: [], pending: [], skipped: true}; }
   try { return await syncOnce(o); } finally { fs.rmSync(lock, {force: true}); }
 }
 
@@ -404,6 +405,45 @@ async function syncOnce({mode = 'plan', root, dataDir, port, secrets, cli = {}, 
   return {lines, notes, errors, pending};
 }
 
+// ---- cap watcher ----
+
+const stateFile = dataDir => path.join(dataDir, 'accounts', 'state.json');
+const pendingFile = dataDir => path.join(dataDir, 'accounts', 'pending.json');   // {pending: [...]}: left for the next watch
+
+/**
+ * One tick of the cap watcher: read the usage, and apply the routing only when the eligible order
+ * differs from the one in the previous state.json, or an earlier apply left something pending. A
+ * state built without usage data (`stale`) never applies and never replaces the last good state.
+ *
+ * @param {{root: string, dataDir: string, port: number|string, secrets?: object, cli?: object, now?: Date}} o
+ * @returns {Promise<{lines: string[], notes: string[], errors: string[], pending: string[], noop?: true}>}
+ */
+async function watch({root, dataDir, port, secrets, cli, now = new Date()}) {
+  if (!fs.existsSync(path.join(root, 'project', 'accounts.yaml'))) return {noop: true, lines: [], notes: [], errors: [], pending: []};
+  const unchanged = {lines: ['accounts: order unchanged'], notes: [], errors: [], pending: []};
+  const omb = client(port);
+  const {accounts} = pool_.load({root, secrets});
+  const previous = readJson(stateFile(dataDir)).order;
+  const retry = Array.isArray(readJson(pendingFile(dataDir)).pending) && readJson(pendingFile(dataDir)).pending.length > 0;
+  let state, instances;
+  try {
+    instances = (await omb.get('/api/instances')).instances || [];
+    state = await pool_.readState({env: {FYSO_OMB_PORT: port}, accounts, now, get: p => omb.get(p), dataDir, root});
+  } catch { return unchanged; }
+  if (state.stale) return unchanged;
+  // Compare what a sync would act on: an instance OpenMausBot reports as signed out is out of the order.
+  signedOutInstances(state, accounts, reconcile(accounts, readJson(mapFile(dataDir)), instances).pool, instances);
+  const changed = !isObj(previous) || !same(previous, state.order);
+  pool_.writeState(dataDir, state);
+  if (!changed && !retry) return unchanged;
+  const out = await sync({mode: 'apply', root, dataDir, port, secrets, cli, now});
+  // Whatever did not land (busy bots, a failed call, a sync already running) is retried next run.
+  const left = [...out.pending, ...(out.errors.length || out.skipped ? ['retry'] : [])];
+  if (left.length) writeJson(pendingFile(dataDir), {pending: left});
+  else fs.rmSync(pendingFile(dataDir), {force: true});
+  return out;
+}
+
 // ---- status and login ----
 
 const pct = (u, w, cap) => {
@@ -495,6 +535,12 @@ async function main(argv) {
     for (const e of out.errors) console.error(`accounts: ${e}`);
     return out.errors.length ? 1 : 0;
   }
+  if (cmd === 'watch') {
+    const out = await watch({root, dataDir, port, secrets, cli: {claude: findCli('claude', env), codex: findCli('codex', env)}});
+    for (const l of out.lines) console.log(l);
+    for (const e of out.errors) console.error(`accounts: ${e}`);
+    return out.errors.length ? 1 : 0;
+  }
   if (cmd === 'localize') {
     // bots.sh: keep routed bots on their accounts when a team file is applied or checked.
     const file = rest[0], map = readJson(mapFile(dataDir));
@@ -506,7 +552,7 @@ async function main(argv) {
   }
   if (cmd === 'status') { for (const l of await status({root, dataDir, port, secrets})) console.log(l); return 0; }
   if (cmd === 'login') { await login(rest.find(a => !a.startsWith('--')), {root, dataDir, port}); return 0; }
-  throw new Error('usage: accounts-sync.cjs plan|apply [--quiet]|status|login <id>|localize <rendered team>');
+  throw new Error('usage: accounts-sync.cjs plan|apply [--quiet]|watch|status|login <id>|localize <rendered team>');
 }
 
 if (require.main === module) {
@@ -514,4 +560,4 @@ if (require.main === module) {
     .catch(e => { console.error(`accounts: ${e.message}`); process.exitCode = 1; });
 }
 
-module.exports = {routing, reconcile, planLines, sync, status, sopsSecrets, portableTeam, localizeTeam, readInstanceMap: dataDir => readJson(mapFile(dataDir))};
+module.exports = {routing, reconcile, planLines, sync, watch, status, sopsSecrets, portableTeam, localizeTeam, readInstanceMap: dataDir => readJson(mapFile(dataDir))};
