@@ -6,6 +6,8 @@ Composio maintains provider credentials and connected accounts. Dagu controls ex
 
 Connect the app in your Composio project and confirm account status/scopes. Add `COMPOSIO_API_KEY` using `mise run secrets`. The key is loaded with SOPS only inside the connector step; it is not added to the Dagu server environment or bot secret allowlist. The host must have access to the project's age key (the setup default or `SOPS_AGE_KEY_FILE`/`MISE_SOPS_AGE_KEY_FILE` at project startup). `run-dagu.sh` resolves that path into `FYSO_COMPOSIO_AGE_KEY_FILE`, which survives the existing `FYSO_` step allowlist. Only the key-file path is passed, never its contents. Distributed workers are outside this contract.
 
+The panel's Connectors setup stores the same key and activates it in this project's OpenMausBot at once, exactly as OpenMausBot's own key form does; no restart is needed. To see which connected apps a bot can use, read `fyso_app_access` (workflow `fyso-app-access`, `OP=read`): `available` lists them and `apps` gives each app's connection and access level. A bot whose `connectorScopes` is `null` can use every connected app.
+
 Create `project/composio/profile.json` using the verified schema and actual identifiers/version from your account:
 
 ```json
