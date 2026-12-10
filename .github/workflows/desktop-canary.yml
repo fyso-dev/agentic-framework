@@ -5,15 +5,16 @@ name: Desktop app canary release
 # with desktop.yml, publishes the runtime bundles of the same commit to the rolling
 # `fyso-runtime-canary` manifest (runtime-bundle.yml), and replaces the rolling prerelease
 # `desktop-canary` with the packages and their update feeds
-# (installer/desktop/scripts/publish-preview.sh --canary). Stable releases are never touched.
-# macOS packages are signed only when the repository has a certificate, and not notarized yet,
-# as for stable. With `live`, the packages are built after the runtime is published, and each
+# (installer/desktop/scripts/publish-release.sh --canary). Stable releases are never touched.
+# macOS packages are Developer ID signed (and notarized when the notary secrets exist) by desktop.yml
+# exactly as stable's are: this call passes a version, so it fails without the certificate (D115).
+# With `live`, the packages are built after the runtime is published, and each
 # system creates an environment through it before anything is published.
 #
-# Dispatch it on the canary branch (`gh workflow run desktop-canary.yml --ref canary`), so this
-# version runs: main has only a placeholder with the same inputs, because GitHub lists a
-# dispatchable workflow only when it exists on the default branch. canary-sync.yml (on main)
-# dispatches it after every sync, and on its daily and manual runs. A run of `canary` dispatched
+# Dispatch it on the canary branch (`gh workflow run desktop-canary.yml --ref canary`), so canary's
+# version of this file runs; GitHub lists a dispatchable workflow only when it exists on the default
+# branch, so main keeps one with the same inputs. canary-sync.yml (on main) dispatches it after
+# every sync, and on its daily and manual runs. A run of `canary` dispatched
 # on `canary` opens, updates or closes the issue "canary: tests failing".
 on:
   workflow_dispatch:
@@ -103,7 +104,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REVISION: ${{ needs.resolve.outputs.revision }}
-        run: bash installer/desktop/scripts/publish-preview.sh --canary dist "$REVISION"
+        run: bash installer/desktop/scripts/publish-release.sh --canary dist "$REVISION"
   report:
     # Only the rolling branch itself has an issue: a run of `canary` dispatched on `canary`.
     needs: [resolve, checks, runtime, build, publish]

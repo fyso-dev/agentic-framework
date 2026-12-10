@@ -43,7 +43,7 @@ const TABLE: Record<Channel, ChannelTraits> = {
     packageName: "fyso-desktop",
     dataFolder: "Fyso",
     stateFolder: "fyso",
-    updateRelease: "desktop-preview",
+    updateRelease: "desktop-latest",
     runtimeChannel: "fyso-runtime-current",
     portRange: [8400, 9900],
     artifactPrefix: "Fyso",

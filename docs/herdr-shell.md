@@ -74,6 +74,12 @@ The first build established the space and action contracts below. The
 
 ## The panel's daily actions, native in Herdr (2026-12-06)
 
+**2026-12-08 clarification for local macOS chat:** the conversation must be inside a tab of
+Herdr's own space. A separate Fyso Electron window was rejected. The Fyso mod now uses the
+private Herdr build's generic `web.open` capability when present, loading the original OMB
+web client in a native WKWebView pane. Older Herdr builds retain the native-chat fallback.
+The new Herdr application build and real macOS window acceptance are pending.
+
 Herdr 0.1.20 has no web view (mods cannot use HTML; upstream
 [herdr-app#1082](https://github.com/herdrdev/herdr-app/issues/1082) is open), so the panel cannot
 open inside Herdr. Decision: bring the actions people use every day into Home, through
@@ -716,3 +722,30 @@ delivery brief.
 - Live handles: the space `skalo (mac-mini)` stays open in the person's Herdr window.
 - Next action: the fyso-ext-biz PR (both slots, opaque environment-bound token), then the live
   checklist on `mac-mini-de-salvador`.
+
+### Native web pages and session identity (macOS prototype)
+
+On a desktop exposing `web.open`, extension web pages and application links open as reusable panes in the environment space. Native extension views retain precedence. The existing per-environment cookie jar is imported by the native pane; credentials do not enter mod props. Older desktop builds retain the browser fallback. Remote environments without a reachable public URL retain the existing notice.
+
+The Spaces list keeps CLI and Fyso sessions together. CLI rows draw the program icon supplied by Herdr; Fyso rows draw their bot's OMB mascot. OMB session groups use the gateway roster's busy/activity/waiting state, independently of tab focus. An idle OMB bot is not treated as an unread completion; missing activity data is shown separately.
+
+## Workflow conversation parents in Spaces
+
+Spaces can show a logical workflow task as a collapsible parent with phase conversations from
+several bots beneath it. This is independent of Herdr's physical spaces and OMB's per-bot projects.
+The explicit persisted title contract is `workflow/<workflow-id>/<task-id>/<phase>`, for example
+`workflow/canary-task/biz-62/dev`. Launch each phase with `--task new --title` and that value; retain
+the project's existing environment, URL and run flags. Keep the title marker when renaming.
+
+The roster retains only public task summaries, including each thread ID and its own activity.
+Clicking a child uses the native OMB thread link and a pane key specific to that conversation, or
+passes the thread as the native chat session. It never substitutes the bot's currently selected
+thread. Repeated phases remain distinct by thread ID. Ordinary bot/CLI status groups stay visible.
+Unmarked existing threads are not assigned to parents by guessing from their content.
+
+Integration checkpoint: the change is applied to the active OMB-web-chat source. All 128 Herdr
+regression tests passed in offline Docker against that checkout, including installer and remote
+helper fixtures. Syntax and whitespace checks passed. Native visual acceptance and generated-project
+Doctor remain pending; there is no `mise run doctor` task in this upstream source checkout. No live
+profile installation, application restart, workflow execution or retrospective thread rename is
+claimed by this integration step.

@@ -61,10 +61,9 @@ function pages(id) {
     if(icon.includes('/') && (!icon.startsWith(`/extensions/${id}/panel/`) || !/^\/extensions\/[a-z][a-z0-9-]{1,30}\/panel\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:png|webp)$/.test(icon) || !fs.existsSync('.'+icon))) {
       throw new Error(`${file}: invalid page icon asset`);
     }
-    if(data.topbar!==undefined && (data.topbar!==true || !data.visible))throw new Error(`${file}: a topbar page requires visibility`);
-    // Optional native Herdr view (slot C, extensions-contract §9): exactly `herdr/<page>`, a mod folder.
     if(data.herdr!==undefined && (data.herdr!==`herdr/${pageId}` || !fs.existsSync(`extensions/${id}/${data.herdr}/mod.json`) || !fs.existsSync(`extensions/${id}/${data.herdr}/main.js`)))throw new Error(`${file}: invalid herdr view`);
-    return {id:pageId,...name,url:data.url,icon,...(data.topbar===true&&{topbar:true}),...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
+    if(data.topbar!==undefined && (data.topbar!==true || !data.visible))throw new Error(`${file}: a topbar page requires visibility`);
+    return {id:pageId,...name,url:data.url,icon,...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.topbar===true&&{topbar:true}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
   });
 }
 /** Optional Setup step an extension adds (D51): `extensions/<ext>/setup.yaml` with a title and description. */
@@ -201,7 +200,7 @@ function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', s
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
 }
-module.exports = {read, parse, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
+module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));

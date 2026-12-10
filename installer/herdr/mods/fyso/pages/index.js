@@ -20,9 +20,10 @@ import apps from "./apps.js";
 import extensions from "./extensions.js";
 import extension from "./extension.js";
 import extpage from "./extpage.js";
+import githubProject from "./github-project.js";
 
 // Sidebar order: Inicio is the shell's own entry, then these.
-export const PAGES = [setup, bots, flows, processes, connectors, extensions, usage, logs, mcp, skills, apps, extension, extpage];
+export const PAGES = [setup, bots, flows, processes, connectors, extensions, usage, logs, mcp, skills, apps, extension, extpage, githubProject];
 
 export function pageById(id) {
   return PAGES.find((page) => page.id === id);

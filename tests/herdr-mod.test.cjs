@@ -275,6 +275,7 @@ for (const installed of [true, false]) test(`Home actions open a focused tab in 
     View: class {},
     Map, Set,
     appHome: () => "/app-home",
+    shared: () => ({}), setShared() {}, localStorage: { setItem() {} },
     json: JSON.parse,
     randomUUID: () => "chat-id",
     readTextFile: async (file) => {
@@ -336,6 +337,137 @@ for (const installed of [true, false]) test(`Home actions open a focused tab in 
   while (pending.length) await Promise.all(pending.splice(0));
   assert.equal(commands.length, before);
   assert.equal(notices.at(-1).title, "access.locked");
+});
+
+test("opening a new remote environment starts a terminal only with framework:shell; without it Home opens as a window", async () => {
+  const vm = require("node:vm");
+  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+    .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
+  for (const capabilities of [["app:panel"], ["app:panel", "framework:shell"]]) {
+    const commands = [];
+    const overlays = [];
+    const notices = [];
+    const project = { id: "r", folder: "/remote", name: "Remote", machine: "box", engine: "claude", state: "running" };
+    const created = [];
+    const Fyso = vm.runInNewContext(sources.join("\n") + "\nFyso", {
+      View: class {},
+      Map, Set,
+      appHome: () => "/app-home",
+      spaces: () => created,
+      panes: () => created.flatMap((space) => space.tabs).filter((tab) => tab.mod).map((tab) => ({ tab: tab.id, mod: tab.mod })),
+      notify: (notice) => notices.push(notice),
+      openOverlay: (spec) => overlays.push(spec),
+      closeOverlay: () => {},
+      run(name, args) {
+        commands.push({ name, args });
+        // Herdr's space.new always starts a terminal: the given argv, else the machine's shell.
+        if (name === "space.new") {
+          created.push({ id: "space-r", name: args.name, folder: args.folder, machine: args.machine,
+            tabs: [{ id: "terminal", index: 1, terminal: args.argv ?? ["$SHELL"] }] });
+        }
+        if (name === "tab.new") created[0].tabs.push({ id: "home", index: 2, mod: args.mod });
+      },
+    });
+    const view = new Fyso();
+    view.projectSpaces = () => created;
+    view.t = (key) => key;
+    view.accessOf = () => ({ state: "signed-in", capabilities, policy: {} });
+    view.ensureAccess = async () => null;
+    const pending = [];
+    const cx = { spawn: (job) => pending.push(job(cx)), sleep: async () => {} };
+    view.openProject(cx, project);
+    while (pending.length) await Promise.all(pending.splice(0));
+    if (capabilities.includes("framework:shell")) {
+      const space = commands.find(({ name }) => name === "space.new").args;
+      assert.equal(space.machine, "box");
+      assert.deepEqual(Array.from(space.argv), ["mise", "exec", "--", "claude"]);
+      const home = commands.find(({ name }) => name === "tab.new").args;
+      assert.equal(home.mod, "fyso");
+      assert.equal(home.props.part, "home");
+      assert.deepEqual(overlays, []);
+    } else {
+      // No space, tab or terminal on the machine: Home is the mod's own view, in a window.
+      assert.deepEqual(commands, []);
+      assert.equal(created.length, 0);
+      assert.equal(overlays.length, 1);
+      assert.equal(overlays[0].mod, "fyso");
+      assert.equal(overlays[0].props.part, "home");
+      assert.equal(overlays[0].props.projectId, "r");
+      assert.equal("spaceId" in overlays[0].props, false);
+    }
+    assert.deepEqual(notices, []);
+  }
+});
+
+test("without framework:shell a viewer opens in a space that starts with the viewer, never a shell", async () => {
+  const vm = require("node:vm");
+  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+    .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
+  for (const machine of [undefined, "box"]) {
+    const commands = [];
+    const notices = [];
+    const created = [];
+    const project = { id: "r", folder: "/env", name: "Env", machine, engine: "claude", state: "running",
+      panelUrl: "http://panel.env-8434.localhost:8434" };
+    const Fyso = vm.runInNewContext(sources.join("\n") + "\nFyso", {
+      View: class {},
+      Map, Set,
+      commands: () => [],
+      shared: () => null,
+      setShared() {},
+      localStorage: { getItem: () => null, setItem() {} },
+      appHome: () => "/app-home",
+      json: JSON.parse,
+      readTextFile: async () => JSON.stringify({ host: "h", providers: ["omb"] }),
+      randomUUID: () => "chat-id",
+      spaces: () => created,
+      panes: () => [],
+      notify: (notice) => notices.push(notice),
+      openOverlay: () => {},
+      closeOverlay: () => {},
+      run(name, args) {
+        commands.push({ name, args });
+        // Herdr's space.new always starts a terminal: the given argv, else the machine's shell.
+        if (name === "space.new") created.push({ id: `s${created.length}`, name: args.name, folder: args.folder,
+          machine: args.machine, tabs: [{ id: `t${created.length}`, name: "auto", terminal: args.argv ?? ["$SHELL"] }] });
+        if (name === "tab.rename") created.flatMap((space) => space.tabs).find((tab) => tab.id === args.id).name = args.name;
+      },
+    });
+    const view = new Fyso();
+    view.projectSpaces = () => created.filter((space) => space.folder === project.folder);
+    view.t = (key) => key;
+    view.accessOf = () => ({ state: "signed-in", capabilities: ["app:panel", "app:omb", "framework:machine:read"], policy: {} });
+    const pending = [];
+    const cx = { spawn: (job) => pending.push(job(cx)), sleep: async () => {} };
+    if (!machine) {
+      // Home's process logs with no space open: the log viewer is the space's first process.
+      view.openTab(cx, project, "logs · api", vm.runInNewContext("(...a) => a", {})("node", "services.mjs", "process-log", "api"));
+      while (pending.length) await Promise.all(pending.splice(0));
+      const space = commands.find(({ name }) => name === "space.new").args;
+      assert.deepEqual(Array.from(space.argv), ["node", "services.mjs", "process-log", "api"]);
+      assert.equal(space.folder, "/env");
+      assert.equal(created[0].tabs[0].name, "logs · api");
+    }
+    view.openBotChat(cx, project, { id: "bot-1", name: "Builder" });
+    while (pending.length) await Promise.all(pending.splice(0));
+    const spacesNew = commands.filter(({ name }) => name === "space.new").map(({ args }) => args);
+    for (const args of spacesNew) assert.ok(Array.isArray(args.argv) || args.argv?.length, "every new space starts with a viewer");
+    if (machine) {
+      // The remote chat's local companion space starts with the message helper, with no extra shell tab.
+      assert.equal(spacesNew.length, 1);
+      assert.equal(spacesNew[0].name, "Env (local)");
+      assert.deepEqual(Array.from(spacesNew[0].argv.slice(-4)), ["message", "bot-1", "", "actionUnavailable"]);
+      assert.equal(commands.some(({ name }) => name === "tab.new"), false);
+      assert.equal(created[0].tabs.length, 1);
+    } else {
+      // The existing viewer space takes the chat as a tab: no second space, no shell.
+      assert.equal(spacesNew.length, 1);
+      const tab = commands.find(({ name }) => name === "tab.new")?.args;
+      assert.equal(tab?.space, created[0].id);
+      assert.ok(tab.argv || tab.mod);
+    }
+    assert.equal(notices.some((notice) => notice.title === "access.locked"), false);
+  }
 });
 
 test("design data: roster identity, usage days, elapsed time, chips and palette filter", async () => {
@@ -621,6 +753,53 @@ test("forwarder: only its own bearer passes, the session cookie is added and Set
     assert.equal(await answer.text(), "bots");
     assert.equal(answer.headers.get("set-cookie"), null);
     assert.deepEqual(upstream, { auth: undefined, cookie: "web=w1", host: `omb.fixture.localhost:${port}` });
+  } finally {
+    relay.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("forwarder: same-origin redirects stay on the relay and other origins are refused", async () => {
+  const { forward } = await gatewayModule();
+  const http = require("node:http");
+  const server = http.createServer((req, res) => {
+    const location = req.url === "/same"
+      ? `http://omb.fixture.localhost:${server.address().port}/next?step=1`
+      : "https://outside.example/next";
+    res.writeHead(302, { Location: location }).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const relay = await forward({ target: `http://omb.fixture.localhost:${server.address().port}`, jar: "" });
+  const options = { headers: { authorization: `Bearer ${relay.token}` }, redirect: "manual" };
+  try {
+    const same = await fetch(`${relay.url}/same`, options);
+    assert.equal(same.status, 302);
+    assert.equal(same.headers.get("location"), "/next?step=1");
+    const outside = await fetch(`${relay.url}/outside`, options);
+    assert.equal(outside.status, 502);
+    assert.equal(outside.headers.has("location"), false);
+  } finally {
+    relay.close();
+    server.close();
+  }
+});
+
+test("forwarder: a removal that starts while the token renews sends nothing and answers 410", async () => {
+  const { forward } = await gatewayModule();
+  const http = require("node:http");
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fyso-forward-"));
+  let reached = 0;
+  const server = http.createServer((req, res) => { reached += 1; res.end("sent"); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let alive = true;
+  const relay = await forward({ target: `http://omb.fixture.localhost:${server.address().port}`, jar: path.join(dir, "jar"),
+    admit: () => alive, bearer: async () => { alive = false; return "fresh"; } });
+  try {
+    const answer = await fetch(`${relay.url}/api/bots`, { headers: { authorization: `Bearer ${relay.token}` } });
+    assert.equal(answer.status, 410);
+    assert.equal(reached, 0);
   } finally {
     relay.close();
     server.close();

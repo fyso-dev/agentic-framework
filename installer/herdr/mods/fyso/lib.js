@@ -1,3 +1,4 @@
+import { conversationSummaries } from "./conversation-groups.js";
 // Pure helpers of the Fyso mod: no Herdr imports, so `node --test` can load them
 // (tests/herdr-mod.test.cjs). They mirror the desktop app's readers
 // (installer/desktop/src/registry/store.ts, environments/project.ts, environments/state.ts).
@@ -187,7 +188,8 @@ export function botRoster(data) {
   return data.bots.filter((bot) => typeof bot?.id === "string" && bot.id &&
     !/^\-|[\x00-\x1f]/.test(bot.id) && typeof bot.name === "string" && bot.name)
     .map((bot) => ({
-      id: bot.id, name: bot.name,
+      id: bot.id, name: bot.name, ...(Array.isArray(bot.tasks) ? { tasks: conversationSummaries(bot.tasks) } : {}),
+      ...(Number.isFinite(bot.lastActivityAt) ? { lastActivityAt: bot.lastActivityAt } : {}),
       state: bot.activity === "waiting-on-you" ? "blocked" :
         bot.busy ? "working" : bot.waitingForTeammates ? "waiting" : "idle",
       title: text(bot.title), description: text(bot.description),
@@ -444,6 +446,137 @@ export function expandHome(folder, home) {
  */
 export const REMOTE_SHELL = ["-c", 'exec "${SHELL:-/bin/sh}" -ilc "$1"', "sh"];
 
+/**
+ * The one secret filter of the Herdr mod (D113), kept as source text because it runs in three
+ * places: on a remote machine inside REMOTE_PROCESS_LOG, in services.mjs (local logs, workflow logs,
+ * bot replies) and through `redactText` (project.js). Herdr's QuickJS need not keep function source,
+ * so the text is the single definition and the callers instantiate it (`loadRedactor`).
+ *
+ * `redactor(values)` masks:
+ *  - each known secret value on the whole text, before any split into lines, in its plain,
+ *    URL-encoded, base64 and JSON-escaped forms (once and twice escaped), and then each line of a
+ *    multiline value on its own as a fallback (a PEM key re-indented or with other line endings);
+ *  - Bearer/Basic credentials, Cookie and Set-Cookie headers, and secret-named keys: plain
+ *    (`password=…`, `token: …`) or quoted JSON (`"password":"…"`, escaped `\"password\":\"…\"`).
+ * `text(value)` filters a complete text; `stream()` returns `{ push(chunk), end() }` for a stream:
+ * it emits each whole line as soon as it arrives and holds back only the lines where a multiline
+ * value may have started, so a value split between chunks is still masked. `envSecrets(env)` are the values of secret-named variables.
+ */
+export const REDACTOR = String.raw`
+function envSecrets(env) {
+  return Object.entries(env || {})
+    .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && typeof value === "string" && value)
+    .map(([, value]) => value);
+}
+function redactor(values) {
+  const base64 = (value) => typeof Buffer !== "undefined" ? Buffer.from(value).toString("base64") : null;
+  const escaped = (value) => JSON.stringify(value).slice(1, -1);
+  const known = [...new Set((values || []).filter((value) => typeof value === "string" && value).flatMap((value) => [
+    value, encodeURIComponent(value), base64(value), escaped(value), escaped(escaped(value)),
+    ...value.split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => line.length >= 4),
+  ]).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const mask = (text) => known.reduce((out, secret) => out.split(secret).join("[redacted]"), text);
+  const text = (value) => mask(mask(String(value)).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""))
+    .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
+    .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
+    .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
+      (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
+  // The end of the text that may be emitted now: after the last line break, but never inside a known
+  // value or before text that may still grow into one. Only a value with a line break can cross a
+  // line end, so the held back suffix starts at the line where such a (partial) multiline value starts.
+  const multiline = known.filter((secret) => secret.includes("\n"));
+  const cutAt = (buffer) => {
+    let cut = buffer.lastIndexOf("\n") + 1;
+    for (let moved = true; moved && cut > 0;) {
+      moved = false;
+      for (const secret of multiline) {
+        for (let at = buffer.indexOf(secret[0], Math.max(0, cut - secret.length + 1)); at !== -1 && at < cut; at = buffer.indexOf(secret[0], at + 1)) {
+          if (secret.startsWith(buffer.slice(at, at + secret.length))) { cut = at === 0 ? 0 : buffer.lastIndexOf("\n", at - 1) + 1; moved = true; break; }
+        }
+        if (moved) break;
+      }
+    }
+    return cut;
+  };
+  const stream = () => {
+    let buffer = "";
+    return {
+      push(chunk) {
+        buffer += String(chunk);
+        const cut = cutAt(buffer);
+        const head = buffer.slice(0, cut);
+        buffer = buffer.slice(cut);
+        return head ? text(head) : "";
+      },
+      end() {
+        const rest = buffer;
+        buffer = "";
+        return rest ? text(rest) : "";
+      },
+    };
+  };
+  return { text, stream };
+}
+`;
+
+let compiled;
+/** The REDACTOR functions, compiled once; `null` where the runtime cannot compile source text. */
+export function loadRedactor() {
+  if (compiled === undefined) {
+    try {
+      compiled = new Function(`${REDACTOR}\nreturn { envSecrets, redactor };`)();
+    } catch {
+      compiled = null;
+    }
+  }
+  return compiled;
+}
+
+/**
+ * A remote process log, redacted on that machine with its mise node (REDACTOR with the project's
+ * secret-named environment variables) before any text is shown or leaves it, so no secret reaches
+ * the terminal (D113). With only a name (argv[1]) it streams `mise run logs -- <name>` (the log
+ * tab); with a count and the process-compose socket too (argv[2], argv[3]) it prints `{"lines":[…]}`
+ * of that tail; with no argument it prints `{"lines":[…]}` of its stdin (a remote workflow log read
+ * through the gateway, services.mjs `log`). Shared by project.js and services.mjs.
+ */
+export const REMOTE_PROCESS_LOG = REDACTOR + String.raw`
+const { spawn } = require("child_process");
+const filter = redactor(envSecrets(process.env));
+const redactLines = (lines) => filter.text(lines.join("\n")).split("\n");
+const [, name, count, socket] = process.argv;
+if (socket) {
+  const curl = spawn("curl", ["-fsS", "--max-time", "5", "--unix-socket", socket,
+    "http://localhost/process/logs/" + encodeURIComponent(name) + "/0/" + count], { stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  curl.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk; });
+  curl.on("error", () => process.exit(1));
+  curl.on("close", (code) => {
+    let data;
+    try { data = JSON.parse(out); } catch { process.exit(1); }
+    if (code !== 0 || !data) process.exit(1);
+    console.log(JSON.stringify({ lines: redactLines((data.logs ?? []).map(String)) }));
+  });
+} else if (!name) {
+  let input = "";
+  process.stdin.setEncoding("utf8").on("data", (chunk) => { input += chunk; });
+  process.stdin.on("end", () => console.log(JSON.stringify({ lines: filter.text(input).split("\n") })));
+} else {
+  const child = spawn("mise", ["run", "logs", "--", name], { stdio: ["ignore", "pipe", "pipe"] });
+  for (const input of [child.stdout, child.stderr]) {
+    const lines = filter.stream();
+    input.setEncoding("utf8").on("data", (chunk) => process.stdout.write(lines.push(chunk)));
+    input.on("end", () => process.stdout.write(lines.end()));
+  }
+  const stop = () => child.kill();
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  // exitCode, not exit(): Node then drains what is still queued on stdout before it ends.
+  child.on("error", () => { process.exitCode = 1; });
+  child.on("close", (code) => { process.exitCode = code ?? 1; });
+}
+`;
+
 /** A stable, filename-safe environment id for `{machine, folder}`: `r-<machine>-<hash>`. */
 export function remoteId(machine, folder) {
   let hash = 0x811c9dc5;
@@ -480,7 +613,10 @@ export function parseRemoteList(text) {
     const id = remoteId(entry.machine, folder);
     if (seen.has(id)) continue;
     seen.add(id);
-    out.push({ machine: entry.machine, folder });
+    // `resolved`: the `~` folder as expanded the last time the machine's home was known.
+    const resolved = typeof entry.resolved === "string" ? entry.resolved.replace(/\/+$/, "") : "";
+    const keep = folder.startsWith("~") && resolved.startsWith("/") && !resolved.includes("\0");
+    out.push(keep ? { machine: entry.machine, folder, resolved } : { machine: entry.machine, folder });
   }
   return out;
 }
@@ -489,9 +625,31 @@ export function serializeRemoteList(list) {
   return JSON.stringify({ version: 1, environments: parseRemoteList(JSON.stringify({ environments: list })) }, null, 2) + "\n";
 }
 
-/** The list without the entry whose environment id is `id` (`~` expanded with each machine's home). */
+/**
+ * An entry's absolute folder: `~` expanded with the machine's home when known, else the expansion
+ * persisted earlier, so the environment keeps its id (and its grant, jar and state) when the
+ * machine is gone from `hc`.
+ */
+export function remoteFolder({ machine, folder, resolved }, homes = {}) {
+  return homes[machine] ? expandHome(folder, homes[machine]) : resolved ?? folder;
+}
+
+/** The list with each `~` entry's current expansion recorded; the same array when nothing changed. */
+export function resolveRemoteList(list, homes = {}) {
+  let changed = false;
+  const next = list.map((entry) => {
+    if (!entry.folder.startsWith("~") || !homes[entry.machine]) return entry;
+    const resolved = expandHome(entry.folder, homes[entry.machine]);
+    if (resolved === entry.resolved) return entry;
+    changed = true;
+    return { ...entry, resolved };
+  });
+  return changed ? next : list;
+}
+
+/** The list without the entry whose environment id is `id` (see `remoteFolder`). */
 export function removeRemote(list, id, homes = {}) {
-  return list.filter(({ machine, folder }) => remoteId(machine, expandHome(folder, homes[machine])) !== id);
+  return list.filter((entry) => remoteId(entry.machine, remoteFolder(entry, homes)) !== id);
 }
 
 export function addRemote(list, machine, folder) {
@@ -549,9 +707,54 @@ export function sameSite(url, panelUrl) {
   }
 }
 
-/** A log line with control characters, bearer tokens and `password=`-style values removed. */
+/** A lock: each task passed to the returned function starts after the previous one settles. */
+export function serialized() {
+  let queue = Promise.resolve();
+  return (task) => {
+    const result = queue.then(task);
+    queue = result.catch(() => null);
+    return result;
+  };
+}
+
+/**
+ * Text through the REDACTOR rules (no known values: this process does not hold a project's
+ * secrets). `null` where the runtime cannot compile REDACTOR: callers then show nothing.
+ */
 export function redactText(value) {
-  return String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
-    .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
-    .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
+  const shared = loadRedactor();
+  return shared ? shared.redactor([]).text(value) : null;
+}
+
+/** Original OMB client inside a real native web pane. Only public identity is persisted. */
+export function botWebPane(project, botId, threadId = null) {
+  if (typeof botId !== "string" || !botId || /[\/\x00-\x1f\x7f]/.test(botId)) return null;
+  const panel = project?.panelUrl;
+  if (typeof panel !== "string" || !/^https?:\/\/panel\./.test(panel)) return null;
+  if (threadId !== null && (typeof threadId !== "string" || !threadId || /[\/\x00-\x1f\x7f]/.test(threadId))) return null;
+  const link = threadId === null ? `openmausbot://bot/${encodeURIComponent(botId)}`
+    : `openmausbot://thread/${encodeURIComponent(threadId)}?bot=${encodeURIComponent(botId)}`;
+  return {
+    url: panel.replace(/^(https?:\/\/)panel\./, "$1omb."),
+    key: JSON.stringify(threadId === null ? [project.id, botId] : [project.id, botId, threadId]),
+    script: `(() => { const mount = () => { const style = document.createElement("style"); style.id = "herdr-conversation-layout"; style.textContent = "aside[data-sidebar] { display: none !important; }"; document.documentElement.appendChild(style); }; if (document.documentElement) mount(); else document.addEventListener("DOMContentLoaded", mount, { once: true }); })(); Object.defineProperty(window, "ogb", { value: Object.freeze({ onChatLink(callback) { callback(${JSON.stringify(link)}); return () => {}; } }) });`,
+  };
+}
+
+/** Herdr's live agent states, ordered by attention; retain agents from every space. */
+export function spaceAgentGroups(live) {
+  return ["blocked", "done", "working", "idle", "unknown"].map((status) => ({
+    status,
+    members: live.filter((agent) => (["blocked", "done", "working", "idle"].includes(agent.status) ? agent.status : "unknown") === status)
+      .sort((a, b) => Math.max(b.lastUsedAt ?? 0, b.lastActivityAt ?? 0, b.since ?? 0) - Math.max(a.lastUsedAt ?? 0, a.lastActivityAt ?? 0, a.since ?? 0)),
+  })).filter((group) => group.members.length);
+}
+
+/** Bot identity and activity outlive any chat pane; opening a chat is a row action. */
+export function persistentBotAgents(project, bots) {
+  return [...new Map(bots.filter((bot) => bot.id).map((bot) => [bot.id, bot])).values()].map((bot) => ({
+    address: `fyso-${project.id}-${bot.id}`, space_name: project.name,
+    pane_name: bot.name, fysoBot: true, botName: bot.name, bot, lastActivityAt: bot.lastActivityAt,
+    status: bot.state === "waiting" ? "blocked" : bot.state === "unavailable" ? "unknown" : bot.state,
+  }));
 }

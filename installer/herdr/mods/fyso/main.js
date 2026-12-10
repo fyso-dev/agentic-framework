@@ -1,20 +1,21 @@
-import { View, div } from "gpui-kit";
+import { todayConversations, workflowConversationGroups } from "./conversation-groups.js";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import {
-  agents, appHome, checking, closeOverlay, exec, home, keys, knownAgents, layout, layoutOptions, nextCommand,
+  agents, appHome, checking, closeOverlay, commands, exec, home, keys, knownAgents, layout, layoutOptions, nextCommand,
   notify, openOverlay, panes, props, readTextFile, run, setBadge, setShared, settings, shared, spaces, theme,
   window, writeTextFile,
 } from "herdr";
 import os from "os";
 import { randomUUID } from "crypto";
 import {
-  agentSummary, bindingFor, botRole, clockLabel, durationSeconds, elapsed, filterEntries, format, formatNumber, formatShortcut,
+  agentSummary, spaceAgentGroups, persistentBotAgents, bindingFor, botRole, clockLabel, durationSeconds, elapsed, filterEntries, format, formatNumber, formatShortcut,
   inFolder, initials, json, language, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
-  botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
-  addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteId, removeRemote, sameSite, serializeRemoteList,
+  botWebPane, botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
+  addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList, serialized,
 } from "./lib.js";
-import { api, copyText, hostExec, inventory, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
+import { api, copyText, hostExec, inventory, startWorkflow as startProjectWorkflow, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, sessionJar, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
 import { PAGES, pageById } from "./pages/index.js";
 import { openExtensionPage, sidebarEntries } from "./pages/extensions.js";
@@ -22,6 +23,7 @@ import { localized } from "./pages/extensions-data.js";
 import { OMB_COLORS, botTint, mascotName, mascotSvg } from "./mascot.js";
 import { badge, button, card, cardHead, chip, dot, eyebrow, icon, kbd, mascot, mono, rule, pageHeader, modal, tabsRow, searchField } from "./ui.js";
 
+const githubTabsOpening = new Set();
 const POLL_MS = 3000;
 const METADATA_MS = 30000;
 const ROSTER_MS = 5000;
@@ -40,6 +42,9 @@ const spacesOpening = new Set();
 const detailCache = new Map();
 // Environment folder -> { value, until, pending, generation }: the person's access (session.mjs status).
 const accessCache = new Map();
+// Edits of the remote environment list run one at a time, each on the list read inside its turn:
+// a refresh that waited on SSH never writes back an entry removed meanwhile.
+const lockRemoteList = serialized();
 // States where the gateway lets the person in: everything else is a denial (fail closed).
 const OPEN_STATES = new Set(["signed-in", "unmanaged"]);
 
@@ -54,6 +59,15 @@ export default class Fyso extends View {
     this.spaceId = options?.spaceId;
     this.overlay = options?.overlay;
     this.platform = os.platform();
+    try {
+      const saved = JSON.parse(localStorage.getItem("sidebar.lastUsed") ?? "{}");
+      this.agentLastUsed = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch { this.agentLastUsed = {}; }
+    try {
+      const saved = JSON.parse(localStorage.getItem("sidebar.folded") ?? "[]");
+      this.sidebarFolded = new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
+    } catch { this.sidebarFolded = new Set(); }
+    this.expandedBotConversations = new Set();
     this.strings = {};
     this.projects = [];
     this.details = new Map();
@@ -129,6 +143,7 @@ export default class Fyso extends View {
     const result = await exec("sh", ["-c", 'printf "%s\\n%s\\n%s" "$LANG" "$XDG_CONFIG_HOME" "$FYSO_HOME"']).catch(() => null);
     const [locale, XDG_CONFIG_HOME, FYSO_HOME] = (result?.stdout ?? "").split("\n");
     this.path = registryPath(this.platform, home(), { XDG_CONFIG_HOME, FYSO_HOME });
+    this.githubProjectConfigured = !!json(await readTextFile(`${appHome()}/data/fyso/github-project.json`).catch(() => null))?.url;
     const localeDir = `${appHome()}/mods/fyso/locales`;
     const [fallback, chosen] = await Promise.all(["es", language(locale)].map((lang) =>
       readTextFile(`${localeDir}/${lang}.json`).catch(() => null)));
@@ -270,7 +285,7 @@ export default class Fyso extends View {
   // ---- data ---------------------------------------------------------------------------
 
   async reload(focused = false, cx = null) {
-    if (this.part === "home") {
+    if (this.part === "home" && this.spaceId) {
       const focused = this.focusedSpace();
       if (focused?.id !== this.spaceId || !this.homeTab(focused)?.active) return;
     }
@@ -337,7 +352,6 @@ export default class Fyso extends View {
     cache.at = Date.now();
     const listed = await exec("hc", ["machine", "ls", "--json"]).catch(() => null);
     cache.machines = listed?.code === 0 ? parseMachines(listed.stdout) : [];
-    const list = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
     const script = 'printf "%s\\n" "$HOME"; cat "${FYSO_HOME:-$HOME/Library/Application Support/Fyso}/environments.json" 2>/dev/null || cat "${XDG_CONFIG_HOME:-$HOME/.config}/Fyso/environments.json" 2>/dev/null; true';
     await Promise.all(cache.machines.filter((m) => m.operable && m.state === "connected").map(async (m) => {
       const result = await exec("sh", ["-c", script], { on: m.name, timeout: 15000 }).catch(() => null);
@@ -347,11 +361,16 @@ export default class Fyso extends View {
       const text = result.stdout.slice(at + 1).trim();
       if (text) cache.registries[m.name] = text; else delete cache.registries[m.name];
     }));
-    const home = (machine) => cache.homes[machine];
-    cache.environments = remoteEnvironments(
-      list.map(({ machine, folder }) => ({ machine, folder: expandHome(folder, home(machine)) })),
-      cache.registries, cache.machines);
-    this.remoteListIds = list.map(({ machine, folder }) => remoteId(machine, expandHome(folder, home(machine))));
+    // Record each `~` folder's expansion while its machine answers: the id stays the same later.
+    const resolved = await lockRemoteList(async () => {
+      const list = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
+      const next = resolveRemoteList(list, cache.homes);
+      if (next !== list) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+      return next;
+    });
+    const folders = resolved.map((entry) => ({ machine: entry.machine, folder: remoteFolder(entry, cache.homes) }));
+    cache.environments = remoteEnvironments(folders, cache.registries, cache.machines);
+    this.remoteListIds = folders.map(({ machine, folder }) => remoteId(machine, folder));
     return cache.environments;
   }
 
@@ -360,11 +379,32 @@ export default class Fyso extends View {
     const cache = this.remoteCache;
     const info = cache?.machines.find(({ name }) => name === machine);
     if (!info?.operable) return notify({ title: this.t("remote.notOperable", { name: machine }), level: "error" });
-    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const next = addRemote(current, machine, folder.trim());
-    if (next.length === current.length) return notify({ title: this.t("remote.exists"), level: "info" });
-    await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
-    await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    let added;
+    try {
+      added = await lockRemoteList(async () => {
+        // Only a missing list starts empty: an unreadable or invalid one stays as it is.
+        const text = await readTextFile(this.remoteListPath).catch(async (error) => {
+          if ((await exec("test", ["-e", this.remoteListPath]).catch(() => null))?.code === 1) return null;
+          throw error;
+        });
+        if (text != null && json(text) === null) throw new Error("remote list");
+        const current = parseRemoteList(text);
+        const next = addRemote(current, machine, folder.trim());
+        if (next.length === current.length) return false;
+        await exec("mkdir", ["-p", `${appHome()}/data/fyso`]).catch(() => null);
+        await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
+        // Confirmed only once the list reads back with the new entry.
+        const after = parseRemoteList(await readTextFile(this.remoteListPath));
+        if (after.length !== next.length) throw new Error("remote list");
+        return true;
+      });
+    } catch {
+      return notify({ title: this.t("remote.addFailed", { name: machine }), level: "error" });
+    }
+    if (!added) return notify({ title: this.t("remote.exists"), level: "info" });
+    // Added again after a removal: its status reads may run again (session.mjs `retired`).
+    const id = remoteId(machine, remoteFolder({ machine, folder: folder.trim() }, cache?.homes ?? {}));
+    await exec("rm", ["-f", `${appHome()}/data/fyso/sessions/${id}.removed`]).catch(() => null);
     if (cache) cache.at = 0;
     notify({ title: this.t("remote.added", { name: machine }), level: "success" });
   }
@@ -377,7 +417,7 @@ export default class Fyso extends View {
     const page = pageById(route.id);
     if (!page?.load || !page.access(this, project)) return;
     const focused = this.focusedSpace();
-    if (focused?.id !== this.spaceId || !this.homeTab(focused)?.active) return;
+    if (this.spaceId && (focused?.id !== this.spaceId || !this.homeTab(focused)?.active)) return;
     await page.load(this, project, this.pageState(page.id), cx).catch(() => null);
   }
 
@@ -398,7 +438,8 @@ export default class Fyso extends View {
         Object.assign(entry, { data, roles: projectRoles, until: Date.now() + METADATA_MS });
       }
       if (project.state === "running" && rosterStale && this.open(project)) {
-        entry.roster = botRoster(await service(project, "roster"));
+        const freshRoster = botRoster(await service(project, "roster"));
+        entry.roster = freshRoster ?? entry.roster?.map((bot) => ({ ...bot, state: "unavailable" })) ?? null;
         entry.rosterUntil = Date.now() + ROSTER_MS;
         await this.writeMascots(mergeBots(entry.data?.bots, entry.roster));
       }
@@ -478,7 +519,7 @@ export default class Fyso extends View {
     daily.pending.add(name);
     cx.notify();
     cx.spawn(async (cx) => {
-      const run = await service(project, "start", name);
+      const run = await startProjectWorkflow(project, name);
       if (run) daily.runs.set(name, run);
       else notify({ title: this.t("workflowStartFailed"), level: "error" });
       daily.pending.delete(name);
@@ -584,12 +625,13 @@ export default class Fyso extends View {
 
   signOut(cx, project, then) {
     const entry = accessCache.get(projectKey(project));
-    if (entry) entry.generation += 1;
+    const generation = entry ? ++entry.generation : 0;
     this.accountOpen = false;
     cx.spawn(async (cx) => {
       await session(project, "sign-out");
       detailCache.delete(projectKey(project));
-      if (entry) {
+      // A sign-in started meanwhile owns the entry now: this late answer does not overwrite it.
+      if (entry && generation === entry.generation) {
         entry.value = { state: "signed-out" };
         entry.until = 0;
       }
@@ -666,6 +708,56 @@ export default class Fyso extends View {
     });
   }
 
+  /** Web extension pages use the same native pane and project session as the chat. */
+  openEmbeddedPage(cx, project, { url, name, key }) {
+    if (!url) return;
+    if (project.machine && project.runtime?.scheme !== "https" && sameSite(url, project.panelUrl)) return this.openUrl(url);
+    if (!commands().some((command) => command.name === "web.open") || !["darwin", "macos"].includes(this.platform)) return this.openUrl(url);
+    cx.spawn(async (cx) => {
+      const space = project.machine ? await this.companionSpace(cx, project) : await this.projectSpace(cx, project);
+      if (!space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
+      run("web.open", { url, name, key: JSON.stringify([project.id, "extension", key ?? url]), space: space.id, ...(sameSite(url, project.panelUrl) ? { cookieJar: sessionJar(project) } : {}) });
+      if (this.overlay) closeOverlay(this.overlay);
+    });
+  }
+
+  /** One dedicated native Project tab per environment; reuse is independent of its title. */
+  openGithubProject(cx, project) {
+    if (githubTabsOpening.has(project.id)) return;
+    githubTabsOpening.add(project.id);
+    if (this.routeOf(project.id).id === "github-project") this.goto(project, "home");
+    cx.spawn(async (cx) => {
+      try {
+        const ownedSpaces = () => project.machine
+          ? spaces().filter((space) => !space.machine && space.name === `${project.name} (local)` && space.folder === appHome())
+          : this.projectSpaces(project);
+        const existing = () => {
+          const tabs = new Set(panes().filter((pane) => pane.mod === "fyso-github-project").map((pane) => pane.tab));
+          for (const space of ownedSpaces()) {
+            const tab = space.tabs.find((tab) => tabs.has(tab.id));
+            if (tab) return { space, tab };
+          }
+          return null;
+        };
+        const found = existing();
+        if (found) {
+          run("space.select", { id: found.space.id }); run("tab.select", { id: found.tab.id });
+          if (this.overlay) closeOverlay(this.overlay);
+          return;
+        }
+        const space = project.machine ? await this.companionSpace(cx, project) : await this.projectSpace(cx, project);
+        if (!space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
+        run("tab.new", { space: space.id, name: this.t("githubProject.tasks"), focus: true, mod: "fyso-github-project",
+          props: { lang: this.lang, project: { id: project.id, name: project.name, folder: project.folder, panelUrl: project.panelUrl, machine: project.machine ?? null } } });
+        for (let attempt = 0; attempt < 30; attempt += 1) {
+          if (existing()) { if (this.overlay) closeOverlay(this.overlay); return; }
+          await cx.sleep(100);
+        }
+        notify({ title: this.t("tabFailed", project), level: "error" });
+      } finally { githubTabsOpening.delete(project.id); }
+    });
+  }
+
   openUrl(url) {
     if (!url) return;
     // A remote environment without a public address has no URL this computer's browser can reach.
@@ -723,6 +815,9 @@ export default class Fyso extends View {
       space.folder === project.folder && space.name === project.name);
     const existing = named();
     if (existing) return existing;
+    // Herdr's space.new always starts a terminal on the space's machine (the agent, else its shell):
+    // only with the policy's `framework:shell`. Without it Home opens as a window (openProject).
+    if (!this.hostAllows(project, "shell")) return null;
     if (!spacesOpening.has(project.id)) {
       const engine = { claude: "claude", codex: "codex", pi: "pi" }[project.engine];
       if (!engine) {
@@ -751,7 +846,15 @@ export default class Fyso extends View {
 
   openProject(cx, project) {
     cx.spawn(async (cx) => {
+      if (project.state === "running") await this.ensureAccess(project, false, cx);
       const space = this.projectSpaces(project).find((item) => item.active) ?? await this.projectSpace(cx, project);
+      if (!space && !this.hostAllows(project, "shell")) {
+        // No space without a terminal: Home opens as a window of the mod, with no terminal or agent.
+        openOverlay({ mod: "fyso", kind: "window", key: `fyso-home-${project.id}`, width: 0.8, height: 0.85,
+          props: { part: "home", projectId: project.id } });
+        if (this.overlay) closeOverlay(this.overlay);
+        return;
+      }
       if (!space) {
         notify({ title: this.t("spaceFailed", project), level: "error" });
         return;
@@ -762,20 +865,33 @@ export default class Fyso extends View {
     });
   }
 
-  openBotChat(cx, project, bot) {
+  openBotChat(cx, project, bot, threadId = null) {
     // The chat reaches OpenMausBot only through the gateway's omb host (app:omb), with the session.
     if (!this.allows(project, "app:omb")) return this.lockedNotice("app:omb");
+    this.markAgentUsed(`fyso-${project.id}-${bot.id}`);
     cx.spawn(async (cx) => {
+      if ((this.platform === "darwin" || this.platform === "macos") && !project.machine && commands().some((command) => command.name === "web.open")) {
+        const pane = botWebPane(project, bot.id, threadId);
+        const space = await this.projectSpace(cx, project);
+        if (!pane || !space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
+        run("web.open", { ...pane, cookieJar: sessionJar(project), key: pane.key + (threadId ? `:thread-open:${randomUUID()}` : ":conversation-v2"), space: space.id, name: threadId ? `${bot.name} · ${threadId}` : `${this.t("message")} · ${bot.name}` });
+        if (this.overlay) closeOverlay(this.overlay);
+        return;
+      }
       const name = `${this.t("message")} · ${bot.name}`;
-      if (project.machine || !(await botChatConfig())) {
-        notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
+      // Without `framework:shell` and no open space, the chat's space can only start with a command
+      // (Herdr's space.new takes no mod): the message helper, as without herdr-chat.
+      const viewerOnly = !this.projectSpaces(project).length && !this.hostAllows(project, "shell");
+      if (project.machine || viewerOnly || !(await botChatConfig())) {
+        if (threadId) { notify({ title: this.t("chatNeedsHerdrChat"), level: "info" }); return; }
+        if (!viewerOnly) notify({ title: this.t("chatNeedsHerdrChat"), level: "info" });
         this.openTab(cx, project, name,
           messageTab(project, bot.id, this.t("messagePrompt"), this.t("actionUnavailable"), this.t("closeTab")), null, null, true);
         return;
       }
       this.openTab(cx, project, name, null, null, {
         mod: "chat",
-        props: { chat: `c-${randomUUID()}`, cwd: project.folder, provider: "omb", agentArgs: botChatArgs(project, bot.id) },
+        props: { chat: `c-${randomUUID()}`, cwd: project.folder, provider: "omb", ...(threadId ? { session: threadId } : {}), agentArgs: botChatArgs(project, bot.id) },
       });
     });
   }
@@ -810,18 +926,29 @@ export default class Fyso extends View {
   /**
    * A tab of the environment's space. `local` is for tabs that run this computer's helper (workflow
    * logs, bot messages): a remote environment's go to a local companion space, since its own space
-   * runs on the other machine.
+   * runs on the other machine. Herdr's space.new always starts a terminal, so a space this creates
+   * for a viewer (the companion, or any space without `framework:shell`) starts with the viewer's
+   * own command and holds no interactive terminal.
    */
   openTab(cx, project, name, argv, task, modTab, local = false) {
     const companion = local && project.machine;
     cx.spawn(async (cx) => {
       const projectSpaces = this.projectSpaces(project);
-      const space = companion ? await this.companionSpace(cx, project) : this.spaceId
+      const folder = companion ? appHome() : project.folder;
+      const viewer = !modTab && argv && (companion || !this.hostAllows(project, "shell"));
+      let space = companion ? this.companionSpace(project) : this.spaceId
         ? projectSpaces.find(({ id }) => id === this.spaceId)
-        : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project);
-      if (space) {
+        : projectSpaces.find((item) => item.active) ?? await this.projectSpace(cx, project) ?? projectSpaces[0];
+      if (!space && viewer) {
+        space = await this.viewerSpace(cx, companion ? `${project.name} (local)` : name,
+          folder, companion ? "" : project.machine ?? "", name, argv, task);
+        if (space) {
+          if (this.overlay) closeOverlay(this.overlay);
+          return;
+        }
+      } else if (space) {
         const before = new Set(space.tabs.map(({ id }) => id));
-        run("tab.new", { space: space.id, folder: companion ? appHome() : project.folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
+        run("tab.new", { space: space.id, folder, name, focus: true, ...(modTab ?? { argv }), ...(task ? { task } : {}) });
         for (let attempt = 0; attempt < 30; attempt += 1) {
           const current = spaces().find(({ id }) => id === space.id);
           const opened = current?.tabs.find((tab) => tab.name === name && !before.has(tab.id));
@@ -832,34 +959,60 @@ export default class Fyso extends View {
           await cx.sleep(100);
         }
       }
+      if (!space && !this.hostAllows(project, "shell")) return this.lockedNotice("framework:shell");
       notify({ title: this.t("tabFailed", project), level: "error" });
     });
   }
 
-  /** The local terminal space of a remote environment ("<name> (local)"), created once. */
-  async companionSpace(cx, project) {
+  /** The local space of a remote environment ("<name> (local)"), once a viewer created it. */
+  companionSpace(project) {
     const name = `${project.name} (local)`;
-    const find = () => spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
-    if (!find()) {
-      run("space.new", { name, folder: appHome(), machine: "" });
-      for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
-    }
-    return find();
+    return spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
   }
 
-  /** Forgets a remote environment: its list entry, tunnel, grant, jar and state. */
+  /** A space whose first and only process is `argv` (a log viewer, the message helper); its tab is `tab`. */
+  async viewerSpace(cx, name, folder, machine, tab, argv, task) {
+    const find = () => spaces().find((space) => (space.machine || "") === machine && space.name === name && space.folder === folder);
+    run("space.new", { name, folder, machine, argv, ...(task ? { task } : {}) });
+    for (let attempt = 0; attempt < 30 && !find(); attempt += 1) await cx.sleep(100);
+    const space = find();
+    const first = space?.tabs?.[0];
+    if (first && first.name !== tab) run("tab.rename", { id: first.id, name: tab });
+    return space;
+  }
+
+  /**
+   * Forgets a remote environment: its tunnel, grant, jar and state, then its list entry. The entry
+   * stays when the cleanup or a read or write of the list fails; success is confirmed only after the
+   * list is read back without it.
+   */
   async removeRemoteEnvironment(project) {
     if (!project?.machine) return;
-    await session(project, "forget").catch(() => null);
-    const current = parseRemoteList(await readTextFile(this.remoteListPath).catch(() => null));
-    const next = removeRemote(current, project.id, this.remoteCache?.homes ?? {});
-    if (next.length !== current.length) {
-      await writeTextFile(this.remoteListPath, serializeRemoteList(next), null).catch(() => null);
+    let ok = false;
+    try {
+      // The helper's cleanup needs no SSH target: a machine gone from `hc` is still forgotten.
+      const forgotten = (await session(project, "forget").catch(() => null))?.result === "forgotten";
+      if (forgotten) {
+        const homes = this.remoteCache?.homes ?? {};
+        ok = await lockRemoteList(async () => {
+          const current = parseRemoteList(await readTextFile(this.remoteListPath));
+          const next = removeRemote(current, project.id, homes);
+          if (next.length !== current.length) await writeTextFile(this.remoteListPath, serializeRemoteList(next), null);
+          const text = await readTextFile(this.remoteListPath);
+          const after = parseRemoteList(text);
+          return json(text) !== null && removeRemote(after, project.id, homes).length === after.length;
+        });
+      }
+    } catch {
+      ok = false;
     }
+    // A status read or sign-in of this environment still running finds its generation changed.
+    const entry = accessCache.get(projectKey(project));
+    if (entry) { entry.generation += 1; entry.signingIn = false; }
     accessCache.delete(projectKey(project));
     detailCache.delete(projectKey(project));
     if (this.remoteCache) this.remoteCache.at = 0;
-    notify({ title: this.t("remote.removed", { name: project.name }), level: "success" });
+    notify({ title: this.t(ok ? "remote.removed" : "remote.removeFailed", { name: project.name }), level: ok ? "success" : "error" });
   }
 
   stateOf(project) {
@@ -1124,6 +1277,27 @@ export default class Fyso extends View {
     return this.homeView(t);
   }
 
+  /** General stays visible; other sidebar sections remember their folded state. */
+  markAgentUsed(address) {
+    this.agentLastUsed = { ...(shared("fyso.agentLastUsed") ?? this.agentLastUsed ?? {}), [address]: Date.now() };
+    setShared("fyso.agentLastUsed", this.agentLastUsed);
+    try { localStorage.setItem("sidebar.lastUsed", JSON.stringify(this.agentLastUsed)); } catch {}
+  }
+
+  sidebarSection(t, id, label, count = null) {
+    const folded = this.sidebarFolded.has(id);
+    return h_flex().id(`sidebar-section-${id}`).h(24).px(10).gap(6).items_center().flex_1().min_w(0)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).rounded(6)
+      .on_click((_e, cx) => {
+        folded ? this.sidebarFolded.delete(id) : this.sidebarFolded.add(id);
+        localStorage.setItem("sidebar.folded", JSON.stringify([...this.sidebarFolded]));
+        cx.notify();
+      })
+      .child(icon(folded ? "chevron-right" : "chevron-down", 12, t.muted))
+      .child(eyebrow(t, label))
+      .when(count !== null, (el) => el.child(div().text_size(10).text_color(t.dim).child(this.n(count))));
+  }
+
   hiddenSidebar() {
     const find = (node) => node?.id === "sidebar" ? node : (node?.children ?? []).map(find).find(Boolean);
     return Boolean(find(layout())?.hidden);
@@ -1163,7 +1337,7 @@ export default class Fyso extends View {
       const isHome = lead?.mod === "fyso";
       const botName = tab.name.includes(" · ") ? tab.name.split(" · ").slice(1).join(" · ") : null;
       const bot = botName ? botDirectory.get(botName) : null;
-      const mark = isHome ? icon("home", 14, tab.active ? t.foreground : t.muted)
+      const mark = lead?.mod === "fyso-github-project" ? icon("git-branch", 14, t.muted) : isHome ? icon("home", 14, tab.active ? t.foreground : t.muted)
         : bot || lead?.mod === "chat" ? mascot(t, bot?.path, botName ?? "?", 16, bot?.tint)
         : lead?.program?.agent ? icon("bot", 14, t.muted) : icon("terminal", 14, t.muted);
       return h_flex().id(`tab-${tab.id}`).h(30).pl(12).pr(tab.active ? 6 : 12).gap(8).rounded(8).items_center().flex_none()
@@ -1215,6 +1389,53 @@ export default class Fyso extends View {
   shortcutLabel(action, fallback) {
     const mac = this.platform === "macos" || this.platform === "darwin";
     return formatShortcut(bindingFor(keys(), LAYOUT, action) ?? fallback, mac);
+  }
+
+  botConversations(t, project, bot) {
+    const key = JSON.stringify([project.id, bot.id]);
+    const tasks = todayConversations(bot.tasks);
+    const expanded = this.expandedBotConversations.has(key);
+    const toggle = h_flex().id(`bot-conversations-${key}`).h(22).px(4).gap(4).items_center().rounded(6)
+      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        expanded ? this.expandedBotConversations.delete(key) : this.expandedBotConversations.add(key);
+        cx.notify();
+      })
+      .child(mono(div()).px(5).rounded_full().bg(t.raised).text_size(10).text_color(t.muted).child(this.n(tasks.length)))
+      .child(icon(expanded ? "chevron-down" : "chevron-right", 12, t.muted));
+    const rows = expanded ? tasks.map((task) => {
+      const ago = elapsed(new Date(Math.max(task.updatedAt, task.createdAt)).toISOString());
+      return h_flex().id(`bot-thread-${key}-${task.threadId}`).min_h(28)
+      .pl(36).pr(10).gap(8).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.openBotChat(cx, project, bot, task.threadId); })
+      .child(dot(task.activity === "waiting-on-you" || task.waitingForTeammates ? t.blocked : task.busy ? t.working : t.idle, 6))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(task.title || this.t("message")))
+      .child(div().flex_none().text_size(10).text_color(t.dim).child(ago ? this.t(ago.key, { count: ago.count }) : "—"));
+    }) : [];
+    return { toggle, rows };
+  }
+
+  /** Logical task parents, then their exact phase threads across bots. */
+  workflowSpaces(t, project, bots) {
+    const list = v_flex().gap(4);
+    for (const group of workflowConversationGroups(project.id, bots)) {
+      const fold = `workflow-${group.key}`;
+      list.child(this.sidebarSection(t, fold, `${group.taskId} · ${group.workflow}`, group.members.length));
+      if (this.sidebarFolded.has(fold)) continue;
+      for (const task of group.members) {
+        const color = t[task.status] ?? t.idle;
+        list.child(h_flex().id(`workflow-thread-${task.threadId}`).min_h(32).pl(22).pr(8).gap(8).items_center()
+          .rounded(8).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.openBotChat(cx, project, task.bot, task.threadId))
+          .tooltip(task.title)
+          .child(dot(color, 6))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(`${task.phase} · ${task.bot.name}`))
+          .child(div().text_size(10).text_color(t.muted).child(this.t(`agentGroup.${task.status}`))));
+      }
+    }
+    return list;
   }
 
   sidebar(t, root) {
@@ -1284,8 +1505,8 @@ export default class Fyso extends View {
     // Pages the installed extensions declare, with their counters (docs/extensions-contract.md §9).
     const extEntries = this.open(project) ? sidebarEntries(this, project) : [];
     if (extEntries.length) {
-      list.child(v_flex().gap(2).child(div().h(22).px(10).flex().items_center().child(eyebrow(t, this.t("navExtensions"))))
-        .children(extEntries.map((entry) => {
+      list.child(v_flex().gap(2).child(this.sidebarSection(t, "extensions", this.t("navExtensions"), extEntries.length))
+        .children((this.sidebarFolded.has("extensions") ? [] : extEntries).map((entry) => {
           const on = onHome && route.id === "extpage" && route.arg === entry.key;
           const name = localized(this.lang, entry.name, entry.name_i18n);
           const counter = entry.counter?.count > 0 ? entry.counter : null;
@@ -1300,23 +1521,69 @@ export default class Fyso extends View {
         })));
     }
 
-    // Spaces: the project's tabs other than the home, each with its live status.
+    if (this.githubProjectConfigured) {
+    const githubSection = v_flex().gap(2).child(this.sidebarSection(t, "github-project", this.t("githubProject.title")));
+    if (!this.sidebarFolded.has("github-project")) {
+      githubSection.child(h_flex().id("github-project-board").h(navH).px(10).gap(10).rounded(8).items_center().flex_none()
+        .cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.openGithubProject(cx, project))
+        .child(icon("git-branch", 16, t.muted))
+        .child(div().text_size(13).text_color(t.foreground).child(this.t("githubProject.tasks"))));
+    }
+    list.child(githubSection);
+    }
+
+    // Agents across every Herdr space, followed by this environment's non-agent tabs.
+    const spaceAgents = [...agents(), ...persistentBotAgents(project, bots)];
+    const agentTabs = new Set(spaceAgents.map((agent) => agent.tab));
     const entries = [];
     for (const space of this.projectSpaces(project)) {
       for (const tab of space.tabs) {
         const lead = panes().find((pane) => pane.tab === tab.id);
-        if (lead?.mod === "fyso") continue;
-        entries.push({ space, tab, lead });
+        if (lead?.mod === "fyso" || agentTabs.has(tab.id)) continue;
+        const botName = tab.name.includes(" · ") ? tab.name.split(" · ").slice(1).join(" · ") : null;
+        const bot = botName && bots.find((item) => item.name === botName);
+        if (bot?.id) {
+          const row = spaceAgents.find((agent) => agent.fysoBot && agent.bot.id === bot.id);
+          if (row && space.active && tab.active) row.focused = true;
+        } else entries.push({ space, tab, lead });
       }
     }
-    const header = h_flex().h(22).pl(10).pr(4).items_center().justify_between()
-      .child(eyebrow(t, this.t("spaces")))
+    for (const agent of spaceAgents) agent.lastUsedAt = (shared("fyso.agentLastUsed") ?? this.agentLastUsed)?.[agent.address] ?? 0;
+    const header = h_flex().h(24).pr(4).items_center().justify_between()
+      .child(this.sidebarSection(t, "spaces", this.t("spaces")))
       .child(h_flex().id("space-new").size(22).items_center().justify_center().rounded(8).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).tooltip(this.t("newAgent")).on_click(() => run("fyso.newAgent"))
+        .hover((s) => s.bg(t.hover)).tooltip(this.t("newAgent")).on_click((_e, cx) => { cx.stop_propagation(); run("fyso.newAgent"); })
         .child(icon("plus", 14, t.muted)));
     const spaceH = compact ? 26 : 30;
     const spaceList = v_flex().gap(4).child(header);
-    if (!entries.length) spaceList.child(div().px(10).text_size(12).text_color(t.muted).child(this.t("noSpaces")));
+    if (!this.sidebarFolded.has("spaces")) {
+    if (!entries.length && !spaceAgents.length) spaceList.child(div().px(10).text_size(12).text_color(t.muted).child(this.t("noSpaces")));
+    for (const group of spaceAgentGroups(spaceAgents)) {
+      spaceList.child(this.sidebarSection(t, `state-${group.status}`, this.t(`agentGroup.${group.status}`), group.members.length));
+      for (const agent of this.sidebarFolded.has(`state-${group.status}`) ? [] : group.members) {
+        const label = agent.pane_name || agent.title || agent.tab_name || agent.program?.name || agent.address;
+        const tone = t[group.status] ?? t.idle;
+        const conversations = agent.fysoBot ? this.botConversations(t, project, agent.bot) : null;
+        spaceList.child(h_flex().id(`space-agent-${agent.address}`).h(spaceH).px(10).gap(8).rounded(8).items_center().flex_none()
+          .bg(agent.focused ? t.hover : "#00000000").cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { if (agent.fysoBot) this.openBotChat(cx, project, agent.bot);
+            else { this.markAgentUsed(agent.address); run("pane.focus", { pane: agent.pane }); cx.notify(); } })
+          .tooltip(`${agent.space_name} · ${label}`)
+          .child(agent.fysoBot ? (botDirectory.get(agent.botName)?.path
+            ? mascot(t, botDirectory.get(agent.botName).path, label, 18, botDirectory.get(agent.botName)?.tint)
+            : image("mods/fyso/icons/openmausbot.svg").w(18).h(18).flex_none())
+            : agent.program?.icon ? (agent.program.tint ? svg(agent.program.icon).size(16).flex_none().text_color(t.foreground)
+              : image(agent.program.icon).w(16).h(16).flex_none()) : icon("terminal", 14, tone))
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().truncate().text_size(12).text_color(t.foreground).child(label))
+            .child(div().truncate().text_size(10).text_color(t.muted).child(agent.fysoBot ? `Fyso · ${agent.space_name}` : `${agent.program?.name ?? "CLI"} · ${agent.space_name}`)))
+          .when(Boolean(conversations), (el) => el.child(conversations.toggle))
+          .when(group.status === "working", (el) => el.child(icon("rotate-ccw", 11, t.working).spin(900)))
+          .when(group.status !== "working", (el) => el.child(dot(tone, 6))));
+        for (const row of conversations?.rows ?? []) spaceList.child(row);
+      }
+    }
     for (const { space, tab, lead } of entries) {
       const botName = tab.name.includes(" · ") ? tab.name.split(" · ").slice(1).join(" · ") : null;
       const bot = botName ? botDirectory.get(botName) : null;
@@ -1328,12 +1595,14 @@ export default class Fyso extends View {
       spaceList.child(h_flex().id(`space-${tab.id}`).h(spaceH).px(10).gap(10).rounded(8).items_center().flex_none()
         .bg(tab.active && space.active && !onHome ? t.hover : "#00000000").cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(() => { run("space.select", { id: space.id }); run("tab.select", { id: tab.id }); })
-        .child(bot || lead?.mod === "chat" ? mascot(t, bot?.path, label, 18, bot?.tint)
+        .child(bot || lead?.mod === "chat" ? (bot?.path ? mascot(t, bot.path, label, 18, bot.tint)
+            : image("mods/fyso/icons/openmausbot.svg").w(18).h(18).flex_none())
           : h_flex().size(18).flex_none().items_center().justify_center().rounded(5).bg(t.raised).child(icon("terminal", 12, t.muted)))
         .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(label))
         .when(tab.status === "working", (el) => el.child(icon("rotate-ccw", 11, t.working).spin(900)))
         .when(tab.status !== "working" && Boolean(stateKey), (el) => el.child(dot(tone, 6)))
         .when(Boolean(stateKey), (el) => el.child(div().text_size(11).text_color(t.muted).child(this.t(stateKey)))));
+    }
     }
     list.child(spaceList);
 

@@ -101,11 +101,11 @@
   "extd.removeBody": "Se borran sus archivos y sus flujos y se crea un commit. Los datos de .data/ext y los secretos se conservan.",
   "extp.eyebrow": "Extensión",
   "extp.unavailable": "Esta página ya no está disponible.",
-  "extp.title": "Esta página es web",
-  "extp.body": "«{name}» se ve en el navegador: Herdr todavía no tiene pestañas web. Se abre con tu sesión actual.",
+  "extp.title": "Página de la extensión",
+  "extp.body": "Abrí «{name}» dentro de tu espacio de Herdr.",
   "extp.pending": "{count} pendientes",
   "extp.pending.one": "{count} pendiente",
-  "extp.open": "Abrir en el navegador",
+  "extp.open": "Abrir página",
   "extp.copy": "Copiar enlace",
-  "extp.future": "Cuando Herdr tenga pestañas web, esta misma entrada abrirá la página dentro de la ventana."
+  "extp.future": "Si tu versión de Herdr no admite vistas web, la página se abrirá en el navegador."
 }
