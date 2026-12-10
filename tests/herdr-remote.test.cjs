@@ -87,6 +87,39 @@ test("a TMPDIR whose entries another user could replace is not a parent for the 
   }
 });
 
+test("on macOS a directory with a restrictive mode but an ACL that lets others replace its entries is not trusted", { skip: process.platform !== "darwin" }, async () => {
+  const { tunnelSocketDir, privateSocket, trustedDir, aclGrants } = await load("tunnel.mjs");
+  const { execFileSync } = require("node:child_process");
+  const allowOthers = (dir) => execFileSync("/bin/chmod", ["+a", "everyone allow add_file,add_subdirectory,delete_child", dir]);
+  const base = home();
+  const parent = path.join(base, "acl");
+  fs.mkdirSync(parent, { mode: 0o700 });
+  try {
+    assert.equal(trustedDir(parent), fs.realpathSync(parent));
+    // A deny entry narrows access and keeps the directory trusted.
+    execFileSync("/bin/chmod", ["+a", "everyone deny delete", parent]);
+    assert.equal(trustedDir(parent), fs.realpathSync(parent));
+    // Same 0700 mode, but an ACL lets anyone add and remove entries: not trusted, nor anything below it.
+    allowOthers(parent);
+    assert.equal(mode(parent), 0o700);
+    assert.equal(aclGrants([parent]), true);
+    assert.equal(trustedDir(parent), null);
+    const inner = path.join(parent, "inner");
+    fs.mkdirSync(inner, { mode: 0o700 });
+    assert.equal(trustedDir(inner), null);
+    assert.throws(() => tunnelSocketDir(parent, parent));
+    // The private socket directory itself carrying such an ACL is not a local end either.
+    const socket = tunnelSocketDir(base, base);
+    assert.equal(privateSocket(socket), true);
+    allowOthers(path.dirname(socket));
+    assert.equal(mode(path.dirname(socket)), 0o700);
+    assert.equal(privateSocket(socket), false);
+  } finally {
+    execFileSync("/bin/chmod", ["-R", "-N", base]);
+    finish(base);
+  }
+});
+
 test("a long TMPDIR still yields a private socket path ssh can bind", async () => {
   const { tunnelSocketDir, privateSocket, tunnelArgv, SOCKET_PATH_MAX } = await load("tunnel.mjs");
   const deep = path.join(home(), "x".repeat(60), "y".repeat(60));

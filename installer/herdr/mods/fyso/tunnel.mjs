@@ -60,22 +60,42 @@ function sshSocketPath(socket) {
  * `/` down must belong to this user or root and be writable by nobody else, or carry the sticky bit
  * (like `/tmp`): in a directory others may write without it, another user can rename the private
  * directory away and put their own (with their own listener) at the same path after it was checked.
+ * On macOS none of them may carry an ACL that allows anything (`aclGrants`).
  */
 export function trustedDir(dir) {
   try {
     const real = realpathSync(dir);
     const uid = typeof process.getuid === "function" ? process.getuid() : null;
     let current = parse(real).root;
+    const chain = [];
     for (const part of ["", ...real.slice(current.length).split(sep).filter(Boolean)]) {
       current = part ? join(current, part) : current;
       const st = lstatSync(current);
       if (!st.isDirectory()) return null;
       if (uid !== null && st.uid !== uid && st.uid !== 0) return null;
       if ((st.mode & 0o022) !== 0 && (st.mode & 0o1000) === 0) return null;
+      chain.push(current);
     }
-    return real;
+    return aclGrants(chain) ? null : real;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether any of `dirs` carries an ACL entry that allows something (macOS only). The mode bits above
+ * say nothing about ACLs: an `allow add_file,delete_child` entry lets another user replace entries of
+ * a directory whose mode looks private. Any allow entry is refused rather than interpreted; deny-only
+ * ACLs (like the home directory's `everyone deny delete`) narrow access and are fine. `ls -e` is the
+ * system's own ACL reader; when it cannot answer, the directory is not trusted.
+ */
+export function aclGrants(dirs, platform = process.platform) {
+  if (platform !== "darwin" || dirs.length === 0) return false;
+  try {
+    const out = execFileSync("/bin/ls", ["-lde", "--", ...dirs], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } });
+    return /^\s*\d+: \S+ allow /m.test(out);
+  } catch {
+    return true;
   }
 }
 
@@ -102,7 +122,7 @@ export function tunnelSocketDir(base = tmpdir(), fallback = SHORT_TMP) {
 
 /**
  * Whether `socket` is a local end a request may use: an absolute path named like ours, in a
- * directory this user owns and nobody else can enter, inside a parent nobody else can replace
+ * directory this user owns and nobody else can enter (no ACL grants either), inside a parent nobody else can replace
  * entries of (`trustedDir`), so only this user's ssh can listen there.
  */
 export function privateSocket(socket) {
@@ -110,7 +130,7 @@ export function privateSocket(socket) {
   try {
     const dir = lstatSync(dirname(socket));
     return dir.isDirectory() && (dir.mode & 0o077) === 0 && (typeof process.getuid !== "function" || dir.uid === process.getuid())
-      && trustedDir(dirname(dirname(socket))) !== null;
+      && trustedDir(dirname(dirname(socket))) !== null && !aclGrants([dirname(socket)]);
   } catch {
     return false;
   }
