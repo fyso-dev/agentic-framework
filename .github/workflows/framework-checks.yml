@@ -38,7 +38,7 @@ jobs:
           for suite in tests/owner-extensions.test.cjs tests/skills.test.cjs; do
             if [ -f "$suite" ]; then suites+=("$suite"); fi
           done
-          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/app-access.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs
+          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/app-access.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs tests/redact-memory-logs.test.cjs tests/render-team.test.cjs
       - name: Check the Workbench launcher
         run: node --test installer/desktop/test/workbench/launcher.test.ts
       - name: Test Herdr shell
@@ -64,7 +64,7 @@ jobs:
         run: bash scripts/test-distribution.sh tests.test_framework_update tests.test_web_password_prompt
       - name: Check extension updates with the running supervisor
         run: mise exec aqua:F1bonacc1/process-compose@1.124.0 aqua:astral-sh/uv@0.5.1 npm:yaml@2.8.1 node@24.15.0 -- python3 -m unittest tests.test_extension_hook_lifecycle
-      - name: Verify the smoke scanner still blocks credentials
+      - name: Run the real-scanner checks (smoke credentials, memory-log snapshots)
         env:
           FYSO_TEST_GITLEAKS: '1'
-        run: mise exec aqua:gitleaks/gitleaks@8.30.1 node@24.15.0 -- node --test --test-name-pattern='real scanner' tests/dev-smoke-publication.test.cjs
+        run: mise exec aqua:gitleaks/gitleaks@8.30.1 node@24.15.0 -- node --test --test-name-pattern='real scanner' tests/dev-smoke-publication.test.cjs tests/redact-memory-logs.test.cjs
