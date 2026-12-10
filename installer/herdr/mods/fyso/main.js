@@ -714,7 +714,7 @@ export default class Fyso extends View {
     if (project.machine && project.runtime?.scheme !== "https" && sameSite(url, project.panelUrl)) return this.openUrl(url);
     if (!commands().some((command) => command.name === "web.open") || !["darwin", "macos"].includes(this.platform)) return this.openUrl(url);
     cx.spawn(async (cx) => {
-      const space = project.machine ? await this.companionSpace(cx, project) : await this.projectSpace(cx, project);
+      const space = project.machine ? await this.openCompanionSpace(cx, project) : await this.projectSpace(cx, project);
       if (!space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
       run("web.open", { url, name, key: JSON.stringify([project.id, "extension", key ?? url]), space: space.id, ...(sameSite(url, project.panelUrl) ? { cookieJar: sessionJar(project) } : {}) });
       if (this.overlay) closeOverlay(this.overlay);
@@ -745,7 +745,7 @@ export default class Fyso extends View {
           if (this.overlay) closeOverlay(this.overlay);
           return;
         }
-        const space = project.machine ? await this.companionSpace(cx, project) : await this.projectSpace(cx, project);
+        const space = project.machine ? await this.openCompanionSpace(cx, project) : await this.projectSpace(cx, project);
         if (!space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
         run("tab.new", { space: space.id, name: this.t("githubProject.tasks"), focus: true, mod: "fyso-github-project",
           props: { lang: this.lang, project: { id: project.id, name: project.name, folder: project.folder, panelUrl: project.panelUrl, machine: project.machine ?? null } } });
@@ -968,6 +968,16 @@ export default class Fyso extends View {
   companionSpace(project) {
     const name = `${project.name} (local)`;
     return spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
+  }
+
+  /**
+   * The companion space for a pane that needs one (an embedded page, the GitHub board), created on
+   * first use. space.new always starts a process: a viewer that waits for Enter, never a shell.
+   */
+  async openCompanionSpace(cx, project) {
+    const name = `${project.name} (local)`;
+    return this.companionSpace(project) ?? await this.viewerSpace(cx, name, appHome(), "", name,
+      ["sh", "-c", 'printf "%s " "$0"; IFS= read -r _', this.t("closeTab")]);
   }
 
   /** A space whose first and only process is `argv` (a log viewer, the message helper); its tab is `tab`. */

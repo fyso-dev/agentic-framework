@@ -424,10 +424,10 @@ function relayedHeaders(source) {
   return headers;
 }
 
-function relayResponse(answer, response, upstream) {
+function relayResponse(answer, response, requestUrl) {
   const headers = relayedHeaders(answer.headers);
   if (answer.headers.location !== undefined) {
-    const allowed = relayRedirect(answer.headers.location, upstream);
+    const allowed = relayRedirect(answer.headers.location, requestUrl);
     if (!allowed) {
       answer.resume();
       relayFailure(response, 502, "upstream_redirect");
@@ -440,18 +440,17 @@ function relayResponse(answer, response, upstream) {
 }
 
 /**
- * The Location the relay may hand back for an upstream redirect: only within the upstream's origin,
- * as a path on the relay. A relative reference ("next", "?page=2") is kept as is: the client resolves
- * it against the relay address it asked, whose path is the upstream's. Anything else: null.
+ * The Location the relay may hand back for an upstream redirect: only an HTTP(S) URL of the
+ * upstream's origin, resolved against the upstream URL of the request (so "next" and "?page=2"
+ * keep their meaning) and always returned as a normalized path on the relay. Anything else: null.
  */
-export function relayRedirect(location, upstream) {
+export function relayRedirect(location, base) {
   if (typeof location !== "string" || location === "" || /[\\\u0000-\u001f\u007f]/.test(location)) return null;
   let redirect;
-  try { redirect = new URL(location, upstream); } catch { return null; }
-  if (redirect.origin !== upstream.origin || redirect.username || redirect.password ||
-    redirect.pathname.startsWith("//")) return null;
-  const absolute = /^[A-Za-z][A-Za-z0-9+.-]*:|^\//.test(location);
-  return absolute ? redirect.pathname + redirect.search + redirect.hash : location;
+  try { redirect = new URL(location, base); } catch { return null; }
+  if (!["http:", "https:"].includes(redirect.protocol) || redirect.origin !== base.origin ||
+    redirect.username || redirect.password || redirect.pathname.startsWith("//")) return null;
+  return redirect.pathname + redirect.search + redirect.hash;
 }
 
 /** The upstream URL a relay request path names: a path of the upstream's own origin, or null. */
@@ -519,7 +518,7 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
     const out = send({
       host: address, port: destinationPort, servername: upstream.hostname,
       method: req.method, path: requestPath, headers,
-    }, (answer) => relayResponse(answer, res, upstream));
+    }, (answer) => relayResponse(answer, res, requestUrl));
     out.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); });
     req.pipe(out);
   });

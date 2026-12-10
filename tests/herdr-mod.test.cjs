@@ -470,6 +470,64 @@ test("without framework:shell a viewer opens in a space that starts with the vie
   }
 });
 
+test("a remote environment's embedded page and GitHub board create the local companion space on first use", async () => {
+  const vm = require("node:vm");
+  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+    .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
+  for (const open of ["page", "board"]) {
+    const commands = [];
+    const notices = [];
+    const created = [];
+    const modPanes = [];
+    const project = { id: "r", folder: "/env", name: "Env", machine: "box", engine: "claude", state: "running",
+      panelUrl: "https://panel.env.example" };
+    const Fyso = vm.runInNewContext(sources.join("\n") + "\nFyso", {
+      View: class {},
+      Map, Set, JSON,
+      commands: () => [{ name: "web.open" }],
+      shared: () => null,
+      setShared() {},
+      localStorage: { getItem: () => null, setItem() {} },
+      appHome: () => "/app-home",
+      json: JSON.parse,
+      spaces: () => created,
+      panes: () => modPanes,
+      notify: (notice) => notices.push(notice),
+      openOverlay: () => {},
+      closeOverlay: () => {},
+      run(name, args) {
+        commands.push({ name, args });
+        if (name === "tab.new") {
+          const tab = { id: `m${modPanes.length}`, name: args.name };
+          created.find((space) => space.id === args.space).tabs.push(tab);
+          modPanes.push({ mod: args.mod, tab: tab.id });
+        }
+        if (name === "space.new") created.push({ id: `s${created.length}`, name: args.name, folder: args.folder,
+          machine: args.machine, tabs: [{ id: `t${created.length}`, name: "auto", terminal: args.argv ?? ["$SHELL"] }] });
+        if (name === "tab.rename") created.flatMap((space) => space.tabs).find((tab) => tab.id === args.id).name = args.name;
+      },
+    });
+    const view = new Fyso();
+    view.platform = "darwin";
+    view.t = (key) => key;
+    view.routeOf = () => ({ id: "home" });
+    const pending = [];
+    const cx = { spawn: (job) => pending.push(job(cx)), sleep: async () => {} };
+    if (open === "page") view.openEmbeddedPage(cx, project, { url: "https://ext.example/page", name: "Page" });
+    else view.openGithubProject(cx, project);
+    while (pending.length) await Promise.all(pending.splice(0));
+    const spacesNew = commands.filter(({ name }) => name === "space.new").map(({ args }) => args);
+    assert.equal(spacesNew.length, 1, open);
+    assert.equal(spacesNew[0].name, "Env (local)");
+    assert.equal(spacesNew[0].folder, "/app-home");
+    assert.equal(spacesNew[0].machine, "");
+    assert.ok(Array.isArray(spacesNew[0].argv) && spacesNew[0].argv.length, "the companion starts with a viewer, never a shell");
+    const target = commands.find(({ name }) => name === (open === "page" ? "web.open" : "tab.new"))?.args;
+    assert.equal(target?.space, created[0].id, open);
+    assert.equal(notices.length, 0, open);
+  }
+});
+
 test("design data: roster identity, usage days, elapsed time, chips and palette filter", async () => {
   const lib = await load();
   const [bot] = lib.botRoster({ bots: [{ id: "a", name: "Chief", title: "", description: "Does things", color: "chrome",
@@ -785,15 +843,51 @@ test("forwarder: same-origin redirects stay on the relay and other origins are r
   }
 });
 
+test("forwarder: the next hop of an admitted redirect keeps the relay's origin", async () => {
+  const { forward } = await gatewayModule();
+  const http = require("node:http");
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.url);
+    if (req.url === "/a/start") {
+      res.writeHead(302, { Location: ` http://omb.fixture.localhost:${server.address().port}/a/../b/next?step=1` }).end();
+    } else if (req.url === "/b/next?step=1") {
+      res.writeHead(302, { Location: "final" }).end();
+    } else {
+      res.writeHead(200, { "Content-Type": "text/plain" }).end("done");
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const relay = await forward({ target: `http://omb.fixture.localhost:${server.address().port}`, jar: "" });
+  try {
+    const answer = await fetch(`${relay.url}/a/start`, { headers: { authorization: `Bearer ${relay.token}` } });
+    assert.equal(await answer.text(), "done");
+    assert.equal(new URL(answer.url).origin, relay.url);
+    assert.equal(answer.url, `${relay.url}/b/final`);
+    assert.deepEqual(seen, ["/a/start", "/b/next?step=1", "/b/final"]);
+  } finally {
+    relay.close();
+    server.close();
+  }
+});
+
 test("forwarder: redirect and request-path validation keep every destination on the configured upstream", async () => {
   const { relayRedirect, relayTarget, gatewaySite } = await gatewayModule();
   const upstream = new URL("http://omb.fixture.localhost:8500");
-  assert.equal(relayRedirect("http://omb.fixture.localhost:8500/a?b=1#c", upstream), "/a?b=1#c");
-  assert.equal(relayRedirect("/a/b", upstream), "/a/b");
-  assert.equal(relayRedirect("next?x=1", upstream), "next?x=1");
-  for (const bad of ["https://outside.example/", "//outside.example/x", "/\\outside.example", "http://u:p@omb.fixture.localhost:8500/",
-    "http://omb.fixture.localhost:9999/", "javascript:alert(1)", "/a\r\nSet-Cookie: x=1", "", undefined, ["/a"]]) {
-    assert.equal(relayRedirect(bad, upstream), null, String(bad));
+  const request = new URL("/a/b?q=1", upstream);
+  assert.equal(relayRedirect("http://omb.fixture.localhost:8500/a?b=1#c", request), "/a?b=1#c");
+  assert.equal(relayRedirect("/a/b", request), "/a/b");
+  // Relative references resolve against the request's upstream URL and come back as a normalized path.
+  assert.equal(relayRedirect("next?x=1", request), "/a/next?x=1");
+  assert.equal(relayRedirect("?page=2", request), "/a/b?page=2");
+  assert.equal(relayRedirect("../up/./x", request), "/up/x");
+  // Text the URL parser trims or folds still yields a relay path, never an absolute URL.
+  assert.equal(relayRedirect(" http://omb.fixture.localhost:8500/a", request), "/a");
+  assert.equal(relayRedirect("HTTP://OMB.fixture.localhost:8500/a", request), "/a");
+  for (const bad of ["https://outside.example/", "//outside.example/x", " //outside.example/x", "/\\outside.example",
+    "http://u:p@omb.fixture.localhost:8500/", "http://omb.fixture.localhost:9999/", "https://omb.fixture.localhost:8500/",
+    "javascript:alert(1)", "/a\r\nSet-Cookie: x=1", "", undefined, ["/a"]]) {
+    assert.equal(relayRedirect(bad, request), null, String(bad));
   }
   assert.equal(relayTarget("/api/bots?x=1", upstream).href, "http://omb.fixture.localhost:8500/api/bots?x=1");
   for (const bad of ["api", "//outside.example/x", "/\\outside.example", "http://outside.example/", "/a\nb"]) {
@@ -808,7 +902,7 @@ test("forwarder: redirect and request-path validation keep every destination on 
   }
 });
 
-test("forwarder: relative redirects pass through and protocol-relative ones are refused", async () => {
+test("forwarder: relative redirects become relay paths and protocol-relative ones are refused", async () => {
   const { forward } = await gatewayModule();
   const http = require("node:http");
   const server = http.createServer((req, res) => {
@@ -821,7 +915,7 @@ test("forwarder: relative redirects pass through and protocol-relative ones are 
   try {
     const relative = await fetch(`${relay.url}/a/relative`, options);
     assert.equal(relative.status, 302);
-    assert.equal(relative.headers.get("location"), "next?step=2");
+    assert.equal(relative.headers.get("location"), "/a/next?step=2");
     assert.equal(relative.headers.get("set-cookie"), null);
     const outside = await fetch(`${relay.url}/protocol-relative`, options);
     assert.equal(outside.status, 502);
