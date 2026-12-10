@@ -131,6 +131,22 @@ button:disabled { background: var(--fy-surface-2); color: var(--fy-mute); cursor
 button.ghost:disabled, button.danger-text:disabled { background: transparent; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
+/* The native traffic lights stay above the draggable title bar. */
+.mac-titlebar {
+  position: sticky; top: 0; z-index: 11;
+  display: flex; align-items: center; gap: 12px; height: 34px;
+  padding: 0 8px 0 max(76px, env(titlebar-area-x, 0px));
+  background: var(--fy-surface); color: var(--fy-mute);
+  -webkit-app-region: drag; user-select: none;
+}
+#mac-window-title {
+  min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 13px; font-weight: 700;
+}
+#mac-titlebar-actions { display: flex; align-items: center; gap: 4px; }
+#mac-titlebar-actions button { height: 26px; padding: 0 9px; -webkit-app-region: no-drag; }
+.has-mac-titlebar .topbar { top: 34px; }
+
 /* ---------- Top bar ---------- */
 .topbar {
   position: sticky; top: 0; z-index: 10;

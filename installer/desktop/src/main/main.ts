@@ -485,6 +485,10 @@ async function main(): Promise<void> {
       minWidth: 560,
       minHeight: 480,
       title: t("app.title"),
+      ...(process.platform === "darwin" ? {
+        titleBarStyle: "hidden",
+        titleBarOverlay: true,
+      } : {}),
       icon: join(brandAssets, "brand", "fyso-mark.png"),
       // The page's own background (--fy-bg), so the window never flashes another colour.
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6",

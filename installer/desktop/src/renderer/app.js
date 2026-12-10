@@ -46,6 +46,15 @@ function byId(id) {
 const returnToPanel = /** @type {HTMLButtonElement} */ (byId("return-to-panel"));
 const reloadPanel = /** @type {HTMLButtonElement} */ (byId("reload-panel"));
 const openInBrowser = /** @type {HTMLButtonElement} */ (byId("open-panel-in-browser"));
+if (fyso.macTitlebar) {
+  const titlebar = byId("mac-titlebar");
+  const title = byId("mac-window-title");
+  title.textContent = document.title;
+  fyso.onWindowTitle((text) => { title.textContent = text; });
+  byId("mac-titlebar-actions").append(reloadPanel, openInBrowser);
+  titlebar.hidden = false;
+  document.body.classList.add("has-mac-titlebar");
+}
 const panelControls = byId("panel-controls");
 const panelEnvironment = /** @type {HTMLSelectElement} */ (byId("panel-environment"));
 const panelOpening = byId("panel-opening");

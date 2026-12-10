@@ -5,6 +5,8 @@ import type { EnvironmentView, Snapshot } from "../shared/api.ts";
 
 /** The toolbar's height in pixels; the renderer's `.panel-open .topbar` (style.css) has the same. */
 export const TOOLBAR_HEIGHT = 56;
+/** The custom macOS title bar reserves the same space as .mac-titlebar in the renderer. */
+export const MAC_TITLEBAR_HEIGHT = 34;
 
 /** What a force reload needs of the panel's web contents (Electron's WebContents has it). */
 export type ReloadContents = {

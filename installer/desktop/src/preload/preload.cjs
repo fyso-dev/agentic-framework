@@ -7,6 +7,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 /** @type {import("../shared/api.ts").FysoApi} */
 const api = {
+  macTitlebar: process.platform === "darwin",
+  onWindowTitle: (listener) => {
+    ipcRenderer.on("fyso:window-title", (_event, title) => listener(title));
+  },
   panelToolbar: () => ipcRenderer.invoke("fyso:panel-toolbar"),
   onPanelToolbar: (listener) => {
     ipcRenderer.on("fyso:panel-toolbar", (_event, toolbar) => listener(toolbar));

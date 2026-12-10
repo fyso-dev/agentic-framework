@@ -283,6 +283,8 @@ export type PanelToolbar = {
 };
 
 export type FysoApi = {
+  macTitlebar: boolean;
+  onWindowTitle(listener: (title: string) => void): void;
   panelToolbar(): Promise<PanelToolbar>;
   onPanelToolbar(listener: (toolbar: PanelToolbar) => void): void;
   returnToPanel(): Promise<void>;

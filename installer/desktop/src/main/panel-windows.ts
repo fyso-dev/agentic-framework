@@ -15,7 +15,7 @@ import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../env
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 import type { PanelToolbar } from "../shared/api.ts";
-import { browserUrl, forceReload, loadFresh, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
+import { browserUrl, forceReload, loadFresh, MAC_TITLEBAR_HEIGHT, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
   readonly id: string;
@@ -321,7 +321,7 @@ export class PanelWindows {
     if (this.#host && !this.#host.isDestroyed() && this.#view) {
       this.#host.contentView.removeChildView(this.#view);
       this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
-      this.#host.setTitle(this.#appTitle());
+      this.#setTitle(this.#appTitle());
       this.#host.webContents.focus();
     }
   }
@@ -375,7 +375,7 @@ export class PanelWindows {
     const host = this.#host;
     if (!host || host.isDestroyed() || !this.#view || !this.#shown) return;
     const { width, height } = host.getContentBounds();
-    const y = TOOLBAR_HEIGHT;
+    const y = TOOLBAR_HEIGHT + (process.platform === "darwin" ? MAC_TITLEBAR_HEIGHT : 0);
     this.#view.setBounds({ x: 0, y, width, height: Math.max(0, height - y) });
   }
 
@@ -395,7 +395,13 @@ export class PanelWindows {
   #title(title: string): void {
     if (!this.#shown || !this.#host || this.#host.isDestroyed()) return;
     const name = this.#target?.name ?? "";
-    this.#host.setTitle(title && title !== name && !title.includes(name) ? `${name} — ${title}` : title || name);
+    this.#setTitle(title && title !== name && !title.includes(name) ? `${name} — ${title}` : title || name);
+  }
+
+  #setTitle(title: string): void {
+    if (!this.#host || this.#host.isDestroyed()) return;
+    this.#host.setTitle(title);
+    if (process.platform === "darwin") this.#host.webContents.send("fyso:window-title", title);
   }
 
   #ensure(): WebContentsView {
