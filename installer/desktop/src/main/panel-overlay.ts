@@ -18,17 +18,17 @@ export const PILL = { width: 74, height: 40 } as const;
 export const SHADOW = 6;
 /** The pill's distance from the right edge. */
 export const MARGIN = 12;
-/** Leave room for the chat composer's controls along the bottom edge. */
-export const BOTTOM_INSET = 72;
+/** Keep the overlay below the panel header. */
+export const TOP_INSET = 72;
 /** The overlay view's size: the pill and the room for its shadow. */
 export const OVERLAY_SIZE = { width: PILL.width + 2 * SHADOW, height: PILL.height + 2 * SHADOW } as const;
 
-/** Place the pill above the bottom controls in the window's content area. */
+/** Place the pill at the upper right, below the panel header. */
 export function overlayBounds(content: { readonly width: number; readonly height: number }): { x: number; y: number; width: number; height: number } {
   const { width, height } = OVERLAY_SIZE;
   return {
     x: Math.max(0, content.width - MARGIN - PILL.width - SHADOW),
-    y: Math.max(0, content.height - BOTTOM_INSET - PILL.height - SHADOW),
+    y: Math.max(0, Math.min(TOP_INSET - SHADOW, content.height - height)),
     width,
     height,
   };

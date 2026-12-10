@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { browserUrl, forceReload, latestSwitch, loadFresh, openEnvironment, type ReloadContents } from "../../src/main/panel-toolbar.ts";
-import { BOTTOM_INSET, MARGIN, OVERLAY_SIZE, overlayBounds, overlayHtml, overlayPage, PILL, SHADOW } from "../../src/main/panel-overlay.ts";
+import { TOP_INSET, MARGIN, OVERLAY_SIZE, overlayBounds, overlayHtml, overlayPage, PILL, SHADOW } from "../../src/main/panel-overlay.ts";
 import type { EnvironmentView, RunState, Snapshot } from "../../src/shared/api.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -308,13 +308,13 @@ test("the panel fills the whole window, with no toolbar strip and no custom titl
   for (const gone of ["panel-environment", "reload-panel", "return-to-panel", "panel-open"]) assert.ok(!html.includes(gone), `${gone} is not in the list's bar`);
 });
 
-test("the floating buttons leave room for the composer and keep their place on resize", () => {
+test("the floating buttons stay at the upper right below the header on resize", () => {
   for (const content of [{ width: 1280, height: 860 }, { width: 2560, height: 1440 }, { width: 700, height: 500 }]) {
     const box = overlayBounds(content);
     assert.deepEqual({ width: box.width, height: box.height }, OVERLAY_SIZE);
-    // Leave the bottom row clear for the panel's own controls.
+    // Leave the header clear for the panel's own controls.
     assert.equal(content.width - (box.x + SHADOW + PILL.width), MARGIN);
-    assert.equal(content.height - (box.y + SHADOW + PILL.height), BOTTOM_INSET);
+    assert.equal(box.y + SHADOW, TOP_INSET);
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= content.width && box.y + box.height <= content.height, "inside the content");
   }
   // Only as big as the pill and its shadow: it does not take clicks elsewhere.
