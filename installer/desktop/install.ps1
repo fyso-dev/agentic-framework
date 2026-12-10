@@ -94,10 +94,12 @@ try {
     if (Test-Path -LiteralPath $legacyLock) {
         try { $oldLock = [IO.File]::Open($legacyLock, 'Open', 'ReadWrite', 'None') }
         catch { throw 'Another Fyso installer is running. Wait for it to finish, then rerun this one.' }
-        Get-ChildItem -LiteralPath $root -Directory -Force |
-            Where-Object { $_.Name -match '^\.fyso-preview-[0-9a-f]{32}$' } |
-            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
     }
+    # Staging folders an interrupted run left behind (no other run holds the locks now).
+    $leftovers = if ($oldLock) { '^\.fyso-(install|preview)-[0-9a-f]{32}$' } else { '^\.fyso-install-[0-9a-f]{32}$' }
+    Get-ChildItem -LiteralPath $root -Directory -Force |
+        Where-Object { $_.Name -match $leftovers } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
     # An interrupted run left the previous installation aside: put it back, or drop it when the
     # new one is in place.
     foreach ($aside in @($legacyBackup, $backup)) {

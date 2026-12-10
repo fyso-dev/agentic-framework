@@ -115,6 +115,8 @@ $null = New-Item -ItemType Directory -Force -Path (Join-Path $root '.fyso-previe
 Set-Content -LiteralPath (Join-Path $root '.fyso-preview-backup\Fyso.exe') -Value 'old'
 $staleStage = Join-Path $root ('.fyso-preview-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $staleStage
+$staleNewStage = Join-Path $root ('.fyso-install-' + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Force -Path $staleNewStage
 Check (@(Get-Shortcuts $folders[0]).Name -contains 'Fyso Preview.lnk') 'old install: Fyso Preview.lnk is in Start'
 
 $run = Invoke-Installer $release ''
@@ -124,6 +126,7 @@ Check-Shortcuts 'upgrade'
 Check (!(Test-Path -LiteralPath (Join-Path $root '.fyso-preview-backup'))) 'upgrade: the old backup is gone'
 Check (!(Test-Path -LiteralPath (Join-Path $root '.fyso-preview.lock'))) 'upgrade: the old lock is gone'
 Check (!(Test-Path -LiteralPath $staleStage)) 'upgrade: the old staging folder is gone'
+Check (!(Test-Path -LiteralPath $staleNewStage)) 'upgrade: an interrupted run''s staging folder is gone'
 Check-Messages 'upgrade' $run.Output
 Check-Data 'upgrade'
 

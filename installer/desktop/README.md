@@ -30,7 +30,7 @@ It removes the app folder and the Fyso shortcuts (also the earlier "Fyso Preview
 - If the command still runs a previous version of the installer right after an update, add `?v=2` (any number) to the end of the URL to skip a cached copy.
 - An existing installation in `%LOCALAPPDATA%\Programs\Fyso` made by another installer (the `Fyso-Setup-*.exe` one) must be removed first.
 - To test a `preview-*` prerelease (`.github/workflows/preview-build.yml`), use its tag instead of `desktop-latest` in the URL and add `-Tag <tag>`. Those prereleases also publish `install.sh` and a macOS ZIP, which cannot create an environment yet.
-- `-Source <folder>` installs from a local copy of the release files (`install.ps1`, the ZIP, `SHA256SUMS`); CI uses it to check a build before it is published (`driver/install-script.ps1`, the `windows-script` job of `.github/workflows/desktop.yml`).
+- `-Source <folder>` installs from a local copy of the release files (`install.ps1`, the ZIP, `SHA256SUMS`); CI uses it to check a build before it is published (`driver/install-script.ps1`, `.github/workflows/desktop-script.yml`, which also runs on pull requests that change the script install).
 
 ## Download
 
