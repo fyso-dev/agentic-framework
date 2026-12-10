@@ -42,6 +42,8 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Topic | Where |
 |---|---|
 | Fyso in Herdr (D110, D111, D112, D113 testable beta) | [Agent shell integration](herdr-shell.md), [ADR 0007: gateway and per-person session](adr/0007-herdr-shell-gateway-session.md), [ADR 0008: remote environments over SSH](adr/0008-herdr-remote-environments-ssh.md) |
+| Original OMB web chat inside Herdr on macOS (prototype; local build installed; visual acceptance pending) | [ADR 0009](adr/0009-omb-original-web-chat.md): external Electron window rejected; use the private Herdr build's native web pane |
+| Native GitHub Project board (installed prototype; metadata-backed, read-only) | [Project board](herdr-github-project.md): status columns/cards, private last-good cache and stable IDs for future cross-system joins |
 | Install from the private GitHub repository: prerequisites, startup, updates and recovery | [installation.md](installation.md) |
 | Publish a running panel via Fyso Biz | [Managed panel publication brief](biz-panel-publication.md) |
 | End-user installer: verified macOS swiftDialog prototype (D35); selected Linux Qt Installer Framework direction and proposed Windows/WSL2 architecture (D38); project creation without compiling the web login, bundled macOS binary and timings (D87) | [installer.md](installer.md) |
@@ -123,6 +125,12 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+2026-12-08 — **Original OMB chat must live inside Herdr.** The user rejected the external
+Electron window. Its launch dispatch was removed from the active Herdr Fyso profile. The mod
+now chooses the generic `web.open` command when the private native Herdr build provides it.
+The macOS WKWebView primitive passes compile checking and a local build; visual acceptance
+remains pending. See [ADR 0009](adr/0009-omb-original-web-chat.md).
 
 2026-12-08 — **Herdr sub-agents in the parent's layout (#184, testable beta; not tried in a real Herdr window).** The `fyso` layout gets a hidden `subagents` block under the active tab. The status bar shows it while the focused agent has direct children in `terminals()` (`parent`, pane-less and remote included). Each card shows the child's name, localized state and screen from `hc read --json`; there are no controls. `terminalRows` is not used because it needs an attached view. An isolated herdr-core 0.1.23 confirmed `parent` for `hc run` children, the read format, `finished` with `exit_code`, and `not_found` after `hc rm`. Claude Code/Codex internal sub-agents, OpenMausBot teammates and Dagu `canary-task` phases create no core terminal, so they do not show (source evidence). [Sub-agents](herdr-shell.md#sub-agents-in-the-parents-layout)
 

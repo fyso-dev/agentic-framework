@@ -1,21 +1,21 @@
-import { View, div } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import {
-  agents, appHome, checking, closeOverlay, exec, focused, home, keys, knownAgents, layout, layoutOptions, nextCommand,
+  agents, appHome, checking, closeOverlay, commands, exec, focused, home, keys, knownAgents, layout, layoutOptions, nextCommand,
   notify, openOverlay, panes, props, readTextFile, run, setBadge, setShared, settings, shared, spaces, terminals, theme,
   window, writeTextFile,
 } from "herdr";
 import os from "os";
 import { randomUUID } from "crypto";
 import {
-  agentSummary, bindingFor, botRole, clockLabel, durationSeconds, elapsed, filterEntries, format, formatNumber, formatShortcut,
-  inFolder, initials, json, language, parseRegistry, processes, processState, projectInfo, projectWorkflows,
+  agentSummary, spaceAgentGroups, persistentBotAgents, bindingFor, botWebPane, botRole, clockLabel, durationSeconds, elapsed, filterEntries, format, formatNumber, formatShortcut,
+  inFolder, initials, json, language, otherSpaces, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
   addRemote, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList, serialized,
   SUBAGENTS_NODE, followParent, layoutNode, readKey, readRound, shownSubagents, subagentParent, subagentRecord, subagentState, visibilityCommand,
 } from "./lib.js";
-import { api, copyText, hostExec, inventory, startWorkflow as startProjectWorkflow, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, botChatConfig, botChatArgs, extensionHost } from "./project.js";
+import { api, copyText, hostExec, inventory, startWorkflow as startProjectWorkflow, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, sessionJar, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
 import { PAGES, pageById } from "./pages/index.js";
 import { openExtensionPage, sidebarEntries } from "./pages/extensions.js";
@@ -23,6 +23,9 @@ import { localized } from "./pages/extensions-data.js";
 import { OMB_COLORS, botTint, mascotName, mascotSvg } from "./mascot.js";
 import { badge, button, card, cardHead, chip, dot, eyebrow, icon, kbd, mascot, mono, rule, pageHeader, modal, tabsRow, searchField, subagentCard } from "./ui.js";
 
+const botWebChatsOpening = new Set();
+const githubTabsOpening = new Set();
+const companionsOpening = new Map();
 const POLL_MS = 3000;
 const METADATA_MS = 30000;
 const ROSTER_MS = 5000;
@@ -71,6 +74,14 @@ export default class Fyso extends View {
     this.spaceId = options?.spaceId;
     this.overlay = options?.overlay;
     this.platform = os.platform();
+    try {
+      const saved = JSON.parse(localStorage.getItem("sidebar.lastUsed") ?? "{}");
+      this.agentLastUsed = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch { this.agentLastUsed = {}; }
+    try {
+      const saved = JSON.parse(localStorage.getItem("sidebar.folded") ?? "[]");
+      this.sidebarFolded = new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
+    } catch { this.sidebarFolded = new Set(); }
     this.strings = {};
     this.projects = [];
     this.details = new Map();
@@ -151,6 +162,7 @@ export default class Fyso extends View {
     const result = await exec("sh", ["-c", 'printf "%s\\n%s\\n%s" "$LANG" "$XDG_CONFIG_HOME" "$FYSO_HOME"']).catch(() => null);
     const [locale, XDG_CONFIG_HOME, FYSO_HOME] = (result?.stdout ?? "").split("\n");
     this.path = registryPath(this.platform, home(), { XDG_CONFIG_HOME, FYSO_HOME });
+    this.githubProjectConfigured = !!json(await readTextFile(`${appHome()}/data/fyso/github-project.json`).catch(() => null))?.url;
     const localeDir = `${appHome()}/mods/fyso/locales`;
     const [fallback, chosen] = await Promise.all(["es", language(locale)].map((lang) =>
       readTextFile(`${localeDir}/${lang}.json`).catch(() => null)));
@@ -445,7 +457,8 @@ export default class Fyso extends View {
         Object.assign(entry, { data, roles: projectRoles, until: Date.now() + METADATA_MS });
       }
       if (project.state === "running" && rosterStale && this.open(project)) {
-        entry.roster = botRoster(await service(project, "roster"));
+        const freshRoster = botRoster(await service(project, "roster"));
+        entry.roster = freshRoster ?? entry.roster?.map((bot) => ({ ...bot, state: "unavailable" })) ?? null;
         entry.rosterUntil = Date.now() + ROSTER_MS;
         await this.writeMascots(mergeBots(entry.data?.bots, entry.roster));
       }
@@ -714,6 +727,57 @@ export default class Fyso extends View {
     });
   }
 
+  /** Web extension pages use the same native pane and project session as the chat. */
+  openEmbeddedPage(cx, project, { url, name, key }) {
+    if (!url) return;
+    if (project.machine && project.runtime?.scheme !== "https" && sameSite(url, project.panelUrl)) return this.openUrl(url);
+    if (!commands().some((command) => command.name === "web.open") || !["darwin", "macos"].includes(this.platform)) return this.openUrl(url);
+    cx.spawn(async (cx) => {
+      const space = await this.paneSpace(cx, project);
+      // No pane is possible: the page still opens in the browser, as without web.open.
+      if (!space) return this.openUrl(url);
+      run("web.open", { url, name, key: JSON.stringify([project.id, "extension", key ?? url]), space: space.id, ...(sameSite(url, project.panelUrl) ? { cookieJar: sessionJar(project) } : {}) });
+      if (this.overlay) closeOverlay(this.overlay);
+    });
+  }
+
+  /** One dedicated native Project tab per environment; reuse is independent of its title. */
+  openGithubProject(cx, project) {
+    if (githubTabsOpening.has(project.id)) return;
+    githubTabsOpening.add(project.id);
+    if (this.routeOf(project.id).id === "github-project") this.goto(project, "home");
+    cx.spawn(async (cx) => {
+      try {
+        const ownedSpaces = () => project.machine
+          ? spaces().filter((space) => !space.machine && space.name === `${project.name} (local)` && space.folder === appHome())
+          : this.projectSpaces(project);
+        const existing = () => {
+          const tabs = new Set(panes().filter((pane) => pane.mod === "fyso-github-project").map((pane) => pane.tab));
+          for (const space of ownedSpaces()) {
+            const tab = space.tabs.find((tab) => tabs.has(tab.id));
+            if (tab) return { space, tab };
+          }
+          return null;
+        };
+        const found = existing();
+        if (found) {
+          run("space.select", { id: found.space.id }); run("tab.select", { id: found.tab.id });
+          if (this.overlay) closeOverlay(this.overlay);
+          return;
+        }
+        const space = await this.paneSpace(cx, project);
+        if (!space) { notify({ title: this.t("spaceFailed", project), level: "error" }); return; }
+        run("tab.new", { space: space.id, name: this.t("githubProject.tasks"), focus: true, mod: "fyso-github-project",
+          props: { lang: this.lang, project: { id: project.id, name: project.name, folder: project.folder, panelUrl: project.panelUrl, machine: project.machine ?? null } } });
+        for (let attempt = 0; attempt < 30; attempt += 1) {
+          if (existing()) { if (this.overlay) closeOverlay(this.overlay); return; }
+          await cx.sleep(100);
+        }
+        notify({ title: this.t("tabFailed", project), level: "error" });
+      } finally { githubTabsOpening.delete(project.id); }
+    });
+  }
+
   openUrl(url) {
     if (!url) return;
     // A remote environment without a public address has no URL this computer's browser can reach.
@@ -824,7 +888,25 @@ export default class Fyso extends View {
   openBotChat(cx, project, bot) {
     // The chat reaches OpenMausBot only through the gateway's omb host (app:omb), with the session.
     if (!this.allows(project, "app:omb")) return this.lockedNotice("app:omb");
+    this.markAgentUsed(`fyso-${project.id}-${bot.id}`);
     cx.spawn(async (cx) => {
+      const key = JSON.stringify([project.machine ?? null, project.folder, bot.id]);
+      if (botWebChatsOpening.has(key)) return;
+      if ((this.platform === "darwin" || this.platform === "macos") && !project.machine && commands().some((command) => command.name === "web.open")) {
+        botWebChatsOpening.add(key);
+        try {
+          const pane = botWebPane(project, bot.id);
+          // An open space of the environment is reused; else paneSpace creates one, with no shell
+          // when the policy has no `framework:shell`, so the original client always gets its pane.
+          const space = pane && await this.paneSpace(cx, project);
+          if (pane && space) {
+            run("web.open", { ...pane, cookieJar: sessionJar(project), key: pane.key + ":conversation-v2", space: space.id, name: `${this.t("message")} · ${bot.name}` });
+            if (this.overlay) closeOverlay(this.overlay);
+            return;
+          }
+        } finally { botWebChatsOpening.delete(key); }
+        // No pane is possible: the authenticated fallback below (herdr-chat or the message helper).
+      }
       const name = `${this.t("message")} · ${bot.name}`;
       // Without `framework:shell` and no open space, the chat's space can only start with a command
       // (Herdr's space.new takes no mod): the message helper, as without herdr-chat.
@@ -914,6 +996,42 @@ export default class Fyso extends View {
   companionSpace(project) {
     const name = `${project.name} (local)`;
     return spaces().find((space) => !space.machine && space.name === name && space.folder === appHome());
+  }
+
+  /**
+   * The companion space, created when no viewer created it yet. Herdr's space.new always starts a
+   * terminal: this one only prints what the space is for and waits, with no shell to type into.
+   */
+  ensureCompanionSpace(cx, project) {
+    const existing = this.companionSpace(project);
+    if (existing) return Promise.resolve(existing);
+    if (!companionsOpening.has(project.id)) {
+      const name = `${project.name} (local)`;
+      const holder = ["sh", "-c", 'printf "%s\\n" "$0"; exec tail -f /dev/null', this.t("remote.companionHolder", project)];
+      companionsOpening.set(project.id, this.viewerSpace(cx, name, appHome(), "", this.t("remote.companionTab"), holder)
+        .finally(() => companionsOpening.delete(project.id)));
+    }
+    return companionsOpening.get(project.id);
+  }
+
+  /**
+   * The space for a native pane (web page, GitHub Project tab), which needs no terminal. A remote
+   * environment's is the companion; a local one reuses an open space of the environment, else
+   * creates the project space with `framework:shell`, else a space whose only process prints what it
+   * is for and waits, with no shell to type into.
+   */
+  paneSpace(cx, project) {
+    if (project.machine) return this.ensureCompanionSpace(cx, project);
+    const open = this.projectSpaces(project);
+    const existing = open.find((space) => space.active) ?? open[0];
+    if (existing) return Promise.resolve(existing);
+    if (this.hostAllows(project, "shell")) return this.projectSpace(cx, project);
+    if (!companionsOpening.has(project.id)) {
+      const holder = ["sh", "-c", 'printf "%s\\n" "$0"; exec tail -f /dev/null', this.t("paneHolder", project)];
+      companionsOpening.set(project.id, this.viewerSpace(cx, project.name, project.folder, "", this.t("paneTab"), holder)
+        .finally(() => companionsOpening.delete(project.id)));
+    }
+    return companionsOpening.get(project.id);
   }
 
   /** A space whose first and only process is `argv` (a log viewer, the message helper); its tab is `tab`. */
@@ -1224,6 +1342,27 @@ export default class Fyso extends View {
     return this.homeView(t);
   }
 
+  /** General stays visible; other sidebar sections remember their folded state. */
+  markAgentUsed(address) {
+    this.agentLastUsed = { ...(shared("fyso.agentLastUsed") ?? this.agentLastUsed ?? {}), [address]: Date.now() };
+    setShared("fyso.agentLastUsed", this.agentLastUsed);
+    try { localStorage.setItem("sidebar.lastUsed", JSON.stringify(this.agentLastUsed)); } catch {}
+  }
+
+  sidebarSection(t, id, label, count = null) {
+    const folded = this.sidebarFolded.has(id);
+    return h_flex().id(`sidebar-section-${id}`).h(24).px(10).gap(6).items_center().flex_1().min_w(0)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).rounded(6)
+      .on_click((_e, cx) => {
+        folded ? this.sidebarFolded.delete(id) : this.sidebarFolded.add(id);
+        localStorage.setItem("sidebar.folded", JSON.stringify([...this.sidebarFolded]));
+        cx.notify();
+      })
+      .child(icon(folded ? "chevron-right" : "chevron-down", 12, t.muted))
+      .child(eyebrow(t, label))
+      .when(count !== null, (el) => el.child(div().text_size(10).text_color(t.dim).child(this.n(count))));
+  }
+
   hiddenSidebar() {
     const find = (node) => node?.id === "sidebar" ? node : (node?.children ?? []).map(find).find(Boolean);
     return Boolean(find(layout())?.hidden);
@@ -1263,7 +1402,7 @@ export default class Fyso extends View {
       const isHome = lead?.mod === "fyso";
       const botName = tab.name.includes(" · ") ? tab.name.split(" · ").slice(1).join(" · ") : null;
       const bot = botName ? botDirectory.get(botName) : null;
-      const mark = isHome ? icon("home", 14, tab.active ? t.foreground : t.muted)
+      const mark = lead?.mod === "fyso-github-project" ? icon("git-branch", 14, t.muted) : isHome ? icon("home", 14, tab.active ? t.foreground : t.muted)
         : bot || lead?.mod === "chat" ? mascot(t, bot?.path, botName ?? "?", 16, bot?.tint)
         : lead?.program?.agent ? icon("bot", 14, t.muted) : icon("terminal", 14, t.muted);
       return h_flex().id(`tab-${tab.id}`).h(30).pl(12).pr(tab.active ? 6 : 12).gap(8).rounded(8).items_center().flex_none()
@@ -1384,8 +1523,8 @@ export default class Fyso extends View {
     // Pages the installed extensions declare, with their counters (docs/extensions-contract.md §9).
     const extEntries = this.open(project) ? sidebarEntries(this, project) : [];
     if (extEntries.length) {
-      list.child(v_flex().gap(2).child(div().h(22).px(10).flex().items_center().child(eyebrow(t, this.t("navExtensions"))))
-        .children(extEntries.map((entry) => {
+      list.child(v_flex().gap(2).child(this.sidebarSection(t, "extensions", this.t("navExtensions"), extEntries.length))
+        .children((this.sidebarFolded.has("extensions") ? [] : extEntries).map((entry) => {
           const on = onHome && route.id === "extpage" && route.arg === entry.key;
           const name = localized(this.lang, entry.name, entry.name_i18n);
           const counter = entry.counter?.count > 0 ? entry.counter : null;
@@ -1400,23 +1539,66 @@ export default class Fyso extends View {
         })));
     }
 
-    // Spaces: the project's tabs other than the home, each with its live status.
+    if (this.githubProjectConfigured) {
+    const githubSection = v_flex().gap(2).child(this.sidebarSection(t, "github-project", this.t("githubProject.title")));
+    if (!this.sidebarFolded.has("github-project")) {
+      githubSection.child(h_flex().id("github-project-board").h(navH).px(10).gap(10).rounded(8).items_center().flex_none()
+        .cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.openGithubProject(cx, project))
+        .child(icon("git-branch", 16, t.muted))
+        .child(div().text_size(13).text_color(t.foreground).child(this.t("githubProject.tasks"))));
+    }
+    list.child(githubSection);
+    }
+
+    // Agents across every Herdr space, followed by this environment's non-agent tabs.
+    const spaceAgents = [...agents(), ...persistentBotAgents(project, bots)];
+    const agentTabs = new Set(spaceAgents.map((agent) => agent.tab));
     const entries = [];
     for (const space of this.projectSpaces(project)) {
       for (const tab of space.tabs) {
         const lead = panes().find((pane) => pane.tab === tab.id);
-        if (lead?.mod === "fyso") continue;
-        entries.push({ space, tab, lead });
+        if (lead?.mod === "fyso" || agentTabs.has(tab.id)) continue;
+        const botName = tab.name.includes(" · ") ? tab.name.split(" · ").slice(1).join(" · ") : null;
+        const bot = botName && bots.find((item) => item.name === botName);
+        if (bot?.id) {
+          const row = spaceAgents.find((agent) => agent.fysoBot && agent.bot.id === bot.id);
+          if (row && space.active && tab.active) row.focused = true;
+        } else entries.push({ space, tab, lead });
       }
     }
-    const header = h_flex().h(22).pl(10).pr(4).items_center().justify_between()
-      .child(eyebrow(t, this.t("spaces")))
+    for (const agent of spaceAgents) agent.lastUsedAt = (shared("fyso.agentLastUsed") ?? this.agentLastUsed)?.[agent.address] ?? 0;
+    const header = h_flex().h(24).pr(4).items_center().justify_between()
+      .child(this.sidebarSection(t, "spaces", this.t("spaces")))
       .child(h_flex().id("space-new").size(22).items_center().justify_center().rounded(8).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).tooltip(this.t("newAgent")).on_click(() => run("fyso.newAgent"))
+        .hover((s) => s.bg(t.hover)).tooltip(this.t("newAgent")).on_click((_e, cx) => { cx.stop_propagation(); run("fyso.newAgent"); })
         .child(icon("plus", 14, t.muted)));
     const spaceH = compact ? 26 : 30;
     const spaceList = v_flex().gap(4).child(header);
-    if (!entries.length) spaceList.child(div().px(10).text_size(12).text_color(t.muted).child(this.t("noSpaces")));
+    if (!this.sidebarFolded.has("spaces")) {
+    if (!entries.length && !spaceAgents.length) spaceList.child(div().px(10).text_size(12).text_color(t.muted).child(this.t("noSpaces")));
+    for (const group of spaceAgentGroups(spaceAgents)) {
+      spaceList.child(this.sidebarSection(t, `state-${group.status}`, this.t(`agentGroup.${group.status}`), group.members.length));
+      for (const agent of this.sidebarFolded.has(`state-${group.status}`) ? [] : group.members) {
+        const label = agent.pane_name || agent.title || agent.tab_name || agent.program?.name || agent.address;
+        const tone = t[group.status] ?? t.idle;
+        spaceList.child(h_flex().id(`space-agent-${agent.address}`).h(spaceH).px(10).gap(8).rounded(8).items_center().flex_none()
+          .bg(agent.focused ? t.hover : "#00000000").cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { if (agent.fysoBot) this.openBotChat(cx, project, agent.bot);
+            else { this.markAgentUsed(agent.address); run("pane.focus", { pane: agent.pane }); cx.notify(); } })
+          .tooltip(`${agent.space_name} · ${label}`)
+          .child(agent.fysoBot ? (botDirectory.get(agent.botName)?.path
+            ? mascot(t, botDirectory.get(agent.botName).path, label, 18, botDirectory.get(agent.botName)?.tint)
+            : image("mods/fyso/icons/openmausbot.svg").w(18).h(18).flex_none())
+            : agent.program?.icon ? (agent.program.tint ? svg(agent.program.icon).size(16).flex_none().text_color(t.foreground)
+              : image(agent.program.icon).w(16).h(16).flex_none()) : icon("terminal", 14, tone))
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().truncate().text_size(12).text_color(t.foreground).child(label))
+            .child(div().truncate().text_size(10).text_color(t.muted).child(agent.fysoBot ? `Fyso · ${agent.space_name}` : `${agent.program?.name ?? "CLI"} · ${agent.space_name}`)))
+          .when(group.status === "working", (el) => el.child(icon("rotate-ccw", 11, t.working).spin(900)))
+          .when(group.status !== "working", (el) => el.child(dot(tone, 6))));
+      }
+    }
     for (const { space, tab, lead } of entries) {
       const botName = tab.name.includes(" · ") ? tab.name.split(" · ").slice(1).join(" · ") : null;
       const bot = botName ? botDirectory.get(botName) : null;
@@ -1428,14 +1610,36 @@ export default class Fyso extends View {
       spaceList.child(h_flex().id(`space-${tab.id}`).h(spaceH).px(10).gap(10).rounded(8).items_center().flex_none()
         .bg(tab.active && space.active && !onHome ? t.hover : "#00000000").cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(() => { run("space.select", { id: space.id }); run("tab.select", { id: tab.id }); })
-        .child(bot || lead?.mod === "chat" ? mascot(t, bot?.path, label, 18, bot?.tint)
+        .child(bot || lead?.mod === "chat" ? (bot?.path ? mascot(t, bot.path, label, 18, bot.tint)
+            : image("mods/fyso/icons/openmausbot.svg").w(18).h(18).flex_none())
           : h_flex().size(18).flex_none().items_center().justify_center().rounded(5).bg(t.raised).child(icon("terminal", 12, t.muted)))
         .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(label))
         .when(tab.status === "working", (el) => el.child(icon("rotate-ccw", 11, t.working).spin(900)))
         .when(tab.status !== "working" && Boolean(stateKey), (el) => el.child(dot(tone, 6)))
         .when(Boolean(stateKey), (el) => el.child(div().text_size(11).text_color(t.muted).child(this.t(stateKey)))));
     }
+    }
     list.child(spaceList);
+
+    // Standard hc sessions that match no registered Fyso environment: this layout replaces the
+    // usual switcher, so without this they would stay open but become unreachable.
+    const others = otherSpaces(spaces(), this.projects);
+    if (others.length) {
+      const otherHeader = this.sidebarSection(t, "other-spaces", this.t("otherSpaces"), others.length);
+      const otherList = v_flex().gap(4).child(otherHeader);
+      for (const space of this.sidebarFolded.has("other-spaces") ? [] : others) {
+        const tone = space.status === "working" ? t.working : space.status === "blocked" ? t.blocked
+          : space.status === "done" ? t.done : space.active ? t.ansi4 : t.idle;
+        otherList.child(h_flex().id(`other-space-${space.id}`).h(spaceH).px(10).gap(10).rounded(8).items_center().flex_none()
+          .bg(space.active && !onHome ? t.hover : "#00000000").cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click(() => run("space.select", { id: space.id }))
+          .child(h_flex().size(18).flex_none().items_center().justify_center().rounded(5).bg(t.raised).child(icon("terminal", 12, t.muted)))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(space.name))
+          .when(space.status === "working", (el) => el.child(icon("rotate-ccw", 11, t.working).spin(900)))
+          .child(dot(tone, 6)));
+      }
+      list.child(otherList);
+    }
 
     const viewport = v_flex().id("sidebar-list").flex_1().min_h(0).overflow_y_scrollbar().child(list);
 

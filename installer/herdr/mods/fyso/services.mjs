@@ -202,6 +202,8 @@ async function perform() {
         id: bot.id, name: bot.name, title: bot.title, description: bot.description,
         modelSelection: { model: bot.modelSelection?.model },
         color: bot.color, mascotBody: bot.mascotBody, mascotFaceColor: bot.mascotFaceColor,
+        lastActivityAt: Math.max(0, ...(Array.isArray(bot.tasks) ? bot.tasks : []).flatMap((task) =>
+          [task.lastThreadOrderAt, task.updatedAt, task.turnStartedAt].filter((at) => Number.isFinite(at) && at > 0))),
         chiefOfStaff: bot.chiefOfStaff, busy: bot.busy,
         waitingForTeammates: bot.waitingForTeammates, activity: bot.activity,
       })) };

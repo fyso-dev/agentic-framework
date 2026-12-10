@@ -34,7 +34,13 @@ mkdir -p "$app_home/mods" "$app_home/layouts"
 staging=$(mktemp -d "$app_home/.fyso-install.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 mkdir -p "$staging/fyso/locales/pages" "$staging/fyso/icons" "$staging/fyso/shared" "$staging/fyso/pages" "$staging/fyso-toast"
-files=(main.js lib.js project.js dag.js services.mjs gateway.mjs tunnel.mjs native-auth.mjs ext-host.mjs ext-views.mjs session.mjs ui.js mascot.js mod.json)
+mkdir -p "$staging/fyso-github-project"
+cp "$here/mods/fyso-github-project/"{main.js,mod.json} "$staging/fyso-github-project/"
+# Shared page sources are canonical in fyso; each installed mod has its own sandboxed import tree.
+mkdir -p "$staging/fyso-github-project/shared/pages"
+cp "$here/mods/fyso/"{project.js,lib.js,ui.js} "$staging/fyso-github-project/shared/"
+cp "$here/mods/fyso/pages/"{github-project.js,github-project-data.js,github-project-state.js} "$staging/fyso-github-project/shared/pages/"
+files=(main.js lib.js project.js dag.js github-project.mjs services.mjs gateway.mjs tunnel.mjs native-auth.mjs ext-host.mjs ext-views.mjs session.mjs ui.js mascot.js mod.json)
 # The desktop app's own sign-in files (installer/desktop), copied rather than linked.
 shared=(panel-sign-in.ts panel-biz-session.ts loopback.ts)
 for file in "${files[@]}"; do
@@ -67,6 +73,10 @@ fs.writeFileSync(`${folder}/mod.json`, JSON.stringify(manifest, null, 2) + "\n")
 JS
 
 mkdir -p "$target" "$app_home/themes" "$app_home/mods/fyso-toast"
+mkdir -p "$app_home/mods/fyso-github-project"
+mkdir -p "$app_home/mods/fyso-github-project/shared/pages"
+cp -R "$staging/fyso-github-project/shared/." "$app_home/mods/fyso-github-project/shared/"
+mv "$staging/fyso-github-project/"{main.js,mod.json} "$app_home/mods/fyso-github-project/"
 for file in "${files[@]}"; do
   mv "$staging/fyso/$file" "$target/$file"
 done
