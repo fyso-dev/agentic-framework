@@ -61,7 +61,7 @@ Only regular `*.jsonl` files directly inside `usage/` are read; the directory
 is derived from the `.meta` file location, never from its `dir` field.
 
 When an attempt has no `usage/*.jsonl` file, the collector falls back to the
-`agent.txt` artifact written by `harness.run` (Claude JSON or Codex JSONL), for
+`agent.txt` artifact written by the agent step (Claude JSON or Codex JSONL), for
 any workflow whose `agent.txt` contains those structured events. For
 `fyso-dev-task` this keeps the original behaviour: its usage is grouped under
 `Builder`, and dev-task runs without any usage stay explicitly uncovered. If an
