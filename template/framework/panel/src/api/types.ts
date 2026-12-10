@@ -255,6 +255,8 @@ export type Backend = {
   getApps(): Promise<App[]>;
   getExtensions(): Promise<Extension[]>;
   getSkills(): Promise<ThirdPartySkill[]>;
+  /** The project's pinned app ids (`project/panel-menu.json`), readable by anyone who can open the panel. */
+  getAppPins(): Promise<string[]>;
   /** Run an action (contract §2): `start` when the workflow may overlap, otherwise `enqueue` (D80). Returns the dagRunId. */
   enqueue(dag: string, params?: Record<string, string>): Promise<string>;
   getRun(dag: string, runId: string): Promise<Run>;

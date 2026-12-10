@@ -59,6 +59,7 @@ if(require.main===module) {
   let input;
   try{input=process.env.PINS_B64?JSON.parse(Buffer.from(process.env.PINS_B64,'base64').toString('utf8')):undefined;}
   catch{console.error('invalid pinned apps payload');process.exit(1);}
-  try{console.log(JSON.stringify(operate(process.argv[2]||process.env.OP||'read',input)));}
+  // The workflow only saves; people read the list through the read-only /config/panel-menu.json route.
+  try{console.log(JSON.stringify(operate(process.argv[2]||'save',input)));}
   catch(error){console.error(error.message);process.exitCode=1;}
 }

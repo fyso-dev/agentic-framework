@@ -74,10 +74,8 @@ function ThemeButton({ theme, toggleTheme }: ThemeProps) {
   );
 }
 
-function MoreMenu(props: ThemeProps) {
-  const { t, i18n } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const pinned = usePins().apps;
+/** Close a popover on Escape or a pointer down outside it. */
+function useDismiss(open: boolean, setOpen: (open: boolean) => void) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -90,7 +88,14 @@ function MoreMenu(props: ThemeProps) {
       document.removeEventListener("pointerdown", close);
       document.removeEventListener("keydown", close);
     };
-  }, [open]);
+  }, [open, setOpen]);
+  return ref;
+}
+
+function MoreMenu(props: ThemeProps) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const ref = useDismiss(open, setOpen);
   return (
     <div ref={ref} className="only-mobile">
       <button type="button" className="icon-btn" aria-expanded={open} aria-label={t("top.more")} onClick={() => setOpen(!open)}>
@@ -106,22 +111,6 @@ function MoreMenu(props: ThemeProps) {
             <span className="label">{t("top.theme")}</span>
             <ThemeButton {...props} />
           </div>
-          {/* On mobile the pinned apps live here, never as extra bottom tabs. */}
-          {pinned.length > 0 && (
-            <nav className="menu-apps" aria-label={t("nav.pinnedGroup")}>
-              <span className="label">{t("nav.pinnedGroup")}</span>
-              {pinned.map((app) => {
-                const link = appLink(app);
-                return (
-                  <a key={app.id} {...link} className="menu-app" onClick={() => setOpen(false)}>
-                    <AppIcon name={app.icon} size={18} />
-                    <span>{localized(i18n.language, app.name, app.name_i18n)}</span>
-                    {!app.embed && <span className="sr-only"> {t("common.newTab")}</span>}
-                  </a>
-                );
-              })}
-            </nav>
-          )}
         </div>
       )}
     </div>
@@ -339,11 +328,44 @@ export function useNavCollapsed(): [boolean, () => void] {
   return [collapsed, toggle];
 }
 
+/** The mobile Apps tab with pinned apps: a menu with every app and the pinned ones; the open one is current. */
+function PinnedMenu({ route, pinned, current, children }: { route: Route; pinned: App[]; current: boolean; children: ReactNode }) {
+  const { t, i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const ref = useDismiss(open, setOpen);
+  return (
+    <div ref={ref} className="bottomnav-pins">
+      <button type="button" aria-expanded={open} aria-controls="bottomnav-pins-menu" aria-current={current ? "page" : undefined} onClick={() => setOpen(!open)}>
+        {children}
+      </button>
+      {open && (
+        <nav id="bottomnav-pins-menu" className="menu menu-apps bottomnav-menu" aria-label={t("nav.pinnedGroup")}>
+          <a href={href.apps} className="menu-app" aria-current={route.name === "apps" ? "page" : undefined} onClick={() => setOpen(false)}>
+            <IconApps size={18} />
+            <span>{t("nav.allApps")}</span>
+          </a>
+          <span className="label">{t("nav.pinnedGroup")}</span>
+          {pinned.map((app) => (
+            <a key={app.id} {...appLink(app)} className="menu-app" aria-current={section(route) === `app:${app.id}` ? "page" : undefined} onClick={() => setOpen(false)}>
+              <AppIcon name={app.icon} size={18} />
+              <span>{localized(i18n.language, app.name, app.name_i18n)}</span>
+              {!app.embed && <span className="sr-only"> {t("common.newTab")}</span>}
+            </a>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+}
+
 export function BottomNav({ route, visible, showMcp }: { route: Route; showMcp: boolean; visible: (id: string) => boolean }) {
   const { t, i18n } = useTranslation();
   const s = useStore();
   const shown = useExtensionVisibility(s.extensions.data ?? [], !s.mock);
   const items = [...ITEMS,...(showMcp ? [mcpItem] : []),...extensionItems(s.extensions.data??[],i18n.language,shown)].filter(({ id }) => visible(id));
+  const pinned = usePins().apps.filter((app) => visible(`app:${app.id}`));
+  const current = section(route);
+  const pinnedCurrent = pinned.some((app) => current === `app:${app.id}`);
   const open = loadingSteps(s) || s.noData ? 0 : openSteps(s);
   const extensionBadges = useExtensionBadges(s.extensions.data ?? [], !s.mock);
   const badges: Record<NavItem["id"], [number, string]> = {
@@ -357,16 +379,17 @@ export function BottomNav({ route, visible, showMcp }: { route: Route; showMcp: 
     <nav aria-label={t("nav.label")} className="bottomnav" style={{gridTemplateColumns:`repeat(${items.length}, minmax(0, 1fr))`}}>
       {items.map(({ id, href: h, icon: Icon, label }) => {
         const [n, cls] = badges[id] ?? [0,"badge"];
-        return (
-          <a key={id} href={h} aria-current={section(route) === id ? "page" : undefined}>
-            <span className="badge-wrap">
-              <Icon size={22} />
-              {n > 0 && <span className={cls} aria-hidden="true">{n}</span>}
-            </span>
-            <span className="bottomnav-label">{label ?? t(`nav.${id}`)}</span>
-            {n > 0 && <span className="sr-only"> ({n})</span>}
-          </a>
-        );
+        const body = <>
+          <span className="badge-wrap">
+            <Icon size={22} />
+            {n > 0 && <span className={cls} aria-hidden="true">{n}</span>}
+          </span>
+          <span className="bottomnav-label">{label ?? t(`nav.${id}`)}</span>
+          {n > 0 && <span className="sr-only"> ({n})</span>}
+        </>;
+        // With pinned apps the Apps tab opens their menu instead of adding tabs.
+        if (id === "apps" && pinned.length > 0) return <PinnedMenu key={id} route={route} pinned={pinned} current={current === "apps" || pinnedCurrent}>{body}</PinnedMenu>;
+        return <a key={id} href={h} aria-current={current === id ? "page" : undefined}>{body}</a>;
       })}
     </nav>
   );

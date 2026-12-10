@@ -72,6 +72,7 @@
   },
   "nav": {
     "pinnedGroup": "Apps",
+    "allApps": "Todas las apps",
     "label": "Secciones",
     "setup": "Puesta a punto",
     "bots": "Agentes",

@@ -337,6 +337,7 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
 
     async getBotVersioning() { return {collectedAt:new Date().toISOString(), commit:null, bots:[]}; },
     async getRuntimeBots() { return []; },
+    async getAppPins() { await sleep(100); return [...pins]; },
     async getObservability() { throw new Error("Observability requires the real stack"); },
     async getProject() {
       await sleep(150);
@@ -474,8 +475,7 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
           break;
         }
         case DAGS.appPins: {
-          let next = pins;
-          if (params?.OP === "save") next = JSON.parse(fromBase64Utf8(params.PINS_B64 ?? "")) as string[];
+          const next = JSON.parse(fromBase64Utf8(params?.PINS_B64 ?? "")) as string[];
           add({ dag, id, createdAt, duration: 300, outcome: "succeeded", outputs: () => ({ RESULT: JSON.stringify({ pins: next, versioned: true }) }), onDone: () => { pins = next; } });
           break;
         }

@@ -136,7 +136,9 @@ Read the extension catalogs (output `catalog`), install or upgrade one extension
 
 ### `fyso-app-pins` — apps pinned to the menu
 
-Params `OP` (`read` · `save`) and `PINS_B64` (base64 JSON array of app ids, for `save`); `max_active_runs: 1`. Script `framework/scripts/app-pins.cjs`, modeled on `fyso-connector-preferences`. The file is `project/panel-menu.json`, `{"version":1,"pins":[…]}` and nothing else. `save` accepts only an ordered list of at most 50 distinct ids of installed, enabled apps (`.data/panel/apps.json`); anything else fails the run. It refuses to write while the file has uncommitted edits, then commits only that file (`panel: save pinned apps`). `read` returns the stored pins minus apps no longer installed. Output `RESULT`: `{ "pins": string[], "versioned": boolean }`. The panel offers the controls only with `workflow:fyso-app-pins:run`; a policy extension's `authorize.caddy` refuses the run for anyone else, as for every workflow.
+Saves only. Param `PINS_B64` (base64 JSON array of app ids); `max_active_runs: 1`. Script `framework/scripts/app-pins.cjs save`, modeled on `fyso-connector-preferences`. The file is `project/panel-menu.json`, `{"version":1,"pins":[…]}` and nothing else. The run accepts only an ordered list of at most 50 distinct ids of installed, enabled apps (`.data/panel/apps.json`); anything else fails it. It refuses to write while the file has uncommitted edits, then commits only that file (`panel: save pinned apps`). Output `RESULT`: `{ "pins": string[], "versioned": true }`.
+
+Reading is separate from saving: `GET /config/panel-menu.json` is an exact read-only Caddy file route to `project/panel-menu.json` (404 while nothing was pinned, read as an empty list), open to anyone who can open the panel. The panel shows only the pins of enabled apps the person may open (`app:<id>`). It offers the edit controls only with `workflow:fyso-app-pins:run`; a policy extension's `authorize.caddy` refuses the run for anyone else, as for every workflow. Agent permissions: [agent-surface.md](agent-surface.md#1-fyso-mcp-server).
 
 ### `fyso-setup-fix` and `fyso-setup-fix-publish` — "Que lo arregle {engine}" (D109)
 

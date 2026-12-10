@@ -50,3 +50,14 @@ test('save versions the ordered list; read hides apps no longer installed',()=>{
     assert.notEqual(run(Buffer.from('{"pins":["omb"]}').toString('base64')).status,0);
   } finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('reading pins needs no workflow run; the workflow only saves',()=>{
+  const root=path.join(__dirname,'..');
+  const workflow=fs.readFileSync(path.join(root,'template/framework/workflows/app-pins.yaml'),'utf8');
+  assert.match(workflow,/run: node framework\/scripts\/app-pins\.cjs save\n/);
+  assert.doesNotMatch(workflow,/\bOP\b/);
+  const caddy=fs.readFileSync(path.join(root,'template/Caddyfile'),'utf8');
+  const route=caddy.slice(caddy.indexOf('handle /config/panel-menu.json {'));
+  assert.ok(caddy.includes('handle /config/panel-menu.json {'));
+  assert.match(route,/@read method GET HEAD[\s\S]*?root \* "\{\$FYSO_ROOT\}\/project"[\s\S]*?respond 405/);
+});

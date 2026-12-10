@@ -72,6 +72,7 @@
   },
   "nav": {
     "pinnedGroup": "Apps",
+    "allApps": "All apps",
     "label": "Sections",
     "setup": "Setup",
     "bots": "Agents",

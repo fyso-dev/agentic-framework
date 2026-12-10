@@ -1,6 +1,7 @@
-// Apps pinned to the menu: one ordered list per project (project/panel-menu.json), read and
-// saved through the fyso-app-pins workflow. The gateway's policy decides who may run it; the
-// panel hides the controls for people without `workflow:fyso-app-pins:run`.
+// Apps pinned to the menu: one ordered list per project (project/panel-menu.json). Anyone who
+// can open the panel reads it (GET /config/panel-menu.json) and sees the pins of the apps they
+// may open; saving runs the fyso-app-pins workflow, which the gateway's policy only lets people
+// with `workflow:fyso-app-pins:run` start. The panel hides the controls for everyone else.
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { DAGS, type App } from "../api/types";
 import { useStore } from "../store";
@@ -39,7 +40,11 @@ export function PinsProvider({ children }: { children: ReactNode }) {
   // The person's last choice shows at once; the saved list replaces it when the run ends.
   const [local, setLocal] = useState<string[] | null>(null);
   const [saved, setSaved] = useState<string[]>([]);
-  useEffect(() => { void start({ OP: "read" }); }, [start]);
+  useEffect(() => {
+    let live = true;
+    s.backend.getAppPins().then((pins) => { if (live) setSaved(pins); }, () => {});
+    return () => { live = false; };
+  }, [s.backend]);
   useEffect(() => {
     if (action.phase === "ok" && Array.isArray(action.output?.pins)) setSaved(action.output.pins);
     if (action.phase === "ok" || action.phase === "failed") setLocal(null);
@@ -51,10 +56,11 @@ export function PinsProvider({ children }: { children: ReactNode }) {
   const visibleIds = apps.map((app) => app.id);
 
   const save = (next: string[]) => {
+    if (!canEdit) return;
     // Saving also drops pins of apps that are no longer installed or visible.
     const clean = next.filter((id, i) => usable.has(id) && next.indexOf(id) === i);
     setLocal(clean);
-    void start({ OP: "save", PINS_B64: base64(JSON.stringify(clean)) });
+    void start({ PINS_B64: base64(JSON.stringify(clean)) });
   };
 
   const value: Pins = {
