@@ -145,6 +145,40 @@ test('redacts a home root that starts right after a stripped tmp root, so the jo
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('redacts a 28 KB line of nested roots without exhausting the stack, and snapshot still completes',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const {snapshot}=require('../template/framework/scripts/snapshot.cjs');
+      writeLog(root,'framework/scripts/bot-versioning.cjs','');
+      for(const dir of ['project/workflows','project/wiki'])writeLog(root,`${dir}/.keep`,'');
+      const tmpRoot='/private/'+'tmp/', varFolders='/var/'+'folders/';
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      // Every segment opens a new known root inside the previous one's continuation, so the
+      // whole line is a single token holding thousands of nested roots to strip.
+      const line=`from ${os.homedir()}/x`+Array.from({length:2000},(_,i)=>`${i%2?tmpRoot:varFolders}r${i}`).join('');
+      assert.ok(line.length>=28*1024);
+      const original=`${line}\n`;
+      writeLog(root,file,original);
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      const redacted=fs.readFileSync(path.join(root,file),'utf8');
+      assert.ok(redacted.startsWith('from ${HOME}/x${TMPDIR}/r0${TMPDIR}/r1'));
+      assert.ok(redacted.includes('${TMPDIR}/r1999'));
+      assert.ok(!redacted.includes('[redacted'));
+      assert.equal(checkPaths([file]),0);
+      execFileSync('git',['commit','-qm','seed'],{cwd:root,stdio:'pipe',env:gitEnv});
+      const head=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});
+      writeLog(root,file,original);
+      const logs=[],log=console.log;console.log=(...a)=>logs.push(a.join(' '));
+      try{snapshot('commit',{...gitEnv,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_OMB_PORT:'1'});}finally{console.log=log;}
+      assert.ok(logs.includes('no changes'));
+      assert.equal(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}),head);
+      assert.equal(fs.readFileSync(path.join(root,file),'utf8'),redacted);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('leaves a log nested below memory/log/ intact, so the gate still fails it',()=>{
   const root=fixture();
   try{
