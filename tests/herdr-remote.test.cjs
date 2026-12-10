@@ -52,6 +52,41 @@ test("the tunnel's local socket lives in a fresh directory only this user can en
   }
 });
 
+test("a TMPDIR whose entries another user could replace is not a parent for the socket", async () => {
+  const { tunnelSocketDir, privateSocket, trustedDir } = await load("tunnel.mjs");
+  const base = home();
+  const shared = path.join(base, "shared");
+  const sticky = path.join(base, "sticky");
+  fs.mkdirSync(shared);
+  fs.mkdirSync(sticky);
+  fs.chmodSync(shared, 0o777); // writable by others, no sticky bit: entries can be renamed away
+  fs.chmodSync(sticky, 0o1777); // like /tmp
+  const made = [];
+  try {
+    assert.equal(trustedDir(shared), null);
+    assert.equal(trustedDir(path.join(shared, ".")), null);
+    assert.equal(trustedDir(sticky), fs.realpathSync(sticky));
+    // The untrusted TMPDIR falls back to the trusted one.
+    const socket = tunnelSocketDir(shared, sticky);
+    made.push(path.dirname(socket));
+    assert.ok(socket.startsWith(fs.realpathSync(sticky) + path.sep), socket);
+    assert.equal(privateSocket(socket), true);
+    // With no trusted parent there is no socket.
+    assert.throws(() => tunnelSocketDir(shared, shared));
+    // A private directory under the shared parent is not a local end a request may use.
+    const planted = fs.mkdtempSync(path.join(shared, "fyso-tunnel-"));
+    made.push(planted);
+    assert.equal(privateSocket(path.join(planted, "s")), false);
+    // Nor is one under a trusted dir reached through the shared one.
+    const nested = path.join(shared, "inner");
+    fs.mkdirSync(nested, { mode: 0o700 });
+    assert.equal(trustedDir(nested), null);
+  } finally {
+    for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
+    finish(base);
+  }
+});
+
 test("a long TMPDIR still yields a private socket path ssh can bind", async () => {
   const { tunnelSocketDir, privateSocket, tunnelArgv, SOCKET_PATH_MAX } = await load("tunnel.mjs");
   const deep = path.join(home(), "x".repeat(60), "y".repeat(60));
