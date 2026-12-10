@@ -902,6 +902,34 @@ test("forwarder: redirect and request-path validation keep every destination on 
   }
 });
 
+test("forwarder: an absolute-form or spoofed request target never leaves for another host", async () => {
+  const { forward } = await gatewayModule();
+  const http = require("node:http");
+  const seen = [];
+  const server = http.createServer((req, res) => { seen.push([req.url, req.headers.host]); res.end("ok"); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const configured = `omb.fixture.localhost:${server.address().port}`;
+  const relay = await forward({ target: `http://${configured}`, jar: "" });
+  const relayPort = Number(new URL(relay.url).port);
+  // Raw requests: fetch cannot send an absolute-form target or a foreign Host header.
+  const send = (path, host) => new Promise((resolve, reject) => {
+    const out = http.request({ host: "127.0.0.1", port: relayPort, path, setHost: false,
+      headers: { authorization: `Bearer ${relay.token}`, host } }, (answer) => { answer.resume(); answer.on("end", () => resolve(answer.statusCode)); });
+    out.on("error", reject);
+    out.end();
+  });
+  try {
+    assert.equal(await send("http://outside.example/steal", "outside.example"), 400);
+    assert.equal(await send("//outside.example/steal", "outside.example"), 400);
+    assert.deepEqual(seen, [], "nothing reached the upstream for a foreign target");
+    assert.equal(await send("/api/bots?x=1", "outside.example"), 200);
+    assert.deepEqual(seen, [["/api/bots?x=1", configured]], "the Host header is the configured upstream's");
+  } finally {
+    relay.close();
+    server.close();
+  }
+});
+
 test("forwarder: relative redirects become relay paths and protocol-relative ones are refused", async () => {
   const { forward } = await gatewayModule();
   const http = require("node:http");

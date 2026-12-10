@@ -132,6 +132,12 @@ function sendTunnelRequest(options, payload, saveCookies) {
   });
 }
 
+/** The bytes a request sends: a POST always has a body (empty when none is given); JSON unless already text. */
+function requestPayload(method, body) {
+  if (body === undefined) return method === "POST" ? "" : undefined;
+  return typeof body === "string" ? body : JSON.stringify(body);
+}
+
 export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel = ensureTunnel }) {
   const files = sessionFiles(home, id);
   const origin = hostUrl(panel);
@@ -271,7 +277,7 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     let address = gatewaySite(url, origin);
     if (!address) return { status: 0, body: "", url };
     const options = { timeout, headers, plain, revoking };
-    const payload = body === undefined ? (method === "POST" ? "" : undefined) : typeof body === "string" ? body : JSON.stringify(body);
+    const payload = requestPayload(method, body);
     const grant = !plain && readGrant(grantFiles(home, id)) ? grantFiles(home, id) : null;
     const state = { payload, token: grant ? await accessToken({ transport: raw, files: grant }) : null };
     for (let hops = 0; ; hops += 1) {
@@ -428,7 +434,8 @@ function relayResponse(answer, response, requestUrl) {
   const headers = relayedHeaders(answer.headers);
   if (answer.headers.location !== undefined) {
     const allowed = relayRedirect(answer.headers.location, requestUrl);
-    if (!allowed) {
+    // Only a path on the relay itself is handed back: never another origin, never a scheme-relative one.
+    if (!isRelayPath(allowed)) {
       answer.resume();
       relayFailure(response, 502, "upstream_redirect");
       return;
@@ -437,6 +444,12 @@ function relayResponse(answer, response, requestUrl) {
   }
   response.writeHead(answer.statusCode ?? 502, headers);
   answer.pipe(response);
+}
+
+/** Whether `value` is a path of the relay's own origin: one leading "/", no backslash, no control character. */
+function isRelayPath(value) {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") &&
+    !/[\\\u0000-\u001f\u007f]/.test(value);
 }
 
 /**
@@ -498,6 +511,10 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
       return;
     }
     const requestPath = requestUrl.pathname + requestUrl.search;
+    if (!isRelayPath(requestPath)) {
+      res.writeHead(400, { "Content-Type": "application/json" }).end('{"error":"invalid_path"}');
+      return;
+    }
     const token = bearer ? await bearer().catch(() => null) : null;
     // Asked again after the token wait: a removal that started meanwhile sends nothing either.
     if (!admit()) {
