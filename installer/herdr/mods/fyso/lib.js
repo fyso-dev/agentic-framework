@@ -418,3 +418,308 @@ export function navAllowed(access, id) {
   if (!need) return true;
   return need.host ? hostAllowed(access, need.host) : allowed(access, need.capability);
 }
+
+// ---- remote environments over SSH (D113, docs/adr/0008-herdr-remote-environments-ssh.md) ----------
+
+/** One argument quoted for a POSIX shell. */
+export function shQuote(value) {
+  return `'${String(value).replaceAll("'", `'\\''`)}'`;
+}
+
+/** The script a remote non-terminal command runs: `cd <folder> && exec <argv…>`, quoted word by word. */
+export function remoteScript(argv, cwd) {
+  const command = `exec ${argv.map(shQuote).join(" ")}`;
+  if (!cwd) return command;
+  return `cd ${cwd.startsWith("~/") ? `"$HOME"${shQuote(cwd.slice(1))}` : shQuote(cwd)} && ${command}`;
+}
+
+/** `~/x` on a machine whose home is `home`. */
+export function expandHome(folder, home) {
+  return home && (folder === "~" || folder.startsWith("~/")) ? home.replace(/\/+$/, "") + folder.slice(1) : folder;
+}
+
+/**
+ * The remote machine's own `$SHELL -ilc`: mise is on the PATH only in an interactive shell there
+ * (.zshrc). `$1` is the script, so nothing the caller passes is parsed by the outer shell.
+ */
+export const REMOTE_SHELL = ["-c", 'exec "${SHELL:-/bin/sh}" -ilc "$1"', "sh"];
+
+/**
+ * The one secret filter of the Herdr mod (D113), kept as source text because it runs in three
+ * places: on a remote machine inside REMOTE_PROCESS_LOG, in services.mjs (local logs, workflow logs,
+ * bot replies) and through `redactText` (project.js). Herdr's QuickJS need not keep function source,
+ * so the text is the single definition and the callers instantiate it (`loadRedactor`).
+ *
+ * `redactor(values)` masks:
+ *  - each known secret value on the whole text, before any split into lines, in its plain,
+ *    URL-encoded, base64 and JSON-escaped forms (once and twice escaped), and then each line of a
+ *    multiline value on its own as a fallback (a PEM key re-indented or with other line endings);
+ *  - Bearer/Basic credentials, Cookie and Set-Cookie headers, and secret-named keys: plain
+ *    (`password=…`, `token: …`) or quoted JSON (`"password":"…"`, escaped `\"password\":\"…\"`).
+ * `text(value)` filters a complete text; `stream()` returns `{ push(chunk), end() }` for a stream:
+ * it emits each whole line as soon as it arrives and holds back only the lines where a multiline
+ * value may have started, so a value split between chunks is still masked. `envSecrets(env)` are the values of secret-named variables.
+ */
+export const REDACTOR = String.raw`
+function envSecrets(env) {
+  return Object.entries(env || {})
+    .filter(([key, value]) => /auth|key|token|pass|secret|credential/i.test(key) && typeof value === "string" && value)
+    .map(([, value]) => value);
+}
+function redactor(values) {
+  const base64 = (value) => typeof Buffer !== "undefined" ? Buffer.from(value).toString("base64") : null;
+  const escaped = (value) => JSON.stringify(value).slice(1, -1);
+  const known = [...new Set((values || []).filter((value) => typeof value === "string" && value).flatMap((value) => [
+    value, encodeURIComponent(value), base64(value), escaped(value), escaped(escaped(value)),
+    ...value.split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => line.length >= 4),
+  ]).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const mask = (text) => known.reduce((out, secret) => out.split(secret).join("[redacted]"), text);
+  const text = (value) => mask(mask(String(value)).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""))
+    .replace(/\b(Bearer|Basic) [A-Za-z0-9+/=_.-]+/gi, "$1 [redacted]")
+    .replace(/(^|[^\w"'\\-])((?:set-)?cookie)\s*:\s*(?![\s"'\\])[^\r\n]*/gim, "$1$2: [redacted]")
+    .replace(/\b([\w-]*(?:password|passwd|token|secret|api[_-]?key|cookie))(\\?["'])?(\s*[:=]\s*)(?!\[redacted\])(?:(?=(\\?["']))(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\"(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!")[\s\S]|[^\\])*\\"|\\'(?:\\\\(?:\\[\s\S]|[^\\])|\\(?!')[\s\S]|[^\\])*\\')|\[[^\]]*\]|[^\s,;}]+)/gi,
+      (_, key, quote, sep, open) => quote || open ? key + (quote ?? "") + sep + (open ?? "") + "[redacted]" + (open ?? "") : key + "=[redacted]");
+  // The end of the text that may be emitted now: after the last line break, but never inside a known
+  // value or before text that may still grow into one. Only a value with a line break can cross a
+  // line end, so the held back suffix starts at the line where such a (partial) multiline value starts.
+  const multiline = known.filter((secret) => secret.includes("\n"));
+  const cutAt = (buffer) => {
+    let cut = buffer.lastIndexOf("\n") + 1;
+    for (let moved = true; moved && cut > 0;) {
+      moved = false;
+      for (const secret of multiline) {
+        for (let at = buffer.indexOf(secret[0], Math.max(0, cut - secret.length + 1)); at !== -1 && at < cut; at = buffer.indexOf(secret[0], at + 1)) {
+          if (secret.startsWith(buffer.slice(at, at + secret.length))) { cut = at === 0 ? 0 : buffer.lastIndexOf("\n", at - 1) + 1; moved = true; break; }
+        }
+        if (moved) break;
+      }
+    }
+    return cut;
+  };
+  const stream = () => {
+    let buffer = "";
+    return {
+      push(chunk) {
+        buffer += String(chunk);
+        const cut = cutAt(buffer);
+        const head = buffer.slice(0, cut);
+        buffer = buffer.slice(cut);
+        return head ? text(head) : "";
+      },
+      end() {
+        const rest = buffer;
+        buffer = "";
+        return rest ? text(rest) : "";
+      },
+    };
+  };
+  return { text, stream };
+}
+`;
+
+let compiled;
+/** The REDACTOR functions, compiled once; `null` where the runtime cannot compile source text. */
+export function loadRedactor() {
+  if (compiled === undefined) {
+    try {
+      compiled = new Function(`${REDACTOR}\nreturn { envSecrets, redactor };`)();
+    } catch {
+      compiled = null;
+    }
+  }
+  return compiled;
+}
+
+/**
+ * A remote process log, redacted on that machine with its mise node (REDACTOR with the project's
+ * secret-named environment variables) before any text is shown or leaves it, so no secret reaches
+ * the terminal (D113). With only a name (argv[1]) it streams `mise run logs -- <name>` (the log
+ * tab); with a count and the process-compose socket too (argv[2], argv[3]) it prints `{"lines":[…]}`
+ * of that tail; with no argument it prints `{"lines":[…]}` of its stdin (a remote workflow log read
+ * through the gateway, services.mjs `log`). Shared by project.js and services.mjs.
+ */
+export const REMOTE_PROCESS_LOG = REDACTOR + String.raw`
+const { spawn } = require("child_process");
+const filter = redactor(envSecrets(process.env));
+const redactLines = (lines) => filter.text(lines.join("\n")).split("\n");
+const [, name, count, socket] = process.argv;
+if (socket) {
+  const curl = spawn("curl", ["-fsS", "--max-time", "5", "--unix-socket", socket,
+    "http://localhost/process/logs/" + encodeURIComponent(name) + "/0/" + count], { stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  curl.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk; });
+  curl.on("error", () => process.exit(1));
+  curl.on("close", (code) => {
+    let data;
+    try { data = JSON.parse(out); } catch { process.exit(1); }
+    if (code !== 0 || !data) process.exit(1);
+    console.log(JSON.stringify({ lines: redactLines((data.logs ?? []).map(String)) }));
+  });
+} else if (!name) {
+  let input = "";
+  process.stdin.setEncoding("utf8").on("data", (chunk) => { input += chunk; });
+  process.stdin.on("end", () => console.log(JSON.stringify({ lines: filter.text(input).split("\n") })));
+} else {
+  const child = spawn("mise", ["run", "logs", "--", name], { stdio: ["ignore", "pipe", "pipe"] });
+  for (const input of [child.stdout, child.stderr]) {
+    const lines = filter.stream();
+    input.setEncoding("utf8").on("data", (chunk) => process.stdout.write(lines.push(chunk)));
+    input.on("end", () => process.stdout.write(lines.end()));
+  }
+  const stop = () => child.kill();
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  // exitCode, not exit(): Node then drains what is still queued on stdout before it ends.
+  child.on("error", () => { process.exitCode = 1; });
+  child.on("close", (code) => { process.exitCode = code ?? 1; });
+}
+`;
+
+/** A stable, filename-safe environment id for `{machine, folder}`: `r-<machine>-<hash>`. */
+export function remoteId(machine, folder) {
+  let hash = 0x811c9dc5;
+  for (const char of `${machine}\n${folder}`) {
+    hash ^= char.codePointAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const slug = String(machine).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "m";
+  return `r-${slug}-${hash.toString(36)}`;
+}
+
+/** `hc machine ls --json`: the SSH machines (operable) and the ones added with --via (listed, not operable). */
+export function parseMachines(text) {
+  const data = json(text);
+  if (!Array.isArray(data?.machines)) return [];
+  return data.machines.filter((m) => typeof m?.name === "string" && m.name && !/^-/.test(m.name)).map((m) => ({
+    name: m.name,
+    target: typeof m.target === "string" && m.target && !/^-/.test(m.target) ? m.target : null,
+    state: typeof m.state === "string" ? m.state : "unknown",
+    via: m.via === true,
+  })).map((m) => ({ ...m, operable: !m.via && m.target !== null }));
+}
+
+/** The person's list of remote environments (`data/fyso/remote-environments.json`). */
+export function parseRemoteList(text) {
+  const data = json(text);
+  const list = Array.isArray(data?.environments) ? data.environments : [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of list) {
+    if (typeof entry?.machine !== "string" || typeof entry?.folder !== "string") continue;
+    const folder = entry.folder.replace(/\/+$/, "");
+    if (!entry.machine || /^-/.test(entry.machine) || !folder.startsWith("/") && !folder.startsWith("~") || folder.includes("\0")) continue;
+    const id = remoteId(entry.machine, folder);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    // `resolved`: the `~` folder as expanded the last time the machine's home was known.
+    const resolved = typeof entry.resolved === "string" ? entry.resolved.replace(/\/+$/, "") : "";
+    const keep = folder.startsWith("~") && resolved.startsWith("/") && !resolved.includes("\0");
+    out.push(keep ? { machine: entry.machine, folder, resolved } : { machine: entry.machine, folder });
+  }
+  return out;
+}
+
+export function serializeRemoteList(list) {
+  return JSON.stringify({ version: 1, environments: parseRemoteList(JSON.stringify({ environments: list })) }, null, 2) + "\n";
+}
+
+/**
+ * An entry's absolute folder: `~` expanded with the machine's home when known, else the expansion
+ * persisted earlier, so the environment keeps its id (and its grant, jar and state) when the
+ * machine is gone from `hc`.
+ */
+export function remoteFolder({ machine, folder, resolved }, homes = {}) {
+  return homes[machine] ? expandHome(folder, homes[machine]) : resolved ?? folder;
+}
+
+/** The list with each `~` entry's current expansion recorded; the same array when nothing changed. */
+export function resolveRemoteList(list, homes = {}) {
+  let changed = false;
+  const next = list.map((entry) => {
+    if (!entry.folder.startsWith("~") || !homes[entry.machine]) return entry;
+    const resolved = expandHome(entry.folder, homes[entry.machine]);
+    if (resolved === entry.resolved) return entry;
+    changed = true;
+    return { ...entry, resolved };
+  });
+  return changed ? next : list;
+}
+
+/** The list without the entry whose environment id is `id` (see `remoteFolder`). */
+export function removeRemote(list, id, homes = {}) {
+  return list.filter((entry) => remoteId(entry.machine, remoteFolder(entry, homes)) !== id);
+}
+
+export function addRemote(list, machine, folder) {
+  return parseRemoteList(JSON.stringify({ environments: [...list, { machine, folder }] }));
+}
+
+/**
+ * The environments to show for one machine: the desktop registry read there plus the person's
+ * own `{machine, folder}` entries. Registry entries win by folder; a WSL entry is skipped.
+ */
+export function remoteEnvironments(list, registries, machines) {
+  const byName = new Map((machines ?? []).map((m) => [m.name, m]));
+  const out = [];
+  const seen = new Set();
+  const push = (machine, environment) => {
+    const info = byName.get(machine);
+    const id = remoteId(machine, environment.folder);
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({
+      ...environment, id, machine, remote: true,
+      target: info?.target ?? null, machineState: info?.state ?? "unknown", operable: info?.operable === true,
+    });
+  };
+  for (const [machine, text] of Object.entries(registries ?? {})) {
+    for (const environment of parseRegistry(text).environments ?? []) {
+      if (!environment.distribution) push(machine, environment);
+    }
+  }
+  for (const { machine, folder } of list ?? []) {
+    push(machine, { name: folder.split("/").filter(Boolean).pop() ?? folder, folder, port: null, distribution: null, biz: false });
+  }
+  return out;
+}
+
+/** The three values a helper needs to reach a remote environment, as the `FYSO_HERDR_REMOTE` JSON. */
+export function remoteEnv(project) {
+  return project.machine ? JSON.stringify({ machine: project.machine, target: project.target, port: project.port }) : null;
+}
+
+/** A cache key for an environment: its folder, qualified by the machine when it is not on this one. */
+export function projectKey(project) {
+  return project.machine ? `${project.machine}:${project.folder}` : project.folder;
+}
+
+/** Whether `url` is on the same site (the same `<app>.<domain>` family) as the panel address. */
+export function sameSite(url, panelUrl) {
+  try {
+    const a = new URL(url);
+    const b = new URL(panelUrl);
+    const domain = (host) => host.replace(/^[^.]+\./, "");
+    return a.port === b.port && domain(a.hostname) === domain(b.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** A lock: each task passed to the returned function starts after the previous one settles. */
+export function serialized() {
+  let queue = Promise.resolve();
+  return (task) => {
+    const result = queue.then(task);
+    queue = result.catch(() => null);
+    return result;
+  };
+}
+
+/**
+ * Text through the REDACTOR rules (no known values: this process does not hold a project's
+ * secrets). `null` where the runtime cannot compile REDACTOR: callers then show nothing.
+ */
+export function redactText(value) {
+  const shared = loadRedactor();
+  return shared ? shared.redactor([]).text(value) : null;
+}

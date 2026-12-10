@@ -1,6 +1,6 @@
 # ADR 0008: Remote environments in the Herdr shell, over SSH, with a credential obtained locally
 
-Status: proposed (2026-12-07, D113). Extends D110 and D112. Needs a change in fyso-ext-biz (upstream).
+Status: accepted for a testable beta (2026-12-07, D113); decisions 4 and 6 refined the same day (see them). Extends D110 and D112. Needs a change in fyso-ext-biz (upstream).
 
 ## Context
 
@@ -29,7 +29,9 @@ So the transport works; the identity step does not, for Biz-managed projects, wi
 1. **A remote environment is a Herdr machine plus a folder on it.** The machine is one of
    `hc machine ls` (an SSH target). The shell keeps the person's list of remote environments
    (`{machine, folder}`) under the Herdr app home (`data/fyso/remote-environments.json`), never in
-   a project, and also reads the remote machine's own desktop registry when one exists
+   a project. A `~/…` folder also records its expansion (`resolved`) while the machine answers, so
+   the environment keeps its id, and its grant, jar and state, after the machine leaves `hc`. The
+   shell also reads the remote machine's own desktop registry when one exists
    (`readTextFile(…, {on})`). Machines added with `--via` (not SSH) are listed but not operable in
    this phase.
 2. **Host operations go through herdr-core, unchanged in meaning.** Every `exec`, file read,
@@ -38,10 +40,16 @@ So the transport works; the identity step does not, for Biz-managed projects, wi
    roles, and agent spaces that live on that machine. mise is resolved once per machine through
    the person's login shell, not assumed on `PATH`.
 3. **The gateway is reached through one SSH tunnel per environment, kept by the helper.** Herdr
-   has no port forwarding, so the Node helper keeps `ssh -N -L 127.0.0.1:<ephemeral>:127.0.0.1:<gateway port>`
-   to the machine's SSH target (`BatchMode`, `ExitOnForwardFailure`, keep-alives), restarts it when
-   it drops, and sends every request to the local end with the environment's `Host`. The tunnel
-   binds loopback only. The gateway routes, the browser guard and the policy stay exactly as in
+   has no port forwarding, so the Node helper keeps `ssh -N -L <private dir>/s:127.0.0.1:<gateway port>`
+   to the machine's SSH target (`BatchMode`, `ExitOnForwardFailure`, keep-alives, its own connection: `ControlMaster=no`, `ControlPath=none`), restarts it when
+   it drops, and sends every request to the local end with the environment's `Host`. The local
+   end is a Unix socket in a directory only the person can enter (`mkdtemp`, 0700), not a TCP
+   port: no other process can listen where a request goes, so a credential cannot reach a process
+   that took a released port between a check and the request, and once that ssh drops, a request
+   is refused or fails in flight. The caller that starts a supervisor records its pid and identity (`ps`
+   start time and command line) under the start lock, so a slow start is waited for instead of
+   duplicated, and a late supervisor never overwrites a live one's state. Nothing signals a
+   recorded pid whose identity no longer matches (a pid reused after a restart). The gateway routes, the browser guard and the policy stay exactly as in
    ADR 0007.
 4. **The credential is obtained locally and used remotely, by the kind of login the project has:**
    - **Own login with a password (unmanaged).** The helper reads the password on the remote through
@@ -49,13 +57,20 @@ So the transport works; the identity step does not, for Biz-managed projects, wi
      The session cookie goes to the private jar of ADR 0007; because a tunnel is not HTTPS, the
      helper records the `Set-Cookie` values itself for that jar instead of relying on curl's
      `Secure` handling. The jar is used only against the tunnel.
-   - **Biz-managed.** The helper signs the person in to Fyso Business as a native app, the
-     mechanism the desktop app already uses (`installer/desktop/src/biz/oauth.ts`: dynamic client
-     registration, PKCE S256, one-shot loopback redirect, scope `framework_access`). The browser
-     goes only to fyso.biz and `127.0.0.1`. The helper keeps the grant under the Herdr app home
-     (one file per environment, folder 0700, file 0600, never printed) and sends
-     `Authorization: Bearer <access token>` through the tunnel. No web-login cookie, no Biz
-     profile cookie, no hand-off.
+   - **Biz-managed.** The helper signs the person in as a native app, but to **the environment's
+     managed-access extension**, not to fyso.biz directly. The extension publishes
+     `GET /.well-known/fyso-native-sign-in` (client id of a public native client it registered for
+     this environment, scope `framework_access`, its token and logout paths). The helper uses PKCE
+     S256 and a one-shot loopback listener on `127.0.0.1:<ephemeral>`, sends the person's system
+     browser to fyso.biz's authorization endpoint, and posts `{code, code_verifier, redirect_uri}`
+     to the extension's token path over the tunnel. The extension does the code exchange with its own
+     client, checks the identity and answers an **opaque, environment-bound token** (plus an opaque
+     refresh token). The helper never holds a fyso.biz token. It keeps the grant under the Herdr app
+     home (`data/fyso/grants/<env-id>.json`, folder 0700, file 0600, never printed), sends
+     `Authorization: Bearer <opaque token>` through the tunnel, refreshes on expiry or 401, and logs
+     out through the extension (which revokes at fyso.biz). No web-login cookie, no Biz profile
+     cookie, no hand-off. When discovery answers 404 and the project has no password login, the shell
+     shows "sign-in not available over SSH".
 5. **New core contract: bearer authorization by the managed-access extension (`bearer.caddy`).**
    Today `fyso_login` strips `Authorization` and asks Tinyauth. With the slot, a request that
    carries `Authorization: Bearer` is decided by the managed-access extension's
@@ -66,13 +81,18 @@ So the transport works; the identity step does not, for Biz-managed projects, wi
    the person gets exactly the panel's permissions. `framework/panel/access-api.json` goes to
    version 3 so the extension can require the slot at install, as the managed access
    compatibility rule asks. `/mcp` keeps its own route.
-6. **fyso-ext-biz implements the slot (upstream).** It validates the token with fyso.biz
-   (userinfo; a short cache), requires the project's organization, maps `sub`/`nombre`/
-   `organization` to the identity headers as its Tinyauth provider does, and refuses revoked or
-   expired tokens. **A token is bound to this environment:** the extension accepts only tokens
-   issued to a client registered for this project (the helper registers it through the extension,
-   as the desktop hand-off registers its client), so a token given to one project cannot be
-   replayed against another of the same organization.
+6. **fyso-ext-biz implements both slots (upstream), and issues the token.** `bearer.caddy`
+   forwards to the extension, which looks up the opaque token (only its hash is stored), refuses
+   unknown, expired or revoked ones and maps the identity of the person (`sub`, `nombre`,
+   `organization`) to the identity headers as its Tinyauth provider does; its project-access check
+   resolves the person's fyso.biz token from that native session, so capabilities are the person's
+   own. `native-sign-in.caddy` serves the discovery document. **Why the extension issues the token
+   (refinement of the first draft, which validated a raw fyso.biz token):** fyso.biz has no token
+   introspection and its userinfo returns only `sub`, `organization`, `scope` and `nombre`, with no
+   `client_id`, so a fyso.biz bearer cannot be bound to one environment. A code is single-use and
+   bound to the environment's client at fyso.biz, and an opaque token exists only in the store of
+   the environment that issued it: a token of environment A is a 401 on B, even in the same
+   organization. Contract details: [extensions contract](../extensions-contract.md#bearer-authorization-and-native-sign-in-slots-d113).
 
 ## Alternatives considered
 
@@ -99,4 +119,4 @@ So the transport works; the identity step does not, for Biz-managed projects, wi
   and reports `app: claude-code` and its status like a local one; Herdr runs remote argv inside the
   remote `$SHELL -lic`. mise was found only by an interactive shell (`$SHELL -ilc`), so the mod's
   `exec` on a machine uses that.
-- Unknown still to prove: the environment binding of tokens in fyso-ext-biz.
+- Unknown still to prove: the environment binding of tokens in fyso-ext-biz (its own PR; the shell and the core slots are here).

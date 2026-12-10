@@ -297,6 +297,7 @@ department and offers "Cambiar de cuenta" and "Cerrar sesión".
 | Procesos, Registros, process logs | `framework:machine:read` |
 | Start, stop, restart | `framework:machine:write` |
 | New agent, roles, doctor, engine fix | `framework:shell` |
+| Opening the environment's space | `framework:shell` (Herdr's `space.new` always starts a terminal on the space's machine; without it Home opens as a mod window, with no space, terminal or agent; a viewer opened without it (process or workflow logs, the bot message helper) gets a space whose first and only process is that viewer, never a shell) |
 
 The last three rows follow the freedom policy only when Biz sends one, and `:ask` counts
 as granted (the click is the ask). They are UI policy: the shell runs as the OS user, so the
@@ -439,7 +440,7 @@ Open items:
    (no extension with `setup.yaml` on `skalo`), the "te necesita" notice in status bar and bell.
 8. **Known deviations:** bot editing has no draft / "cambios sin aplicar" / Descartar (it uses
    `fyso-bot-architect` plan → apply); Conectar tu IA client cards need a non-managed project.
-9. **Remote environments over SSH (D113)** are proposed; see their section below.
+9. **Remote environments over SSH (D113)** are implemented for a testable beta and not yet checked live; see their section below.
 10. **Tests:** two herdr-chat suite tests are timing-flaky under full load (transport "same
     records", fixtures "steer during sleep 3"); desktop `i18n.test.ts` needs `i18next` installed.
 
@@ -596,7 +597,7 @@ bot sends the native entry as JSON to `fyso-bot-architect` (`OP=plan`, review mo
 draft model (edit `team.yaml` text, "N cambios sin aplicar", Descartar) is not reproduced; changes
 are planned and applied one bot at a time.
 
-## Remote environments over SSH (D113, proposed)
+## Remote environments over SSH (D113, testable beta)
 
 Decision and evidence: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). This section is the
 delivery brief.
@@ -650,15 +651,15 @@ delivery brief.
       and actions locked as in the panel.
 - [ ] A token issued for one environment is refused by another environment of the same organization.
 - [ ] The tunnel drops (kill `ssh`) and comes back without the person doing anything.
-- [ ] No password, token or cookie in argv, logs, terminal output or project files; tunnel bound to
-      `127.0.0.1`; grant and jar files 0600 in a 0700 folder.
+- [ ] No password, token or cookie in argv, logs, terminal output or project files; tunnel's local
+      end a Unix socket in a 0700 folder; grant and jar files 0600 in a 0700 folder.
 - [ ] `node --test tests/herdr-*.test.cjs`, `scripts/check-paths.sh`, and `mise run doctor` in a
       generated project with the new slot.
 
 ### Current checkpoint
 
 - Updated at (UTC): 2026-12-07.
-- Branch/revision: `feat/shell` at `fab78c8` plus the uncommitted D112 work.
+- Branch/revision: `feat/shell-remote-ssh` on top of `feat/shell` (`8cd4dd1`).
 - Proven: transport and password login over SSH (ADR 0008, Context table). **Critical experiment
   passed (20:35 UTC):** a public client registered by a scratch script with `oauth.ts` got
   `framework_access` through PKCE and a loopback redirect after the person approved in their
@@ -673,7 +674,92 @@ delivery brief.
   remote `$SHELL -lic`, so agent tabs need no extra wrapper. mise on that machine is on `PATH` only
   in an interactive shell (`.zshrc`); `hc exec --on` and `$SHELL -lc` do not find it, so the mod's
   non-terminal remote calls go through `$SHELL -ilc`.
-- Remaining: everything in the checklist (implementation).
+- **Implemented (2026-12-07, branch `feat/shell-remote-ssh`):**
+  - Template: `fyso_login` decides a bearer request through `extensions/*/bearer.caddy` instead of
+    Tinyauth (fail closed 401 with no extension, spoofed headers stripped first, `Authorization`
+    removed before the upstream, `authorize.caddy` unchanged); `/.well-known/fyso-native-sign-in` on
+    the panel host through `extensions/*/native-sign-in.caddy` (404 without one); `access-api.json`
+    version 3; [extensions contract](extensions-contract.md#bearer-authorization-and-native-sign-in-slots-d113).
+  - Shell (`installer/herdr/mods/fyso/`): remote list (`data/fyso/remote-environments.json`) plus
+    the remote desktop registry read through `exec` with `on`; palette action "Fyso: Add remote
+    environment" (machine from `hc machine ls`, then the folder; `--via` machines listed as not
+    operable); `on: <machine>` on the probe, files, `knownAgents`, start/stop, restart, process logs,
+    roles, inventory and `space.new`, with remote commands in the machine's `$SHELL -ilc`;
+    `tunnel.mjs` (one detached supervisor per environment, `ssh -N -L <private dir>/s:127.0.0.1:<gateway port>`,
+    BatchMode, ExitOnForwardFailure, keep-alives, no shared ControlMaster connection, restart on drop, idle exit after 15 min; the start
+    lock is held until the new supervisor publishes its state, and a supervisor rewrites or deletes
+    that state only while it owns it; the local end is a Unix socket in a `mkdtemp` directory (0700,
+    socket 0600, removed when the supervisor exits), so no other process can listen where a request
+    goes: there is no port to lose to another process between the check and the request, and a
+    request whose ssh drops is refused or fails in flight; the socket is published only after that
+    ssh (`-v`) reports "Local forwarding listening on path <p>" *and then* "Entering interactive
+    session." (with ExitOnForwardFailure a failed bind is fatal before the second), together with
+    that ssh's pid, which callers require alive, and is unpublished as soon as it exits);
+    `gateway.mjs` sends every request to the tunnel's local end with the public `Host`, records
+    `Set-Cookie` values itself into the ADR 0007 jar, and uses a bearer grant when there is one;
+    `session.mjs` password login (the remote project's `FYSO_ADMIN_USER` and password read together
+    with `hc exec --on`, in memory only) or native sign-in;
+    `native-auth.mjs` (discovery, PKCE S256, loopback, grant file 0600 in a 0700 folder, refresh,
+    logout). Strings in `locales/{es,en}.json`.
+  - Tests: `tests/herdr-remote.test.cjs` (tunnel argv and lifecycle with a mocked spawn, cookie
+    recording and the jar, PKCE, discovery, grant files and permissions, no secret in argv),
+    `tests/bearer-slot.test.cjs` (a real Caddy: with and without an extension).
+- **Verified here:** `node --test tests/herdr-*.test.cjs`, `tests/extensions.test.cjs`,
+  `tests/bearer-slot.test.cjs` with the pinned Caddy, `scripts/check-paths.sh`, and `caddy validate`
+  of the template Caddyfile with no extension and with a fake extension providing both slots.
+  Not run: the Python gateway suite (`tests/test_web_auth_http.py` needs a Tinyauth binary), any
+  live machine, `ssh`, a browser, and `mise run doctor` in a generated project.
+- **Local tabs and removal (added after the first commit):** the workflow-run log tab and the bot
+  message tab of a remote environment run the local helper (through the tunnel) in a local companion
+  space named `<environment> (local)`, never in the remote space; a process log tab is a terminal of
+  the machine (`mise run logs`, redacted on that machine before it reaches the terminal). One secret
+  filter, lib.js `REDACTOR`, serves the remote script, `services.mjs` and `project.js`: it masks the
+  project's secret values on the whole text before any split into lines (plain, URL-encoded, base64
+  and JSON-escaped, plus each line of a multiline value such as a PEM key), then the label rules
+  (Bearer/Basic, cookies, secret-named keys); a stream holds back whole lines and at least the
+  longest known value, so a value split between chunks is still masked. This computer's environment does not hold a remote project's secret
+  values, so the workflow log the helper reads through the gateway is piped to that machine
+  (`hc exec --on <machine> --stdin`, lib.js `REMOTE_PROCESS_LOG` under its mise environment) and
+  masked with that project's values before it is shown; when the machine cannot filter it, the tab
+  shows only "unavailable". The palette action "Fyso: Remove remote environment" deletes the
+  person's list entry, revokes the grant at the extension (best effort), stops the tunnel supervisor
+  and deletes the grant, jar and state files (`session.mjs forget`); the local cleanup needs no SSH
+  target, so a machine gone from `hc` can still be removed, and the shell confirms only after the
+  files are gone and the list read back has no entry. A sign-in or status read of that environment
+  still running in another helper holds a pending mark that the removal deletes: from then on it opens
+  no tunnel, reads no password, sends no login and writes no state. Before revoking anything the
+  removal also writes a removed mark (`data/fyso/sessions/<id>.removed`) that stays after it: a status
+  read that starts later, even while the revocation is still pending, opens no tunnel and writes no
+  state. Adding the environment again (or a sign-in requested after the removal) deletes the mark;
+  a sign-in requested before it never does: it takes its pending mark and notes the environment's
+  lifetime before it waits for the jar lock, and drops itself once it gets the lock if either
+  changed. The state file also carries a `life`, kept across sign-ins and sign-outs, deleted by a
+  removal and new when the environment is added again. Every helper's gateway client (sessions,
+  services, message tabs) opens the tunnel and writes the cookie jar only while there is no
+  removed mark and the `life` is the one it started with (the jar write under the grant lock); the
+  only exception is the removal's own revocation. A message tab starts its helper when it opens (it
+  reads the message itself), so it holds the `life` of that moment; it sends only while that `life`
+  is still current, checked before the run and on every request its loopback forwarder relays, so a
+  tab left open across a removal and re-adding never sends with the new session. Paths that enable an environment, write its
+  session or open its tunnel, each tested as "started before the removal, finished after": sign-in
+  waiting for the jar lock, for discovery or for the browser; status read; tunnel opening in the
+  shared gateway client; cookie write. Tests: `tests/herdr-remote.test.cjs`.
+- **Session generation:** the environment's state file carries an `epoch`, replaced by every
+  sign-in and sign-out (a new random value) and removed with the state by a removal. Each helper
+  operation (status read, sign-in with its code exchange) takes it when it starts and writes state,
+  jar or grant only while it is unchanged, under the grant lock; a result that arrives after a
+  change is dropped, even a successful one (a late `204` after a sign-out, a code exchange that ends
+  after a removal). Random rather than a counter, so a state deleted and created again never repeats
+  a value an old operation still holds. The shell's in-memory access cache keeps its own generation
+  the same way. Tests: `tests/herdr-remote.test.cjs`.
+- **Not done in this beta:** herdr-chat for a remote bot (the message tab is used instead);
+  an extension's Herdr view for a remote environment; opening the remote panel without a public URL
+  (the shell says so); registry entries read from a machine cannot be removed from the shell (only
+  the person's own list entries). fyso-ext-biz (discovery, token exchange, `bearer.caddy`,
+  environment binding) is its own PR: until it lands, a Biz-managed environment shows "sign-in not
+  available over SSH".
+- Remaining: the live checklist above (mac-mini, a password project, a Biz-managed project once the
+  extension PR exists).
 - Live handles: the space `skalo (mac-mini)` stays open in the person's Herdr window.
-- Next action: implement: the `bearer.caddy` slot and access-api v3 (template), the Biz bearer
-  verification (fyso-ext-biz PR), then the shell side (`installer/herdr/`).
+- Next action: the fyso-ext-biz PR (both slots, opaque environment-bound token), then the live
+  checklist on `mac-mini-de-salvador`.
