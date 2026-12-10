@@ -11,7 +11,7 @@
 import { app, BaseWindow, session, WebContentsView } from "electron";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,17 +19,30 @@ import { join } from "node:path";
 const data = mkdtempSync(join(tmpdir(), "fyso-reload-cache-"));
 app.setPath("userData", data);
 
+// A 1×1 transparent GIF: an image that loads, so the page's load finishes.
+const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
 let version = 1;
 const requests: string[] = [];
+// Requests of an older page's image, held open until the new page asks for its own.
+const stalled = new Set<ServerResponse>();
 const server = createServer((request, response) => {
   const site = (request.headers.host ?? "").split(".")[0];
   requests.push(`${site}${request.url}`);
+  // No keep-alive: a held or reused socket must not delay the next load.
+  response.shouldKeepAlive = false;
   const stall = /^\/stall\?v=(\d+)$/.exec(request.url ?? "");
   if (stall) {
     // A resource of an older page never answers, so a load of that page never finishes.
-    if (Number(stall[1]) < version) return;
-    response.writeHead(204, { "Cache-Control": "no-store" });
-    response.end();
+    if (Number(stall[1]) < version) {
+      stalled.add(response);
+      response.on("close", () => stalled.delete(response));
+      return;
+    }
+    // The new page's image arrived: the old load is replaced, so drop its held requests.
+    for (const held of stalled) held.destroy();
+    stalled.clear();
+    response.writeHead(200, { "Content-Type": "image/gif", "Content-Length": pixel.length, "Cache-Control": "no-store" });
+    response.end(pixel);
     return;
   }
   if (request.url === "/app.js") {
