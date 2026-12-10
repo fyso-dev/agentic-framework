@@ -194,3 +194,44 @@ test('leaves a log nested below memory/log/ intact, so the gate still fails it',
     });
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('splits a year of logs from a dozen bots into batches that fit the Windows command-line cap',()=>{
+  const {pathBatches}=require('../template/framework/scripts/redact-memory-logs.cjs');
+  const files=[];
+  for(let bot=0;bot<12;bot++)for(let day=0;day<720;day++)files.push(`state/memory/Bot-${bot}/memory/log/day-${String(day).padStart(4,'0')}.md`);
+  const batches=[...pathBatches(files)];
+  assert.ok(batches.length>1);
+  assert.deepEqual(batches.flat(),files);
+  for(const batch of batches)assert.ok(batch.reduce((n,f)=>n+f.length+3,0)<32767-200);
+});
+
+test('redacts the logs of every index batch, not just the first',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const files=[];
+      for(let bot=0;bot<3;bot++)for(let day=1;day<=5;day++){
+        const file=`state/memory/Bot${bot}/memory/log/2026-12-0${day}.md`;
+        writeLog(root,file,`[From User] ran it from ${os.homedir()}/project\n`);
+        files.push(file);
+      }
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      // ~120 chars per batch: three paths at most, so 15 logs need at least five batches.
+      const touched=redactStagedMemoryLogs(process.env,{maxBatchChars:120});
+      assert.deepEqual([...touched].sort(),[...files].sort());
+      assert.equal(checkPaths(files),0);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('throws when Git cannot be queried instead of skipping every log',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'redact-memory-logs-nogit-'));
+  try{
+    withCwd(root,()=>{
+      const prior=process.env.GIT_CEILING_DIRECTORIES;
+      process.env.GIT_CEILING_DIRECTORIES=path.dirname(root);
+      try{assert.throws(()=>redactStagedMemoryLogs(process.env),/git diff failed/);}
+      finally{if(prior===undefined)delete process.env.GIT_CEILING_DIRECTORIES;else process.env.GIT_CEILING_DIRECTORIES=prior;}
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

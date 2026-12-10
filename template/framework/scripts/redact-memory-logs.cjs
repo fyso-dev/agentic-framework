@@ -105,17 +105,41 @@ function redactLine(line, env) {
   return {result, changed};
 }
 
+// Runs git and returns its stdout, throwing on any failure: a failed query must stop the
+// snapshot, not read as "nothing staged" and silently skip every log.
+function git(args) {
+  const result = spawnSync('git', args, {encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024});
+  if (result.error) throw new Error(`git ${args.find(arg => !arg.startsWith('-'))}: ${result.error.message}`);
+  if (result.status !== 0) {
+    throw new Error(`git ${args.find(arg => !arg.startsWith('-'))} failed (exit ${result.status}): ${String(result.stderr).trim()}`);
+  }
+  return result.stdout;
+}
+
+// Windows caps a whole command line at 32,767 characters (CreateProcessW), and a year of
+// daily logs from a dozen bots already passes that, so paths go to Git in batches whose
+// joined length stays well under the cap.
+const MAX_BATCH_CHARS = 8000;
+function* pathBatches(files, maxChars = MAX_BATCH_CHARS) {
+  let batch = [], size = 0;
+  for (const file of files) {
+    if (batch.length && size + file.length + 3 > maxChars) { yield batch; batch = []; size = 0; }
+    batch.push(file);
+    size += file.length + 3; // separator plus the quotes Windows may add around an argument
+  }
+  if (batch.length) yield batch;
+}
+
 // Staged regular files (mode 100644/100755) among `files`, read from the index so a
 // symlink or gitlink staged under the memory-log glob is never followed or rewritten.
-function stagedRegularFiles(files) {
-  if (!files.length) return new Set();
-  const listed = spawnSync('git', ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...files], {encoding: 'utf8', windowsHide: true});
-  if (listed.status !== 0) return new Set();
+function stagedRegularFiles(files, maxChars) {
   const regular = new Set();
-  for (const entry of listed.stdout.split('\0').filter(Boolean)) {
-    const tab = entry.indexOf('\t');
-    const [mode] = entry.slice(0, tab).split(' ');
-    if (mode === '100644' || mode === '100755') regular.add(entry.slice(tab + 1));
+  for (const batch of pathBatches(files, maxChars)) {
+    for (const entry of git(['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...batch]).split('\0').filter(Boolean)) {
+      const tab = entry.indexOf('\t');
+      const [mode] = entry.slice(0, tab).split(' ');
+      if (mode === '100644' || mode === '100755') regular.add(entry.slice(tab + 1));
+    }
   }
   return regular;
 }
@@ -127,13 +151,13 @@ const WRITE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_TRUNC | (fs.constants
 // Rewrites matches in place in already-staged memory-log files, re-stages each one it
 // touches, and returns the list of files it changed. Everything else staged is left
 // exactly as-is for the gate that runs right after this.
-function redactStagedMemoryLogs(env = process.env) {
+// `maxBatchChars` only exists so tests can force several index batches with few files.
+function redactStagedMemoryLogs(env = process.env, {maxBatchChars} = {}) {
   // -z: without it Git quotes and escapes non-ASCII paths (a bot named with an accent),
   // which then never match the memory-log filter.
-  const staged = spawnSync('git', ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR'], {encoding: 'utf8', windowsHide: true});
-  if (staged.status !== 0) return [];
-  const candidates = staged.stdout.split('\0').filter(Boolean).filter(isMemoryLogFile);
-  const regular = stagedRegularFiles(candidates);
+  const staged = git(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR']);
+  const candidates = staged.split('\0').filter(Boolean).filter(isMemoryLogFile);
+  const regular = stagedRegularFiles(candidates, maxBatchChars);
   const touched = [];
   for (const file of candidates) {
     if (!regular.has(file)) continue;
@@ -149,11 +173,11 @@ function redactStagedMemoryLogs(env = process.env) {
     if (fileChanged) {
       const fd = fs.openSync(file, WRITE_FLAGS);
       try { fs.writeFileSync(fd, lines.join('\n')); } finally { fs.closeSync(fd); }
-      spawnSync('git', ['--literal-pathspecs', 'add', '--', file], {windowsHide: true});
+      git(['--literal-pathspecs', 'add', '--', file]);
       touched.push(file);
     }
   }
   return touched;
 }
 
-module.exports = {redactStagedMemoryLogs, isMemoryLogFile};
+module.exports = {redactStagedMemoryLogs, isMemoryLogFile, pathBatches};
