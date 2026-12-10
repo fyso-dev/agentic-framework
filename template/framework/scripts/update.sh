@@ -83,10 +83,9 @@ if [[ -f framework-pin.json ]]; then
 fi
 to=$(answer _commit "$answers")
 # framework/ belongs to the template: local edits there are replaced by the target revision,
-# never merged. Copier has already removed the files the target dropped; every file the
-# target renders under framework/ is now written as rendered, from the same answers alone.
+# never merged. It becomes exactly what a clean render of the target writes from the same
+# answers alone: files neither revision ships (an old build's chunk) go away as well.
 # An archive install keeps framework/ out of git and is replaced by framework:update instead.
-owned=
 if [[ ! -f framework-pin.json ]]; then
   render=$(mktemp -d "${TMPDIR:-/tmp}/fyso-render.XXXXXXXX")
   trap 'git worktree remove --force "$wt" >/dev/null 2>&1 || true; rm -rf "$render"' EXIT
@@ -96,12 +95,10 @@ if [[ ! -f framework-pin.json ]]; then
     --skip-answered --skip-tasks --quiet ${ref:+--vcs-ref "$ref"} "$render" >&2
   [[ $(answer _commit "$render/$answers") == "$to" ]] \
     || fail "the template moved during the update; run it again"
-  [[ ! -d framework ]] || find framework -name '*.rej' -type f -delete
+  # A target that renders no framework/ at all is not a framework template: leave it alone.
   if [[ -d $render/framework ]]; then
-    owned=$(cd "$render" && find framework ! -type d)
-    while IFS= read -r path; do rm -rf -- "$path"; done <<<"$owned"
-    mkdir -p framework
-    cp -R "$render/framework/." framework/
+    rm -rf framework
+    cp -R "$render/framework" framework
   fi
 fi
 if [[ $src != "$origin" ]]; then
@@ -153,11 +150,14 @@ if [[ -n $commit ]]; then
     done)
   [[ -z $blocked ]] \
     || fail "uncommitted changes block the update; commit or discard them: $blocked"
-  owned+=$'\n'$(git -c core.quotePath=false diff --name-only --diff-filter=D "$base" "$commit" -- framework)
+fi
+# The checkout's framework/ follows the template too: uncommitted edits and untracked files
+# there give way (git-ignored ones, such as node_modules/, stay). Restored to HEAD first, so
+# the fast-forward below finds nothing in its way and leaves framework/ equal to the commit.
+if [[ ! -f framework-pin.json ]]; then
   git status --porcelain -z --no-renames --untracked-files=all -- framework \
     | while IFS= read -r -d '' entry; do
       path=${entry:3}
-      grep -qxF -- "$path" <<<"$owned" || continue
       if git cat-file -e "HEAD:$path" 2>/dev/null; then
         GIT_LITERAL_PATHSPECS=1 git checkout -q HEAD -- "$path"
       else
@@ -165,6 +165,8 @@ if [[ -n $commit ]]; then
         rm -f -- "$path"
       fi
     done
+fi
+if [[ -n $commit ]]; then
   git merge -q --ff-only "$commit" >&2 \
     || fail "uncommitted changes block the update; commit or discard them"
   commit=$(git rev-parse --short HEAD)
