@@ -14,7 +14,9 @@ const RESIDUAL=[
   // A profile name may contain spaces, so take it whole up to the next separator; without one,
   // stop at whitespace so surrounding log text is not swallowed. Markdown delimiters (code spans,
   // link brackets) also end the name, so a later path in the same line is never joined to it.
-  [/C:\\Users\\(?:[^\\/\r\n"'<>|:*?`()[\]]+(?=[\\/])|[^\\/\s"'<>|`()[\]]*)/g,'${HOME}'],
+  // Windows drops trailing spaces from names, so a spaced name must end in a non-space right at the
+  // separator: `C:\Users\Sam and opened /api/status` keeps its prose and only `Sam` is replaced.
+  [/C:\\Users\\(?:[^\\/\r\n"'<>|:*?`()[\]]*[^\\/\s"'<>|:*?`()[\]](?=[\\/])|[^\\/\s"'<>|`()[\]]*)/g,'${HOME}'],
 ];
 // Confined processes run with HOME inside the project, so also normalize the account's real home.
 function portable(text,root,home,{residual=false}={}) {

@@ -40,6 +40,8 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'md `C:\\Users\\Jane Doe` then `/api/status`',
     'link [p](C:\\Users\\Jane Doe) and (/api/status)',
     `nested ${H}/build${H}/app/data`,
+    'copied C:\\Users\\Sam and opened /api/status',
+    'copied C:\\Users\\Sam and opened \\\\srv\\share',
   ].join('\n');
   const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
   assert.doesNotMatch(out, new RegExp(PATTERN));
@@ -58,6 +60,9 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'md `${HOME} Doe` then `/api/status`',
     'link [p](${HOME} Doe) and (/api/status)',
     'nested ${HOME}${HOME}/data',
+    // Prose before a later path is never taken as a spaced profile name.
+    'copied ${HOME} and opened /api/status',
+    'copied ${HOME} and opened \\\\srv\\share',
   ].join('\n'));
 });
 
