@@ -395,6 +395,7 @@ esac
             shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
         for name in ['mcp-config.cjs', 'panel-data.cjs']:
             (scripts / name).write_text('')
+        shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
         (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
         (toolbin / 'mise').chmod(0o755)
         (project / '.gitignore').write_text('.data/\n')
