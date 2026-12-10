@@ -11,6 +11,8 @@
 // before: this never touches check-paths.cjs's own verdict for anything else.
 const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const {PATTERN} = require('./check-paths.cjs');
 
@@ -144,9 +146,25 @@ function stagedRegularFiles(files, maxChars) {
   return regular;
 }
 
-// O_NOFOLLOW makes the write fail instead of following a symlink swapped in after the
-// lstat check; Windows has no such flag, and the lstat check alone guards it there.
-const WRITE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0);
+// Writes `content` to a fresh sibling file and renames it over `file`, never opening the
+// original for writing: truncating it in place would also rewrite every other path that
+// shares its inode (a hard link to a file outside the repo). rename replaces only this
+// directory entry, and a symlink swapped in after the lstat check is replaced, not
+// followed. O_EXCL refuses to reuse anything already at the temporary name.
+function replaceFile(file, content, mode) {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.redact-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
+  const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, content);
+      fs.fchmodSync(fd, mode & 0o7777);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    fs.rmSync(tmp, {force: true});
+    throw error;
+  }
+}
 
 // Rewrites matches in place in already-staged memory-log files, re-stages each one it
 // touches, and returns the list of files it changed. Everything else staged is left
@@ -172,8 +190,7 @@ function redactStagedMemoryLogs(env = process.env, {maxBatchChars} = {}) {
       if (changed) { lines[i] = result; fileChanged = true; }
     }
     if (fileChanged) {
-      const fd = fs.openSync(file, WRITE_FLAGS);
-      try { fs.writeFileSync(fd, lines.join('\n')); } finally { fs.closeSync(fd); }
+      replaceFile(file, lines.join('\n'), stat.mode);
       git(['--literal-pathspecs', 'add', '--', file]);
       touched.push(file);
     }

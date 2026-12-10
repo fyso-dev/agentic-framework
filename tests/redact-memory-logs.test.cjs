@@ -74,6 +74,28 @@ test('never follows a memory log staged as a symlink, leaving its target intact'
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('replaces a hard-linked memory log without modifying the other linked file',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const other=path.join(root,'outside-repo-copy.md');
+      const original=`kept as-is: ${os.homedir()}/project\n`;
+      fs.writeFileSync(other,original);
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
+      fs.linkSync(other,path.join(root,file));
+      fs.chmodSync(path.join(root,file),0o640);
+      execFileSync('git',['add','--',file],{cwd:root,stdio:'pipe'});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      assert.equal(fs.readFileSync(other,'utf8'),original);
+      assert.ok(fs.readFileSync(path.join(root,file),'utf8').includes('${HOME}/project'));
+      assert.notEqual(fs.statSync(path.join(root,file)).ino,fs.statSync(other).ino);
+      if(process.platform!=='win32')assert.equal(fs.statSync(path.join(root,file)).mode&0o777,0o640);
+      assert.deepEqual(fs.readdirSync(path.dirname(path.join(root,file))),['2026-12-08.md']);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('redacts a log that was committed as a symlink and is now staged as a regular file',()=>{
   const root=fixture();
   try{
