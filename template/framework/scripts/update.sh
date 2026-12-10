@@ -81,6 +81,29 @@ if [[ -f framework-pin.json ]]; then
   [[ $(answer framework_dist "$answers") == archive && ! -e framework ]] \
     || fail "the target template does not preserve archive mode"
 fi
+to=$(answer _commit "$answers")
+# framework/ belongs to the template: local edits there are replaced by the target revision,
+# never merged. Copier has already removed the files the target dropped; every file the
+# target renders under framework/ is now written as rendered, from the same answers alone.
+# An archive install keeps framework/ out of git and is replaced by framework:update instead.
+owned=
+if [[ ! -f framework-pin.json ]]; then
+  render=$(mktemp -d "${TMPDIR:-/tmp}/fyso-render.XXXXXXXX")
+  trap 'git worktree remove --force "$wt" >/dev/null 2>&1 || true; rm -rf "$render"' EXIT
+  cp "$answers" "$render/$answers"
+  answer _src_path "$render/$answers" "$src"
+  node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier recopy --trust --defaults \
+    --skip-answered --skip-tasks --quiet ${ref:+--vcs-ref "$ref"} "$render" >&2
+  [[ $(answer _commit "$render/$answers") == "$to" ]] \
+    || fail "the template moved during the update; run it again"
+  [[ ! -d framework ]] || find framework -name '*.rej' -type f -delete
+  if [[ -d $render/framework ]]; then
+    owned=$(cd "$render" && find framework ! -type d)
+    while IFS= read -r path; do rm -rf -- "$path"; done <<<"$owned"
+    mkdir -p framework
+    cp -R "$render/framework/." framework/
+  fi
+fi
 if [[ $src != "$origin" ]]; then
   answer _src_path "$answers" "$origin"
 fi
@@ -89,7 +112,6 @@ fi
 conflicts=$( { find . -name '*.rej' -not -path './.git/*'; \
   git ls-files -z --modified --others --exclude-standard \
     | xargs -0 grep -IlE '^(<<<<<<<|>>>>>>>) ' /dev/null 2>/dev/null || true; } | sort -u)
-to=$(answer _commit "$answers")
 if [[ -n $conflicts ]]; then
   # Record only the Copier worktree. The current checkout and its local edits stay intact.
   branch="fyso-update/conflict-${wt##*.}"
@@ -101,7 +123,8 @@ if [[ -n $conflicts ]]; then
     "$from" "$to" "$branch" "$conflicts"
   fail "the update conflicts with local changes; nothing was applied: inspect $branch ($conflicts)"
 fi
-git reset -q --soft "$base"
+# Mixed: a conflict Copier left in framework/ and replaced above leaves the index unmerged.
+git reset -q --mixed "$base"
 git add -A
 commit=
 if ! git diff --cached --quiet; then
@@ -110,8 +133,29 @@ if ! git diff --cached --quiet; then
 fi
 cd - >/dev/null
 if [[ -n $commit ]]; then
+  # Local edits outside framework/ are kept: one the update would overwrite stops it here,
+  # before anything changes. Local edits to the template's framework/ files are replaced.
+  touched=$(git -c core.quotePath=false diff --name-only "$base" "$commit" -- . ':(exclude)framework')
+  blocked=$(git status --porcelain -z --no-renames --untracked-files=all \
+    | while IFS= read -r -d '' entry; do
+      ! grep -qxF -- "${entry:3}" <<<"$touched" || printf '%s ' "${entry:3}"
+    done)
+  [[ -z $blocked ]] \
+    || fail "uncommitted changes block the update; commit or discard them: $blocked"
+  owned+=$'\n'$(git -c core.quotePath=false diff --name-only --diff-filter=D "$base" "$commit" -- framework)
+  git status --porcelain -z --no-renames --untracked-files=all -- framework \
+    | while IFS= read -r -d '' entry; do
+      path=${entry:3}
+      grep -qxF -- "$path" <<<"$owned" || continue
+      if git cat-file -e "HEAD:$path" 2>/dev/null; then
+        GIT_LITERAL_PATHSPECS=1 git checkout -q HEAD -- "$path"
+      else
+        GIT_LITERAL_PATHSPECS=1 git rm -q --cached --ignore-unmatch -- "$path" >/dev/null
+        rm -f -- "$path"
+      fi
+    done
   git merge -q --ff-only "$commit" >&2 \
-    || fail "uncommitted changes in framework files block the update; commit or discard them"
+    || fail "uncommitted changes block the update; commit or discard them"
   commit=$(git rev-parse --short HEAD)
 fi
 
