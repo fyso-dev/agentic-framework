@@ -21,12 +21,15 @@ export function panelSelection(switchPanel) {
     shown: (current, published = null) => published ?? pending ?? current ?? "",
     /**
      * Switch to `id`. Choosing the panel on screen again while another one is still opening
-     * switches back to it, so that choice wins too.
+     * switches back to it, so that choice wins too, also when that switch started elsewhere
+     * (the panel's own switcher): `published` is the one the main process says is opening.
      * @param {string} id
      * @param {string | null} current
+     * @param {string | null} [published]
      */
-    async choose(id, current) {
-      if (!id || id === pending || (id === current && pending === null)) return false;
+    async choose(id, current, published = null) {
+      const opening = published ?? pending;
+      if (!id || id === opening || (id === current && opening === null)) return false;
       const mine = ++turn;
       pending = id;
       try {

@@ -2,21 +2,36 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { browserUrl, forceReload, latestSwitch, loadFresh, openEnvironment, selectable, TOOLBAR_HEIGHT, type ReloadContents } from "../../src/main/panel-toolbar.ts";
+import { browserUrl, forceReload, latestSwitch, loadFresh, noCacheHeaders, openEnvironment, selectable, TOOLBAR_HEIGHT, type ReloadContents } from "../../src/main/panel-toolbar.ts";
 import { panelSelection } from "../../src/renderer/panel-selector.js";
 import type { EnvironmentView, RunState, Snapshot } from "../../src/shared/api.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 
 /** A panel's web contents that records what was asked of it, and fails on anything that drops state. */
+let nextId = 1;
+
+/** How the panel session sends a request of web contents `id` (panel-windows.ts installs `noCacheHeaders`). */
+function sent(id: number): "no-cache" | "cached" {
+  const headers = noCacheHeaders({ webContentsId: id, requestHeaders: { Accept: "*/*" } });
+  assert.equal(headers.Accept, "*/*", "the request's own headers stay");
+  return headers["Cache-Control"] === "no-cache" && headers.Pragma === "no-cache" ? "no-cache" : "cached";
+}
+
+/**
+ * A panel's web contents that records what was asked of it, and how the page and an asset it loads
+ * were requested during a load; it fails on anything that drops state.
+ */
 function contents(url: string) {
   const calls: string[] = [];
+  const id = nextId++;
   const fake: ReloadContents & { calls: string[] } & Record<string, unknown> = {
+    id,
     calls,
     isDestroyed: () => false,
     getURL: () => url,
     reloadIgnoringCache: () => void calls.push("reloadIgnoringCache"),
-    loadURL: async (target) => void calls.push(`loadURL ${target}`),
+    loadURL: async (target) => void calls.push(`loadURL ${target} page:${sent(id)} asset:${sent(id)}`),
     // A plain reload keeps cached assets; clearing the session would sign out and drop settings.
     reload: () => assert.fail("a plain reload would serve cached assets"),
     session: {
@@ -33,36 +48,45 @@ test("force reload reloads the shown page bypassing the HTTP cache, keeping cook
   assert.deepEqual(shown.calls, ["reloadIgnoringCache"]);
 });
 
-test("force reload of a blank panel loads its own address, then reloads it bypassing the cache for every asset", async () => {
+test("force reload of a blank panel loads its own address bypassing the cache for the page and every asset", async () => {
   for (const url of ["", "about:blank"]) {
     const blank = contents(url);
     assert.equal(await forceReload(blank, "http://panel.demo-20000.localhost:20000/"), "loaded");
-    assert.deepEqual(blank.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
+    assert.deepEqual(blank.calls, ["loadURL http://panel.demo-20000.localhost:20000/ page:no-cache asset:no-cache"]);
+    assert.equal(sent(blank.id), "cached", "once loaded, later requests use the cache again");
   }
 });
 
 test("force reload while an embedded app took the view loads the selected panel's address, not the app", async () => {
   const embedded = contents("http://omb.demo-20000.localhost:20000/chat");
   assert.equal(await forceReload(embedded, "http://panel.demo-20000.localhost:20000/"), "loaded");
-  assert.deepEqual(embedded.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
+  assert.deepEqual(embedded.calls, ["loadURL http://panel.demo-20000.localhost:20000/ page:no-cache asset:no-cache"]);
 });
 
 test("a reload pressed while a panel opens loads that environment's address without the cache", async () => {
   // The page on screen is still A's; B is the one opening.
   const shown = contents("http://panel.a-20000.localhost:20000/runs");
   await loadFresh(shown, "http://panel.b-20020.localhost:20020/");
-  assert.deepEqual(shown.calls, ["loadURL http://panel.b-20020.localhost:20020/", "reloadIgnoringCache"]);
+  assert.deepEqual(shown.calls, ["loadURL http://panel.b-20020.localhost:20020/ page:no-cache asset:no-cache"]);
 });
 
-test("a fresh load closed before it ends does not reload", async () => {
-  let destroyed = false;
-  const closing = { ...contents(""), isDestroyed: () => destroyed };
-  closing.loadURL = async (target) => {
-    closing.calls.push(`loadURL ${target}`);
-    destroyed = true;
+test("a fresh load skips the cache from its first request: no earlier load has to finish, and a failed one leaves nothing marked", async () => {
+  const other = contents("http://panel.a-20000.localhost:20000/");
+  const stuck = contents("http://omb.demo-20000.localhost:20000/chat");
+  let release!: () => void;
+  stuck.loadURL = (target) => {
+    stuck.calls.push(`loadURL ${target} page:${sent(stuck.id)}`);
+    return new Promise<void>((_resolve, reject) => (release = () => reject(new Error("ERR_CONNECTION_REFUSED"))));
   };
-  await loadFresh(closing, "http://panel.b-20020.localhost:20020/");
-  assert.deepEqual(closing.calls, ["loadURL http://panel.b-20020.localhost:20020/"]);
+  const loading = loadFresh(stuck, "http://panel.demo-20000.localhost:20000/");
+  // The load has not ended (a stall): its requests already skip the cache, other panels' do not.
+  assert.deepEqual(stuck.calls, ["loadURL http://panel.demo-20000.localhost:20000/ page:no-cache"]);
+  assert.equal(sent(stuck.id), "no-cache");
+  assert.equal(sent(other.id), "cached");
+  release();
+  await assert.rejects(loading, /ERR_CONNECTION_REFUSED/);
+  assert.equal(sent(stuck.id), "cached");
+  assert.deepEqual(noCacheHeaders({ requestHeaders: { A: "1" } }), { A: "1" }, "a request of no web contents goes as it is");
 });
 
 test("force reload does nothing on a closed panel", async () => {
@@ -256,6 +280,40 @@ test("while a switch is under way, reload and the browser target the environment
   const main = await readFile(join(root, "src", "main", "main.ts"), "utf8");
   assert.match(main, /panels\.reload\(panels\.toolbar\.pending\)/);
   assert.match(main, /const pending = panels\.toolbar\.pending;\s*return panels\.openInBrowser\(pending && pending !== panels\.toolbar\.current \? await environments\.panelUrl\(pending\)/);
+});
+
+test("a switch to stopped B started from the panel's switcher: choosing A in the selector before B runs goes back to A", async () => {
+  const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
+  const starting = deferred<void>();
+  const start = app.deps.start;
+  app.deps.start = async (id) => {
+    await starting.promise;
+    await start(id);
+  };
+  const opened: string[] = [];
+  let published: string | null = null;
+  const switchTo = latestSwitch({
+    ...app.deps,
+    openPanel: async (id, latest) => {
+      if (latest()) opened.push(id);
+    },
+    onPending: (id) => (published = id),
+  });
+  // Both go through the window's one latestSwitch, as main.ts wires them (fyso-panel:open, the toolbar).
+  const selection = panelSelection((id) => switchTo(id));
+  const toB = switchTo("b");
+  assert.equal(selection.shown("a", published), "b");
+  const toA = selection.choose("a", "a", published);
+  assert.equal(published, "a", "A replaced the pending switch to B");
+  assert.equal(await toA, true);
+  starting.resolve();
+  assert.equal(await toB, false, "B's switch, no longer the latest, does not open its panel");
+  assert.deepEqual(opened, ["a"]);
+  assert.equal(published, null);
+  // Nothing under way: choosing the panel on screen does nothing.
+  assert.equal(await selection.choose("a", "a", published), false);
+  const appJs = await readFile(join(root, "src", "renderer", "app.js"), "utf8");
+  assert.match(appJs, /selection\.choose\(panelEnvironment\.value, panelToolbar\.current, panelToolbar\.pending\)/);
 });
 
 test("a switch started from the panel's own switcher: the selector, reload and the browser all name B while it starts", async () => {

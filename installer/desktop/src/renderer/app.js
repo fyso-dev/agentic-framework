@@ -93,7 +93,7 @@ reloadPanel.addEventListener("click", () => busyWhile(reloadPanel, () => fyso.re
 openInBrowser.addEventListener("click", () => busyWhile(openInBrowser, () => fyso.openPanelInBrowser()));
 // The selector stays usable while another panel signs in: the latest choice wins.
 panelEnvironment.addEventListener("change", () => {
-  void selection.choose(panelEnvironment.value, panelToolbar.current).finally(() => renderPanelEnvironments());
+  void selection.choose(panelEnvironment.value, panelToolbar.current, panelToolbar.pending).finally(() => renderPanelEnvironments());
 });
 
 /** @type {"list" | "new"} */

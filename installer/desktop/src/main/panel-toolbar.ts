@@ -8,6 +8,8 @@ export const TOOLBAR_HEIGHT = 56;
 
 /** What a force reload needs of the panel's web contents (Electron's WebContents has it). */
 export type ReloadContents = {
+  /** Electron's `webContents.id`: the requests `noCacheHeaders` marks are told apart by it. */
+  id: number;
   isDestroyed(): boolean;
   getURL(): string;
   reloadIgnoringCache(): void;
@@ -32,15 +34,39 @@ export async function forceReload(contents: ReloadContents, panelUrl: string): P
   return "loaded";
 }
 
+/** Web contents (by id) loading without the HTTP cache, and how many such loads each has under way. */
+const freshLoads = new Map<number, number>();
+
+/** The request headers that make Chromium's HTTP cache fetch from the network, not serve its copy. */
+const NO_CACHE: Record<string, string> = { "Cache-Control": "no-cache", Pragma: "no-cache" };
+
 /**
- * Load a panel's address without the HTTP cache: a reload asked for while the panel was still
- * signing in (panel-windows.ts) loads the selected environment this way, not the page on screen.
- * Request headers would reach only the page, not its scripts and styles; Chromium's own reload
- * that bypasses the cache refetches them all, so the loaded page is reloaded that way.
+ * The panel session's `webRequest.onBeforeSendHeaders` (panel-windows.ts): while `loadFresh` runs
+ * on a web contents, its requests (the page and every script, style and image it loads) carry
+ * no-cache headers, so none is served from the cache. Others, and requests of no web contents
+ * (the Biz sign-in's `session.fetch`), go as they are. The shared cache is not cleared.
+ */
+export function noCacheHeaders(details: { webContentsId?: number; requestHeaders: Record<string, string> }): Record<string, string> {
+  const id = details.webContentsId;
+  return id !== undefined && freshLoads.has(id) ? { ...details.requestHeaders, ...NO_CACHE } : details.requestHeaders;
+}
+
+/**
+ * Load a panel's address without the HTTP cache from its first request: a blank panel, an
+ * embedded app, or a reload asked for while the panel was still signing in (panel-windows.ts)
+ * loads the selected environment this way, not the page on screen. No earlier load has to finish
+ * first, so a cached load that stalls or fails cannot keep the fresh one from happening.
  */
 export async function loadFresh(contents: ReloadContents, panelUrl: string): Promise<void> {
-  await contents.loadURL(panelUrl);
-  if (!contents.isDestroyed()) contents.reloadIgnoringCache();
+  const id = contents.id;
+  freshLoads.set(id, (freshLoads.get(id) ?? 0) + 1);
+  try {
+    await contents.loadURL(panelUrl);
+  } finally {
+    const left = (freshLoads.get(id) ?? 1) - 1;
+    if (left > 0) freshLoads.set(id, left);
+    else freshLoads.delete(id);
+  }
 }
 
 /** The panel address to give to the system browser, only http(s). */
