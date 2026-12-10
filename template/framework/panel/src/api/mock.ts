@@ -256,6 +256,7 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
   const runs = new Map<string, MockRun>();
   const latest = new Map<string, MockRun>();
   let seq = 0;
+  let pins: string[] = [];
   const installed = new Set(scenario === "empty" ? [] : ["sample"]);
   const skills = new Map<string, ThirdPartySkill>(scenario === "empty" ? [] : [["brand-guidelines", mockSkill("brand-guidelines", "ready")]]);
   const agentsOn = new Set(scenario === "empty" ? [] : ["claude-desktop"]);
@@ -470,6 +471,12 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
             url: `https://github.com/fyso-dev/agentic-framework/issues/new?title=Codex&body=${encodeURIComponent(body)}`, truncated: false,
             publishable: scenario !== "failed", reason: scenario === "failed" ? "unauthenticated" : null,
           }) }) });
+          break;
+        }
+        case DAGS.appPins: {
+          let next = pins;
+          if (params?.OP === "save") next = JSON.parse(fromBase64Utf8(params.PINS_B64 ?? "")) as string[];
+          add({ dag, id, createdAt, duration: 300, outcome: "succeeded", outputs: () => ({ RESULT: JSON.stringify({ pins: next, versioned: true }) }), onDone: () => { pins = next; } });
           break;
         }
         case DAGS.setupFixPublish:

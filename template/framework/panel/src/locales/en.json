@@ -71,6 +71,7 @@
     }
   },
   "nav": {
+    "pinnedGroup": "Apps",
     "label": "Sections",
     "setup": "Setup",
     "bots": "Agents",
@@ -350,6 +351,14 @@
     "done_deleted_other": "{{count}} deleted"
   },
   "apps": {
+    "pin": {
+      "show": "Show in menu",
+      "up": "Move {{name}} up in the menu",
+      "down": "Move {{name}} down in the menu",
+      "upShort": "Move up",
+      "downShort": "Move down",
+      "failed": "The menu apps could not be saved."
+    },
     "title": "Apps",
     "subtitle": "Everything that runs in the project. Framework apps open here; the rest, in a new tab.",
     "framework": "Framework",

@@ -180,6 +180,9 @@ export const IconArrowUpRight = icon("M7 17L17 7M9 7h8v8");
 export const IconCode = icon("M8 8l-4 4 4 4M16 8l4 4-4 4");
 export const IconFlow = (p: P) => <Svg {...p}><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5" /></Svg>;
 export const IconBack = icon("M15 5l-7 7 7 7");
+export const IconPin = icon("M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6");
+export const IconChevronUp = icon("M6 15l6-6 6 6");
+export const IconChevronDown = icon("M6 9l6 6 6-6");
 export const IconInfo = icon("M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 7.8v.2");
 
 // Apps (launcher + extensions).

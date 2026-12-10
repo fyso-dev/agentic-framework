@@ -15,6 +15,7 @@ import { desktopHost } from "../lib/desktopHost";
 import markUrl from "../assets/brand/fyso-mark.png";
 import markWhiteUrl from "../assets/brand/fyso-mark-white.png";
 import { HostSwitcher, InstanceSwitcher } from "./InstanceSwitcher";
+import { usePins } from "../lib/pins";
 
 export type ThemeProps = { theme: Theme; toggleTheme: () => void };
 
@@ -74,8 +75,9 @@ function ThemeButton({ theme, toggleTheme }: ThemeProps) {
 }
 
 function MoreMenu(props: ThemeProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
+  const pinned = usePins().apps;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -104,6 +106,22 @@ function MoreMenu(props: ThemeProps) {
             <span className="label">{t("top.theme")}</span>
             <ThemeButton {...props} />
           </div>
+          {/* On mobile the pinned apps live here, never as extra bottom tabs. */}
+          {pinned.length > 0 && (
+            <nav className="menu-apps" aria-label={t("nav.pinnedGroup")}>
+              <span className="label">{t("nav.pinnedGroup")}</span>
+              {pinned.map((app) => {
+                const link = appLink(app);
+                return (
+                  <a key={app.id} {...link} className="menu-app" onClick={() => setOpen(false)}>
+                    <AppIcon name={app.icon} size={18} />
+                    <span>{localized(i18n.language, app.name, app.name_i18n)}</span>
+                    {!app.embed && <span className="sr-only"> {t("common.newTab")}</span>}
+                  </a>
+                );
+              })}
+            </nav>
+          )}
         </div>
       )}
     </div>
@@ -235,16 +253,18 @@ function section(r:Route) {
   return r.name === "bot" ? "bots" : r.name;
 }
 
-/** Apps that open inside the panel (D92) get their own menu entries, after the panel's sections. */
-const appItems = (apps:App[],lang:string):NavItem[] => apps.filter(app=>app.enabled&&app.embed).map(app=>({id:`app:${app.id}`,href:href.app(app.id),label:localized(lang,app.name,app.name_i18n),icon:(p:{size?:number})=><AppIcon name={app.icon} size={p.size} />}));
+/** The same target as opening the app from Apps: inside the panel (D92) or in a new tab. */
+const appLink = (app: App) => app.embed
+  ? { href: href.app(app.id) }
+  : { href: app.url, target: "_blank", rel: "noopener noreferrer" };
 
 export function SideNav({ route, collapsed, visible, showMcp }: { route: Route; collapsed: boolean; showMcp: boolean; visible: (id: string) => boolean }) {
   const { t, i18n } = useTranslation();
   const s = useStore();
-  const apps = appItems(s.apps.data ?? [], i18n.language).filter(({ id }) => visible(id));
+  // Apps the project pinned (Apps → "Show in menu"), in pin order; only those this person may open.
+  const pinned = usePins().apps.filter((app) => visible(`app:${app.id}`));
   const shown = useExtensionVisibility(s.extensions.data ?? [], !s.mock);
-  const items = [...ITEMS,...(showMcp ? [mcpItem] : []),...apps,...extensionItems(s.extensions.data??[],i18n.language,shown)].filter(({ id }) => visible(id));
-  const firstApp = apps[0]?.id;
+  const items = [...ITEMS,...(showMcp ? [mcpItem] : []),...extensionItems(s.extensions.data??[],i18n.language,shown)].filter(({ id }) => visible(id));
   const open = openSteps(s);
   const unapplied = unappliedCount(s);
   const down = downApps(s);
@@ -278,7 +298,6 @@ export function SideNav({ route, collapsed, visible, showMcp }: { route: Route; 
         const name = label ?? t(`nav.${id}`);
         return (
           <a key={id} href={h} aria-current={section(route) === id ? "page" : undefined}
-             data-first-app={id === firstApp || undefined}
              {...(collapsed ? { "data-tip": name, className: "tip-side", "aria-label": name } : {})}>
             <span className="nav-icon"><Icon size={18} />{attention[id] && <span className="nav-dot" aria-hidden="true" />}</span>
             <span className="grow nav-label" aria-hidden={collapsed || undefined}><span className="bottomnav-label">{name}</span></span>
@@ -286,6 +305,24 @@ export function SideNav({ route, collapsed, visible, showMcp }: { route: Route; 
           </a>
         );
       })}
+      {pinned.length > 0 && (
+        <div role="group" aria-labelledby="nav-pinned-title" className="nav-group">
+          <span id="nav-pinned-title" className="nav-group-title" aria-hidden={collapsed || undefined}>{t("nav.pinnedGroup")}</span>
+          {pinned.map((app) => {
+            const id = `app:${app.id}`;
+            const name = localized(i18n.language, app.name, app.name_i18n);
+            const tip = app.embed ? name : `${name} ${t("common.newTab")}`;
+            return (
+              <a key={id} {...appLink(app)} aria-current={section(route) === id ? "page" : undefined}
+                 {...(collapsed ? { "data-tip": name, className: "tip-side", "aria-label": tip } : {})}>
+                <span className="nav-icon"><AppIcon name={app.icon} size={18} />{attention[id] && <span className="nav-dot" aria-hidden="true" />}</span>
+                <span className="grow nav-label" aria-hidden={collapsed || undefined}><span className="bottomnav-label">{name}</span>{!app.embed && <span className="sr-only"> {t("common.newTab")}</span>}</span>
+                <span className="nav-extra" aria-hidden={collapsed || undefined}>{attention[id] ? <span className="nav-count" style={{ color: "var(--fy-warn)", fontWeight: 700 }}>!<span className="sr-only"> {t("apps.downFlag")}</span></span> : null}</span>
+              </a>
+            );
+          })}
+        </div>
+      )}
     </nav>
   );
 }

@@ -71,6 +71,7 @@
     }
   },
   "nav": {
+    "pinnedGroup": "Apps",
     "label": "Secciones",
     "setup": "Puesta a punto",
     "bots": "Agentes",
@@ -350,6 +351,14 @@
     "done_deleted_other": "{{count}} eliminados"
   },
   "apps": {
+    "pin": {
+      "show": "Mostrar en el menú",
+      "up": "Subir {{name}} en el menú",
+      "down": "Bajar {{name}} en el menú",
+      "upShort": "Subir",
+      "downShort": "Bajar",
+      "failed": "No se pudieron guardar las apps del menú."
+    },
     "title": "Apps",
     "subtitle": "Todo lo que corre en el proyecto. Las del framework se abren acá; las demás, en una pestaña nueva.",
     "framework": "Framework",

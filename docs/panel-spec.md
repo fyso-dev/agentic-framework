@@ -147,6 +147,9 @@ Three tabs, kept in the address (`#/apps`, `#/apps?tab=ext`, `#/apps?tab=skills`
 - **Health dot**; its tooltip carries the state and the address, e.g. `dagu.localhost`.
 - The whole tile opens a new tab; an arrow appears on hover.
 - **Optional flag:** "Apagada", "No responde", or the access note, e.g. for OpenMausBot: "Login del proyecto".
+- **"Mostrar en el menú" / "Show in menu"** (pin icon and text) under each enabled app the person can open, and, when pinned, **Subir/Bajar** to change its place. Shown only with `workflow:fyso-app-pins:run`.
+
+**Pinned apps (menu).** One ordered list per project, shared by everyone (no per-person override), in `project/panel-menu.json` (`{"version":1,"pins":["omb","crm"]}`), read and saved through `fyso-app-pins` ([panel contract](panel-contract.md#fyso-app-pins--apps-pinned-to-the-menu)). The left menu shows them in an "Apps" group after the fixed sections, in pin order, with the app's icon and localized name; collapsed, the icon with the name as tooltip and accessible name. Each entry opens the app exactly as its tile does: `#/apps/<id>` (`AppFrame`) for `embed` apps, a new tab otherwise, and it is marked current on that route. On mobile they are listed in the top bar's ⋯ menu, never as extra bottom tabs. Pins of apps that are off, uninstalled or not visible to the person (`canOpenPage`) are not shown, and the next save drops them. With nothing to show there is no "Apps" group. Apps that open inside the panel no longer get a menu entry on their own: pin them.
 
 **States to design:**
 - the 4 health states,

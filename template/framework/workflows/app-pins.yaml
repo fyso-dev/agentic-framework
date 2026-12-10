@@ -1,0 +1,14 @@
+name: fyso-app-pins
+description: Apps pinned to the panel menu, one ordered list per project versioned in project/panel-menu.json
+labels:
+  - fyso=system
+type: graph
+max_active_runs: 1
+params:
+  - OP: read
+  - PINS_B64: ""
+working_dir: ${FYSO_ROOT}
+steps:
+  - id: operate
+    run: node framework/scripts/app-pins.cjs
+    output: RESULT
