@@ -12,9 +12,11 @@ export type ReloadContents = {
   getURL(): string;
   reloadIgnoringCache(): void;
   loadURL(url: string): Promise<unknown>;
-  once(event: "did-finish-load" | "destroyed", listener: () => void): unknown;
+  once(event: "destroyed", listener: () => void): unknown;
+  on(event: "did-finish-load", listener: () => void): unknown;
+  on(event: "did-navigate", listener: (event: unknown, url: string) => void): unknown;
   on(event: "did-fail-load", listener: (event: unknown, code: number, description: string, url: string, isMainFrame: boolean) => void): unknown;
-  removeListener(event: "did-finish-load" | "did-fail-load" | "destroyed", listener: (...args: any[]) => void): unknown;
+  removeListener(event: "did-navigate" | "did-finish-load" | "did-fail-load" | "destroyed", listener: (...args: any[]) => void): unknown;
 };
 
 /**
@@ -35,38 +37,70 @@ export async function forceReload(contents: ReloadContents, panelUrl: string): P
 }
 
 function onPanel(contents: ReloadContents, panelUrl: string): boolean {
-  const url = contents.getURL();
+  return sameOrigin(contents.getURL(), panelUrl);
+}
+
+function sameOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
 /**
  * Load a panel's address without the HTTP cache: a blank panel, an embedded app, or a reload asked
  * for while the panel was still signing in (panel-windows.ts) loads the selected environment this
- * way, not the page on screen. A plain load may reuse assets Blink already holds in memory, even
- * with no-cache request headers, so once the address is loaded it is reloaded with Electron's own
- * `reloadIgnoringCache`, the same as the toolbar does over the panel. It replaces any earlier load
- * at once, so a cached load that stalls or fails cannot keep the fresh one from happening.
+ * way, not the page on screen. Electron's `loadURL` has no cache-bypassing mode, and a plain load
+ * may reuse assets Blink already holds, so as soon as the load commits on the panel's origin
+ * (`did-navigate`) it is reloaded with Electron's own `reloadIgnoringCache`, the same as the
+ * toolbar does over the panel. The reload replaces the plain load right there: it does not wait
+ * for the cached page's resources, so one that stalls cannot keep the fresh load from happening.
+ * Resolves when the reload finishes; rejects when the load or the reload fails.
  */
-export async function loadFresh(contents: ReloadContents, panelUrl: string): Promise<void> {
-  await contents.loadURL(panelUrl);
-  // Sent off the panel's site (a sign-in elsewhere) or closed meanwhile: nothing of the panel to refetch.
-  if (contents.isDestroyed() || !onPanel(contents, panelUrl)) return;
-  const reloaded = new Promise<void>((resolve, reject) => {
-    const finished = () => (done(), resolve());
-    const failed = (_event: unknown, code: number, description: string, _url: string, isMainFrame: boolean) => {
-      if (isMainFrame) (done(), reject(new Error(`${description} (${code}) reloading ${panelUrl}`)));
-    };
-    const done = () => {
+export function loadFresh(contents: ReloadContents, panelUrl: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let reloading = false;
+    let settled = false;
+    const settle = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      contents.removeListener("did-navigate", navigated);
       contents.removeListener("did-finish-load", finished);
       contents.removeListener("did-fail-load", failed);
       contents.removeListener("destroyed", finished);
+      if (error) reject(error);
+      else resolve();
     };
-    contents.once("did-finish-load", finished);
-    contents.on("did-fail-load", failed);
+    const finished = () => settle();
+    const failed = (_event: unknown, code: number, description: string, _url: string, isMainFrame: boolean) => {
+      // -3 (ERR_ABORTED) is the plain load the reload just replaced, reported after it started.
+      if (isMainFrame && code !== -3) settle(new Error(`${description} (${code}) reloading ${panelUrl}`));
+    };
+    const reload = () => {
+      if (reloading || settled) return;
+      reloading = true;
+      contents.on("did-finish-load", finished);
+      contents.on("did-fail-load", failed);
+      contents.reloadIgnoringCache();
+    };
+    const navigated = (_event: unknown, url: string) => {
+      if (reloading || settled) return;
+      // Sent off the panel's site (a sign-in elsewhere): nothing of the panel to refetch there.
+      if (sameOrigin(url, panelUrl)) reload();
+      else contents.removeListener("did-navigate", navigated);
+    };
+    contents.on("did-navigate", navigated);
     contents.once("destroyed", finished);
+    contents.loadURL(panelUrl).then(
+      // Ended without a commit seen (none is expected): reload it now if it is on the panel.
+      () => {
+        if (reloading || settled) return;
+        if (!contents.isDestroyed() && onPanel(contents, panelUrl)) reload();
+        else settle();
+      },
+      // Once the reload started it replaces the plain load, which then ends as aborted.
+      (error: Error) => {
+        if (!reloading) settle(error);
+      },
+    );
   });
-  contents.reloadIgnoringCache();
-  await reloaded;
 }
 
 /** The panel address to give to the system browser, only http(s). */

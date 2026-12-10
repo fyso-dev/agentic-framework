@@ -10,24 +10,41 @@ import type { EnvironmentView, RunState, Snapshot } from "../../src/shared/api.t
 const root = join(import.meta.dirname, "..", "..");
 
 /**
- * A panel's web contents that records what was asked of it, as Electron's WebContents emits a
- * reload's end; it fails on anything that drops state or serves cached assets.
+ * A panel's web contents that records what was asked of it, as Electron's WebContents commits a
+ * load (`did-navigate`) and emits a reload's end; it fails on anything that drops state or serves
+ * cached assets. `load: "stall"` is a load whose page commits but never finishes (a resource of
+ * the cached page left pending), as Electron's `loadURL` does it ends only once another
+ * navigation replaces it, as aborted.
  */
-function contents(url: string, { reload = "finish" as "finish" | "fail" | "subframe-fail-then-finish" } = {}) {
+function contents(url: string, { reload = "finish" as "finish" | "fail" | "subframe-fail-then-finish", load = "finish" as "finish" | "stall" } = {}) {
   const calls: string[] = [];
   const events = new EventEmitter();
   let shownUrl = url;
+  let abort: (() => void) | null = null;
   const fake = Object.assign(events, {
     calls,
     isDestroyed: () => false,
     getURL: () => shownUrl,
-    loadURL: async (target: string) => {
+    loadURL: (target: string) => {
       calls.push(`loadURL ${target}`);
-      shownUrl = target;
+      return new Promise<void>((resolve, reject) => {
+        abort = () => reject(new Error(`ERR_ABORTED (-3) loading '${target}'`));
+        setImmediate(() => {
+          shownUrl = fake.redirect ?? target;
+          events.emit("did-navigate", {}, shownUrl, 200, "OK");
+          if (load === "finish") setImmediate(() => (abort = null, resolve()));
+        });
+      });
     },
+    redirect: null as string | null,
     reloadIgnoringCache: () => {
       calls.push("reloadIgnoringCache");
+      const replaced = abort;
+      abort?.();
+      abort = null;
       setImmediate(() => {
+        // Electron reports the plain load the reload replaced as aborted, after the reload started.
+        if (replaced) events.emit("did-fail-load", {}, -3, "ERR_ABORTED", shownUrl, true);
         if (reload === "fail") events.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", shownUrl, true);
         else {
           if (reload === "subframe-fail-then-finish") events.emit("did-fail-load", {}, -3, "ERR_ABORTED", "http://x/frame", false);
@@ -43,7 +60,7 @@ function contents(url: string, { reload = "finish" as "finish" | "fail" | "subfr
     },
   });
   const typed: ReloadContents = fake;
-  return Object.assign(typed, { calls, setUrl: (next: string) => void (shownUrl = next) });
+  return Object.assign(typed, { calls, setUrl: (next: string) => void (shownUrl = next), redirectTo: (next: string) => void (fake.redirect = next) });
 }
 
 test("force reload reloads the shown page bypassing the HTTP cache, keeping cookies and storage", async () => {
@@ -89,12 +106,18 @@ test("a fresh load ends with its reload: a failed load or reload rejects, a subf
   assert.deepEqual(framed.calls, [`loadURL ${panel}`, "reloadIgnoringCache"]);
 });
 
+test("a fresh load whose cached page never finishes is replaced by the reload once it commits", async () => {
+  const panel = "http://panel.demo-20000.localhost:20000/";
+  const stalled = contents("http://omb.demo-20000.localhost:20000/chat", { load: "stall" });
+  assert.equal(await forceReload(stalled, panel), "loaded");
+  assert.deepEqual(stalled.calls, [`loadURL ${panel}`, "reloadIgnoringCache"]);
+  // A reload that fails after replacing the stalled load still rejects.
+  await assert.rejects(loadFresh(contents("", { load: "stall", reload: "fail" }), panel), /ERR_CONNECTION_REFUSED/);
+});
+
 test("a fresh load sent off the panel's site (a sign-in elsewhere) is not reloaded there", async () => {
   const away = contents("");
-  away.loadURL = async (target) => {
-    away.calls.push(`loadURL ${target}`);
-    away.setUrl("https://biz.example/login");
-  };
+  away.redirectTo("https://biz.example/login");
   await loadFresh(away, "http://panel.demo-20000.localhost:20000/");
   assert.deepEqual(away.calls, ["loadURL http://panel.demo-20000.localhost:20000/"]);
 });

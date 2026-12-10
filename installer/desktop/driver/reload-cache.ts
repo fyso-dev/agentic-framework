@@ -1,7 +1,9 @@
 // The toolbar's force reload (src/main/panel-toolbar.ts) in real Electron: a panel whose script
 // changed under the same URL, and was cached for an hour, shows the new script after a reload from
 // the panel itself, from an embedded app on a sibling origin, and from a blank view; the session
-// cookie and the page's local storage stay. Runs as Electron's main process, with throwaway data:
+// cookie and the page's local storage stay. From the app and the blank view the plain load gets
+// the panel's cached page, whose image never answers: the reload must replace that load once it
+// commits, not wait for it to finish. Runs as Electron's main process, with throwaway data:
 //
 //   node_modules/electron/dist/electron driver/reload-cache.ts     (on Linux: xvfb-run -a …)
 //
@@ -22,6 +24,14 @@ const requests: string[] = [];
 const server = createServer((request, response) => {
   const site = (request.headers.host ?? "").split(".")[0];
   requests.push(`${site}${request.url}`);
+  const stall = /^\/stall\?v=(\d+)$/.exec(request.url ?? "");
+  if (stall) {
+    // A resource of an older page never answers, so a load of that page never finishes.
+    if (Number(stall[1]) < version) return;
+    response.writeHead(204, { "Cache-Control": "no-store" });
+    response.end();
+    return;
+  }
   if (request.url === "/app.js") {
     // Cached for an hour, as a bundler's asset under a fixed name would be by a misconfigured server.
     response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=3600" });
@@ -37,7 +47,7 @@ const server = createServer((request, response) => {
   // The page tells what it runs in its title: the script's version and its local setting.
   response.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600" });
   response.end(site === "panel"
-    ? `<!doctype html><script src="/app.js"></script><script>document.title = JSON.stringify({ assetVersion: window.assetVersion, localStorage: localStorage.getItem("fyso-setting") })</script>`
+    ? `<!doctype html><script src="/app.js"></script><script>document.title = JSON.stringify({ assetVersion: window.assetVersion, localStorage: localStorage.getItem("fyso-setting") })</script><img src="/stall?v=${version}">`
     : `<!doctype html><title>embedded app</title>`);
 });
 
@@ -77,7 +87,11 @@ async function run(): Promise<Record<string, unknown>> {
     await before();
     requests.length = 0;
     const finished = new Promise<void>((resolve) => contents.once("did-finish-load", () => resolve()));
-    const result = await forceReload(contents, panelUrl);
+    let timer: NodeJS.Timeout | undefined;
+    const result = await Promise.race([
+      forceReload(contents, panelUrl),
+      new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`force reload ${name} did not finish`)), 15_000))),
+    ]).finally(() => clearTimeout(timer));
     // A reload of the page on screen is started, not awaited; a load from elsewhere ends with its reload.
     if (result === "reloaded") await finished;
     const after = await state();
@@ -96,6 +110,7 @@ app.whenReady()
     code = 0;
   }, (error) => console.error(error))
   .finally(() => {
+    server.closeAllConnections();
     server.close();
     rmSync(data, { recursive: true, force: true });
     app.exit(code);
