@@ -209,3 +209,24 @@ test("switching accounts never opens the browser while the previous session is s
   routes.logout = { status: 200 };
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps, { reauthorize: true }), "signed-in");
 });
+
+test("an unreadable status after the logout is not a confirmed logout", async () => {
+  // The logout answered 204, then the status check failed or answered something that is not `connected: false`.
+  for (const after of [{ status: 503 }, { status: 500 }, { status: 0 }, { status: 200, body: "not json" }, { status: 200, body: "{}" }]) {
+    const w = world({ status: { status: 200, body: '{"connected":true}' }, handoff: handoff(), callback: { status: 200 }, logout: { status: 204 } }, async () => assert.fail("no browser"));
+    let loggedOut = false;
+    const deps: BizSessionDeps = {
+      ...w.deps,
+      request: async (url, method) => {
+        if (url.endsWith("/profile/logout")) loggedOut = true;
+        if (loggedOut && url.endsWith("/profile/status")) {
+          if (after.status === 0) throw new Error("network");
+          return { status: after.status, body: after.body ?? "" };
+        }
+        return w.deps.request(url, method);
+      },
+    };
+    assert.equal(await bizPanelSession(PANEL, BIZ, deps, { reauthorize: true }), "logout-failed", JSON.stringify(after));
+    assert.ok(!w.calls.some((call) => call.includes("/handoff") || call.includes("/callback")), "no hand-off, no callback");
+  }
+});

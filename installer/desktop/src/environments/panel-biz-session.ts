@@ -163,7 +163,10 @@ export async function bizPanelSession(
     // the old session is there, and a denied account must not outlive the switch (D115). Only a
     // confirmed logout lets the new sign-in start: otherwise no browser opens and the person retries.
     const logout = await deps.request(`${origin}/api/ext/biz/profile/logout`, "POST").catch(() => null);
-    if (!logout || !ok(logout.status) || connected(await readStatus())) return "logout-failed";
+    // Only a successful status that says `connected: false` confirms it: an error is not a logout.
+    const after = await readStatus();
+    const signedOut = !!after && ok(after.status) && json(after.body)?.connected === false;
+    if (!logout || !ok(logout.status) || !signedOut) return "logout-failed";
   } else if (!reauthorize) {
     // The grant the person gave in the create's browser tab, left for the extension: no browser now.
     const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);
