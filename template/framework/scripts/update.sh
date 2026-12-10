@@ -133,6 +133,17 @@ if ! git diff --cached --quiet; then
 fi
 cd - >/dev/null
 if [[ -n $commit ]]; then
+  # Copier runs for minutes and the branch may move meanwhile (a memory snapshot, a bot
+  # commit): replay the update commit onto the new tip in the worktree, never in the checkout.
+  for _ in 1 2 3; do
+    head=$(git rev-parse HEAD)
+    [[ $head != "$base" ]] || break
+    if ! git -C "$wt" rebase -q --onto "$head" "$base" >&2; then
+      git -C "$wt" rebase --abort >/dev/null 2>&1 || true
+      fail "the branch gained commits during the update that touch the same files; nothing was applied: run the update again"
+    fi
+    base=$head commit=$(git -C "$wt" rev-parse HEAD)
+  done
   # Local edits outside framework/ are kept: one the update would overwrite stops it here,
   # before anything changes. Local edits to the template's framework/ files are replaced.
   touched=$(git -c core.quotePath=false diff --name-only "$base" "$commit" -- . ':(exclude)framework')
