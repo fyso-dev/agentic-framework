@@ -8,12 +8,13 @@ export const TOOLBAR_HEIGHT = 56;
 
 /** What a force reload needs of the panel's web contents (Electron's WebContents has it). */
 export type ReloadContents = {
-  /** Electron's `webContents.id`: the requests `noCacheHeaders` marks are told apart by it. */
-  id: number;
   isDestroyed(): boolean;
   getURL(): string;
   reloadIgnoringCache(): void;
   loadURL(url: string): Promise<unknown>;
+  once(event: "did-finish-load" | "destroyed", listener: () => void): unknown;
+  on(event: "did-fail-load", listener: (event: unknown, code: number, description: string, url: string, isMainFrame: boolean) => void): unknown;
+  removeListener(event: "did-finish-load" | "did-fail-load" | "destroyed", listener: (...args: any[]) => void): unknown;
 };
 
 /**
@@ -25,8 +26,7 @@ export type ReloadContents = {
  */
 export async function forceReload(contents: ReloadContents, panelUrl: string): Promise<"reloaded" | "loaded" | "none"> {
   if (contents.isDestroyed()) return "none";
-  const url = contents.getURL();
-  if (URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin) {
+  if (onPanel(contents, panelUrl)) {
     contents.reloadIgnoringCache();
     return "reloaded";
   }
@@ -34,39 +34,39 @@ export async function forceReload(contents: ReloadContents, panelUrl: string): P
   return "loaded";
 }
 
-/** Web contents (by id) loading without the HTTP cache, and how many such loads each has under way. */
-const freshLoads = new Map<number, number>();
-
-/** The request headers that make Chromium's HTTP cache fetch from the network, not serve its copy. */
-const NO_CACHE: Record<string, string> = { "Cache-Control": "no-cache", Pragma: "no-cache" };
-
-/**
- * The panel session's `webRequest.onBeforeSendHeaders` (panel-windows.ts): while `loadFresh` runs
- * on a web contents, its requests (the page and every script, style and image it loads) carry
- * no-cache headers, so none is served from the cache. Others, and requests of no web contents
- * (the Biz sign-in's `session.fetch`), go as they are. The shared cache is not cleared.
- */
-export function noCacheHeaders(details: { webContentsId?: number; requestHeaders: Record<string, string> }): Record<string, string> {
-  const id = details.webContentsId;
-  return id !== undefined && freshLoads.has(id) ? { ...details.requestHeaders, ...NO_CACHE } : details.requestHeaders;
+function onPanel(contents: ReloadContents, panelUrl: string): boolean {
+  const url = contents.getURL();
+  return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
 /**
- * Load a panel's address without the HTTP cache from its first request: a blank panel, an
- * embedded app, or a reload asked for while the panel was still signing in (panel-windows.ts)
- * loads the selected environment this way, not the page on screen. No earlier load has to finish
- * first, so a cached load that stalls or fails cannot keep the fresh one from happening.
+ * Load a panel's address without the HTTP cache: a blank panel, an embedded app, or a reload asked
+ * for while the panel was still signing in (panel-windows.ts) loads the selected environment this
+ * way, not the page on screen. A plain load may reuse assets Blink already holds in memory, even
+ * with no-cache request headers, so once the address is loaded it is reloaded with Electron's own
+ * `reloadIgnoringCache`, the same as the toolbar does over the panel. It replaces any earlier load
+ * at once, so a cached load that stalls or fails cannot keep the fresh one from happening.
  */
 export async function loadFresh(contents: ReloadContents, panelUrl: string): Promise<void> {
-  const id = contents.id;
-  freshLoads.set(id, (freshLoads.get(id) ?? 0) + 1);
-  try {
-    await contents.loadURL(panelUrl);
-  } finally {
-    const left = (freshLoads.get(id) ?? 1) - 1;
-    if (left > 0) freshLoads.set(id, left);
-    else freshLoads.delete(id);
-  }
+  await contents.loadURL(panelUrl);
+  // Sent off the panel's site (a sign-in elsewhere) or closed meanwhile: nothing of the panel to refetch.
+  if (contents.isDestroyed() || !onPanel(contents, panelUrl)) return;
+  const reloaded = new Promise<void>((resolve, reject) => {
+    const finished = () => (done(), resolve());
+    const failed = (_event: unknown, code: number, description: string, _url: string, isMainFrame: boolean) => {
+      if (isMainFrame) (done(), reject(new Error(`${description} (${code}) reloading ${panelUrl}`)));
+    };
+    const done = () => {
+      contents.removeListener("did-finish-load", finished);
+      contents.removeListener("did-fail-load", failed);
+      contents.removeListener("destroyed", finished);
+    };
+    contents.once("did-finish-load", finished);
+    contents.on("did-fail-load", failed);
+    contents.once("destroyed", finished);
+  });
+  contents.reloadIgnoringCache();
+  await reloaded;
 }
 
 /** The panel address to give to the system browser, only http(s). */

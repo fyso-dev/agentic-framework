@@ -1,0 +1,102 @@
+// The toolbar's force reload (src/main/panel-toolbar.ts) in real Electron: a panel whose script
+// changed under the same URL, and was cached for an hour, shows the new script after a reload from
+// the panel itself, from an embedded app on a sibling origin, and from a blank view; the session
+// cookie and the page's local storage stay. Runs as Electron's main process, with throwaway data:
+//
+//   node_modules/electron/dist/electron driver/reload-cache.ts     (on Linux: xvfb-run -a …)
+//
+// Prints the evidence as JSON and exits 1 when a check fails.
+import { app, BaseWindow, session, WebContentsView } from "electron";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const data = mkdtempSync(join(tmpdir(), "fyso-reload-cache-"));
+app.setPath("userData", data);
+
+let version = 1;
+const requests: string[] = [];
+const server = createServer((request, response) => {
+  const site = (request.headers.host ?? "").split(".")[0];
+  requests.push(`${site}${request.url}`);
+  if (request.url === "/app.js") {
+    // Cached for an hour, as a bundler's asset under a fixed name would be by a misconfigured server.
+    response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=3600" });
+    response.end(`window.assetVersion = ${version};`);
+    return;
+  }
+  if (request.url === "/seed") {
+    // The person's session and a local setting, as the panel's sign-in and the page would leave them.
+    response.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "fyso_session=kept; Path=/; HttpOnly" });
+    response.end(`<!doctype html><script>localStorage.setItem("fyso-setting", "kept")</script>`);
+    return;
+  }
+  // The page tells what it runs in its title: the script's version and its local setting.
+  response.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600" });
+  response.end(site === "panel"
+    ? `<!doctype html><script src="/app.js"></script><script>document.title = JSON.stringify({ assetVersion: window.assetVersion, localStorage: localStorage.getItem("fyso-setting") })</script>`
+    : `<!doctype html><title>embedded app</title>`);
+});
+
+async function run(): Promise<Record<string, unknown>> {
+  // Not before `ready`: a top-level await in Electron's main module holds `ready` back.
+  const { forceReload } = await import("../src/main/panel-toolbar.ts");
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const panelUrl = `http://panel.demo.localhost:${port}/`;
+  const embeddedUrl = `http://omb.demo.localhost:${port}/chat`;
+  const panels = session.fromPartition("persist:panels");
+  const window = new BaseWindow({ show: false });
+  const view = new WebContentsView({ webPreferences: { session: panels, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  window.contentView.addChildView(view);
+  const contents = view.webContents;
+  // Read from the page's title, not executeJavaScript: right after a navigation that can still
+  // target the frame it replaced and never answer.
+  const state = async () => ({
+    ...(JSON.parse(contents.getTitle()) as { assetVersion: number; localStorage: string | null }),
+    cookie: (await panels.cookies.get({ url: panelUrl, name: "fyso_session" }))[0]?.value ?? null,
+  });
+  const evidence: Record<string, unknown> = { electron: process.versions.electron, platform: process.platform };
+
+  await contents.loadURL(new URL("/seed", panelUrl).toString());
+  await contents.loadURL(panelUrl);
+  evidence.first = await state();
+  assert.equal((evidence.first as { assetVersion: number }).assetVersion, 1);
+
+  const steps: [string, () => Promise<unknown>, number][] = [
+    ["from the panel", async () => undefined, 2],
+    ["from an embedded app", () => contents.loadURL(embeddedUrl), 3],
+    ["from a blank view", () => contents.loadURL("about:blank"), 4],
+  ];
+  for (const [name, before, expected] of steps) {
+    // The same URL, a new script; a plain load would still run the cached one.
+    version = expected;
+    await before();
+    requests.length = 0;
+    const finished = new Promise<void>((resolve) => contents.once("did-finish-load", () => resolve()));
+    const result = await forceReload(contents, panelUrl);
+    // A reload of the page on screen is started, not awaited; a load from elsewhere ends with its reload.
+    if (result === "reloaded") await finished;
+    const after = await state();
+    evidence[name] = { result, ...after, requests: [...requests] };
+    assert.deepEqual(after, { assetVersion: expected, localStorage: "kept", cookie: "kept" }, `force reload ${name}`);
+    assert.ok(requests.includes("panel/app.js"), `force reload ${name} fetched the script again`);
+  }
+  return evidence;
+}
+
+let code = 1;
+app.whenReady()
+  .then(run)
+  .then((evidence) => {
+    console.log(JSON.stringify({ ok: true, ...evidence }, null, 2));
+    code = 0;
+  }, (error) => console.error(error))
+  .finally(() => {
+    server.close();
+    rmSync(data, { recursive: true, force: true });
+    app.exit(code);
+  });

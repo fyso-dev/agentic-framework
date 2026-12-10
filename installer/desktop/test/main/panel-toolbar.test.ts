@@ -1,45 +1,49 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { browserUrl, forceReload, latestSwitch, loadFresh, noCacheHeaders, openEnvironment, selectable, TOOLBAR_HEIGHT, type ReloadContents } from "../../src/main/panel-toolbar.ts";
+import { browserUrl, forceReload, latestSwitch, loadFresh, openEnvironment, selectable, TOOLBAR_HEIGHT, type ReloadContents } from "../../src/main/panel-toolbar.ts";
 import { panelSelection } from "../../src/renderer/panel-selector.js";
 import type { EnvironmentView, RunState, Snapshot } from "../../src/shared/api.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 
-/** A panel's web contents that records what was asked of it, and fails on anything that drops state. */
-let nextId = 1;
-
-/** How the panel session sends a request of web contents `id` (panel-windows.ts installs `noCacheHeaders`). */
-function sent(id: number): "no-cache" | "cached" {
-  const headers = noCacheHeaders({ webContentsId: id, requestHeaders: { Accept: "*/*" } });
-  assert.equal(headers.Accept, "*/*", "the request's own headers stay");
-  return headers["Cache-Control"] === "no-cache" && headers.Pragma === "no-cache" ? "no-cache" : "cached";
-}
-
 /**
- * A panel's web contents that records what was asked of it, and how the page and an asset it loads
- * were requested during a load; it fails on anything that drops state.
+ * A panel's web contents that records what was asked of it, as Electron's WebContents emits a
+ * reload's end; it fails on anything that drops state or serves cached assets.
  */
-function contents(url: string) {
+function contents(url: string, { reload = "finish" as "finish" | "fail" | "subframe-fail-then-finish" } = {}) {
   const calls: string[] = [];
-  const id = nextId++;
-  const fake: ReloadContents & { calls: string[] } & Record<string, unknown> = {
-    id,
+  const events = new EventEmitter();
+  let shownUrl = url;
+  const fake = Object.assign(events, {
     calls,
     isDestroyed: () => false,
-    getURL: () => url,
-    reloadIgnoringCache: () => void calls.push("reloadIgnoringCache"),
-    loadURL: async (target) => void calls.push(`loadURL ${target} page:${sent(id)} asset:${sent(id)}`),
+    getURL: () => shownUrl,
+    loadURL: async (target: string) => {
+      calls.push(`loadURL ${target}`);
+      shownUrl = target;
+    },
+    reloadIgnoringCache: () => {
+      calls.push("reloadIgnoringCache");
+      setImmediate(() => {
+        if (reload === "fail") events.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", shownUrl, true);
+        else {
+          if (reload === "subframe-fail-then-finish") events.emit("did-fail-load", {}, -3, "ERR_ABORTED", "http://x/frame", false);
+          events.emit("did-finish-load");
+        }
+      });
+    },
     // A plain reload keeps cached assets; clearing the session would sign out and drop settings.
     reload: () => assert.fail("a plain reload would serve cached assets"),
     session: {
       clearCache: () => assert.fail("the session's cache is shared by every environment"),
       clearStorageData: () => assert.fail("clearing storage drops the session cookies and local settings"),
     },
-  };
-  return fake;
+  });
+  const typed: ReloadContents = fake;
+  return Object.assign(typed, { calls, setUrl: (next: string) => void (shownUrl = next) });
 }
 
 test("force reload reloads the shown page bypassing the HTTP cache, keeping cookies and storage", async () => {
@@ -48,45 +52,51 @@ test("force reload reloads the shown page bypassing the HTTP cache, keeping cook
   assert.deepEqual(shown.calls, ["reloadIgnoringCache"]);
 });
 
-test("force reload of a blank panel loads its own address bypassing the cache for the page and every asset", async () => {
+test("force reload of a blank panel loads its own address, then reloads it bypassing every cache", async () => {
   for (const url of ["", "about:blank"]) {
     const blank = contents(url);
     assert.equal(await forceReload(blank, "http://panel.demo-20000.localhost:20000/"), "loaded");
-    assert.deepEqual(blank.calls, ["loadURL http://panel.demo-20000.localhost:20000/ page:no-cache asset:no-cache"]);
-    assert.equal(sent(blank.id), "cached", "once loaded, later requests use the cache again");
+    assert.deepEqual(blank.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
   }
 });
 
 test("force reload while an embedded app took the view loads the selected panel's address, not the app", async () => {
   const embedded = contents("http://omb.demo-20000.localhost:20000/chat");
   assert.equal(await forceReload(embedded, "http://panel.demo-20000.localhost:20000/"), "loaded");
-  assert.deepEqual(embedded.calls, ["loadURL http://panel.demo-20000.localhost:20000/ page:no-cache asset:no-cache"]);
+  assert.deepEqual(embedded.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
 });
 
 test("a reload pressed while a panel opens loads that environment's address without the cache", async () => {
   // The page on screen is still A's; B is the one opening.
   const shown = contents("http://panel.a-20000.localhost:20000/runs");
   await loadFresh(shown, "http://panel.b-20020.localhost:20020/");
-  assert.deepEqual(shown.calls, ["loadURL http://panel.b-20020.localhost:20020/ page:no-cache asset:no-cache"]);
+  assert.deepEqual(shown.calls, ["loadURL http://panel.b-20020.localhost:20020/", "reloadIgnoringCache"]);
 });
 
-test("a fresh load skips the cache from its first request: no earlier load has to finish, and a failed one leaves nothing marked", async () => {
-  const other = contents("http://panel.a-20000.localhost:20000/");
-  const stuck = contents("http://omb.demo-20000.localhost:20000/chat");
-  let release!: () => void;
-  stuck.loadURL = (target) => {
-    stuck.calls.push(`loadURL ${target} page:${sent(stuck.id)}`);
-    return new Promise<void>((_resolve, reject) => (release = () => reject(new Error("ERR_CONNECTION_REFUSED"))));
+test("a fresh load ends with its reload: a failed load or reload rejects, a subframe's failure does not", async () => {
+  const panel = "http://panel.demo-20000.localhost:20000/";
+  const refused = contents("http://omb.demo-20000.localhost:20000/chat");
+  refused.loadURL = async (target) => {
+    refused.calls.push(`loadURL ${target}`);
+    throw new Error("ERR_CONNECTION_REFUSED");
   };
-  const loading = loadFresh(stuck, "http://panel.demo-20000.localhost:20000/");
-  // The load has not ended (a stall): its requests already skip the cache, other panels' do not.
-  assert.deepEqual(stuck.calls, ["loadURL http://panel.demo-20000.localhost:20000/ page:no-cache"]);
-  assert.equal(sent(stuck.id), "no-cache");
-  assert.equal(sent(other.id), "cached");
-  release();
-  await assert.rejects(loading, /ERR_CONNECTION_REFUSED/);
-  assert.equal(sent(stuck.id), "cached");
-  assert.deepEqual(noCacheHeaders({ requestHeaders: { A: "1" } }), { A: "1" }, "a request of no web contents goes as it is");
+  await assert.rejects(loadFresh(refused, panel), /ERR_CONNECTION_REFUSED/);
+  assert.deepEqual(refused.calls, [`loadURL ${panel}`], "nothing to reload once the load failed");
+
+  await assert.rejects(loadFresh(contents("", { reload: "fail" }), panel), /ERR_CONNECTION_REFUSED/);
+  const framed = contents("", { reload: "subframe-fail-then-finish" });
+  await loadFresh(framed, panel);
+  assert.deepEqual(framed.calls, [`loadURL ${panel}`, "reloadIgnoringCache"]);
+});
+
+test("a fresh load sent off the panel's site (a sign-in elsewhere) is not reloaded there", async () => {
+  const away = contents("");
+  away.loadURL = async (target) => {
+    away.calls.push(`loadURL ${target}`);
+    away.setUrl("https://biz.example/login");
+  };
+  await loadFresh(away, "http://panel.demo-20000.localhost:20000/");
+  assert.deepEqual(away.calls, ["loadURL http://panel.demo-20000.localhost:20000/"]);
 });
 
 test("force reload does nothing on a closed panel", async () => {

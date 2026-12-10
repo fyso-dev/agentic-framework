@@ -112,6 +112,17 @@ jobs:
         run: |
           npm run typecheck
           npm test
+      # The toolbar's force reload in real Electron: a changed script under the same URL is
+      # refetched, the session cookie and local storage stay (driver/reload-cache.ts).
+      - name: Force reload in Electron
+        timeout-minutes: 5
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            # A throwaway local page only: no root-owned chrome-sandbox before packaging.
+            xvfb-run -a npx --no-install electron --no-sandbox driver/reload-cache.ts
+          else
+            npx --no-install electron driver/reload-cache.ts
+          fi
       - name: Stage install.py and its workflow
         if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: |

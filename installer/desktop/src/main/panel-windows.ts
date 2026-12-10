@@ -15,7 +15,7 @@ import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../env
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 import type { PanelToolbar } from "../shared/api.ts";
-import { browserUrl, forceReload, loadFresh, noCacheHeaders, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
+import { browserUrl, forceReload, loadFresh, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
   readonly id: string;
@@ -35,9 +35,6 @@ export type PanelTarget = {
 const BIZ_SIGN_IN_TIMEOUT = 5 * 60_000;
 
 export const PANEL_PARTITION = "persist:panels";
-
-/** Panel sessions whose requests already go through `noCacheHeaders` (Electron allows one listener). */
-const noCacheInstalled = new WeakSet<Electron.Session>();
 
 const external = (url: string) => {
   if (/^https?:\/\//.test(url)) void shell.openExternal(url);
@@ -394,15 +391,9 @@ export class PanelWindows {
 
   #ensure(): WebContentsView {
     if (this.#view && !this.#view.webContents.isDestroyed()) return this.#view;
-    const panels = session.fromPartition(PANEL_PARTITION);
-    if (!noCacheInstalled.has(panels)) {
-      // A force reload's loads skip the HTTP cache from their first request (panel-toolbar.ts).
-      panels.webRequest.onBeforeSendHeaders((details, callback) => callback({ requestHeaders: noCacheHeaders(details) }));
-      noCacheInstalled.add(panels);
-    }
     const view = new WebContentsView({
       webPreferences: {
-        session: panels,
+        session: session.fromPartition(PANEL_PARTITION),
         preload: this.#preload,
         contextIsolation: true,
         nodeIntegration: false,
