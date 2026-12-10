@@ -46,6 +46,9 @@ trap 'rm -f "$notes" "$notes.pinned" "$notes.legacy"' EXIT
 sed -e "s/@COMMIT@/${commit:0:12}/g" -e "s/@DATE@/$date/g" "$here/../$notes_file" > "$notes"
 if grep -q '@[A-Z]*@' "$notes"; then echo "$notes_file has an unfilled placeholder" >&2; exit 1; fi
 title="Fyso desktop$title_kind ($date, ${commit:0:12})"
+# Stable only: install-stable.ps1, uploaded as install.ps1 (copied into <dist> only when publishing).
+stable_installer=()
+[ "$canary" = 1 ] || stable_installer=("$here/../install-stable.ps1")
 # The build's version, as the feeds give it (0.1.<run number>, scripts/package.ts).
 version=$(sed -n 's/^version: *//p' "$dist/latest.yml")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "latest.yml has no version" >&2; exit 1; }
@@ -54,6 +57,7 @@ packages=("$dist"/*.AppImage "$dist"/*.deb "$dist"/*.dmg "$dist"/*.zip "$dist"/*
 
 echo "release $tag${legacy:+ (and mirror $legacy)}: $title"
 for f in "${files[@]}"; do echo "  $(basename "$f") $(wc -c < "$f") bytes"; done
+for f in ${stable_installer[@]+"${stable_installer[@]}"}; do echo "  install.ps1 $(wc -c < "$f") bytes"; done
 if [ "$dry" = 1 ]; then
   echo "--- notes ---"; cat "$notes"; echo "--- current release ---"
   for t in "$tag" ${legacy:+"$legacy"}; do
@@ -70,7 +74,8 @@ if [ "$canary" = 1 ]; then
   gh release create "$tag" --prerelease --latest=false --target "$commit" --title "$title" --notes-file "$notes" "${files[@]}"
   exit 0
 fi
-gh release create "$tag" --latest=false --target "$commit" --title "$title" --notes-file "$notes" "${files[@]}"
+cp "${stable_installer[0]}" "$dist/install.ps1"
+gh release create "$tag" --latest=false --target "$commit" --title "$title" --notes-file "$notes" "${files[@]}" "$dist/install.ps1"
 # MIGRATION MIRROR (D110): the same files at the old address, so installs still reading it update.
 { echo "Moved: this release only keeps older installs updating. The newest build is [$tag](https://github.com/$GH_REPO/releases/tag/$tag)."; echo; cat "$notes"; } > "$notes.legacy"
 gh release delete "$legacy" --cleanup-tag --yes 2>/dev/null || true

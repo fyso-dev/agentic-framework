@@ -79,6 +79,8 @@ class FrameworkUpdate(unittest.TestCase):
                         "const fs=require('fs');\n"
                         f"fs.appendFileSync('.data/activation', '{step}\\n');\n"
                         f"if(fs.readFileSync('.data/fail','utf8').trim()==='{step}') process.exit(1);\n")
+                # framework/scripts is template-owned: the target revision ships it, as the real template does.
+                shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
                 (project / '.gitignore').write_text('.data/\n')
                 (project / '.data').mkdir()
                 (toolbin / 'mise').write_text('#!/usr/bin/env bash\nset -eu\n'
@@ -185,6 +187,8 @@ class FrameworkUpdate(unittest.TestCase):
             shutil.copy2(ROOT / 'template/framework/scripts' / file, scripts)
         for file in ['mcp-config.cjs', 'panel-data.cjs']:
             (scripts / file).write_text('')
+        # framework/scripts is template-owned: the target revision ships it, as the real template does.
+        shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
         (project / '.gitignore').write_text('.data/\n' + ('/framework/\n' if archive else ''))
         (project / '.data').mkdir()
         (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
@@ -318,6 +322,8 @@ esac
                 shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
             for name in ['mcp-config.cjs', 'panel-data.cjs']:
                 (scripts / name).write_text('')
+            # framework/scripts is template-owned: the target revision ships it, as the real template does.
+            shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
             (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
             (toolbin / 'mise').chmod(0o755)
             (project / '.gitignore').write_text('.data/\n')
@@ -348,6 +354,207 @@ esac
             self.assertTrue(conflict["branch"].startswith("fyso-update/conflict-"))
             self.assertIn("<<<<<<<", run(["git", "show", f"{conflict['branch']}:payload.txt"]).stdout)
             self.assertEqual((project / 'payload.txt').read_text(), 'local\n')
+
+    def test_branch_that_moves_during_the_update(self):
+        """A commit landing while Copier runs (a memory snapshot) must not block the update."""
+        for touched, applies in [('state/snapshot.txt', True), ('payload.txt', False)]:
+            with self.subTest(touched=touched), tempfile.TemporaryDirectory(prefix='update-moved-') as tmp:
+                self.check_branch_moved(Path(tmp), touched, applies)
+
+    def check_branch_moved(self, base, touched, applies):
+        source, project, toolbin = [base / name for name in ['source', 'project', 'bin']]
+        for d in (source, project, toolbin):
+            d.mkdir()
+        env = {**os.environ, 'PATH': str(toolbin) + os.pathsep + os.environ['PATH'],
+               'GIT_AUTHOR_NAME': 'Fixture', 'GIT_AUTHOR_EMAIL': 'fixture@example.invalid',
+               'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid',
+               'REF': '', 'SRC': '', 'FYSO_PROJECT': 'update-fixture', 'FYSO_HTTP_PORT': '0'}
+
+        def run(args, cwd=project, check=True):
+            result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+            if check:
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result
+
+        def commit(cwd, message='fixture'):
+            run(['git', 'add', '.'], cwd)
+            run(['git', 'commit', '-qm', message], cwd)
+
+        (source / 'copier.yml').write_text('_subdirectory: template\n')
+        (source / 'template').mkdir()
+        (source / 'template/.copier-answers.yml.jinja').write_text('{{ _copier_answers | to_nice_yaml -}}\n')
+        payload = source / 'template/payload.txt'
+        payload.write_text('v1\n')
+        run(['git', 'init', '-q'], source)
+        commit(source)
+        run(['git', 'tag', 'v1.0.0'], source)
+        run(COPIER + ['copy', '--trust', '--defaults', str(source), '.'])
+        scripts = project / 'framework/scripts'
+        scripts.mkdir(parents=True)
+        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs']:
+            shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
+        for name in ['mcp-config.cjs', 'panel-data.cjs']:
+            (scripts / name).write_text('')
+        shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
+        (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
+        (toolbin / 'mise').chmod(0o755)
+        (project / '.gitignore').write_text('.data/\n')
+        (project / 'state').mkdir()
+        (project / 'state/snapshot.txt').write_text('memory v1\n')
+        run(['git', 'init', '-q'])
+        commit(project)
+        payload.write_text('v2\n')
+        commit(source)
+        run(['git', 'tag', 'v2.0.0'], source)
+        # Copier runs for real; once its first run finishes, a commit lands on the project's
+        # branch (the update also renders framework/ with a second Copier run).
+        uvx = shutil.which('uvx')
+        self.assertIsNotNone(uvx)
+        moved = toolbin / 'moved'
+        (toolbin / 'uvx').write_text(
+            '#!/usr/bin/env bash\nset -e\n'
+            f'{json.dumps(uvx)} "$@"\n'
+            f'[[ ! -e {json.dumps(str(moved))} ]] || exit 0\n'
+            f'touch {json.dumps(str(moved))}\n'
+            f'cd {json.dumps(str(project))}\n'
+            f'echo moved > {json.dumps(touched)}\n'
+            f'git commit -qm "snapshot: during update" -- {json.dumps(touched)}\n')
+        (toolbin / 'uvx').chmod(0o755)
+        result = run(['bash', 'framework/scripts/update.sh'], check=False)
+        snapshot = run(['git', 'log', '-1', '--format=%H', '--grep=snapshot: during update']).stdout.strip()
+        self.assertTrue(snapshot, 'the fixture commit did not land during the update')
+        self.assertEqual(run(['git', 'status', '--porcelain']).stdout, '')
+        self.assertEqual(len(run(['git', 'worktree', 'list']).stdout.splitlines()), 1)
+        self.assertEqual((project / touched).read_text(), 'moved\n')
+        if applies:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(json.loads(result.stdout)['changed'])
+            self.assertEqual((project / 'payload.txt').read_text(), 'v2\n')
+            self.assertEqual(run(['git', 'rev-parse', 'HEAD~1']).stdout.strip(), snapshot)
+            self.assertIn('framework: update', run(['git', 'log', '-1', '--format=%s']).stdout)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('gained commits during the update', result.stderr)
+            self.assertNotIn('uncommitted changes', result.stderr)
+            self.assertEqual(run(['git', 'rev-parse', 'HEAD']).stdout.strip(), snapshot)
+
+    def test_framework_files_are_replaced_by_the_target(self):
+        """Committed and uncommitted framework/ edits give way to the target; project state stays."""
+        for dirty in (False, True):
+            with self.subTest(dirty=dirty), tempfile.TemporaryDirectory(prefix='update-overwrite-') as tmp:
+                self.check_overwrite(Path(tmp), dirty)
+
+    def check_overwrite(self, base, dirty):
+        source, project, toolbin = [base / name for name in ['source', 'project', 'bin']]
+        for d in (source, project, toolbin):
+            d.mkdir()
+        env = {**os.environ, 'PATH': str(toolbin) + os.pathsep + os.environ['PATH'],
+               'GIT_AUTHOR_NAME': 'Fixture', 'GIT_AUTHOR_EMAIL': 'fixture@example.invalid',
+               'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid',
+               'REF': '', 'SRC': '', 'FYSO_PROJECT': 'update-fixture', 'FYSO_HTTP_PORT': '0'}
+
+        def run(args, cwd=project, check=True):
+            result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+            if check:
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result
+
+        def commit(cwd):
+            run(['git', 'add', '-A'], cwd)
+            run(['git', 'commit', '-qm', 'fixture'], cwd)
+
+        def answers():
+            return json.loads(run(['node', '-e',
+                'console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").read(process.argv[1])))',
+                '.copier-answers.yml']).stdout)
+
+        (source / 'copier.yml').write_text(
+            '_subdirectory: template\n'
+            '_skip_if_exists: ["project/**", "state/**", ".sops.yaml", "secrets.enc.yaml"]\n'
+            'project_name:\n  type: str\n  default: Fixture\n')
+        template = source / 'template'
+        (template / 'framework/docs').mkdir(parents=True)
+        (template / '.copier-answers.yml.jinja').write_text('{{ _copier_answers | to_nice_yaml -}}\n')
+        (template / 'config.txt.jinja').write_text('name={{ project_name }}\n')
+        files = {'framework/docs/a.md': 'a v1\n', 'framework/docs/gone.md': 'gone v1\n',
+                 'framework/docs/keep.md': 'keep\n', 'project/notes.md': 'template notes\n'}
+        for name, text in files.items():
+            (template / name).parent.mkdir(parents=True, exist_ok=True)
+            (template / name).write_text(text)
+        run(['git', 'init', '-q'], source)
+        commit(source)
+        run(['git', 'tag', 'v1.0.0'], source)
+        run(COPIER + ['copy', '--trust', '--defaults', '-d', 'project_name=Mine', str(source), '.'])
+        scripts = project / 'framework/scripts'
+        scripts.mkdir(parents=True)
+        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs']:
+            shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
+        for name in ['mcp-config.cjs', 'panel-data.cjs']:
+            (scripts / name).write_text('')
+        # framework/scripts is template-owned: the target revision ships it, as the real template does.
+        shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
+        (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
+        (toolbin / 'mise').chmod(0o755)
+        (project / '.gitignore').write_text('.data/\n')
+        # Project-owned content, committed, untracked and ignored.
+        owned = {'project/notes.md': 'my notes\n', 'state/memory.json': '{"a": 1}\n',
+                 'extensions/ext/.copier-answers.yml': '_commit: v9\n_src_path: gh:x/ext\n',
+                 'extensions/ext/app.yaml': 'name: ext\n', '.sops.yaml': 'creation_rules: []\n',
+                 'secrets.enc.yaml': 'sops: {}\n'}
+        for name, text in owned.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        run(['git', 'init', '-q'])
+        if not dirty:
+            # The committed framework file diverges from the previous template.
+            (project / 'framework/docs/a.md').write_text('a local\n')
+            (project / 'framework/docs/gone.md').write_text('gone local\n')
+        commit(project)
+        local = {'.data/auth.json': '{"token": "x"}\n', 'scratch.txt': 'untracked\n',
+                 'state/memory.json': '{"a": 2}\n'}
+        for name, text in local.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        if dirty:
+            (project / 'framework/docs/a.md').write_text('a dirty\n')
+            (project / 'framework/docs/keep.md').write_text('keep dirty\n')
+            (project / 'framework/docs/gone.md').write_text('gone dirty\n')
+            (project / 'framework/docs/new.md').write_text('new untracked\n')
+        kept = {name: (project / name).read_bytes()
+                for name in [*owned, *local, 'config.txt', 'framework/scripts/update.sh']}
+        before = answers()
+        base_head = run(['git', 'rev-parse', 'HEAD']).stdout.strip()
+
+        (template / 'framework/docs/a.md').write_text('a v2\n')
+        (template / 'framework/docs/gone.md').unlink()
+        (template / 'framework/docs/new.md').write_text('new v2\n')
+        (template / 'project/notes.md').write_text('template notes v2\n')
+        commit(source)
+        run(['git', 'tag', 'v2.0.0'], source)
+
+        result = run(['bash', 'framework/scripts/update.sh'])
+        self.assertTrue(json.loads(result.stdout)['changed'])
+        self.assertEqual(run(['git', 'rev-list', '--count', f'{base_head}..HEAD']).stdout.strip(), '1')
+        after = answers()
+        self.assertEqual(after.pop('_commit'), 'v2.0.0')
+        before.pop('_commit')
+        self.assertEqual(after, before)
+        target = {'framework/docs/a.md': 'a v2\n', 'framework/docs/keep.md': 'keep\n',
+                  'framework/docs/new.md': 'new v2\n'}
+        for name, text in target.items():
+            self.assertEqual((project / name).read_text(), text, name)
+            self.assertEqual(run(['git', 'show', f'HEAD:{name}']).stdout, text, name)
+        self.assertFalse((project / 'framework/docs/gone.md').exists())
+        self.assertEqual(run(['git', 'ls-tree', '-r', '--name-only', 'HEAD', 'framework/docs']).stdout.split(),
+                         sorted(target))
+        self.assertEqual(run(['git', 'status', '--porcelain', '--', 'framework']).stdout, '')
+        self.assertEqual(run(['git', 'grep', '-lE', '^(<<<<<<<|>>>>>>>) ', 'HEAD', '--', 'framework'],
+                             check=False).stdout, '')
+        self.assertEqual(list(project.glob('framework/**/*.rej')), [])
+        for name, data in kept.items():
+            self.assertEqual((project / name).read_bytes(), data, name)
+        self.assertEqual(run(['git', 'status', '--porcelain']).stdout.splitlines(),
+                         [' M state/memory.json', '?? scratch.txt'])
 
 
 if __name__ == '__main__':

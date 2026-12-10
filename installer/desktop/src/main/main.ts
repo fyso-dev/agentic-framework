@@ -409,7 +409,13 @@ async function main(): Promise<void> {
   }
   function update(command: UpdateCommand): void {
     if (!updates) return;
-    if (command === "restart") updates.restart();
+    // Quitting before the install: the window's close-to-tray must not veto the restart (macOS).
+    // A failed install gives it back, so closing the window hides it to the tray again.
+    if (command === "restart")
+      updates.restart(
+        () => (quitting = true),
+        () => (quitting = false),
+      );
     else void shell.openExternal(downloadPage(build.traits.updateRelease));
   }
 
