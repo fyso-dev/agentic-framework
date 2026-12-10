@@ -412,6 +412,10 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
                   </div>
                 ))}
                 <p id={`${id}-skills-ext`} className="hint" style={{ paddingTop: 6 }}>{t(uses || extSkills.every((k) => !k.needsRoot) ? "form.skillsExt" : "form.skillsNeedRoot")}</p>
+                {/* The project access lives in the Connectors tab: grant it here too, where the skill asks for it. */}
+                {!uses && !readOnly && extSkills.some((k) => k.needsRoot) && (
+                  <button type="button" className="btn btn-soft" style={{ marginTop: 6 }} onClick={() => pickUses(true)}>{t("form.skillsGrantRoot")}</button>
+                )}
                 {engine === "pi" && piHumanRequestSelected && <p className="hint">{t(piHumanRequestOriginBlocked(scope) ? "form.piHumanRequestBlocked" : "form.piHumanRequestContext")}</p>}
               </div>
             )}
