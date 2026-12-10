@@ -97,16 +97,25 @@ export type LatestSwitch = {
  * The switches of one window: the toolbar's selector and the panel's switcher share it, so the
  * latest choice wins even when an earlier one is still starting its environment.
  */
-export function latestSwitch(deps: Omit<OpenEnvironment, "latest">): LatestSwitch {
+export function latestSwitch(
+  deps: Omit<OpenEnvironment, "latest"> & {
+    /** Told every time the pending environment changes, so the toolbar can publish it. */
+    onPending?: (id: string | null) => void;
+  },
+): LatestSwitch {
   let turn = 0;
   let pending: string | null = null;
+  const publish = (id: string | null) => {
+    pending = id;
+    deps.onPending?.(id);
+  };
   const switchTo = async (id: unknown) => {
     const mine = ++turn;
-    pending = typeof id === "string" ? id : null;
+    publish(typeof id === "string" ? id : null);
     try {
       return await openEnvironment(id, { ...deps, latest: () => mine === turn });
     } finally {
-      if (mine === turn) pending = null;
+      if (mine === turn) publish(null);
     }
   };
   return Object.assign(switchTo, { pending: () => pending });

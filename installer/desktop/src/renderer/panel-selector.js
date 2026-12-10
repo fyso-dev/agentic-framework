@@ -12,11 +12,13 @@ export function panelSelection(switchPanel) {
   let turn = 0;
   return {
     /**
-     * The environment the selector names: the one chosen last until its switch ends, else the
-     * one on screen.
+     * The environment the selector names: the one the main process says a switch is opening
+     * (`published`, wherever that switch started: reload and the browser act on the same one),
+     * else the one chosen here until its switch reaches the main process, else the one on screen.
      * @param {string | null} current
+     * @param {string | null} [published]
      */
-    shown: (current) => pending ?? current ?? "",
+    shown: (current, published = null) => published ?? pending ?? current ?? "",
     /**
      * Switch to `id`. Choosing the panel on screen again while another one is still opening
      * switches back to it, so that choice wins too.

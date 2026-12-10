@@ -254,6 +254,35 @@ test("while a switch is under way, reload and the browser target the environment
   assert.equal(await toB, true);
   assert.equal(switchTo.pending(), null);
   const main = await readFile(join(root, "src", "main", "main.ts"), "utf8");
-  assert.match(main, /panels\.reload\(switchTo\.pending\(\)\)/);
-  assert.match(main, /panels\.openInBrowser\(pending && pending !== panels\.toolbar\.current \? await environments\.panelUrl\(pending\)/);
+  assert.match(main, /panels\.reload\(panels\.toolbar\.pending\)/);
+  assert.match(main, /const pending = panels\.toolbar\.pending;\s*return panels\.openInBrowser\(pending && pending !== panels\.toolbar\.current \? await environments\.panelUrl\(pending\)/);
+});
+
+test("a switch started from the panel's own switcher: the selector, reload and the browser all name B while it starts", async () => {
+  const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
+  const starting = deferred<void>();
+  const start = app.deps.start;
+  app.deps.start = async (id) => {
+    await starting.promise;
+    await start(id);
+  };
+  // As main.ts: the switch publishes its environment with the toolbar (PanelWindows.pending).
+  let published: string | null = null;
+  const toolbar = () => ({ visible: true, current: "a", pending: published });
+  const switchTo = latestSwitch({ ...app.deps, onPending: (id) => (published = id) });
+  // The window's selector made no choice: the switch came from panel A's header (fyso-panel:open).
+  const selection = panelSelection(async () => assert.fail("the toolbar's selector was not used"));
+  const toB = switchTo("b");
+  const shown = selection.shown(toolbar().current, toolbar().pending);
+  // What main.ts's reload and browser handlers act on (panels.toolbar.pending).
+  const reloadTarget = toolbar().pending ?? toolbar().current;
+  const browserTarget = toolbar().pending ?? toolbar().current;
+  assert.deepEqual({ shown, reloadTarget, browserTarget }, { shown: "b", reloadTarget: "b", browserTarget: "b" }, "B is still starting; all three name it");
+  starting.resolve();
+  assert.equal(await toB, true);
+  assert.equal(published, null, "once B opened, nothing is pending");
+  const appJs = await readFile(join(root, "src", "renderer", "app.js"), "utf8");
+  assert.match(appJs, /selection\.shown\(panelToolbar\.current, panelToolbar\.pending\)/);
+  const main = await readFile(join(root, "src", "main", "main.ts"), "utf8");
+  assert.match(main, /onPending: \(id\) => \{\s*panels\.pending = id;/);
 });

@@ -526,6 +526,10 @@ async function main(): Promise<void> {
     start: (id) => environments.act("start", id),
     refresh: () => environments.refresh(),
     openPanel: (id, latest) => environments.act("open-panel", id, latest),
+    // Published with the toolbar: the selector, reload and the browser all read this one state.
+    onPending: (id) => {
+      panels.pending = id;
+    },
   });
   ipcMain.handle("fyso-panel:environments", (event) => {
     if (!fromPanel(event)) return null;
@@ -558,14 +562,14 @@ async function main(): Promise<void> {
   ipcMain.handle("fyso:return-to-panel", (event) => {
     if (fromWindow(event)) return panels.returnToPanel();
   });
-  // While a switch is under way the selector already names its environment: reload and the
-  // browser act on that one, not on the panel still on screen.
+  // While a switch is under way (from the selector or the panel's switcher) the toolbar publishes
+  // its environment and the selector names it: reload and the browser act on that same one.
   ipcMain.handle("fyso:reload-panel", (event) => {
-    if (fromWindow(event)) return panels.reload(switchTo.pending());
+    if (fromWindow(event)) return panels.reload(panels.toolbar.pending);
   });
   ipcMain.handle("fyso:open-panel-in-browser", async (event) => {
     if (!fromWindow(event)) return;
-    const pending = switchTo.pending();
+    const pending = panels.toolbar.pending;
     return panels.openInBrowser(pending && pending !== panels.toolbar.current ? await environments.panelUrl(pending) : undefined);
   });
   ipcMain.handle("fyso:switch-panel", (event, id: unknown) => (fromWindow(event) ? switchTo(id) : false));

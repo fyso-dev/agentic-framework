@@ -270,11 +270,14 @@ export const UPDATE_COMMANDS: readonly UpdateCommand[] = ["download", "restart"]
 /**
  * The window's toolbar over a panel (src/main/panel-windows.ts). `visible` while a panel is shown
  * or still signing in; `current` is the environment it shows; `embedded` when an embedded app
- * took the view away from the panel's own site ("Back to panel").
+ * took the view away from the panel's own site ("Back to panel"). `pending` is the environment a
+ * switch under way is opening, wherever it started (the toolbar's selector or the panel's own
+ * switcher): the selector names it, and reload and the browser act on it.
  */
 export type PanelToolbar = {
   readonly visible: boolean;
   readonly current: string | null;
+  readonly pending: string | null;
   readonly embedded: boolean;
   readonly opening: boolean;
 };

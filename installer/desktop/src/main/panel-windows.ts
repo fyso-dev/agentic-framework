@@ -57,6 +57,8 @@ export class PanelWindows {
   #reloadOpening: PanelTarget | null = null;
   /** "Reload" was pressed while a switch to this environment had not reached the window yet. */
   #reloadNext: string | null = null;
+  /** The environment a switch under way is opening (main.ts), published with the toolbar. */
+  #pending: string | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
   #shown = false;
   readonly #window: () => BrowserWindow;
@@ -98,7 +100,17 @@ export class PanelWindows {
     const contents = this.#view?.webContents;
     const embedded = this.#shown && !!target && !!contents && !contents.isDestroyed()
       && !!contents.getURL() && !panelOrigin(contents.getURL(), target.panelUrl);
-    return { visible, current: visible ? target.id : null, embedded, opening };
+    return { visible, current: visible ? target.id : null, pending: visible ? this.#pending : null, embedded, opening };
+  }
+
+  /**
+   * The environment a switch under way is opening, or null when none is (main.ts's latestSwitch).
+   * The window's toolbar gets it at once, wherever the switch started.
+   */
+  set pending(id: string | null) {
+    if (this.#pending === id) return;
+    this.#pending = id;
+    this.#updateToolbar();
   }
 
   /** Whether an IPC call comes from the panel while it shows its environment's site. */

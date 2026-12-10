@@ -50,20 +50,22 @@ const panelControls = byId("panel-controls");
 const panelEnvironment = /** @type {HTMLSelectElement} */ (byId("panel-environment"));
 const panelOpening = byId("panel-opening");
 /** @type {import("../shared/api.ts").PanelToolbar} */
-let panelToolbar = { visible: false, current: null, embedded: false, opening: false };
+let panelToolbar = { visible: false, current: null, pending: null, embedded: false, opening: false };
 /** @type {readonly EnvironmentView[]} */
 let toolbarEnvironments = [];
 const selection = panelSelection((id) => fyso.switchPanel(id));
 
 function renderPanelEnvironments() {
+  // The main process publishes a switch under way (panelToolbar.pending), wherever it started.
+  const shown = selection.shown(panelToolbar.current, panelToolbar.pending);
   const options = toolbarEnvironments.map((e) => {
     const selectable = e.state === "running" || e.state === "stopped" || e.state === "failed";
     const option = el("option", { value: e.id }, e.state === "running" ? e.name : `${e.name} (${t(`state.${e.state}`)})`);
-    /** @type {HTMLOptionElement} */ (option).disabled = !selectable && e.id !== panelToolbar.current;
+    /** @type {HTMLOptionElement} */ (option).disabled = !selectable && e.id !== shown;
     return option;
   });
   panelEnvironment.replaceChildren(...options);
-  panelEnvironment.value = selection.shown(panelToolbar.current);
+  panelEnvironment.value = shown;
 }
 
 /** @param {import("../shared/api.ts").PanelToolbar} toolbar */
