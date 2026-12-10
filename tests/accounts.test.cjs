@@ -1,0 +1,131 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const {load} = require('../template/framework/scripts/accounts.cjs');
+
+const SAMPLE = `version: 1
+accounts:
+  - id: claude-main
+    engine: claude
+    kind: subscription
+    priority: 10
+    cap: { fiveHour: 90, weekly: 80 }
+    credential: login
+  - id: claude-team
+    engine: claude
+    kind: subscription
+    priority: 20
+    credential: { secret: ACCOUNT_CLAUDE_TEAM_TOKEN }
+  - id: codex-main
+    engine: codex
+    kind: subscription
+    priority: 10
+    credential: login
+biz:
+  use: true
+  priority: 100
+`;
+function project(yamlText) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'accounts-'));
+  if (yamlText != null) {
+    fs.mkdirSync(path.join(root, 'project'));
+    fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), yamlText);
+  }
+  return root;
+}
+const store = map => ({get: n => map[n], names: () => Object.keys(map)});
+const none = store({});
+const shared = (name, obj) => ({[name]: typeof obj === 'string' ? obj : JSON.stringify(obj)});
+const byId = r => Object.fromEntries(r.accounts.map(a => [a.id, a]));
+
+test('no file gives no accounts and no errors', () => {
+  assert.deepEqual(load({root: project(null), secrets: none}), {accounts: [], errors: []});
+});
+
+test('parses the spec sample: 3 local accounts, defaults only where not declared', () => {
+  const r = load({root: project(SAMPLE), secrets: none});
+  assert.deepEqual(r.errors, []);
+  const a = byId(r);
+  assert.deepEqual(a['claude-main'], {id: 'claude-main', engine: 'claude', kind: 'subscription', origin: 'local', priority: 10, cap: {fiveHour: 90, weekly: 80}, credential: {type: 'login'}});
+  assert.deepEqual(a['claude-team'].credential, {type: 'secret', name: 'ACCOUNT_CLAUDE_TEAM_TOKEN'});
+  assert.deepEqual(a['claude-team'].cap, {});
+  assert.equal(a['codex-main'].origin, 'local');
+  assert.equal(r.accounts.filter(x => x.origin === 'local').length, 3);
+});
+
+test('adds claude-default and codex-default at priority 0', () => {
+  const r = load({root: project(SAMPLE), secrets: none});
+  for (const engine of ['claude', 'codex']) {
+    assert.deepEqual(byId(r)[`${engine}-default`], {id: `${engine}-default`, engine, kind: 'subscription', origin: 'default', priority: 0, cap: {}, credential: {type: 'login', dir: null}});
+  }
+});
+
+test('a declared account with a default id overrides the implicit one', () => {
+  const r = load({root: project('accounts:\n  - {id: claude-default, engine: claude, kind: subscription, priority: 5, credential: login}\n'), secrets: none});
+  assert.equal(r.accounts.filter(a => a.id === 'claude-default').length, 1);
+  assert.equal(byId(r)['claude-default'].origin, 'local');
+  assert.equal(byId(r)['claude-default'].priority, 5);
+  assert.equal(byId(r)['codex-default'].origin, 'default');
+});
+
+test('rejects api without cap.monthlyUsd', () => {
+  const r = load({root: project('accounts:\n  - {id: k1, engine: claude, kind: api, priority: 1, credential: {secret: K}}\n'), secrets: none});
+  assert.ok(r.errors.includes('api account k1 needs cap.monthlyUsd'));
+  assert.equal(byId(r).k1, undefined);
+});
+
+test('rejects duplicate ids and ids not matching the pattern', () => {
+  const dup = '  - {id: a1, engine: claude, kind: subscription, priority: 1, credential: login}\n';
+  let r = load({root: project(`accounts:\n${dup}${dup}`), secrets: none});
+  assert.ok(r.errors.some(e => /duplicate account id a1/.test(e)));
+  assert.equal(r.accounts.filter(a => a.id === 'a1').length, 1);
+  r = load({root: project('accounts:\n  - {id: Bad_Id, engine: claude, kind: subscription, priority: 1, credential: login}\n'), secrets: none});
+  assert.ok(r.errors.some(e => /invalid account id Bad_Id/.test(e)));
+  assert.equal(byId(r).Bad_Id, undefined);
+});
+
+test('biz shared accounts are merged with priority biz.priority + own/1000', () => {
+  const s = store({
+    ...shared('ACCOUNT_SHARED_TEAM', {id: 'org-claude', engine: 'claude', kind: 'subscription', priority: 7, cap: {weekly: 70}, credential: 'sk-ant-oat-SECRETVALUE'}),
+    ...shared('ACCOUNT_SHARED_CX', {id: 'org-codex', engine: 'codex', kind: 'api', priority: 2, cap: {monthlyUsd: 50}, credential: 'sk-SECRETVALUE2'}),
+    OTHER: 'x',
+  });
+  const r = load({root: project(SAMPLE), secrets: s});
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(byId(r)['org-claude'], {id: 'org-claude', engine: 'claude', kind: 'subscription', origin: 'biz', priority: 100.007, cap: {weekly: 70}, credential: {type: 'secret', name: 'ACCOUNT_SHARED_TEAM'}});
+  assert.equal(byId(r)['org-codex'].priority, 100.002);
+  assert.ok(!JSON.stringify(r).includes('SECRETVALUE'));
+});
+
+test('biz.use false disables shared accounts; missing biz block defaults to use=true, priority 100', () => {
+  const s = store(shared('ACCOUNT_SHARED_A', {id: 'org-a', engine: 'claude', kind: 'subscription', priority: 0, credential: 'tok'}));
+  assert.equal(byId(load({root: project(SAMPLE.replace('use: true', 'use: false')), secrets: s}))['org-a'], undefined);
+  const r = load({root: project('accounts: []\n'), secrets: s});
+  assert.equal(byId(r)['org-a'].priority, 100);
+});
+
+test('rejects biz codex subscription', () => {
+  const s = store(shared('ACCOUNT_SHARED_X', {id: 'org-cx', engine: 'codex', kind: 'subscription', priority: 1, credential: 'tok'}));
+  const r = load({root: project(SAMPLE), secrets: s});
+  assert.ok(r.errors.includes('shared codex accounts must be API keys'));
+  assert.equal(byId(r)['org-cx'], undefined);
+});
+
+test('biz secret with invalid JSON names the secret, never its value', () => {
+  const s = store({ACCOUNT_SHARED_BAD: 'sk-LEAKME {not json'});
+  const r = load({root: project(SAMPLE), secrets: s});
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /ACCOUNT_SHARED_BAD/);
+  assert.ok(!r.errors.join('\n').includes('LEAKME'));
+});
+
+test('biz account validation errors never contain the credential', () => {
+  const s = store({
+    ...shared('ACCOUNT_SHARED_A', {id: 'BAD ID', engine: 'claude', kind: 'subscription', priority: 1, credential: 'sk-LEAKME'}),
+    ...shared('ACCOUNT_SHARED_B', {id: 'org-b', engine: 'claude', kind: 'api', priority: 1, credential: 'sk-LEAKME'}),
+    ...shared('ACCOUNT_SHARED_C', {id: 'claude-main', engine: 'claude', kind: 'subscription', priority: 1, credential: 'sk-LEAKME'}),
+  });
+  const r = load({root: project(SAMPLE), secrets: s});
+  assert.equal(r.errors.length, 3);
+  assert.ok(!r.errors.join('\n').includes('LEAKME'));
+});
