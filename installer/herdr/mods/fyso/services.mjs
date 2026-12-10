@@ -66,7 +66,7 @@ function remoteRedact(text) {
 /** The openmausbot CLI against the gateway's OpenMausBot host, through a loopback forwarder that adds the session. */
 async function omb(args, input) {
   const relay = await forward({ target: client.origin.replace("://panel.", "://omb."), jar: client.files.jar, admit: client.current,
-    ...(client.remote ? { connect: { port: () => client.tunnelPort() }, bearer: () => client.bearer() } : {}) });
+    ...(client.remote ? { connect: { socket: () => client.tunnelSocket() }, bearer: () => client.bearer() } : {}) });
   try {
     return await new Promise((resolve) => {
       const child = spawn("openmausbot", [...args, "--url", relay.url, "--json", "--quiet"], {

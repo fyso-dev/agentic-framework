@@ -40,10 +40,13 @@ So the transport works; the identity step does not, for Biz-managed projects, wi
    roles, and agent spaces that live on that machine. mise is resolved once per machine through
    the person's login shell, not assumed on `PATH`.
 3. **The gateway is reached through one SSH tunnel per environment, kept by the helper.** Herdr
-   has no port forwarding, so the Node helper keeps `ssh -N -L 127.0.0.1:<ephemeral>:127.0.0.1:<gateway port>`
+   has no port forwarding, so the Node helper keeps `ssh -N -L <private dir>/s:127.0.0.1:<gateway port>`
    to the machine's SSH target (`BatchMode`, `ExitOnForwardFailure`, keep-alives, its own connection: `ControlMaster=no`, `ControlPath=none`), restarts it when
-   it drops, and sends every request to the local end with the environment's `Host`. The tunnel
-   binds loopback only. The caller that starts a supervisor records its pid and identity (`ps`
+   it drops, and sends every request to the local end with the environment's `Host`. The local
+   end is a Unix socket in a directory only the person can enter (`mkdtemp`, 0700), not a TCP
+   port: no other process can listen where a request goes, so a credential cannot reach a process
+   that took a released port between a check and the request, and once that ssh drops, a request
+   is refused or fails in flight. The caller that starts a supervisor records its pid and identity (`ps`
    start time and command line) under the start lock, so a slow start is waited for instead of
    duplicated, and a late supervisor never overwrites a live one's state. Nothing signals a
    recorded pid whose identity no longer matches (a pid reused after a restart). The gateway routes, the browser guard and the policy stay exactly as in
