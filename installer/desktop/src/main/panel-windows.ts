@@ -14,6 +14,8 @@ import { loopback } from "../biz/loopback.ts";
 import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
+import type { PanelToolbar } from "../shared/api.ts";
+import { browserUrl, forceReload, loadFresh, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
   readonly id: string;
@@ -42,15 +44,29 @@ function panelOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
+/** An opening environment's load after signing in; `fresh` once a reload replaced it. */
+type PanelLoad = { readonly target: PanelTarget; promise: Promise<void> | null; fresh: boolean };
+
 /** The size the window grows to, at least, when it shows a panel (the list is smaller). */
-// Keep this in sync with the desktop renderer’s panel toolbar height.
-const TOOLBAR_HEIGHT = 56;
 const PANEL_SIZE = { width: 1280, height: 860 };
 
 export class PanelWindows {
   #view: WebContentsView | null = null;
   #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
+  /** The environment being signed in to before its panel shows; the toolbar already serves it. */
+  #opening: PanelTarget | null = null;
+  /** "Reload" was pressed while this environment was still opening: it loads without the cache. */
+  #reloadOpening: PanelTarget | null = null;
+  /**
+   * The load of the environment opening, once it is signed in: a "Reload" then replaces it at
+   * once with a load without the cache, instead of waiting for it to finish.
+   */
+  #load: PanelLoad | null = null;
+  /** "Reload" was pressed while a switch to this environment had not reached the window yet. */
+  #reloadNext: string | null = null;
+  /** The environment a switch under way is opening (main.ts), published with the toolbar. */
+  #pending: string | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
   #shown = false;
   readonly #window: () => BrowserWindow;
@@ -80,10 +96,29 @@ export class PanelWindows {
     return this.#shown ? (this.#target?.id ?? null) : null;
   }
 
-  get toolbarVisible(): boolean {
+  /**
+   * The window's toolbar: shown over every panel, also while it is blank or still signing in, so
+   * reloading, the browser and the selector stay at hand; "Back to panel" when an embedded app
+   * took the view away from the panel's own site.
+   */
+  get toolbar(): PanelToolbar {
+    const target = this.#target;
+    const opening = !!this.#opening && this.#opening === target;
+    const visible = !!target && (this.#shown || opening);
     const contents = this.#view?.webContents;
-    return this.#shown && !!this.#target && !!contents && !contents.isDestroyed()
-      && !panelOrigin(contents.getURL(), this.#target.panelUrl);
+    const embedded = this.#shown && !!target && !!contents && !contents.isDestroyed()
+      && !!contents.getURL() && !panelOrigin(contents.getURL(), target.panelUrl);
+    return { visible, current: visible ? target.id : null, pending: visible ? this.#pending : null, embedded, opening };
+  }
+
+  /**
+   * The environment a switch under way is opening, or null when none is (main.ts's latestSwitch).
+   * The window's toolbar gets it at once, wherever the switch started.
+   */
+  set pending(id: string | null) {
+    if (this.#pending === id) return;
+    this.#pending = id;
+    this.#updateToolbar();
   }
 
   /** Whether an IPC call comes from the panel while it shows its environment's site. */
@@ -96,7 +131,29 @@ export class PanelWindows {
     const view = this.#ensure();
     const reuse = !reset && this.#target?.id === target.id && panelOrigin(view.webContents.getURL(), target.panelUrl);
     this.#target = target;
-    const ses = view.webContents.session;
+    this.#opening = target;
+    if (this.#reloadNext !== null) {
+      if (this.#reloadNext === target.id) this.#reloadOpening = target;
+      this.#reloadNext = null;
+    }
+    const host = this.#attach();
+    this.#updateToolbar();
+    // The toolbar serves the opening from now on: a window hidden in the tray or minimized shows
+    // it while signing in, not only once the panel has loaded.
+    if (host.isMinimized()) host.restore();
+    if (!host.isVisible()) host.show();
+    try {
+      return await this.#open(view, target, reuse);
+    } finally {
+      if (this.#reloadOpening === target) this.#reloadOpening = null;
+      if (this.#opening === target) {
+        this.#opening = null;
+        this.#updateToolbar();
+      }
+    }
+  }
+
+  async #open(view: WebContentsView, target: PanelTarget, reuse: boolean): Promise<PanelSignIn | "shown"> {
     const result = await this.#signIn(view, target);
     let reload = !reuse || result !== "already";
     if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
@@ -105,16 +162,91 @@ export class PanelWindows {
       if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
     }
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
-    if (view.webContents.isDestroyed() || this.#target !== target || this.#view !== view) return result;
-    if (reload) await view.webContents.loadURL(target.panelUrl).catch((error) => console.error(`panel ${target.id}:`, (error as Error).message));
-    if (view.webContents.isDestroyed() || this.#target !== target || this.#view !== view) return result;
+    const stale = () => view.webContents.isDestroyed() || this.#target !== target || this.#view !== view;
+    if (stale()) return result;
+    const loaded = await this.#loadOpening(view, target, reload, stale);
+    if (loaded === "stale") return result;
     this.#show();
-    return reload ? result : "shown";
+    return loaded === "loaded" ? result : "shown";
+  }
+
+  /**
+   * The opening environment's load once signed in. "Reload" pressed while it was opening: this
+   * environment's address again, without any cache, and with the session it just got. Pressed
+   * during this load, it replaces the load at once (reload() → #loadFresh), so a load that stalls
+   * cannot hold it back. "stale" when another switch started or the window closed meanwhile.
+   */
+  async #loadOpening(view: WebContentsView, target: PanelTarget, reload: boolean, stale: () => boolean): Promise<"loaded" | "kept" | "stale"> {
+    const load: PanelLoad = { target, promise: null, fresh: false };
+    this.#load = load;
+    try {
+      if (this.#reloadOpening === target) this.#loadFresh(view, load);
+      else if (reload) load.promise = this.#loading(view.webContents.loadURL(target.panelUrl), target);
+      while (load.promise) {
+        const current = load.promise;
+        await current;
+        if (stale()) return "stale";
+        if (load.promise === current) load.promise = null;
+      }
+    } finally {
+      if (this.#load === load) this.#load = null;
+    }
+    return reload || load.fresh ? "loaded" : "kept";
+  }
+
+  /** Load the opening environment's address without any cache now (panel-toolbar.ts), replacing its load. */
+  #loadFresh(view: WebContentsView, load: PanelLoad): void {
+    if (this.#reloadOpening === load.target) this.#reloadOpening = null;
+    load.fresh = true;
+    load.promise = this.#loading(loadFresh(view.webContents, load.target.panelUrl), load.target);
+  }
+
+  /** A panel load that does not throw: an error, or a load replaced by a later one, is logged. */
+  #loading(promise: Promise<unknown>, target: PanelTarget): Promise<void> {
+    return promise.then(() => {}, (error) => console.error(`panel ${target.id}:`, (error as Error).message));
   }
 
   /** Use the registered panel URL even when an embedded app took over the whole view. */
   async returnToPanel(): Promise<void> {
     if (this.#shown && this.#target) await this.open({ ...this.#target }, { reset: true });
+  }
+
+  /**
+   * Reload the panel without the HTTP cache (panel-toolbar.ts), keeping its cookies and local
+   * storage. While the selected environment is still opening (first sign-in, or a switch from
+   * another panel still on screen), the opening itself loads it without the cache once signed in:
+   * the page on screen may be another environment's, and signing in again is not needed.
+   * `pending`: the environment a switch under way is opening (main.ts); the selector already
+   * names it, so it is the one reloaded, once its opening starts.
+   */
+  async reload(pending: string | null = null): Promise<void> {
+    const target = this.#target;
+    const view = this.#view;
+    if (!target || !this.toolbar.visible) return;
+    if (pending !== null && pending !== target.id) {
+      this.#reloadNext = pending;
+      return;
+    }
+    if (this.#opening === target) {
+      // Signed in and loading: replace the load now; still signing in: it loads fresh once done.
+      if (view && !view.webContents.isDestroyed() && this.#load?.target === target) this.#loadFresh(view, this.#load);
+      else this.#reloadOpening = target;
+      return;
+    }
+    if (!view || view.webContents.isDestroyed()) {
+      await this.open({ ...target }, { reset: true });
+      return;
+    }
+    await forceReload(view.webContents, target.panelUrl).catch((error) => console.error(`panel ${target.id}: reload:`, (error as Error).message));
+  }
+
+  /**
+   * The shown environment's own panel address in the system's default browser, or `pendingUrl`:
+   * the address of the environment a switch under way is opening (main.ts).
+   */
+  async openInBrowser(pendingUrl?: string | null): Promise<void> {
+    const url = this.toolbar.visible ? browserUrl(pendingUrl === undefined ? this.#target?.panelUrl : pendingUrl) : null;
+    if (url) await shell.openExternal(url);
   }
 
   /** Renew only the current panel's gateway session, using the registered environment. */
@@ -178,11 +310,17 @@ export class PanelWindows {
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
   hide(): void {
+    if (this.#opening && !this.#shown) {
+      // Back to the list while still signing in: the toolbar leaves; the panel shows once ready.
+      this.#opening = null;
+      if (this.#host && !this.#host.isDestroyed()) this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
+    }
     if (!this.#shown) return;
     this.#shown = false;
+    this.#opening = null;
     if (this.#host && !this.#host.isDestroyed() && this.#view) {
       this.#host.contentView.removeChildView(this.#view);
-      this.#host.webContents.send("fyso:panel-toolbar-visible", false);
+      this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
       this.#host.setTitle(this.#appTitle());
       this.#host.webContents.focus();
     }
@@ -228,16 +366,16 @@ export class PanelWindows {
   }
 
   #updateToolbar(): void {
-    if (!this.#shown || !this.#host || this.#host.isDestroyed()) return;
+    if (!this.#host || this.#host.isDestroyed()) return;
     this.#fit();
-    this.#host.webContents.send("fyso:panel-toolbar-visible", this.toolbarVisible);
+    this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
   }
 
   #fit(): void {
     const host = this.#host;
-    if (!host || host.isDestroyed() || !this.#view) return;
+    if (!host || host.isDestroyed() || !this.#view || !this.#shown) return;
     const { width, height } = host.getContentBounds();
-    const y = this.toolbarVisible ? TOOLBAR_HEIGHT : 0;
+    const y = TOOLBAR_HEIGHT;
     this.#view.setBounds({ x: 0, y, width, height: Math.max(0, height - y) });
   }
 

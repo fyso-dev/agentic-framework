@@ -112,6 +112,26 @@ jobs:
         run: |
           npm run typecheck
           npm test
+      # The toolbar's force reload in real Electron: a changed script under the same URL is
+      # refetched and its cached copy never runs, the session cookie and local storage stay
+      # (driver/reload-cache.ts).
+      - name: Force reload in Electron
+        timeout-minutes: 5
+        run: |
+          # A throwaway profile, removed here once Electron has exited: Windows refuses to delete
+          # the partition's files while Electron holds them open. Electron's exit code is kept.
+          data=$(mktemp -d)
+          export FYSO_RELOAD_CACHE_DATA="$data"
+          if [ "$RUNNER_OS" = Windows ]; then FYSO_RELOAD_CACHE_DATA=$(cygpath -w "$data"); fi
+          rc=0
+          if [ "$RUNNER_OS" = Linux ]; then
+            # A throwaway local page only: no root-owned chrome-sandbox before packaging.
+            xvfb-run -a npx --no-install electron --no-sandbox driver/reload-cache.ts || rc=$?
+          else
+            npx --no-install electron driver/reload-cache.ts || rc=$?
+          fi
+          rm -rf "$data" || echo "::warning::could not remove the reload driver's profile $data"
+          exit "$rc"
       - name: Stage install.py and its workflow
         if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: |
