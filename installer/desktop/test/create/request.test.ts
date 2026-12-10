@@ -88,3 +88,22 @@ test("on Windows the request says it runs in WSL, so install.py refuses a Window
   assert.equal(JSON.parse(requestLine(form, { ...context, wsl: true })).wsl, true);
   assert.equal("wsl" in JSON.parse(requestLine(form, context)), false);
 });
+
+test("a canary build installs the template at its own commit, which is not a development source", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  assert.deepEqual(installSource({}, sha), { source: PUBLISHED_SOURCE, ref: sha, dev: false });
+  assert.deepEqual(installSource({ FYSO_REF: "main" }, sha), { source: PUBLISHED_SOURCE, ref: "main", dev: true });
+  assert.deepEqual(installSource({}, null), installSource({}));
+});
+
+test("only a canary request carries its port range and install.py state folder", () => {
+  const form: CreateForm = { name: "Ana", engine: "claude", port: "" };
+  const context = { folder: "/f", password: "kfmt-pwze-rqsu-7dnx", lang: "es" as const, source: installSource({}), excludedPorts: [] };
+  const stable = JSON.parse(requestLine(form, context));
+  assert.equal("port_range" in stable, false);
+  assert.equal("state" in stable, false);
+  assert.equal(requestLine(form, { ...context, channel: null }), requestLine(form, context));
+  const canary = JSON.parse(requestLine(form, { ...context, channel: { portRange: [10400, 11900], stateFolder: "fyso-canary" } }));
+  assert.deepEqual(canary.port_range, [10400, 11900]);
+  assert.equal(canary.state, "fyso-canary");
+});

@@ -40,10 +40,11 @@ Multiple extensions sharing a need justifies evaluating a shared primitive; it d
 
 | Action | Command | What it runs |
 |---|---|---|
-| Install | `mise run ext:add <id\|src> [-- copier args]` | A bare id is resolved through the catalogs (§8) and pinned to its latest tag. `copier copy --trust <src> . -d extension_port=<first free>` then `mise trust` on the new conf.d file, regenerate `.mcp.json` and panel config |
+| Install | `mise run ext:add <id\|src> [-- copier args]` | A bare id is resolved through the catalogs (§8) and pinned to its latest tag, or to its catalog's followed ref (§8). `copier copy --trust <src> . -d extension_port=<first free>` then `mise trust` on the new conf.d file, regenerate `.mcp.json` and panel config |
 | Upgrade | `mise run ext:update [<ext>]` | `copier update --trust --answers-file <f>` for one extension or each `.copier-answers.ext-*.yml`. Copier refuses a dirty tree, so when one upgrade changes files the task stops and asks for a commit before the next |
 | List | `mise run ext:list` | id, source, version (`_commit`) from each answers file |
 | Search | `mise run ext:search [text]` | catalog entries with their latest tag and install state (§8) |
+| Follow a ref | `mise run ext:follow <ref>` | every catalog of `project/marketplaces.yaml` follows the branch or tag `<ref>` (§8); one commit of that file only (`ext: follow <ref>`) |
 | Remove | `mise run ext:remove <ext>`, or the panel's Uninstall (`fyso-ext-remove`, §8, D83) | deletes the slot files of §2 and the answers file. Copier has no uninstall |
 
 - Each extension's `copier.yml` sets `_answers_file: .copier-answers.ext-<ext>.yml`. The answers files **are** the list of installed extensions, versioned in git. There is no registry.
@@ -236,6 +237,15 @@ extensions:
 
 **Versions are tags** of the extension repo (`v1.2.0`, `1.2`), read with `git ls-remote --tags`; the highest version-like tag is `latest`. A catalog never stores versions.
 
+**Following a ref (D114).** An item of `project/marketplaces.yaml` may also be a map:
+
+```yaml
+- source: gh:fyso-dev/fyso-extensions
+  follow: canary            # a branch or tag of each extension's own repo
+```
+
+Then each extension of that catalog installs and updates at the branch or tag `follow` of its repo when the repo has it, and at its latest release when it does not. `ext:add <id>`, `ext:update` and the panel's install and update all resolve it the same way (`marketplace.cjs resolve` prints `src<TAB>ref`), and the installs and updates are committed as usual. `latest` is then the followed ref, `follows` says so, and `update` is true when that ref names another commit than the installed `_commit` (Copier's `git describe`, such as `v1.2.0-3-gabc1234`). The followed branch must not be rewritten, because Copier's update checks out the installed commit. `mise run ext:follow <ref>` writes `follow` into every item (the official catalog when the file is missing), keeping comments, and commits only that file. The desktop app's canary build runs it in each environment it creates (D114). Without `follow`, nothing changes.
+
 ### `fyso-ext-catalog` (no params) → output `catalog`
 
 `framework/scripts/marketplace.cjs json`, run by Dagu (it uses the network, so it is not part of `up`):
@@ -243,20 +253,21 @@ extensions:
 ```ts
 type Marketplace = {
   collectedAt: string
-  catalogs: { source: string; name: string; error?: string }[]
+  catalogs: { source: string; name: string; follow?: string; error?: string }[]
   extensions: {
     id: string; src: string; catalog: string
     name: string; name_i18n?: Record<string,string>
     description: string; description_i18n?: Record<string,string>
     tags: string[]; homepage?: string
-    latest: string | null      // highest version tag; null when the repo has none
+    latest: string | null      // highest version tag; null when the repo has none; the followed ref when `follows` is set
+    follows?: string           // the catalog's `follow`, when the repo has that ref
     installed: boolean; version: string | null; update: boolean
     error?: string             // the repo could not be read
   }[]
 }
 ```
 
-The panel takes `installed`/`version`/`update` from `extensions.json` (always current) and only `latest` from this output.
+The panel takes `installed`/`version`/`update` from `extensions.json` (always current) and only `latest` from this output. For a followed ref, which has no version to compare, it keeps this output's `update` while the installed version is still the one this output read.
 
 ### `fyso-ext-install` (params `ID`, `MODE` = `add` | `update`) → output `result`
 
@@ -453,6 +464,130 @@ silently enable a mode that the gateway cannot enforce.
 The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes Copier
 answers to the panel's install path. The menu bar app uses this path to connect a new
 instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
+
+### Herdr view (slot C, D112)
+
+Herdr has no web view, so an extension may ship a native view for one of its pages. The shell host
+is generic: it contains no extension-specific code and never branches on an extension id.
+
+```text
+extensions/<ext>/herdr/<page>/   a standard Herdr mod folder: mod.json, main.js, locales/, icons/ …
+```
+
+declared in the same page file, next to the panel URL:
+
+```yaml
+# extensions/<ext>/pages/<page>.yaml
+name: Fyso Biz
+url: /extensions/<ext>/panel/index.html
+herdr: herdr/<page>     # optional; relative to extensions/<ext>/, must hold a mod.json
+```
+
+`herdr` must be exactly `herdr/<page>` (the page's own ID) and the folder must contain `mod.json` and
+`main.js`; `extensions.cjs` refuses anything else and lists it in the inventory as `pages[].herdr`.
+The folder is Herdr's own mod format as-is; there is no Fyso UI schema, and no panel (`panel/**`)
+code is reused.
+
+**Install.** The Herdr shell syncs the folder into the Herdr app home as
+`mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: the first 12 hex digits of the SHA-256 of the JSON tuple
+`[environment id, ext, page]`, so environments that install the same extension keep separate copies and
+`sales/ops-board` never shares a folder with `sales-ops/board`; `<ext>-<page>` is only a readable label) whenever it reads the project's
+extensions (every 30 s and when the person opens the page), taking the pages the project's inventory
+(`extensions.cjs`) accepts, so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
+panel's installer all end in the same files. The copy is replaced only when its content differs, and a
+`.fyso-extension.json` marker (`{ext, page, version, project}`) records where it came from. When the
+extension is removed from the project, the shell removes its copies on the next read. Herdr hot-reloads
+mods, so no restart is needed. Pages without `herdr` stay a native stub with *open in the browser*
+(or, once Herdr has a web view, a web tab).
+
+**Opening.** The page's sidebar entry opens the mod as a tab of the environment's space with props:
+
+| Prop | Value |
+|---|---|
+| `ext`, `page` | The extension and page IDs |
+| `project` | `{id, name, folder}` of the environment |
+| `panelUrl` | The panel URL (for links such as `#/extensions/<ext>/<page>`) |
+| `lang` | `es` or `en` |
+| `host` | The command prefix of the host CLI (below), ending in the extension ID |
+
+**The only road to the project is the host CLI.** The view runs
+`exec(host[0], [...host.slice(1), <op>, ...], { cwd: project.folder })` and reads one JSON line:
+
+| Op | Answer |
+|---|---|
+| `access` | `{state: "unmanaged"}` (everything allowed), `{state: "signed-in", capabilities, admin, departments, policy}`, or `{state: "signed-out" \| "no-access" \| "unreachable"}` (everything denied: fail closed) |
+| `api <METHOD> <path> [bodyFile]` | `{status, json?, text?}` of the gateway's answer |
+| `run <dag> <outputKey> [paramsFile] [timeoutSeconds]` | Starts the workflow, waits and answers `{status: "succeeded" \| "failed" \| "timeout" \| "denied" \| "unavailable", id, output?, error?}`; `output` is the parsed value of that Dagu output |
+
+Bodies and workflow parameters (a JSON object) go in a file the view writes under
+`<app home>/data/fyso/tmp/`, never in argv; the host reads and deletes it. Every call travels through
+the gateway with the person's own session, so the gateway's login and the project's access policy
+(`authorize.caddy`) decide it exactly as for the web page. On top of that the host narrows what a view
+may name to its own extension: `/api/ext/<ext>/**`; the workflows the project's inventory lists for
+the extension (`extensions.cjs` `workflows`, matched exactly, so a longer installed id keeps its own
+`ext-<ext>-other-*` files) and the framework's
+`fyso-bots-plan` / `fyso-bots-apply`; `GET /api/panel-access`, `GET /api/omb/bots` and
+`GET /config/project.json`. Anything else exits with an error. The view never receives the
+cookie jar, the extension socket, a token or a decrypted secret.
+
+**The view enforces the same capabilities as the page.** It reads `access` when it opens and every
+30 s, hides what it may not see and shows a locked control with the reason for what it may not do
+(`action:<ext>:*`, `workflow:<dag>:run`, …); the gateway still refuses the request regardless.
+`page:extension:<ext>` is checked by the shell, which hides the entry without it.
+
+Mods are trusted code in Herdr, the same trust level as `connect.cjs` hooks; the host CLI is a
+narrowing and a convenience, not a sandbox for hostile code. Mod runtime limits to keep in mind:
+no `Array.prototype.at`, no `Intl`.
+
+## 10. HTTPS provider (D62)
+
+An extension that terminates TLS for the project declares it in its conf.d file
+(`.config/mise/conf.d/ext-<ext>.toml`):
+
+```toml
+[env]
+FYSO_WEB_SCHEME = "https"
+```
+
+The core then treats `https://<app>.<web_domain>` as the project's addresses
+([web-auth.md](web-auth.md#https-through-a-provider-extension-d62)). The provider:
+
+- delivers every `<app>.<web_domain>` name to `127.0.0.1:$FYSO_HTTP_PORT` (directly or
+  through its own relay) and keeps the `Host` header;
+- serves a certificate browsers and CLI clients trust without configuration;
+- tells the person which `web_domain` to set (`copier update -d web_domain=…`), because
+  that answer belongs to the project;
+- states in its README and its doctor who can reach the addresses (public, peers only,
+  groups). That is the provider administrator's decision, not the project's;
+- is the only provider of the project. Nothing detects a second one yet.
+
+Features that need HTTPS check the scheme, not a particular extension.
+
+### Bearer authorization and native sign-in slots (D113)
+
+Decision: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). A managed-access extension may
+ship two files; `framework/panel/access-api.json` version 3 marks gateways that have both, and an
+extension that uses them should require that version at install.
+
+- **`extensions/<ext>/bearer.caddy`.** In `fyso_login`, a request whose `Authorization` matches
+  `^Bearer [A-Za-z0-9._~+/=-]+$` is decided by this file instead of the web login (Tinyauth). The
+  gateway strips spoofed `Remote-*`, `X-Auth-Request-*`, `X-Original-*` and `X-Forwarded-*`
+  headers first. The file is a `forward_auth` to the extension (`import fyso_ext_forward_auth
+  <id> <uri> { copy_headers Remote-User Remote-Name Remote-Email Remote-Groups }`); a 2xx answer
+  must carry those identity headers, any other status refuses the request. A request that ends
+  without `Remote-User` is answered 401, so without the file every bearer request fails closed.
+  `extensions/*/authorize.caddy` and `panel-access.caddy` run unchanged and still see the
+  `Authorization` header (so the extension can bind its check to the token); it is removed after
+  them, before the request reaches any app. The token is opaque to the core: the extension issues it, binds it to this
+  environment and verifies it. `/mcp` keeps its own route.
+- **`extensions/<ext>/native-sign-in.caddy`.** Imported at panel-site level, outside `fyso_login`
+  and before the panel's `handle` blocks. The extension writes its own `route @matcher { ... }`
+  blocks for its public native paths: `GET /.well-known/fyso-native-sign-in` (discovery), and the
+  token and logout paths the discovery names. Discovery is a JSON document (`version`, `issuer`,
+  `authorization_endpoint`, `client_id`, `scope`, `token_path`, `logout_path`, and optionally
+  `organization`, which a client adds to the authorization request) that a native client such as the
+  Herdr shell uses to sign the person in with PKCE and a loopback redirect. Without the file the
+  discovery path answers 404, which the client reads as "no native sign-in".
 
 ### Proposed policy capability slot
 

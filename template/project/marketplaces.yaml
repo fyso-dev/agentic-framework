@@ -1,3 +1,5 @@
 # Extension catalogs: git repos with a marketplace.yaml at the root (D31).
 # The first catalog that lists an id wins. Add private catalogs below.
+# `- {source: <catalog>, follow: <branch or tag>}` installs and updates that catalog's extensions at
+# that ref of their repos when they have it (`mise run ext:follow <ref>` writes it).
 - gh:fyso-dev/fyso-extensions

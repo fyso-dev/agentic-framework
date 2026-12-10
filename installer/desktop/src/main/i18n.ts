@@ -1,5 +1,7 @@
 // UI copy goes through i18next (AGENTS.md): Spanish by default, English when the system asks
 // for it. The tray labels are built here; the window gets the same resources (preload texts()).
+// The app's own name is never written in a text: {{app}} is the channel's product name (D114),
+// "Fyso" for stable and "Fyso Canary" for canary, so one set of texts serves both apps.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import i18next, { type i18n } from "i18next";
@@ -18,8 +20,13 @@ export function loadResources(localesDir: string): Record<Language, { translatio
   return { es: load("es"), en: load("en") };
 }
 
-export async function createI18n(lng: Language, resources: ReturnType<typeof loadResources>): Promise<i18n> {
+/** The values every text may use: today only {{app}}, the app's name (channel.ts productName). */
+export function textDefaults(productName: string): { app: string } {
+  return { app: productName };
+}
+
+export async function createI18n(lng: Language, resources: ReturnType<typeof loadResources>, productName = "Fyso"): Promise<i18n> {
   const instance = i18next.createInstance();
-  await instance.init({ lng, fallbackLng: "es", resources, interpolation: { escapeValue: false } });
+  await instance.init({ lng, fallbackLng: "es", resources, interpolation: { escapeValue: false, defaultVariables: textDefaults(productName) } });
   return instance;
 }

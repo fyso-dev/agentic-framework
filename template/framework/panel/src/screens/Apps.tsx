@@ -204,7 +204,10 @@ function useMarket(): Market {
   const entries = (catalog.output?.extensions ?? []).map((e): MarketplaceEntry => {
     if (s.extensions.status !== "ok") return e;
     const version = local.get(e.id) ?? null;
-    return { ...e, installed: local.has(e.id), version, update: local.has(e.id) && newer(e.latest, version) };
+    // A followed branch has no version to compare: the catalog read says whether it moved past
+    // the install, as long as the install is still the one it read.
+    const update = e.follows ? e.update && local.has(e.id) && version === e.version : local.has(e.id) && newer(e.latest, version);
+    return { ...e, installed: local.has(e.id), version, update };
   });
   const onInstall = async (entry: MarketplaceEntry) => {
     setTarget(entry.id);

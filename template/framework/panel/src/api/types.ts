@@ -53,7 +53,7 @@ export type ExtensionSecret = {
 export type ExtensionPageBadge = { dagu_runs: { status: "waiting"; labels: string[] }; warn_labels?: string[]; attention?: boolean };
 /** Listed only while GET `url` (the extension's own API) answers `{[field]: true}` (D95). */
 export type ExtensionPageVisibility = { url: string; field: string };
-export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; topbar?:true; visible?:ExtensionPageVisibility};
+export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; topbar?:true; visible?:ExtensionPageVisibility; herdr?:string};
 
 export type Extension = {
   id: string;
@@ -84,8 +84,10 @@ export type MarketplaceEntry = {
   description_i18n?: Record<string, string>;
   tags: string[];
   homepage?: string;
-  /** Highest version tag of the extension repo, read live. */
+  /** Highest version tag of the extension repo, read live; the followed ref when `follows` is set. */
   latest: string | null;
+  /** The branch or tag its catalog follows (project/marketplaces.yaml `follow`), when the repo has it. */
+  follows?: string;
   installed: boolean;
   /** Installed version (`_commit`), when installed. */
   version: string | null;
@@ -96,7 +98,7 @@ export type MarketplaceEntry = {
 
 export type Marketplace = {
   collectedAt: string;
-  catalogs: { source: string; name: string; error?: string; errorCode?: "githubAccess" }[];
+  catalogs: { source: string; name: string; follow?: string; error?: string; errorCode?: "githubAccess" }[];
   extensions: MarketplaceEntry[];
 };
 
