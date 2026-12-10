@@ -10,8 +10,8 @@
 // through redact() line by line, so a credential echoed by the CLI never reaches Dagu's logs.
 // `${DAG_RUN_ARTIFACTS_DIR}/accounts/<step>.json` records {"v":1,"step","account","engine"}.
 //
-// An empty value after a `--flag` in the command drops the pair, as harness.run drops empty keys
-// (`--model ""` when MODEL is empty).
+// `--model ""` in the command (MODEL left empty) is dropped, as harness.run drops empty keys; any
+// other empty value is passed through.
 // Without project/accounts.yaml the command runs with the inherited environment and nothing is written.
 // Windows: secret accounts are not supported for workflow steps yet; the step runs on the current login.
 'use strict';
@@ -49,7 +49,7 @@ function parseArgs(argv, env = {}) {
   if (!STEP.test(step) || step.includes('..')) throw new Error('the step id must be letters, digits, ".", "_" or "-"');
   const raw = rest.slice(i + 1), command = [];
   for (let j = 0; j < raw.length; j++) {
-    if (/^--[^=]+$/.test(raw[j]) && raw[j + 1] === '') { j++; continue; }
+    if (raw[j] === '--model' && raw[j + 1] === '') { j++; continue; }
     command.push(raw[j]);
   }
   if (!command.length) throw new Error('no command after --');

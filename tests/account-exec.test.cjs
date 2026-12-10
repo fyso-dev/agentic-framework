@@ -192,3 +192,18 @@ test('arguments: engine, step and command; an empty --flag value is dropped as h
   assert.throws(() => parseArgs(['claude', '--step', '../x', '--', 'x']), /step/);
   assert.throws(() => parseArgs(['claude']), /command/);
 });
+
+test('a selected secret missing from the secrets file is skipped: the step runs on the next account', () => {
+  const root = tmp(), data = path.join(root, '.data');
+  fs.mkdirSync(path.join(root, 'project'));
+  fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), TOKEN_YAML);
+  const secrets = {names: () => ['OTHER'], get: () => undefined};
+  const p = prepare({engine: 'claude', root, dataDir: data, env: {}, secrets, platform: 'linux'});
+  assert.equal(p.account, 'claude-default');
+  assert.ok(p.notes.some(n => /claude-team/.test(n) && /TEAM_TOKEN/.test(n)), p.notes.join('\n'));
+});
+
+test('only an empty --model is dropped; other empty values are passed through', () => {
+  assert.deepEqual(parseArgs(['claude', '--', 'claude', '--append-system-prompt', '', '--model', '', '-p', 'x']).command,
+    ['claude', '--append-system-prompt', '', '-p', 'x']);
+});

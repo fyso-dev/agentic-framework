@@ -35,6 +35,8 @@ function project(yamlText) {
 }
 const store = map => ({get: n => map[n], names: () => Object.keys(map)});
 const none = store({});
+// A secrets file that also holds the local SAMPLE secret (a store listing names validates local secrets).
+const bizStore = map => store({ACCOUNT_CLAUDE_TEAM_TOKEN: 'tok', ...map});
 const shared = (name, obj) => ({[name]: typeof obj === 'string' ? obj : JSON.stringify(obj)});
 const byId = r => Object.fromEntries(r.accounts.map(a => [a.id, a]));
 
@@ -85,7 +87,7 @@ test('rejects duplicate ids and ids not matching the pattern', () => {
 });
 
 test('biz shared accounts are merged with priority biz.priority + own/1000', () => {
-  const s = store({
+  const s = bizStore({
     ...shared('ACCOUNT_SHARED_TEAM', {id: 'org-claude', engine: 'claude', kind: 'subscription', priority: 7, cap: {weekly: 70}, credential: 'sk-ant-oat-SECRETVALUE'}),
     ...shared('ACCOUNT_SHARED_CX', {id: 'org-codex', engine: 'codex', kind: 'api', priority: 2, cap: {monthlyUsd: 50}, credential: 'sk-SECRETVALUE2'}),
     OTHER: 'x',
@@ -98,21 +100,21 @@ test('biz shared accounts are merged with priority biz.priority + own/1000', () 
 });
 
 test('biz.use false disables shared accounts; missing biz block defaults to use=true, priority 100', () => {
-  const s = store(shared('ACCOUNT_SHARED_A', {id: 'org-a', engine: 'claude', kind: 'subscription', priority: 0, credential: 'tok'}));
+  const s = bizStore(shared('ACCOUNT_SHARED_A', {id: 'org-a', engine: 'claude', kind: 'subscription', priority: 0, credential: 'tok'}));
   assert.equal(byId(load({root: project(SAMPLE.replace('use: true', 'use: false')), secrets: s}))['org-a'], undefined);
   const r = load({root: project('accounts: []\n'), secrets: s});
   assert.equal(byId(r)['org-a'].priority, 100);
 });
 
 test('rejects biz codex subscription', () => {
-  const s = store(shared('ACCOUNT_SHARED_X', {id: 'org-cx', engine: 'codex', kind: 'subscription', priority: 1, credential: 'tok'}));
+  const s = bizStore(shared('ACCOUNT_SHARED_X', {id: 'org-cx', engine: 'codex', kind: 'subscription', priority: 1, credential: 'tok'}));
   const r = load({root: project(SAMPLE), secrets: s});
   assert.ok(r.errors.includes('shared codex accounts must be API keys'));
   assert.equal(byId(r)['org-cx'], undefined);
 });
 
 test('biz secret with invalid JSON names the secret, never its value', () => {
-  const s = store({ACCOUNT_SHARED_BAD: 'sk-LEAKME {not json'});
+  const s = bizStore({ACCOUNT_SHARED_BAD: 'sk-LEAKME {not json'});
   const r = load({root: project(SAMPLE), secrets: s});
   assert.equal(r.errors.length, 1);
   assert.match(r.errors[0], /ACCOUNT_SHARED_BAD/);
@@ -120,7 +122,7 @@ test('biz secret with invalid JSON names the secret, never its value', () => {
 });
 
 test('biz account validation errors never contain the credential', () => {
-  const s = store({
+  const s = bizStore({
     ...shared('ACCOUNT_SHARED_A', {id: 'BAD ID', engine: 'claude', kind: 'subscription', priority: 1, credential: 'sk-LEAKME'}),
     ...shared('ACCOUNT_SHARED_B', {id: 'org-b', engine: 'claude', kind: 'api', priority: 1, credential: 'sk-LEAKME'}),
     ...shared('ACCOUNT_SHARED_C', {id: 'claude-main', engine: 'claude', kind: 'subscription', priority: 1, credential: 'sk-LEAKME'}),
@@ -132,7 +134,7 @@ test('biz account validation errors never contain the credential', () => {
 
 test('a secret store whose get() throws becomes a per-secret error; other accounts still load', () => {
   const s = {
-    names: () => ['ACCOUNT_SHARED_BOOM', 'ACCOUNT_SHARED_OK'],
+    names: () => ['ACCOUNT_CLAUDE_TEAM_TOKEN', 'ACCOUNT_SHARED_BOOM', 'ACCOUNT_SHARED_OK'],
     get: n => { if (n === 'ACCOUNT_SHARED_BOOM') throw new Error('decrypt failed for sk-LEAKME'); return JSON.stringify({id: 'org-ok', engine: 'claude', kind: 'subscription', priority: 1, credential: 't'}); },
   };
   const r = load({root: project(SAMPLE), secrets: s});
@@ -144,20 +146,20 @@ test('a secret store whose get() throws becomes a per-secret error; other accoun
 
 test('a biz account own priority must be an integer from 0 to 999', () => {
   for (const p of [-1, 1000, 1.5, '5']) {
-    const s = store(shared('ACCOUNT_SHARED_P', {id: 'org-p', engine: 'claude', kind: 'subscription', priority: p, credential: 't'}));
+    const s = bizStore(shared('ACCOUNT_SHARED_P', {id: 'org-p', engine: 'claude', kind: 'subscription', priority: p, credential: 't'}));
     const r = load({root: project(SAMPLE), secrets: s});
     assert.equal(r.errors.length, 1, `priority ${p}`);
     assert.match(r.errors[0], /ACCOUNT_SHARED_P.*priority/);
     assert.equal(byId(r)['org-p'], undefined);
   }
   for (const p of [0, 999]) {
-    const s = store(shared('ACCOUNT_SHARED_P', {id: 'org-p', engine: 'claude', kind: 'subscription', priority: p, credential: 't'}));
+    const s = bizStore(shared('ACCOUNT_SHARED_P', {id: 'org-p', engine: 'claude', kind: 'subscription', priority: p, credential: 't'}));
     assert.deepEqual(load({root: project(SAMPLE), secrets: s}).errors, []);
   }
 });
 
 test('a biz account without a priority field defaults its own priority to 0', () => {
-  const s = store(shared('ACCOUNT_SHARED_N', {id: 'org-n', engine: 'claude', kind: 'subscription', credential: 't'}));
+  const s = bizStore(shared('ACCOUNT_SHARED_N', {id: 'org-n', engine: 'claude', kind: 'subscription', credential: 't'}));
   const r = load({root: project(SAMPLE), secrets: s});
   assert.deepEqual(r.errors, []);
   assert.equal(byId(r)['org-n'].priority, 100);
@@ -238,7 +240,7 @@ test('fallback considers only signed-in accounts', () => {
 });
 
 test('biz accounts sort after local at biz.priority', () => {
-  const s = store(shared('ACCOUNT_SHARED_Z', {id: 'org-z', engine: 'claude', kind: 'subscription', priority: 1, credential: 't'}));
+  const s = bizStore(shared('ACCOUNT_SHARED_Z', {id: 'org-z', engine: 'claude', kind: 'subscription', priority: 1, credential: 't'}));
   const loaded = load({root: project(SAMPLE), secrets: s});
   const r = order(loaded.accounts, 'claude', {usage: {}});
   assert.deepEqual(ids(r.ordered), ['claude-default', 'claude-main', 'claude-team', 'org-z']);
@@ -380,4 +382,17 @@ test('state.json meta carries only non-secret account facts', async () => {
   const text = require('node:fs').readFileSync(require('node:path').join(dir, 'accounts', 'state.json'), 'utf8');
   assert.equal(text.includes('sk-LEAK') || text.includes('SECRET_NAME_X'), false);
   assert.deepEqual(JSON.parse(text).meta, {'biz-a': {engine: 'claude', kind: 'subscription', origin: 'biz', priority: 100, cap: {weekly: 90}}});
+});
+
+test('a local secret account whose secret is not in the store is rejected, naming the secret only', () => {
+  const root = project(SAMPLE);
+  const r = load({root, secrets: store({OTHER: 'sk-other-VALUE'})});
+  assert.equal(byId(r)['claude-team'], undefined);
+  assert.ok(r.errors.some(e => /claude-team/.test(e) && /ACCOUNT_CLAUDE_TEAM_TOKEN/.test(e)), r.errors.join('\n'));
+  assert.doesNotMatch(r.errors.join('\n'), /VALUE/);
+  assert.ok(byId(r)['claude-main'], 'the other accounts still load');
+  // A store that lists the secret keeps it; a provider listing no names (or none at all) does not validate.
+  assert.ok(byId(load({root, secrets: store({ACCOUNT_CLAUDE_TEAM_TOKEN: 'x'})}))['claude-team']);
+  assert.ok(byId(load({root, secrets: none}))['claude-team']);
+  assert.ok(byId(load({root}))['claude-team']);
 });

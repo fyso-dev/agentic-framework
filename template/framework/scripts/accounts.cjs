@@ -96,11 +96,18 @@ function load({root, secrets} = {}) {
   catch (e) { return {accounts: [], errors: [`project/accounts.yaml is not valid YAML: ${String(e.message).split('\n')[0]}`]}; }
   if (!isObj(doc)) return {accounts: [], errors: ['project/accounts.yaml must be a mapping']};
   if (doc.accounts != null && !Array.isArray(doc.accounts)) errors.push('accounts must be a list');
+  // A store that lists its names (secrets.enc.yaml) rejects a local secret it does not hold, so bots and
+  // workflow steps both skip the account. No store, or one listing nothing (monitoring), does not check.
+  let listed = null;
+  try { if (secrets && typeof secrets.names === 'function') { const n = secrets.names(); if (Array.isArray(n) && n.length) listed = new Set(n); } }
+  catch { /* unreadable store: the Biz pass below reports it */ }
 
   for (const raw of Array.isArray(doc.accounts) ? doc.accounts : []) {
     const r = localAccount(raw);
     if (r.error) { errors.push(r.error); continue; }
     if (seen.has(r.account.id)) { errors.push(`duplicate account id ${r.account.id}`); continue; }
+    const c = r.account.credential;
+    if (listed && c.type === 'secret' && !listed.has(c.name)) { errors.push(`account ${r.account.id}: secret ${c.name} is not in secrets.enc.yaml`); continue; }
     seen.add(r.account.id);
     accounts.push(r.account);
   }
