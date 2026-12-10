@@ -24,7 +24,7 @@ const REDACTED = '[redacted: absolute path removed]';
 // Characters that continue a path token once PATTERN has matched its root. Sticky, so it
 // is matched in place at lastIndex instead of on a fresh slice of the rest of the line.
 const CONTINUATION = /[A-Za-z0-9._\-/]+/y;
-// A Windows root (`C:\Users\`) opens with a letter the continuation would swallow, which
+// A Windows root (a drive letter, colon and backslash, then the users folder) opens with a letter the continuation would swallow, which
 // would hide the root from the next scan: stop right before such a letter instead.
 const ROOT_AT = new RegExp(PATTERN, 'y');
 const continuationEnd = (text, from) => {
