@@ -444,6 +444,43 @@ test("Biz: an extension step that failed with the extension installed resumes wi
   assert.deepEqual((await readRegistry(h.data)).environments[0]?.origin, BIZ_ORIGIN);
 });
 
+test("D114: a canary environment follows its extension ref after install.py and before the Biz extension; stable runs nothing", async () => {
+  const order: string[] = [];
+  const b = bring(0);
+  const connect = b.value.connect;
+  const value: Bring = { ...b.value, connect: async (folder, log) => (order.push("connect"), connect(folder, log)) };
+  const h = await harness("done", { takeBring: () => value, follow: async (place) => (order.push(`follow ${place.folder}`), 0) });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  await h.waitFor("done");
+  assert.deepEqual(order, [`follow ${join(h.projects, "fake-project")}`, "connect"]);
+
+  // A failed follow is logged and the environment is still created (its extensions follow releases).
+  const failing = await harness("done", { follow: async () => 1 });
+  await failing.creator.command({ kind: "start", origin: "local", form });
+  await failing.waitFor("done");
+  assert.match(await logText(failing.data), /ext:follow failed \(exit 1\)/);
+
+  const stable = await harness("done");
+  await stable.creator.command({ kind: "start", origin: "local", form });
+  await stable.waitFor("done");
+  assert.doesNotMatch(await logText(stable.data), /ext:follow/);
+});
+
+test("D114: resuming a canary environment follows its ref again before `up`", async () => {
+  const b = bring(1);
+  let installed = false;
+  const follows: string[] = [];
+  const h = await harness("done", { takeBring: () => b.value, extensionInstalled: async () => installed, follow: async (place) => (follows.push(place.folder), 0) });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  await h.waitFor("partial");
+  installed = true;
+  await h.creator.init();
+  await h.creator.command({ kind: "resume" });
+  await h.waitFor("done");
+  const folder = join(h.projects, "fake-project");
+  assert.deepEqual(follows, [folder, folder]);
+});
+
 test("Biz: removing a partial install revokes the grant it holds before the trash", async () => {
   const b = bring(1);
   const forgotten: string[] = [];

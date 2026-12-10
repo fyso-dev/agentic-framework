@@ -11,14 +11,15 @@ export const REGISTRY_FILE = "environments.json";
 
 /**
  * The app's data folder. FYSO_HOME overrides it (tests, live checks). Otherwise it is the
- * folder Electron names userData for an app called "Fyso"; on macOS that is also the Swift
- * app's folder, which holds the legacy projects.tsv and current files.
+ * folder Electron names userData for the app: "Fyso" for stable, "Fyso Canary" for canary
+ * (`folder`, the channel's dataFolder, src/shared/channel.ts). On macOS stable's is also the
+ * Swift app's folder, which holds the legacy projects.tsv and current files; canary's never does.
  */
-export function appDataDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = homedir()): string {
+export function appDataDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = homedir(), folder = "Fyso"): string {
   if (env.FYSO_HOME) return env.FYSO_HOME;
-  if (platform === "darwin") return join(home, "Library", "Application Support", "Fyso");
-  if (platform === "win32") return join(env.APPDATA || join(home, "AppData", "Roaming"), "Fyso");
-  return join(env.XDG_CONFIG_HOME || join(home, ".config"), "Fyso");
+  if (platform === "darwin") return join(home, "Library", "Application Support", folder);
+  if (platform === "win32") return join(env.APPDATA || join(home, "AppData", "Roaming"), folder);
+  return join(env.XDG_CONFIG_HOME || join(home, ".config"), folder);
 }
 
 export function newEnvironmentId(): EnvironmentId {

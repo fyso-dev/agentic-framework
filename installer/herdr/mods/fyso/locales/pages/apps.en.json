@@ -1,0 +1,18 @@
+{
+  "apps.subtitle": "Everything that runs in the project",
+  "apps.framework": "Framework",
+  "apps.project": "Project",
+  "apps.extension": "Extension apps",
+  "apps.open": "Open",
+  "apps.off": "Off",
+  "apps.downFlag": "Not responding",
+  "apps.health.ok": "Running",
+  "apps.health.down": "Down",
+  "apps.health.unknown": "Not checked",
+  "apps.health.off": "Off",
+  "apps.loadError": "apps.json could not be read.",
+  "apps.add": "Create a project app",
+  "apps.addHint": "Copy the template and it turns on from project/apps.",
+  "apps.addCopy": "Copy command",
+  "apps.browserNote": "Apps are web pages: they open in the browser until Herdr has web tabs."
+}

@@ -41,13 +41,22 @@ export const PUBLISHED_SOURCE = "gh:fyso-dev/agentic-framework";
 
 /**
  * Where install.py takes the framework from. FYSO_SOURCE and FYSO_REF are the Qt wizard's own
- * overrides for isolated validation (installer/qt/README.md); without them, the published repo.
+ * overrides for isolated validation (installer/qt/README.md); without them, the published repo
+ * at `main`, or, for a canary build, at the exact commit it was built from (`pinnedRef`, D114).
  */
-export function installSource(env: NodeJS.ProcessEnv): InstallSource {
+export function installSource(env: NodeJS.ProcessEnv, pinnedRef: string | null = null): InstallSource {
+  const published = pinnedRef ?? "main";
   const source = env.FYSO_SOURCE?.trim() || PUBLISHED_SOURCE;
-  const ref = env.FYSO_REF?.trim() || "main";
-  return { source, ref, dev: source !== PUBLISHED_SOURCE || ref !== "main" };
+  const ref = env.FYSO_REF?.trim() || published;
+  return { source, ref, dev: source !== PUBLISHED_SOURCE || ref !== published };
 }
+
+/**
+ * What only a canary install sends install.py (D114): where it looks for a free port block when
+ * none is typed, [first, end) in steps of 20, and its own state folder under XDG_STATE_HOME, so
+ * neither app's projects.txt lists the other's environments. Stable sends neither.
+ */
+export type InstallChannel = { readonly portRange: readonly [number, number]; readonly stateFolder: string };
 
 const LINE_BREAKS = /[\r\n\0]/;
 
@@ -94,6 +103,7 @@ export type RequestContext = {
   readonly excludedPorts: readonly number[];
   /** Windows: install.py runs in WSL, so it refuses a folder on a Windows drive (/mnt/c/...). */
   readonly wsl?: boolean;
+  readonly channel?: InstallChannel | null;
 };
 
 /** The request line for `install.py --watch-stdin`: one JSON object and a newline. */
@@ -111,6 +121,7 @@ export function requestLine(form: CreateForm, context: RequestContext): string {
     excluded_ports: context.excludedPorts,
     events: true,
     ...(context.wsl ? { wsl: true } : {}),
+    ...(context.channel ? { port_range: [...context.channel.portRange], state: context.channel.stateFolder } : {}),
   };
   return JSON.stringify(request) + "\n";
 }

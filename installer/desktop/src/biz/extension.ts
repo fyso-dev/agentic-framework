@@ -9,8 +9,10 @@ import { PRODUCTION_BIZ, type BizUrl } from "./origin.ts";
 
 /**
  * Where the extension comes from. Production: the public catalog id `biz` (the panel's own
- * install path, one commit). FYSO_EXT_BIZ_SOURCE, for development, names a local fyso-ext-biz
- * checkout; its committed HEAD is installed.
+ * install path, one commit), at the ref the project's catalogs resolve: the latest release, or,
+ * in an environment of a canary build (D114), the ref it follows (`ext:follow`, fyso-ext-biz's
+ * `canary` branch). FYSO_EXT_BIZ_SOURCE, for development, names a local fyso-ext-biz checkout;
+ * its committed HEAD is installed.
  */
 export type ExtensionSource = { readonly kind: "catalog" } | { readonly kind: "checkout"; readonly path: string };
 
@@ -89,4 +91,12 @@ export async function revokeGrantFile(folder: string, origin: BizUrl, revokeGran
   } catch {
     return false;
   }
+}
+
+/**
+ * The `mise` arguments that make a new environment's catalogs follow `ref` (D114): its extensions
+ * then install and update at that branch or tag of their repos (ext.cjs follow, one commit).
+ */
+export function followArgs(ref: string): string[] {
+  return ["run", "ext:follow", ref];
 }
