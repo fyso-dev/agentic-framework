@@ -131,12 +131,12 @@ test('redacts a home root that starts right after a stripped tmp root, so the jo
   const root=fixture();
   try{
     withCwd(root,()=>{
-      const tmpRoot='/private/'+'tmp/', varFolders='/var/'+'folders/';
+      const tmpRoot='/private/'+'tmp/', varFolders='/var/'+'folders/', homeRoot='/'+'home/';
       const file='state/memory/TestBot/memory/log/2026-12-08.md';
       writeLog(root,file,[
         `linux: ${tmpRoot}home/someone/project`,
         `mac: ${tmpRoot}Users/someone/project and ${varFolders}Users/someone`,
-        `nested: ${'/'+'home/'}someone/home/other/x`,
+        `nested: ${homeRoot}someone${homeRoot}other/x`,
       ].join('\n')+'\n');
       execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
       assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
