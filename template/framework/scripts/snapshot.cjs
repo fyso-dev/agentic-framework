@@ -41,8 +41,16 @@ function commitSnapshot(env) {
     node(['framework/scripts/bot-versioning.cjs']);
     console.log('no changes');
   };
+  const gitleaksPasses = () => run('gitleaks', ['git', '--staged', '--no-banner', '--redact', '.'], {check: false, out: 2}) === 0;
+  const reject = () => {
+    run('git', ['reset', '-q', '--', ...PATHS]);
+    throw new Failure('snapshot checks failed; nothing was committed (see the log above)');
+  };
   run('git', ['add', '-A', '--', ...PATHS]);
   if (noChanges()) return finishUnchanged();
+  // Scan the index as staged first: redaction below can swallow the label that makes a
+  // generic credential recognizable (`<path>/api_key=<value>`) while leaving its value.
+  if (!gitleaksPasses()) return reject();
   // A bot's memory log mirrors its own chat verbatim, so a machine-specific path quoted
   // there as prose (an error message, a relayed shell command) is not a leak the way the
   // same text in source would be. Redact it here, after staging and before the gate below,
@@ -51,12 +59,7 @@ function commitSnapshot(env) {
   for (const file of redactStagedMemoryLogs(env)) console.log(`redacted machine-specific path in ${file}`);
   // Redaction can bring a re-synced log back to exactly what HEAD has.
   if (noChanges()) return finishUnchanged();
-  const scanned = run('gitleaks', ['git', '--staged', '--no-banner', '--redact', '.'], {check: false, out: 2}) === 0 &&
-    node(['framework/scripts/check-paths.cjs', ...PATHS], {check: false, out: 2}) === 0;
-  if (!scanned) {
-    run('git', ['reset', '-q', '--', ...PATHS]);
-    throw new Failure('snapshot checks failed; nothing was committed (see the log above)');
-  }
+  if (!gitleaksPasses() || node(['framework/scripts/check-paths.cjs', ...PATHS], {check: false, out: 2}) !== 0) return reject();
   run('git', ['commit', '-q', '-m', `snapshot: ${new Date().toISOString().slice(0, 16)}Z`, '--', ...PATHS]);
   if (run('git', ['remote'], {capture: true}).trim() && run('git', ['push', '-q'], {check: false}) !== 0) {
     console.error('warning: push failed; the commit stays local');
