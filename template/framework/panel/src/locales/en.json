@@ -1076,5 +1076,22 @@
     "versionTip": "Installed template commit",
     "done": "Updated {{from}} → {{to}} (commit {{commit}}). If the project's services changed, restart the project.",
     "current": "Already up to date ({{to}})."
+  },
+  "agents": {
+    "section": "Agents",
+    "all": "See all",
+    "allCount_one": "See all ({{count}})",
+    "allCount_other": "See all ({{count}})",
+    "state": {
+      "blocked": "Needs you",
+      "working": "Working",
+      "waiting": "Waiting for the team",
+      "idle": "Available"
+    },
+    "missing": "This agent is no longer in the project or you have no access to it.",
+    "settings": "Settings",
+    "pickHint": "The project's agent chat is open. Pick {{name}} in its list to continue the conversation.",
+    "frameTitle": "Conversation with {{name}}",
+    "noEmbed": "This project's agent chat cannot open inside the panel."
   }
 }

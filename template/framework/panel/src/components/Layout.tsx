@@ -15,6 +15,7 @@ import { desktopHost } from "../lib/desktopHost";
 import markUrl from "../assets/brand/fyso-mark.png";
 import markWhiteUrl from "../assets/brand/fyso-mark-white.png";
 import { HostSwitcher, InstanceSwitcher } from "./InstanceSwitcher";
+import { AgentMenuList, AgentNavSection } from "./AgentNav";
 
 export type ThemeProps = { theme: Theme; toggleTheme: () => void };
 
@@ -73,7 +74,7 @@ function ThemeButton({ theme, toggleTheme }: ThemeProps) {
   );
 }
 
-function MoreMenu(props: ThemeProps) {
+function MoreMenu(props: ThemeProps & { agents: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -96,6 +97,7 @@ function MoreMenu(props: ThemeProps) {
       </button>
       {open && (
         <div className="menu">
+          {props.agents && <AgentMenuList onPick={() => setOpen(false)} />}
           <div className="menu-row">
             <span className="label">{t("top.language")}</span>
             <LangSwitch />
@@ -202,7 +204,7 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
         </External>
       ))}
       <SessionMenu />
-      <MoreMenu {...props} />
+      <MoreMenu {...props} agents={props.visible("app:omb")} />
     </header>
   );
 }
@@ -230,6 +232,7 @@ const extensionItems = (extensions:Extension[],lang:string,shown:(ext:string,pag
   };
 }));
 function section(r:Route) {
+  if(r.name === "agent")return `agent:${r.id}`;
   if(r.name === "extension")return `extension:${r.extensionId}:${r.pageId}`;
   if(r.name === "app")return `app:${r.id}`;
   return r.name === "bot" ? "bots" : r.name;
@@ -286,6 +289,8 @@ export function SideNav({ route, collapsed, visible, showMcp }: { route: Route; 
           </a>
         );
       })}
+      {/* Agents are OpenMausBot conversations: shown only with the app:omb permission (D112). */}
+      {visible("app:omb") && <AgentNavSection route={route} collapsed={collapsed} />}
     </nav>
   );
 }
