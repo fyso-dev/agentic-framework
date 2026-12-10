@@ -2,8 +2,8 @@
 // Herdr has no port forwarding, so a small detached supervisor keeps
 //   ssh -N -L <private dir>/s:127.0.0.1:<gateway port> <target>
 // and restarts it when it drops. The local end is a Unix socket, not a TCP port: it lives in a
-// directory only this user can enter (`mkdtemp`, 0700), so no other process can listen where a request
-// is sent. Once the ssh that holds it is gone, a connection there is refused instead of reaching a
+// directory only this user can enter (`mkdtemp`, 0700), under a parent no other user can replace
+// entries of (`trustedDir`), so no other process can listen where a request is sent. Once the ssh that holds it is gone, a connection there is refused instead of reaching a
 // process that took a released port, and a request in flight fails with the ssh connection that
 // carries it. The socket is published only once this ssh has bound it (`-v`: "Local forwarding
 // listening on path <p>" followed by "Entering interactive session.", see `forwardListening`),
@@ -15,10 +15,10 @@
 //   node tunnel.mjs serve <home> <id> <target> <remote port>     (started by ensureTunnel)
 //   node tunnel.mjs stop <home> <id>
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 process.umask(0o077);
@@ -56,13 +56,62 @@ function sshSocketPath(socket) {
 }
 
 /**
- * A new private directory for one supervisor's local socket: `mkdtemp` creates it (mode 0700, a name
- * nobody can claim first) under the system temp dir, or under `/tmp` when the TMPDIR socket path would
- * be one ssh rejects or rewrites (too long, `:`, whitespace, `%` or `\`). The private directory keeps the isolation either way.
+ * The real path of `dir` when no other user can replace its entries, or null. Every directory from
+ * `/` down must belong to this user or root and be writable by nobody else, or carry the sticky bit
+ * (like `/tmp`): in a directory others may write without it, another user can rename the private
+ * directory away and put their own (with their own listener) at the same path after it was checked.
+ * On macOS none of them may carry an ACL that allows anything (`aclGrants`).
  */
-export function tunnelSocketDir(base = tmpdir()) {
+export function trustedDir(dir) {
+  try {
+    const real = realpathSync(dir);
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    let current = parse(real).root;
+    const chain = [];
+    for (const part of ["", ...real.slice(current.length).split(sep).filter(Boolean)]) {
+      current = part ? join(current, part) : current;
+      const st = lstatSync(current);
+      if (!st.isDirectory()) return null;
+      if (uid !== null && st.uid !== uid && st.uid !== 0) return null;
+      if ((st.mode & 0o022) !== 0 && (st.mode & 0o1000) === 0) return null;
+      chain.push(current);
+    }
+    return aclGrants(chain) ? null : real;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether any of `dirs` carries an ACL entry that allows something (macOS only). The mode bits above
+ * say nothing about ACLs: an `allow add_file,delete_child` entry lets another user replace entries of
+ * a directory whose mode looks private. Any allow entry is refused rather than interpreted; deny-only
+ * ACLs (like the home directory's `everyone deny delete`) narrow access and are fine. `ls -e` is the
+ * system's own ACL reader; when it cannot answer, the directory is not trusted.
+ */
+export function aclGrants(dirs, platform = process.platform) {
+  if (platform !== "darwin" || dirs.length === 0) return false;
+  try {
+    const out = execFileSync("/bin/ls", ["-lde", "--", ...dirs], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } });
+    return /^\s*\d+: \S+ allow /m.test(out);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * A new private directory for one supervisor's local socket: `mkdtemp` creates it (mode 0700, a name
+ * nobody can claim first) under the real path of the system temp dir, or under `/tmp` when the temp
+ * dir is not trusted (`trustedDir`: another user could replace its entries) or its socket path would
+ * be one ssh rejects or rewrites (too long, `:`, whitespace, `%` or `\`). The private directory keeps
+ * the isolation either way; with no trusted parent there is no tunnel.
+ */
+export function tunnelSocketDir(base = tmpdir(), fallback = SHORT_TMP) {
   // mkdtemp appends six characters to the prefix.
-  const parent = sshSocketPath(join(base, `${SOCKET_PREFIX}XXXXXX`, SOCKET_NAME)) ? base : SHORT_TMP;
+  const usable = (dir) => dir && sshSocketPath(join(dir, `${SOCKET_PREFIX}XXXXXX`, SOCKET_NAME));
+  let parent = trustedDir(base);
+  if (!usable(parent)) parent = trustedDir(fallback);
+  if (!usable(parent)) throw new Error("socket parent");
   const socket = join(mkdtempSync(join(parent, SOCKET_PREFIX)), SOCKET_NAME);
   if (!sshSocketPath(socket)) {
     rmSync(dirname(socket), { recursive: true, force: true });
@@ -73,13 +122,15 @@ export function tunnelSocketDir(base = tmpdir()) {
 
 /**
  * Whether `socket` is a local end a request may use: an absolute path named like ours, in a
- * directory this user owns and nobody else can enter, so only this user's ssh can listen there.
+ * directory this user owns and nobody else can enter (no ACL grants either), inside a parent nobody else can replace
+ * entries of (`trustedDir`), so only this user's ssh can listen there.
  */
 export function privateSocket(socket) {
   if (typeof socket !== "string" || !isAbsolute(socket) || basename(socket) !== SOCKET_NAME) return false;
   try {
     const dir = lstatSync(dirname(socket));
-    return dir.isDirectory() && (dir.mode & 0o077) === 0 && (typeof process.getuid !== "function" || dir.uid === process.getuid());
+    return dir.isDirectory() && (dir.mode & 0o077) === 0 && (typeof process.getuid !== "function" || dir.uid === process.getuid())
+      && trustedDir(dirname(dirname(socket))) !== null && !aclGrants([dirname(socket)]);
   } catch {
     return false;
   }
