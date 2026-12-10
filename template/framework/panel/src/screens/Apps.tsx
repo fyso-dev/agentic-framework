@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { DAGS, type App, type ExtInstallResult, type UpdateResult, type Extension, type Health, type Marketplace as Catalog, type MarketplaceEntry } from "../api/types";
 import { ActionButton, ActionError, ActionStatus } from "../components/Action";
 import {
-  AppIcon, IconApps, IconArrowUpRight, IconCheck, IconDownload, IconExternal, IconFlow, IconInfo, IconLayers,
+  AppIcon, IconApps, IconArrowUpRight, IconCheck, IconChevronDown, IconChevronUp, IconPin, IconDownload, IconExternal, IconFlow, IconInfo, IconLayers,
   IconLock, IconLockOpen, IconPlug, IconPlus, IconPuzzle, IconRefresh, IconSearch, IconTerminal, IconTrash, Spinner,
 } from "../components/Icons";
 import { ExtensionSetup } from "../components/ExtensionSetup";
@@ -19,6 +19,7 @@ import { CopyLine } from "../components/ui";
 import { SkillsTab } from "./Skills";
 import { useCapability, usePageAccess } from "../lib/access";
 import { localized } from "../lib/i18n";
+import { usePins } from "../lib/pins";
 import { go, href, type AppsTab } from "../lib/router";
 import { useDaguAction, type Action } from "../lib/useDaguAction";
 import { useStore } from "../store";
@@ -47,6 +48,37 @@ function newer(latest: string | null, current: string | null): boolean {
 }
 
 // ── Open ────────────────────────────────────────────────────────────────────
+
+/** "Show in menu" for one app, and its place among the pinned apps (Move up / Move down). */
+function PinControls({ app }: { app: App }) {
+  const { t, i18n } = useTranslation();
+  const pins = usePins();
+  if (!pins.canEdit || !pins.pinnable(app.id)) return null;
+  const on = pins.pinned(app.id);
+  const order = pins.apps.findIndex((item) => item.id === app.id);
+  const name = localized(i18n.language, app.name, app.name_i18n);
+  return (
+    <div className="ap-pin">
+      <button type="button" className="ap-pin-toggle" aria-pressed={on} disabled={pins.saving} onClick={() => pins.toggle(app.id)}>
+        <IconPin size={15} />
+        <span>{t("apps.pin.show")}</span>
+        <span className="sr-only">: {name}</span>
+      </button>
+      {on && (
+        <span className="ap-pin-order">
+          <button type="button" className="icon-btn tip-r" disabled={pins.saving || order <= 0} onClick={() => pins.move(app.id, -1)}
+                  aria-label={t("apps.pin.up", { name })} data-tip={t("apps.pin.upShort")}>
+            <IconChevronUp size={15} />
+          </button>
+          <button type="button" className="icon-btn tip-r" disabled={pins.saving || order < 0 || order >= pins.apps.length - 1} onClick={() => pins.move(app.id, 1)}
+                  aria-label={t("apps.pin.down", { name })} data-tip={t("apps.pin.downShort")}>
+            <IconChevronDown size={15} />
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
 
 function AppTile({ app }: { app: App }) {
   const { t, i18n } = useTranslation();
@@ -84,21 +116,23 @@ function AppTile({ app }: { app: App }) {
   }
   if (app.embed) {
     return (
-      <li>
+      <li className="ap-cell">
         <a className={`ap-tile${down ? " down" : ""}`} href={href.app(app.id)}>
           {body}
           <span className="sr-only">{t(`apps.health.${h}`)}</span>
         </a>
+        <PinControls app={app} />
       </li>
     );
   }
   return (
-    <li>
+    <li className="ap-cell">
       <a className={`ap-tile${down ? " down" : ""}`} href={app.url} target="_blank" rel="noopener noreferrer">
         {body}
         <span className="ap-go" aria-hidden="true"><IconArrowUpRight size={18} /></span>
         <span className="sr-only">{t(`apps.health.${h}`)} · {t("common.newTab")}</span>
       </a>
+      <PinControls app={app} />
     </li>
   );
 }
@@ -144,6 +178,7 @@ function TileSkeleton() {
 function OpenTab() {
   const { t } = useTranslation();
   const s = useStore();
+  const pins = usePins();
   const canOpen = usePageAccess();
   const apps = (s.apps.data ?? []).filter((app) => canOpen(`app:${app.id}`));
   const groups: { id: App["group"]; title: string; apps: App[] }[] = [
@@ -157,6 +192,17 @@ function OpenTab() {
         <div role="alert" className="banner banner-down">
           <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("common.loadError", { what: "apps.json" })}</strong> {s.apps.error}</p>
           <button type="button" className="btn btn-sm btn-soft" onClick={s.reload}>{t("common.retry")}</button>
+        </div>
+      )}
+      {pins.loadError !== undefined && (
+        <div role="alert" className="banner banner-down">
+          <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("apps.pin.loadFailed")}</strong> {pins.loadError}</p>
+          <button type="button" className="btn btn-sm btn-soft" onClick={pins.retry}>{t("common.retry")}</button>
+        </div>
+      )}
+      {pins.canEdit && pins.error !== undefined && (
+        <div role="alert" className="banner banner-down">
+          <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("apps.pin.failed")}</strong> {pins.error}</p>
         </div>
       )}
       {groups.filter((g) => g.id !== "extension" || g.apps.length > 0).map((g) => (

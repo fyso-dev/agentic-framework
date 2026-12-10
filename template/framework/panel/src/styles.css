@@ -287,9 +287,10 @@ code, .mono { font-family: var(--font-mono); }
 .sidenav a { padding: 0 13px; gap: 12px; white-space: nowrap; }
 .nav-label, .nav-extra { transition: opacity 160ms; }
 .sidenav.collapsed { flex-basis: 44px; }
-/* The apps opened inside the panel start a second group, after a hairline. */
-.sidenav a[data-first-app] { margin-top: 13px; position: relative; }
-.sidenav a[data-first-app]::before { content: ""; position: absolute; left: 6px; right: 6px; top: -8px; border-top: 1px solid var(--fy-line); }
+/* Pinned apps (Apps → "Show in menu") form a second group, after a hairline. */
+.nav-group { display: flex; flex-direction: column; gap: 2px; margin-top: 13px; padding-top: 8px; border-top: 1px solid var(--fy-line); min-width: 0; }
+.nav-group-title { padding: 2px 13px 4px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--fy-mute); white-space: nowrap; overflow: hidden; transition: opacity 160ms; }
+.sidenav.collapsed .nav-group-title { opacity: 0; height: 0; padding: 0; }
 .sidenav.collapsed .nav-label, .sidenav.collapsed .nav-extra { opacity: 0; pointer-events: none; }
 .sidenav.collapsed .nav-dot { opacity: 1; }
 .topbar .nav-toggle { margin-left: -6px; }
@@ -310,11 +311,22 @@ main.page { flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column
   padding: 6px 8px calc(14px + env(safe-area-inset-bottom));
   background: var(--fy-surface); border-top: 1px solid var(--fy-line);
 }
-.bottomnav a {
+.bottomnav a, .bottomnav-pins > button {
   display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0;
   color: var(--fy-mute); text-decoration: none; font-size: 11px; font-weight: 700;
 }
-.bottomnav a[aria-current="page"] { color: var(--fy-accent-text); font-weight: 700; }
+.bottomnav-pins { position: relative; min-width: 0; display: flex; }
+.bottomnav-pins > button { flex: 1 1 auto; min-width: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
+.bottomnav a[aria-current="page"], .bottomnav-pins > button[aria-current="page"] { color: var(--fy-accent-text); font-weight: 700; }
+/* The pinned apps open above the Apps tab, never as extra tabs. */
+.bottomnav .bottomnav-menu {
+  position: absolute; top: auto; bottom: calc(100% + 8px); right: 0; gap: 2px; padding: 10px; border-top: 1px solid var(--fy-line);
+  /* Never taller than the space above the bottom bar: the list scrolls instead. */
+  max-height: calc(100dvh - 96px - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain;
+}
+.bottomnav .bottomnav-menu > * { flex: none; }
+.bottomnav .menu-app { flex-direction: row; font-size: 14px; font-weight: 400; color: var(--fy-text); padding: 0 8px; }
+.bottomnav .menu-app[aria-current="page"] { color: var(--fy-accent-text); font-weight: 700; }
 .badge-wrap { position: relative; display: inline-flex; }
 .badge {
   position: absolute; top: -4px; right: -10px; min-width: 16px; height: 16px; padding: 0 4px;
@@ -620,6 +632,10 @@ dialog.modal.small { width: min(440px, calc(100vw - 24px)); margin-top: 20vh; }
   background: var(--fy-surface); border: 1px solid var(--fy-line); border-radius: var(--fy-radius-lg); box-shadow: var(--fy-shadow-modal);
 }
 .menu-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.menu-apps { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; border-top: 1px solid var(--fy-line); }
+.menu-apps .label { margin-bottom: 4px; }
+.menu-app { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 8px; border-radius: var(--fy-radius-md); color: var(--fy-text); text-decoration: none; }
+.menu-app:hover, .menu-app:focus-visible { background: var(--fy-surface-2); color: var(--fy-text); }
 
 /* Instance switcher beside the brand (D94) */
 .switcher { position: relative; flex: none; }
@@ -989,6 +1005,19 @@ a.bots-pick:hover { background: color-mix(in srgb, var(--fy-accent) 6%, transpar
 .ap-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
 .ap-grid.wide { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .ap-grid > li { display: flex; min-width: 0; }
+.ap-grid > li.ap-cell { flex-direction: column; gap: 6px; }
+.ap-pin { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 32px; }
+.ap-pin-toggle {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; cursor: pointer;
+  border-radius: var(--fy-radius-pill); background: transparent; color: var(--fy-mute); font: inherit; font-size: 13px;
+  box-shadow: inset 0 0 0 1px var(--fy-line);
+}
+.ap-pin-toggle:hover { color: var(--fy-text); background: var(--fy-surface); }
+.ap-pin-toggle[aria-pressed="true"] { color: var(--fy-accent-text); background: var(--fy-surface); box-shadow: inset 0 0 0 1.5px var(--fy-accent-text); font-weight: 700; }
+.ap-pin-toggle:focus-visible { outline: 2px solid var(--fy-focus); outline-offset: 2px; }
+.ap-pin-toggle:disabled { cursor: default; opacity: .6; }
+.ap-pin-order { display: inline-flex; gap: 2px; }
+.ap-pin-order .icon-btn:disabled { opacity: .35; cursor: default; }
 .ap-tile {
   position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 14px; padding: 16px;
   border-radius: var(--fy-radius-lg); background: var(--fy-surface); box-shadow: var(--fy-shadow-card), inset 0 0 0 1px var(--fy-edge);

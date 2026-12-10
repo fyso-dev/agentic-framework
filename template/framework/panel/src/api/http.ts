@@ -74,6 +74,15 @@ export const httpBackend: Backend = {
   getApps: () => json<App[]>("/config/apps.json"),
   getExtensions: () => json<Extension[]>("/config/extensions.json"),
   // Written on start and after every skill change; a project updated in place has none until then.
+  // Read-only route to project/panel-menu.json; saving goes through the fyso-app-pins workflow.
+  getAppPins: async () => {
+    const data = await json<{ version?: unknown; pins?: unknown }>("/config/panel-menu.json").catch((e) => {
+      if (e instanceof HttpError && e.status === 404) return { version: 1, pins: [] };
+      throw e;
+    });
+    if (data?.version !== 1 || !Array.isArray(data.pins) || !data.pins.every((id) => typeof id === "string")) throw new Error("invalid pinned apps file");
+    return data.pins as string[];
+  },
   getSkills: () => json<ThirdPartySkill[]>("/config/skills.json").catch((e) => {
     if (e instanceof HttpError && e.status === 404) return [];
     throw e;

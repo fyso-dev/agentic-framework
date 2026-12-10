@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { BottomNav, SideNav, TopBar, useNavCollapsed } from "./components/Layout";
 import { PanelAccessContext, canOpenPage, routePage, usePanelAccess } from "./lib/access";
+import { PinsProvider } from "./lib/pins";
 import { useRoute, type Route } from "./lib/router";
 import { localized } from "./lib/i18n";
 import { applyFavicon, applyLook } from "./lib/brand";
@@ -75,6 +76,7 @@ export function App() {
 
   return (
     <PanelAccessContext.Provider value={access}>
+      <PinsProvider>
       {/* Hash routing: the skip link moves focus instead of changing the hash. */}
       <a
         href="#main"
@@ -101,6 +103,7 @@ export function App() {
         {screen}
       </div>
       <BottomNav showMcp={access.capabilities !== null} visible={visible} route={route} />
+      </PinsProvider>
     </PanelAccessContext.Provider>
   );
 }
