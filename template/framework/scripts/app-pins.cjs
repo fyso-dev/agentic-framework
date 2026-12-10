@@ -54,10 +54,20 @@ function operate(op,input,env=process.env,base) {
   if(status.trim())throw Error('commit existing pinned apps edits before changing them in the panel');
   const stored=versioned?parseFile(fs.readFileSync(file,'utf8')):[];
   if(!same(stored,base))throw Error('the pinned apps changed since they were loaded; reload and try again');
-  fs.writeFileSync(file,JSON.stringify({version:VERSION,pins},null,2)+'\n');
-  execFileSync('git',['add','--',FILE],{cwd:root});
-  try{execFileSync('git',['diff','--cached','--quiet','--',FILE],{cwd:root});}
-  catch{execFileSync('git',['commit','-qm','panel: save pinned apps','--',FILE],{cwd:root});}
+  // The file was clean, so its worktree and index entries match HEAD: on failure put back
+  // exactly that, touching no other path of the index or the worktree.
+  const previous=versioned?fs.readFileSync(file):undefined;
+  const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'pipe'});
+  try {
+    fs.writeFileSync(file,JSON.stringify({version:VERSION,pins},null,2)+'\n');
+    git('add','--',FILE);
+    try{git('diff','--cached','--quiet','--',FILE);}
+    catch{git('commit','-qm','panel: save pinned apps','--',FILE);}
+  } catch {
+    try{git('reset','-q','--',FILE);}catch{git('rm','-q','--cached','--ignore-unmatch','--',FILE);}
+    if(previous)fs.writeFileSync(file,previous);else fs.rmSync(file,{force:true});
+    throw Error('git refused to save the pinned apps; nothing was changed');
+  }
   return {pins,versioned:true};
 }
 

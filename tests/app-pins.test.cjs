@@ -58,6 +58,40 @@ test('save versions the ordered list; read hides apps no longer installed',()=>{
   } finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('a commit git refuses restores the pins file and its index entry, leaving other changes alone',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-app-pins-')),env={FYSO_ROOT:root};
+  const git=args=>execFileSync('git',args,{cwd:root,stdio:'pipe',encoding:'utf8'});
+  const file=path.join(root,'project/panel-menu.json'),hook=path.join(root,'.git/hooks/pre-commit');
+  fs.mkdirSync(path.join(root,'project'));fs.mkdirSync(path.join(root,'.data/panel'),{recursive:true});
+  fs.writeFileSync(path.join(root,'.data/panel/apps.json'),JSON.stringify(['omb','dagu'].map(id=>({id,enabled:true}))));
+  git(['init','-q']);git(['config','user.name','Pins fixture']);git(['config','user.email','fixture@example.invalid']);git(['config','core.hooksPath','.git/hooks']);
+  fs.writeFileSync(path.join(root,'notes.txt'),'base\n');git(['add','notes.txt']);git(['commit','-qm','fixture']);
+  try {
+    // Someone else's staged and unstaged work must survive the failed save.
+    fs.writeFileSync(path.join(root,'notes.txt'),'staged\n');git(['add','notes.txt']);
+    fs.writeFileSync(path.join(root,'notes.txt'),'staged\nunstaged\n');
+    fs.writeFileSync(hook,'#!/bin/sh\nexit 1\n',{mode:0o755});
+    const head=git(['rev-parse','HEAD']);
+    // First save: the file did not exist, so it is removed again and left out of the index.
+    assert.throws(()=>operate('save',['omb'],env,[]),/git refused to save the pinned apps/);
+    assert.equal(fs.existsSync(file),false);
+    assert.equal(git(['status','--porcelain','--','project']).trim(),'');
+    assert.equal(git(['rev-parse','HEAD']),head);
+    assert.equal(git(['status','--porcelain','--','notes.txt']),'MM notes.txt\n');
+    assert.equal(git(['show',':notes.txt']),'staged\n');
+    assert.equal(fs.readFileSync(path.join(root,'notes.txt'),'utf8'),'staged\nunstaged\n');
+    // A versioned file gets its committed content and index entry back.
+    fs.rmSync(hook);operate('save',['omb'],env,[]);
+    const saved=fs.readFileSync(file,'utf8');
+    fs.writeFileSync(hook,'#!/bin/sh\nexit 1\n',{mode:0o755});
+    assert.throws(()=>operate('save',['dagu','omb'],env,['omb']),/git refused/);
+    assert.equal(fs.readFileSync(file,'utf8'),saved);
+    assert.equal(git(['status','--porcelain','--','project']).trim(),'');
+    assert.equal(git(['show',':notes.txt']),'staged\n');
+    assert.deepEqual(operate('read',undefined,env).pins,['omb']);
+  } finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('reading pins needs no workflow run; the workflow only saves',()=>{
   const root=path.join(__dirname,'..');
   const workflow=fs.readFileSync(path.join(root,'template/framework/workflows/app-pins.yaml'),'utf8');
@@ -68,4 +102,18 @@ test('reading pins needs no workflow run; the workflow only saves',()=>{
   const route=caddy.slice(caddy.indexOf('handle /config/panel-menu.json {'));
   assert.ok(caddy.includes('handle /config/panel-menu.json {'));
   assert.match(route,/@read method GET HEAD[\s\S]*?root \* "\{\$FYSO_ROOT\}\/project"[\s\S]*?respond 405/);
+});
+
+test('mobile keeps authorized pins reachable without the Apps page, and hides "All apps" then',async()=>{
+  const {appsTab}=await import('../template/framework/panel/src/lib/pinned-nav.ts');
+  assert.deepEqual(appsTab(false,2),{kind:'menu',allApps:false});
+  assert.deepEqual(appsTab(true,1),{kind:'menu',allApps:true});
+  assert.deepEqual(appsTab(true,0),{kind:'link'});
+  assert.equal(appsTab(false,0),null);
+  const layout=fs.readFileSync(path.join(__dirname,'../template/framework/panel/src/components/Layout.tsx'),'utf8');
+  const bottom=layout.slice(layout.indexOf('export function BottomNav'));
+  assert.match(bottom,/appsTab\(visible\("apps"\), pinned\.length\)/);
+  assert.match(bottom,/id === "apps" \? apps !== null : visible\(id\)/);
+  assert.match(bottom,/allApps=\{apps\.allApps\}/);
+  assert.match(layout,/\{allApps && \(\s*<a href=\{href\.apps\}/);
 });

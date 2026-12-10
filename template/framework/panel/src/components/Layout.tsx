@@ -16,6 +16,7 @@ import markUrl from "../assets/brand/fyso-mark.png";
 import markWhiteUrl from "../assets/brand/fyso-mark-white.png";
 import { HostSwitcher, InstanceSwitcher } from "./InstanceSwitcher";
 import { usePins } from "../lib/pins";
+import { appsTab } from "../lib/pinned-nav";
 
 export type ThemeProps = { theme: Theme; toggleTheme: () => void };
 
@@ -328,8 +329,8 @@ export function useNavCollapsed(): [boolean, () => void] {
   return [collapsed, toggle];
 }
 
-/** The mobile Apps tab with pinned apps: a menu with every app and the pinned ones; the open one is current. */
-function PinnedMenu({ route, pinned, current, children }: { route: Route; pinned: App[]; current: boolean; children: ReactNode }) {
+/** The mobile Apps tab with pinned apps: a menu with "All apps" (when the person may open Apps) and the pinned ones; the open one is current. */
+function PinnedMenu({ route, pinned, current, allApps, children }: { route: Route; pinned: App[]; current: boolean; allApps: boolean; children: ReactNode }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, setOpen);
@@ -340,10 +341,12 @@ function PinnedMenu({ route, pinned, current, children }: { route: Route; pinned
       </button>
       {open && (
         <nav id="bottomnav-pins-menu" className="menu menu-apps bottomnav-menu" aria-label={t("nav.pinnedGroup")}>
-          <a href={href.apps} className="menu-app" aria-current={route.name === "apps" ? "page" : undefined} onClick={() => setOpen(false)}>
-            <IconApps size={18} />
-            <span>{t("nav.allApps")}</span>
-          </a>
+          {allApps && (
+            <a href={href.apps} className="menu-app" aria-current={route.name === "apps" ? "page" : undefined} onClick={() => setOpen(false)}>
+              <IconApps size={18} />
+              <span>{t("nav.allApps")}</span>
+            </a>
+          )}
           <span className="label">{t("nav.pinnedGroup")}</span>
           {pinned.map((app) => (
             <a key={app.id} {...appLink(app)} className="menu-app" aria-current={section(route) === `app:${app.id}` ? "page" : undefined} onClick={() => setOpen(false)}>
@@ -362,8 +365,10 @@ export function BottomNav({ route, visible, showMcp }: { route: Route; showMcp: 
   const { t, i18n } = useTranslation();
   const s = useStore();
   const shown = useExtensionVisibility(s.extensions.data ?? [], !s.mock);
-  const items = [...ITEMS,...(showMcp ? [mcpItem] : []),...extensionItems(s.extensions.data??[],i18n.language,shown)].filter(({ id }) => visible(id));
   const pinned = usePins().apps.filter((app) => visible(`app:${app.id}`));
+  // Pinned apps stay reachable on mobile even without access to the Apps page.
+  const apps = appsTab(visible("apps"), pinned.length);
+  const items = [...ITEMS,...(showMcp ? [mcpItem] : []),...extensionItems(s.extensions.data??[],i18n.language,shown)].filter(({ id }) => id === "apps" ? apps !== null : visible(id));
   const current = section(route);
   const pinnedCurrent = pinned.some((app) => current === `app:${app.id}`);
   const open = loadingSteps(s) || s.noData ? 0 : openSteps(s);
@@ -373,7 +378,7 @@ export function BottomNav({ route, visible, showMcp }: { route: Route; showMcp: 
     observability: [0, "badge"],
     setup: [open, s.anyFailed ? "badge" : "badge badge-warn"],
     bots: [unappliedCount(s), "badge badge-warn"],
-    apps: [downApps(s), "badge"],
+    apps: [visible("apps") ? downApps(s) : 0, "badge"],
   };
   return (
     <nav aria-label={t("nav.label")} className="bottomnav" style={{gridTemplateColumns:`repeat(${items.length}, minmax(0, 1fr))`}}>
@@ -388,7 +393,7 @@ export function BottomNav({ route, visible, showMcp }: { route: Route; showMcp: 
           {n > 0 && <span className="sr-only"> ({n})</span>}
         </>;
         // With pinned apps the Apps tab opens their menu instead of adding tabs.
-        if (id === "apps" && pinned.length > 0) return <PinnedMenu key={id} route={route} pinned={pinned} current={current === "apps" || pinnedCurrent}>{body}</PinnedMenu>;
+        if (id === "apps" && apps?.kind === "menu") return <PinnedMenu key={id} route={route} pinned={pinned} allApps={apps.allApps} current={current === "apps" || pinnedCurrent}>{body}</PinnedMenu>;
         return <a key={id} href={h} aria-current={current === id ? "page" : undefined}>{body}</a>;
       })}
     </nav>
