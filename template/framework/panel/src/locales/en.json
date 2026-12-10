@@ -1074,7 +1074,17 @@
     "srcPlaceholder": "Path of a local clone, when this host cannot read the repository",
     "srcTip": "Template repository",
     "versionTip": "Installed template commit",
-    "done": "Updated {{from}} → {{to}} (commit {{commit}}). If the project's services changed, restart the project.",
-    "current": "Already up to date ({{to}})."
+    "done": "Updated {{from}} → {{to}} (commit {{commit}}).",
+    "current": "Already up to date ({{to}}).",
+    "restartPending": "These services still run the previous framework version: {{processes}}.",
+    "restart": "Restart services",
+    "restarting": "Restarting…",
+    "restartError": {
+      "busy": "An update or restart is already running. Try again in a moment.",
+      "restartFailed": "A service did not restart. Check its log, or run 'mise run down && mise run up'.",
+      "unavailable": "This host cannot restart services from the panel. Run 'mise run down && mise run up'.",
+      "invalidInput": "The service list was not accepted. Reload the page.",
+      "failed": "The services could not be restarted. Try again, or run 'mise run down && mise run up'."
+    }
   }
 }

@@ -290,6 +290,13 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	handle /api/agent/* {
 		respond 404
 	}
+	# Framework processes left running older code by an update, and their restart: same glue.
+	@frameworkServices path /api/framework/services /api/framework/restart
+	handle @frameworkServices {
+		reverse_proxy {$FYSO_CONNECTOR_SETUP_NETWORK:unix}/{$FYSO_CONNECTOR_SETUP_SOCKET} {
+			header_up Authorization "{$FYSO_DAGU_AUTH}"
+		}
+	}
 	handle /api/composio/setup {
 		reverse_proxy {$FYSO_CONNECTOR_SETUP_NETWORK:unix}/{$FYSO_CONNECTOR_SETUP_SOCKET} {
 			header_up Authorization "{$FYSO_DAGU_AUTH}"

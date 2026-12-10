@@ -2,6 +2,8 @@
 # Native session authority. All browser credentials remain in this process.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+# Record the code this start loads: fyso-update restarts the process when it changes.
+node framework/scripts/service-state.cjs started web-auth || true
 # Shared login (D61): nothing to run here. The process stays up so the stack's
 # dependencies and readiness (health.sh asks the shared service) need no second shape.
 if shared_login; then exec tail -f /dev/null; fi

@@ -5,6 +5,8 @@
 # stack runs applies on the next restart of this process.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+# Record the code this start loads: fyso-update restarts the process when it changes.
+node framework/scripts/service-state.cjs started mcp-remote || true
 require_env FYSO_HTTP_PORT
 # Keep only the explicit key and tool-store locations needed by this nested mise.
 mcp_env=()

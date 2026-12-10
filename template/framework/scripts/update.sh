@@ -32,6 +32,11 @@ const request = http.request({socketPath, path:'/internal/framework-update', met
   response.on('end', () => {
     let data = {}; try { data = JSON.parse(body); } catch {}
     if (response.statusCode === 200) { process.stdout.write(`${JSON.stringify(data)}\n`); return; }
+    // A connector service started before this endpoint existed answers every unknown path with 404.
+    if (response.statusCode === 404 && data.error === 'notFound') {
+      process.stderr.write("error: the connector service is running an older version of the framework; restart connector-setup (mise exec -- framework/scripts/pc.sh process restart connector-setup) or run 'mise run down && mise run up'\n");
+      process.exit(1);
+    }
     if (data.error === 'conflict') process.stdout.write(`${JSON.stringify(data)}\n`);
     process.stderr.write(`error: update failed (${data.error || response.statusCode})\n${data.detail || ''}\n`);
     process.exit(1);
@@ -110,16 +115,37 @@ if [[ -n $commit ]]; then
   commit=$(git rev-parse --short HEAD)
 fi
 
-# Tools, generated config and the new process and route fragments. Dagu itself is
-# not restarted here (it runs this workflow): 'mise run down && mise run up' applies
-# changes to the framework's own processes.
+# Tools, generated config and the new process and route fragments.
 # Always activate, including no-change retries after an earlier activation failure.
 install_tools
 node framework/scripts/mcp-config.cjs >&2
 node framework/scripts/panel-data.cjs config >&2
+# Running processes keep the code they started with. Each run script records what it loads
+# (service-state.cjs), so a process is stale until it restarts: a retry after a failed
+# activation or restart finds the same ones, and an archive installed by framework:update
+# counts as well. Dagu runs this workflow and OMB the bots that may start it: they are left
+# for the panel's restart action. So is the connector service when it runs this update
+# (FYSO_UPDATE_SELF): it restarts itself once the panel has the response.
+restarted=() pending=()
 if stack_running; then
   pc project update >&2
+  restart=() stale=$(node framework/scripts/service-state.cjs stale)
+  for name in $stale; do
+    case $name in
+      dagu|omb|"${FYSO_UPDATE_SELF:-dagu}") pending+=("$name") ;;
+      *) restart+=("$name") ;;
+    esac
+  done
+  node framework/scripts/service-state.cjs pending ${pending[@]+"${pending[@]}"}
+  for name in ${restart[@]+"${restart[@]}"}; do
+    pc process restart "$name" >&2
+    restarted+=("$name")
+  done
   pc process restart caddy >&2
+  restarted+=(caddy)
 fi
-node -e 'console.log(JSON.stringify({from:process.argv[1],to:process.argv[2],commit:process.argv[3]||null,changed:!!process.argv[3]}))' \
-  "$from" "$to" "$commit"
+node -e '
+const [from, to, commit, restarted, pending] = process.argv.slice(1);
+const list = text => text.split(" ").filter(Boolean);
+console.log(JSON.stringify({from, to, commit: commit || null, changed: !!commit, restarted: list(restarted), pending: list(pending)}));
+' "$from" "$to" "$commit" "${restarted[*]:-}" "${pending[*]:-}"

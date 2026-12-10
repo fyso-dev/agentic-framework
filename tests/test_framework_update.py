@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import tomllib
@@ -114,6 +115,172 @@ class FrameworkUpdate(unittest.TestCase):
                     self.assertEqual(run(['git', 'rev-parse', 'HEAD']).stdout, applied_head)
                     self.assertEqual(run(['git', 'status', '--porcelain']).stdout, '')
                     self.assertEqual(len(run(['git', 'worktree', 'list']).stdout.splitlines()), 1)
+
+    def test_restarts_only_services_whose_code_changed(self):
+        """Running processes keep their code: the update restarts the stale ones it may restart."""
+        for archive in (False, True):
+            with self.subTest(archive=archive), tempfile.TemporaryDirectory(prefix='update-restart-') as tmp:
+                self.check_restarts(Path(tmp), archive)
+
+    def check_restarts(self, base, archive):
+        source, project, toolbin = [base / name for name in ['source', 'project', 'bin']]
+        for d in (source, project, toolbin):
+            d.mkdir()
+        name = f'upd-{os.getpid()}-{int(archive)}'
+        env = {**os.environ, 'PATH': str(toolbin) + os.pathsep + os.environ['PATH'],
+               'GIT_AUTHOR_NAME': 'Fixture', 'GIT_AUTHOR_EMAIL': 'fixture@example.invalid',
+               'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid',
+               'REF': '', 'SRC': '', 'FYSO_PROJECT': name, 'FYSO_HTTP_PORT': '0',
+               'FYSO_DATA': str(project / '.data')}
+        env.pop('FYSO_UPDATE_SELF', None)
+
+        def run(args, cwd=project, check=True):
+            result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+            if check:
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result
+
+        def commit(cwd):
+            run(['git', 'add', '.'], cwd)
+            run(['git', 'commit', '-qm', 'fixture'], cwd)
+
+        # The framework's processes, reduced to what each run script loads.
+        services = {
+            'run-composio-setup.sh': 'source "$(dirname "$0")/lib.sh"\nnode framework/scripts/composio-setup.cjs\n',
+            'composio-setup.cjs': "require('./shared.cjs');\n",
+            'shared.cjs': 'v1\n',
+            'run-web-auth.sh': 'source "$(dirname "$0")/lib.sh"\nnode "$FYSO_ROOT/framework/scripts/web-auth-config.cjs"\n',
+            'web-auth-config.cjs': 'v1\n',
+            'run-mcp-remote.sh': 'source "$(dirname "$0")/lib.sh"\nmise exec -- node framework/scripts/fyso-mcp.cjs\n',
+            'fyso-mcp.cjs': 'v1\n',
+            'run-dagu.sh': 'source "$(dirname "$0")/lib.sh"\nconfined_exec dagu start-all\n',
+            'run-omb.sh': 'source "$(dirname "$0")/lib.sh"\nconfined_exec openmausbot serve\n',
+        }
+        changed = {'shared.cjs': 'v2\n', 'web-auth-config.cjs': 'v2\n', 'run-omb.sh': services['run-omb.sh'] + '# v2\n'}
+        (source / 'copier.yml').write_text(
+            '_subdirectory: template\n'
+            '_exclude:\n  - "{{ \'framework\' if framework_dist == \'archive\' else \'framework-pin.json\' }}"\n'
+            'framework_dist:\n  type: str\n  default: source\n')
+        template = source / 'template'
+        (template / 'framework/scripts').mkdir(parents=True)
+        (template / '.copier-answers.yml.jinja').write_text('{{ _copier_answers | to_nice_yaml -}}\n')
+        shutil.copy2(ROOT / 'template/process-compose.yaml', template)
+        (template / 'payload.txt').write_text('v1\n')
+        for file, text in services.items():
+            (template / 'framework/scripts' / file).write_text(text)
+        run(['git', 'init', '-q'], source)
+        commit(source)
+        run(['git', 'tag', 'v1.0.0'], source)
+        run(COPIER + ['copy', '--trust', '--defaults', '-d', f'framework_dist={"archive" if archive else "source"}',
+                      str(source), '.'])
+        scripts = project / 'framework/scripts'
+        scripts.mkdir(parents=True, exist_ok=True)
+        if archive:
+            # An installed archive: framework/ is ignored, the commit diff never shows it.
+            self.assertFalse((project / 'framework/scripts/shared.cjs').exists())
+            for file, text in services.items():
+                (scripts / file).write_text(text)
+            (project / 'framework-pin.json').write_text(json.dumps({'version': 'v1', 'sha256': '0' * 64}))
+        for file in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs', 'service-state.cjs']:
+            shutil.copy2(ROOT / 'template/framework/scripts' / file, scripts)
+        for file in ['mcp-config.cjs', 'panel-data.cjs']:
+            (scripts / file).write_text('')
+        (project / '.gitignore').write_text('.data/\n' + ('/framework/\n' if archive else ''))
+        (project / '.data').mkdir()
+        (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
+        # process-compose: log each client command; a restart starts the run script again,
+        # which records the code it loads.
+        (toolbin / 'process-compose').write_text(r"""#!/usr/bin/env bash
+args=() skip=
+for a in "$@"; do
+  if [ -n "$skip" ]; then skip=; continue; fi
+  case $a in -f|--unix-socket) skip=1 ;; *) args+=("$a") ;; esac
+done
+echo "${args[*]}" >> .data/pc.log
+case "${args[*]}" in
+  "process restart "*)
+    [ "$(cat .data/pc-fail 2>/dev/null)" != "${args[2]}" ] || exit 1
+    [ "${args[2]}" = caddy ] || node framework/scripts/service-state.cjs started "${args[2]}" ;;
+esac
+""")
+        for tool in ('mise', 'process-compose'):
+            (toolbin / tool).chmod(0o755)
+        run(['git', 'init', '-q'])
+        commit(project)
+
+        processes = ['web-auth', 'connector-setup', 'mcp-remote', 'dagu', 'omb']
+        log = project / '.data/pc.log'
+        pc_socket = Path(f'/tmp/fyso-{name}-0.sock')
+        stack = socket.socket(socket.AF_UNIX)
+        pc_socket.unlink(missing_ok=True)
+        stack.bind(str(pc_socket))
+        self.addCleanup(lambda: (stack.close(), pc_socket.unlink(missing_ok=True)))
+        for process in processes:
+            run(['node', 'framework/scripts/service-state.cjs', 'started', process])
+
+        def calls():
+            lines = log.read_text().splitlines() if log.exists() else []
+            log.unlink(missing_ok=True)
+            return [line for line in lines if line != 'process list']
+
+        def status():
+            return json.loads(run(['node', 'framework/scripts/service-state.cjs', 'status']).stdout)['processes']
+
+        (template / 'payload.txt').write_text('v2\n')
+        for file, text in changed.items():
+            (scripts if archive else template / 'framework/scripts').joinpath(file).write_text(text)
+        commit(source)
+        run(['git', 'tag', 'v2.0.0'], source)
+
+        # A failed restart stops the update; Dagu and OMB are already recorded as pending.
+        (project / '.data/pc-fail').write_text('web-auth')
+        failed = run(['bash', 'framework/scripts/update.sh'], check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual((project / 'payload.txt').read_text(), 'v2\n')
+        if not archive:
+            self.assertEqual((scripts / 'shared.cjs').read_text(), 'v2\n')
+        self.assertEqual(calls(), ['project update', 'process restart web-auth'])
+        self.assertEqual(status(), ['omb'])
+
+        # The retry has no new commit and still finds every stale process.
+        (project / '.data/pc-fail').unlink()
+        result = json.loads(run(['bash', 'framework/scripts/update.sh']).stdout)
+        self.assertFalse(result['changed'])
+        self.assertEqual(calls(), ['project update', 'process restart web-auth',
+                                   'process restart connector-setup', 'process restart caddy'])
+        self.assertEqual(result['restarted'], ['web-auth', 'connector-setup', 'caddy'])
+        self.assertEqual(result['pending'], ['omb'])
+        self.assertEqual(status(), ['omb'])
+
+        # Nothing else is stale: only the gateway restarts, OMB stays pending.
+        result = json.loads(run(['bash', 'framework/scripts/update.sh']).stdout)
+        self.assertEqual(calls(), ['project update', 'process restart caddy'])
+        self.assertEqual(result['pending'], ['omb'])
+
+        # Run from the connector service, that one is left to restart itself after it answers.
+        (scripts / 'shared.cjs').write_text('v3\n')
+        env['FYSO_UPDATE_SELF'] = 'connector-setup'
+        result = json.loads(run(['bash', 'framework/scripts/update.sh']).stdout)
+        del env['FYSO_UPDATE_SELF']
+        self.assertEqual(calls(), ['project update', 'process restart caddy'])
+        self.assertEqual(result['pending'], ['connector-setup', 'omb'])
+        if not archive:
+            run(['git', 'checkout', '--', 'framework/scripts/shared.cjs'])
+
+        # 'mise run down && mise run up' starts every process again: nothing is pending.
+        for process in processes:
+            run(['node', 'framework/scripts/service-state.cjs', 'started', process])
+        self.assertEqual(status(), [])
+        self.assertFalse((project / '.data/services/restart-pending.json').exists())
+
+        # With the stack down nothing is restarted.
+        stack.close()
+        pc_socket.unlink()
+        (scripts / 'fyso-mcp.cjs').write_text('v2\n')
+        result = json.loads(run(['bash', 'framework/scripts/update.sh']).stdout)
+        self.assertEqual(calls(), [])
+        self.assertEqual(result['restarted'], [])
+        self.assertEqual(result['pending'], [])
 
     def test_conflict_scan_covers_only_files_the_update_changed(self):
         with tempfile.TemporaryDirectory(prefix='update-scan-') as tmp:

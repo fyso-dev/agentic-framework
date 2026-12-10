@@ -5,6 +5,8 @@
 # explicitly named BOT_* in secrets.enc.yaml (PLAN §3.1).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+# Record the code this start loads: fyso-update restarts the process when it changes.
+node framework/scripts/service-state.cjs started omb || true
 require_env FYSO_ROOT FYSO_DATA FYSO_OMB_PORT FYSO_OMB_WEBHOOK_PORT FYSO_HTTP_PORT FYSO_DAGU_PORT FYSO_ADMIN_USER FYSO_ADMIN_PASSWORD
 web_scheme >/dev/null
 mkdir -p "$FYSO_DATA/omb" "$FYSO_DATA/npm-cache"

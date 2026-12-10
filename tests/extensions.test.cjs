@@ -243,3 +243,32 @@ test('a page may be listed only while its own extension API says so; anything el
     'visible: {api: status, field: "a.b"}\n','visible: {api: status}\n','visible: {api: status, field: x, url: /x}\n','visible: true\n',
   ]) { page(invalid); result=invoke(); assert.equal(result.status,1,invalid); assert.match(result.stderr,/invalid page visibility/); }
 }));
+test('a confined extension apply explains an older connector service; other errors are unchanged',()=>fixture(async({root,env})=>{
+  const port=String(20000+(process.pid+7)%20000),socket=`/tmp/fyso-connectors-${port}.sock`;
+  let answer;
+  const server=require('node:http').createServer((req,res)=>{req.resume();req.on('end',()=>{res.writeHead(answer.status,{'Content-Type':'application/json'});res.end(JSON.stringify(answer.body));});});
+  fs.rmSync(socket,{force:true});
+  await new Promise(resolve=>server.listen(socket,resolve));
+  // Asynchronous: the fixture server answers in this same process.
+  const apply=()=>new Promise(resolve=>{
+    const child=spawn(process.execPath,['framework/scripts/ext.cjs','apply','update','demo'],{cwd:root,env:{...env,FYSO_CONFINED:'fixture',FYSO_HTTP_PORT:port}});
+    let stdout='',stderr='';child.stdout.on('data',d=>{stdout+=d;});child.stderr.on('data',d=>{stderr+=d;});
+    child.on('close',code=>resolve({code,stdout,stderr}));
+  });
+  try {
+    answer={status:404,body:{error:'notFound'}};
+    let result=await apply();
+    assert.equal(result.code,1);
+    assert.match(result.stderr,/connector service is running an older version/);
+    assert.match(result.stderr,/restart connector-setup/);assert.match(result.stderr,/mise run down && mise run up/);
+    answer={status:500,body:{error:'extensionApplyFailed'}};
+    result=await apply();
+    assert.equal(result.code,1);assert.equal(result.stderr,'error: extensionApplyFailed\n');
+    answer={status:404,body:{error:'other'}};
+    result=await apply();
+    assert.equal(result.stderr,'error: other\n','only the service\'s unknown-path answer means an older service');
+    answer={status:200,body:{id:'demo',mode:'update',changed:false}};
+    result=await apply();
+    assert.equal(result.code,0,result.stderr);assert.deepEqual(JSON.parse(result.stdout),answer.body);
+  } finally {await new Promise(resolve=>server.close(resolve));fs.rmSync(socket,{force:true});}
+}));
