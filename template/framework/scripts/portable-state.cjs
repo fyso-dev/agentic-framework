@@ -10,7 +10,8 @@ const RESIDUAL=[
   [/\/Users\/[A-Za-z0-9._-]+/g,'${HOME}'],
   [/\/home\/[A-Za-z0-9._-]+\//g,'${HOME}/'],
   [/\/opt\/homebrew\//g,'${HOMEBREW_PREFIX}/'],
-  [/C:\\Users\\[^\\\s"'<>|]*/g,'${HOME}'],
+  // Only the profile segment: Windows paths may mix `\` and `/`, and the suffix must survive.
+  [/C:\\Users\\[^\\/\s"'<>|]*/g,'${HOME}'],
 ];
 // Confined processes run with HOME inside the project, so also normalize the account's real home.
 function portable(text,root,home,{residual=false}={}) {
