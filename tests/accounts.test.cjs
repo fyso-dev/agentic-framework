@@ -359,3 +359,14 @@ test('instanceMap: instances.json first, then engine defaults; missing or invali
   assert.equal(instanceMap(empty).accountOf('claude-u1'), null);
   assert.equal(instanceMap(empty).accountOf('claude'), 'claude-default');
 });
+
+test('maxAgeMs: 0 bypasses the reuse of a fresh state; the default keeps it', async () => {
+  const dir = dataDir();
+  writeState(dir, await readState(base(dir, {get: async () => REPORT, now: new Date('2026-12-10T11:57:00Z')})));
+  let calls = 0;
+  const get = async () => { calls++; return REPORT; };
+  await readState(base(dir, {get}));
+  assert.equal(calls, 0);
+  await readState(base(dir, {get, maxAgeMs: 0}));
+  assert.equal(calls, 1);
+});

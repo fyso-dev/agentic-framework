@@ -424,11 +424,12 @@ async function watch({root, dataDir, port, secrets, cli, now = new Date()}) {
   const omb = client(port);
   const {accounts} = pool_.load({root, secrets});
   const previous = readJson(stateFile(dataDir)).order;
-  const retry = Array.isArray(readJson(pendingFile(dataDir)).pending) && readJson(pendingFile(dataDir)).pending.length > 0;
+  const owed = readJson(pendingFile(dataDir)).pending;
+  const retry = Array.isArray(owed) && owed.length > 0;
   let state, instances;
   try {
     instances = (await omb.get('/api/instances')).instances || [];
-    state = await pool_.readState({env: {FYSO_OMB_PORT: port}, accounts, now, get: p => omb.get(p), dataDir, root});
+    state = await pool_.readState({env: {FYSO_OMB_PORT: port}, accounts, now, get: p => omb.get(p), dataDir, root, maxAgeMs: 0});
   } catch { return unchanged; }
   if (state.stale) return unchanged;
   // Compare what a sync would act on: an instance OpenMausBot reports as signed out is out of the order.
@@ -436,6 +437,8 @@ async function watch({root, dataDir, port, secrets, cli, now = new Date()}) {
   const changed = !isObj(previous) || !same(previous, state.order);
   pool_.writeState(dataDir, state);
   if (!changed && !retry) return unchanged;
+  // The new state is written, so the change is only owed through this marker: leave it before applying, so a throw cannot lose it.
+  writeJson(pendingFile(dataDir), {pending: ['retry']});
   const out = await sync({mode: 'apply', root, dataDir, port, secrets, cli, now});
   // Whatever did not land (busy bots, a failed call, a sync already running) is retried next run.
   const left = [...out.pending, ...(out.errors.length || out.skipped ? ['retry'] : [])];

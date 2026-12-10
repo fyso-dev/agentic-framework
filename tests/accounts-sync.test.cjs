@@ -183,7 +183,7 @@ test('materialize never puts a secret in its error; forget removes only secret d
 // ---- sync against a fake OpenMausBot ----
 
 function fakeOmb({bots, busy = new Set(), plan = {providers: []}}) {
-  const ctl = {down: false};
+  const ctl = {down: false, instancesBudget: Infinity};
   const instances = [
     {instanceId: 'claude', displayName: 'Claude', driverKind: 'claudeAgent'},
     {instanceId: 'codex', displayName: 'Codex', driverKind: 'codex'},
@@ -199,7 +199,7 @@ function fakeOmb({bots, busy = new Set(), plan = {providers: []}}) {
       const data = body ? JSON.parse(body) : undefined;
       const url = new URL(req.url, 'http://x');
       calls.push({method: req.method, path: url.pathname, body: data});
-      if (req.method === 'GET' && url.pathname === '/api/instances') return json(200, {instances});
+      if (req.method === 'GET' && url.pathname === '/api/instances') return ctl.instancesBudget-- <= 0 ? json(503, {error: 'blip'}) : json(200, {instances});
       if (req.method === 'GET' && url.pathname === '/api/bots') return json(200, {bots});
       if (req.method === 'GET' && url.pathname === '/api/plan-usage') { if (ctl.down) return json(503, {error: 'down'}); return json(200, plan); }
       if (req.method === 'POST' && url.pathname === '/api/instances/claude-accounts') {
@@ -590,5 +590,37 @@ test('watch: bots left pending (busy) are retried on the next run even when the 
     assert.equal(fs.existsSync(path.join(dataDir, 'accounts', 'pending.json')), false);
     const idle = await watch({...opts, now: new Date(T0 + 12 * MIN)});
     assert.deepEqual(idle.lines, ['accounts: order unchanged']);
+  } finally { omb.srv.close(); }
+});
+
+test('watch: a throw while applying keeps the change owed; the next watch applies it', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const root = projectRoot(), dataDir = path.join(root, '.data');
+  const opts = WOPTS(root, dataDir, port);
+  try {
+    await watch({...opts, now: new Date(T0)});
+    omb.plan.providers = [{id: 'claude-1', driver: 'claude', ok: true, fiveHour: pw(100), weekly: pw(10)}];
+    omb.ctl.instancesBudget = 1;   // watch's own read succeeds, sync's read fails
+    await assert.rejects(watch({...opts, now: new Date(T0 + 6 * MIN)}));
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    omb.ctl.instancesBudget = Infinity;
+    const next = await watch({...opts, now: new Date(T0 + 12 * MIN)});
+    assert.ok(next.lines.some(l => /bot "Helper"/.test(l)), next.lines.join('\n'));
+    assert.notEqual(bots[0].modelSelection.instanceId, 'claude-1');
+    assert.equal(fs.existsSync(path.join(dataDir, 'accounts', 'pending.json')), false);
+  } finally { omb.srv.close(); }
+});
+
+test('watch: always fetches plan usage, never the 5-minute cached state', async () => {
+  const omb = fakeOmb({bots: [bot('Helper', 'claude', 'm')]});
+  const port = await omb.listen();
+  const root = projectRoot(), dataDir = path.join(root, '.data');
+  const opts = WOPTS(root, dataDir, port);
+  try {
+    await watch({...opts, now: new Date(T0)});
+    await watch({...opts, now: new Date(T0 + 1 * MIN)});
+    assert.equal(omb.calls.filter(c => c.path === '/api/plan-usage').length, 2);
   } finally { omb.srv.close(); }
 });

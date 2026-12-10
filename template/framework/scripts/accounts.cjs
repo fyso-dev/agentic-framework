@@ -278,13 +278,14 @@ async function defaultGet(env, p) {
  * fails, percents are unknown and `stale: true` is set so a watcher never reorders on missing data.
  *
  * @param {{env: object, accounts: Account[], now?: Date|number, get?: (path: string) => Promise<object>,
- *   dataDir: string, root?: string}} o
+ *   dataDir: string, root?: string, maxAgeMs?: number}} o
+ *   (`maxAgeMs`: how old a state may be and still be reused; default 5 minutes, 0 always fetches)
  * @returns {Promise<{checkedAt: string, usage: object, order: {claude: string[], codex: string[]}, alerts: Alert[], stale?: true}>}
  */
-async function readState({env = {}, accounts = [], now = new Date(), get, dataDir, root = dataDir} = {}) {
+async function readState({env = {}, accounts = [], now = new Date(), get, dataDir, root = dataDir, maxAgeMs = STATE_TTL_MS} = {}) {
   const at = new Date(now), prev = readPrevious(dataDir);
   const ids = accounts.map(a => a.id);
-  if (prev && !prev.stale && at - Date.parse(prev.checkedAt) < STATE_TTL_MS && at - Date.parse(prev.checkedAt) >= 0) {
+  if (prev && !prev.stale && at - Date.parse(prev.checkedAt) < maxAgeMs && at - Date.parse(prev.checkedAt) >= 0) {
     const usage = {};
     for (const id of ids) usage[id] = prev.usage[id] || {signedIn: true, held: false, monthUsd: null};
     const out = {checkedAt: prev.checkedAt, usage, ...derive(accounts, usage)};
