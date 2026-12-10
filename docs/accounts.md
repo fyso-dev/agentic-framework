@@ -70,6 +70,8 @@ name the account (or the secret) and never echo a value:
 - `api account <id> needs cap.monthlyUsd`, `api account <id> needs a secret credential`
 - `account <id> credential must be login or {secret: NAME}`
 - `duplicate account id <id>`, `accounts must be a list`
+- `account <id>: secret <NAME> is not in secrets.enc.yaml` (the account is skipped by bots and
+  workflow steps alike; the next account in the order is used)
 
 Implicit default accounts: each engine gets `<engine>-default` (`claude-default`,
 `codex-default`), a subscription at priority 0 that uses the login already in place.
@@ -100,7 +102,9 @@ in, not held by OMB's own limit takeover, and under its cap:
 - Subscription accounts compare the provider-reported `usedPercent` of each window
   against the cap of that window (`cap.fiveHour`, `cap.weekly`, default 100). An unknown
   percent counts as under the cap.
-- `api` accounts are eligible while the month's cost is below `cap.monthlyUsd`.
+- `api` accounts are eligible while the month's cost is below `cap.monthlyUsd`. The month's cost
+  is the account's bot turns (OMB's usage ledger) plus its workflow steps (Dagu artifacts
+  `accounts/<step>.json`, see "Workflows"), reported amounts first, else list-price estimates.
 - The percent is what the provider reports for the account, so it already includes use
   from other machines, people and projects. The framework never counts tokens locally to
   enforce a cap.
@@ -110,7 +114,19 @@ in, not held by OMB's own limit takeover, and under its cap:
 
 ## OMB side
 
-`mise run accounts:sync` (also run by `bots:apply`, `bots:repair` and `up`, and by the
+### Enabling: the first sync needs a person
+
+After writing `project/accounts.yaml`, check the result with `mise run accounts:plan` (dry run,
+always available), then run `mise run accounts:sync` yourself once. That run applies the pool
+and records `${FYSO_DATA}/accounts/authorized`. Until it exists, the automatic runs (the hook
+after `bots:apply`, the one `up` runs through `framework/scripts/bots.sh repair`, and the
+watcher) change nothing and print one line:
+`accounts: run 'mise run accounts:sync' once to enable`. `accounts:status` says the same.
+Later reorderings by the watcher stay within the declared pool.
+
+### What a sync does
+
+`mise run accounts:sync` (and, once enabled, the hooks after `bots:apply` and `up`, and the
 watcher) makes OMB follow the pool:
 
 - One OMB instance per account, created by OMB with a generated id (`claude-<uuid>`,
@@ -135,19 +151,31 @@ watcher) makes OMB follow the pool:
   file has load errors, or when the secrets file cannot be read.
 - `bots:apply` and `up` re-apply the routing, because replaying the team file resets a
   routed bot to the engine's own instance.
+- When OMB's plan usage cannot be read (stale data), a sync keeps every bot on the account
+  it already uses (only bots on a withdrawn account move) and does not overwrite the last
+  good `state.json`.
 - Snapshots stay portable: `state/bots/team.yaml` exports `claude/<model>` /
   `codex/<model>`, never `claude-<uuid>/<model>`, and pool-owned fallback entries are left
   out. Machine-specific ids never reach git.
-- The first `accounts:plan` shows what would change and the first `accounts:sync` needs a
-  person; later reorderings by the watcher stay within the declared pool.
+
+### Removing `accounts.yaml`
+
+Deleting the file withdraws every account on the next sync or watcher run: bots move back to
+the engine's own instance (`claude`/`codex`, hand-set fallback entries kept), the `acct-*`
+instances are deleted, the credential folders of secret accounts are removed and
+`instances.json` becomes empty. From then on every command is a silent no-op again, exactly
+as in a project that never had the file. As with any withdrawal, nothing is deleted while a
+bot could not be moved (busy); the watcher retries.
 
 ### Cap watcher
 
 The workflow `fyso-accounts-watch` (system workflow, every 5 minutes, one run at a time)
-runs `accounts-sync.cjs watch`. It always asks for fresh usage, compares the order with
-the last one saved in `${FYSO_DATA}/accounts/state.json` and re-applies the routing only
-when it changed (an account crossed a cap, reset, signed in or out, or a Biz account
-appeared or was withdrawn). If usage or OMB is unreachable it never reorders: stale data
+runs `accounts-sync.cjs watch` (once the pool is enabled, see above). It always asks for
+fresh usage, compares the order with the last one saved in `${FYSO_DATA}/accounts/state.json`
+and re-applies the routing when it changed (an account crossed a cap, reset, signed in or
+out, or a Biz account appeared or was withdrawn), when a live bot no longer matches the
+routing (a hand edit in OMB, a Biz resync) or when a withdrawn instance is still there. If
+usage or OMB is unreachable it never reorders: stale data
 alone changes nothing. Work that could not be done (busy bots, a failed apply) is kept in
 `accounts/pending.json` and retried on every run until clean.
 
@@ -158,12 +186,18 @@ Engine steps of `fyso-dev-task` (`agent_claude`, `agent_codex`) run through
 the account from the pool and the cached `state.json`, sets only that account's
 environment (`CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
 `CODEX_HOME`...), removes inherited competing credentials and runs the engine. The step
-writes `${DAG_RUN_ARTIFACTS_DIR}/accounts/<step>.json` (`{"v":1,"step","account","engine"}`)
-so monitoring can attribute its usage. Credentials never appear in Dagu logs or outputs:
+writes `${DAG_RUN_ARTIFACTS_DIR}/accounts/<step>.json` (`{"v":1,"step","account","engine","model"}`,
+`model` only when the command has a non-empty `--model`) so monitoring and the `api` caps can
+attribute and price its usage. A Codex step run with an empty `MODEL` has no list price, so
+its cost stays unknown unless the step also writes `usage/<step>.jsonl` with an amount. Credentials never appear in Dagu logs or outputs:
 the output of a secret account is redacted line by line and errors never contain a value.
 With no `accounts.yaml` the step runs with the inherited environment and writes no artifact.
 Custom workflows can call `account-exec.cjs` the same way. They keep `PROVIDER`
-as `claude` or `codex`.
+as `claude` or `codex`. Only an empty `--model ""` is dropped from the command; other
+arguments pass through unchanged. A Codex step on a pool account (login or API key) runs
+with that account's own fresh `CODEX_HOME`, so your personal `~/.codex/config.toml`
+(profiles, MCP servers, model defaults) does not apply: pass what the step needs as flags
+(`--model`, `--config key=value`).
 
 ## Monitoring
 
@@ -180,7 +214,9 @@ the terminal. No credential is ever included.
 
 ## Biz shared accounts
 
-An organization admin can share backup accounts with every connected project. Until the
+An organization admin can share backup accounts with every connected project. A project
+only uses them when it has its own `project/accounts.yaml` (even one with just `version: 1`);
+without the file shared accounts are ignored and nothing changes. Until the
 Biz server has an accounts screen, each one is published as a managed-setup secret named
 `ACCOUNT_SHARED_<ID>` whose value is JSON:
 
@@ -207,7 +243,7 @@ Biz server has an accounts screen, each one is published as a managed-setup secr
 | Command | What it does |
 |---|---|
 | `mise run accounts:plan` | Dry run: instances to create, wrappers, bot routing, dropped fallbacks. Writes nothing. |
-| `mise run accounts:sync` | Applies the plan to OMB and updates `state.json`. |
+| `mise run accounts:sync` | Applies the plan to OMB and updates `state.json`. The first run by a person enables the automatic runs (hooks and watcher). |
 | `mise run accounts:status` | Order per engine, status, percents and caps, never a secret. |
 | `mise run accounts:login <id>` | Signs a `login` account in with its engine's CLI (`claude auth login`, `codex login --device-auth`) in the account's own directory. For a Codex account it then starts OMB's own ChatGPT sign-in and prints the link. |
 
@@ -226,5 +262,7 @@ Biz server has an accounts screen, each one is published as a managed-setup secr
   takeover moves to the next account (hard-limit takeover only).
 - Workflow steps read the last saved usage and never call OMB; a step may use an account
   until the next watcher run notices a cap.
-- A secret that cannot be read fails the step instead of trying the next account.
+- A secret that is not in `secrets.enc.yaml` is skipped (next account). A secret that is
+  listed but cannot be decrypted (sops failure) fails the step instead of trying the next
+  account.
 - Account instances are not hidden from OMB's manual model pickers.

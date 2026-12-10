@@ -178,3 +178,6 @@ accounts plus Biz accounts that `${FYSO_DATA}/accounts/state.json` mentions (ori
 - Alerts: `subscription` uses the account's own `cap.fiveHour`/`cap.weekly` for a mapped window (and
   carries `account`; it fires even when `subscriptionPercent` is null), else `subscriptionPercent`; `accountApiBudget` `{account, value, limit}` when an api
   account's `monthUsd` reaches `cap.monthlyUsd`; `accountsAllOverCap` `{engine}` from the state's `allOverCap`.
+- `monthUsd` (from `state.json`) is the month's cost of the account's bot turns (OMB ledger) plus its workflow
+  steps (`accounts/<step>.json`; `usage/<step>.jsonl` amounts, else `agent.txt` tokens priced at list price with
+  the artifact's `model`). It is what an `api` account's `cap.monthlyUsd` is compared with.
