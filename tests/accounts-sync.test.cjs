@@ -508,7 +508,9 @@ test('materialize: a Codex account switched from API key to login loses the API-
 const writes = calls => calls.filter(c => c.method !== 'GET');
 const MIN = 60 * 1000, T0 = Date.parse('2026-12-10T12:00:00Z');
 const pw = p => ({available: true, usedPercent: p, resetsAt: '2026-12-10T17:00:00Z'});
-const WOPTS = (root, dataDir, port) => ({root, dataDir, port, secrets: SECRETS, cli: {claude: '/usr/bin/true', codex: '/usr/bin/true'}});
+// A person ran `accounts:sync` once: the watcher may apply.
+const authorizeDir = dataDir => { fs.mkdirSync(path.join(dataDir, 'accounts'), {recursive: true}); fs.writeFileSync(path.join(dataDir, 'accounts', 'authorized'), ''); };
+const WOPTS = (root, dataDir, port) => (authorizeDir(dataDir), {root, dataDir, port, secrets: SECRETS, cli: {claude: '/usr/bin/true', codex: '/usr/bin/true'}});
 
 test('watch: no accounts.yaml is a silent no-op that writes nothing and never calls OpenMausBot', async () => {
   const root = projectRoot(null), dataDir = path.join(root, '.data');
@@ -622,5 +624,122 @@ test('watch: always fetches plan usage, never the 5-minute cached state', async 
     await watch({...opts, now: new Date(T0)});
     await watch({...opts, now: new Date(T0 + 1 * MIN)});
     assert.equal(omb.calls.filter(c => c.path === '/api/plan-usage').length, 2);
+  } finally { omb.srv.close(); }
+});
+
+// ---- final review fixes ----
+
+const ENABLE = "accounts: run 'mise run accounts:sync' once to enable";
+const SCRIPT = path.join(__dirname, '../template/framework/scripts/accounts-sync.cjs');
+const LOGIN_ONLY = `version: 1
+accounts:
+  - {id: claude-default, engine: claude, kind: subscription, priority: 50, credential: login}
+  - {id: claude-main, engine: claude, kind: subscription, priority: 10, credential: login}
+`;
+function cli(args, env) {
+  return new Promise(resolve => require('node:child_process').execFile(process.execPath, [SCRIPT, ...args],
+    {env: {PATH: process.env.PATH, HOME: process.env.HOME, ...env}, encoding: 'utf8'}, (err, stdout, stderr) => resolve({code: err ? err.code : 0, stdout, stderr})));
+}
+
+test('authorization: hooks (apply --quiet) and the watcher wait until a person runs accounts:sync once; plan stays available', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const root = projectRoot(LOGIN_ONLY), dataDir = path.join(root, '.data');
+  const env = {FYSO_ROOT: root, FYSO_DATA: dataDir, FYSO_OMB_PORT: String(port)};
+  try {
+    const hook = await cli(['apply', '--quiet'], env);
+    assert.equal(hook.code, 0, hook.stderr);
+    assert.equal(hook.stdout.trim(), ENABLE);
+    const w = await watch({root, dataDir, port, secrets: SECRETS, cli: {claude: '/usr/bin/true'}});
+    assert.deepEqual(w.lines, [ENABLE]);
+    assert.deepEqual(omb.calls, [], 'nothing is read or written before the first person-run sync');
+    const plan = await cli(['plan'], env);
+    assert.match(plan.stdout, /create instance acct-claude-main/);
+    assert.deepEqual(writes(omb.calls), []);
+
+    const manual = await cli(['apply'], env);
+    assert.equal(manual.code, 0, manual.stderr);
+    assert.ok(fs.existsSync(path.join(dataDir, 'accounts', 'authorized')));
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    bots[0].modelSelection = {instanceId: 'claude', model: 'm'};   // bots:apply replayed the team file
+    const again = await cli(['apply', '--quiet'], env);
+    assert.equal(again.code, 0, again.stderr);
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+  } finally { omb.srv.close(); }
+});
+
+test('removing accounts.yaml withdraws everything: bots back on the engine, instances and secret folders removed, map emptied', async () => {
+  const bots = [bot('Helper', 'claude', 'm', [{instanceId: 'grok', model: 'g'}])];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const root = projectRoot(), dataDir = path.join(root, '.data');
+  const opts = {...WOPTS(root, dataDir, port), now: new Date(T0)};
+  try {
+    await sync({...opts, mode: 'apply'});
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    assert.ok(fs.existsSync(path.join(dataDir, 'accounts', 'claude-team', 'credential')));
+    fs.rmSync(path.join(root, 'project', 'accounts.yaml'));
+    const out = await watch({...opts, now: new Date(T0 + 6 * MIN)});
+    assert.deepEqual(out.errors, []);
+    assert.deepEqual(bots[0].modelSelection, {instanceId: 'claude', model: 'm'});
+    assert.deepEqual(bots[0].fallback, [{instanceId: 'grok', model: 'g'}]);
+    assert.deepEqual(omb.instances.map(i => i.instanceId).sort(), ['claude', 'codex', 'grok']);
+    assert.equal(fs.existsSync(path.join(dataDir, 'accounts', 'claude-team')), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'accounts', 'instances.json'), 'utf8')), {});
+    // Nothing left: back to the silent no-op.
+    const mark = omb.calls.length;
+    assert.equal((await sync({...opts, mode: 'apply'})).noop, true);
+    assert.equal((await watch(opts)).noop, true);
+    assert.equal(omb.calls.length, mark);
+  } finally { omb.srv.close(); }
+});
+
+test('localize skips when accounts.yaml is gone, so a team apply moves bots back to the engine', async () => {
+  const root = projectRoot(null), dataDir = path.join(root, '.data');
+  fs.mkdirSync(path.join(dataDir, 'accounts'), {recursive: true});
+  fs.writeFileSync(path.join(dataDir, 'accounts', 'instances.json'), JSON.stringify({'claude-main': 'claude-1'}));
+  const file = path.join(root, 'team.json'), team = JSON.stringify({version: 1, bots: [{name: 'Helper', model: 'claude/m'}]});
+  fs.writeFileSync(file, team);
+  const r = await cli(['localize', file], {FYSO_ROOT: root, FYSO_DATA: dataDir, FYSO_OMB_PORT: '1'});
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(fs.readFileSync(file, 'utf8'), team);
+});
+
+test('sync on stale usage keeps existing primaries and the last good state.json', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const root = projectRoot(LOGIN_ONLY), dataDir = path.join(root, '.data');
+  const opts = {...WOPTS(root, dataDir, port), mode: 'apply'};
+  try {
+    await sync({...opts, now: new Date(T0)});
+    omb.plan.providers = [{id: 'claude-1', driver: 'claude', ok: true, fiveHour: pw(100), weekly: pw(10)}];
+    await sync({...opts, now: new Date(T0 + 6 * MIN)});
+    assert.deepEqual(bots[0].modelSelection, {instanceId: 'claude', model: 'm'}, 'claude-main over its cap');
+    const stateFile = path.join(dataDir, 'accounts', 'state.json'), good = fs.readFileSync(stateFile, 'utf8');
+    omb.ctl.down = true;
+    const out = await sync({...opts, now: new Date(T0 + 12 * MIN)});
+    assert.deepEqual(out.errors, []);
+    assert.deepEqual(bots[0].modelSelection, {instanceId: 'claude', model: 'm'}, 'stale data never moves a bot back');
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), good);
+  } finally { omb.srv.close(); }
+});
+
+test('watch applies when live bots drift from the routing even though the order is unchanged', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const root = projectRoot(), dataDir = path.join(root, '.data');
+  const opts = WOPTS(root, dataDir, port);
+  try {
+    await watch({...opts, now: new Date(T0)});
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    bots[0].modelSelection = {instanceId: 'claude', model: 'm'};   // hand edit or a Biz resync
+    const out = await watch({...opts, now: new Date(T0 + 6 * MIN)});
+    assert.ok(out.lines.some(l => /bot "Helper"/.test(l)), out.lines.join('\n'));
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    const idle = await watch({...opts, now: new Date(T0 + 12 * MIN)});
+    assert.deepEqual(idle.lines, ['accounts: order unchanged']);
   } finally { omb.srv.close(); }
 });

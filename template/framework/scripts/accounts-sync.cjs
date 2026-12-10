@@ -4,12 +4,15 @@
 // `<engine>-default` is OpenMausBot's own `claude`/`codex` instance: never created or removed here.
 //
 //   node accounts-sync.cjs plan            show what would change (writes nothing)
-//   node accounts-sync.cjs apply [--quiet] apply it; a busy bot is left for the next run
-//   node accounts-sync.cjs watch           the scheduled cap watcher: apply only when the order changed
+//   node accounts-sync.cjs apply           a person applies it, which also enables the hooks and the watcher
+//   node accounts-sync.cjs apply --quiet   the bots.sh hooks: apply only once a person enabled the pool
+//   node accounts-sync.cjs watch           the scheduled cap watcher: apply when the order or the bots changed
 //   node accounts-sync.cjs status          the order and usage of every account (never a secret)
 //   node accounts-sync.cjs login <id>      sign in a login account with the engine's own CLI
 //   node accounts-sync.cjs localize <file> point a rendered team's routed bots at their accounts
-// Without project/accounts.yaml every command is a no-op.
+// Without project/accounts.yaml every command is a no-op, unless instances.json still lists account
+// instances (the file was removed): then the pool is only the default accounts, so every account is
+// withdrawn (bots move back to the engine, instances and credential folders go, the map empties).
 'use strict';
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
@@ -23,6 +26,7 @@ const MAX_FALLBACK = 5;   // OpenMausBot refuses a longer fallback list
 const LOCK_STALE_MS = 10 * 60 * 1000;
 
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+const ENABLE = "accounts: run 'mise run accounts:sync' once to enable";
 
 /** Why an account cannot back an OpenMausBot instance in 0.1.141, or null. */
 function unsupported(a) {
@@ -87,12 +91,14 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * @param {Account[]} accounts
  * @param {{usage: object}} state  readState() result
  * @param {Pool} [pool]  reconcile().pool; default: only the engines' own instances
+ * @param {{keep?: boolean}} [opts]  `keep`: usage is unknown (stale), so a bot already on an instance of the
+ *   chain keeps it as primary; only bots off the chain (a withdrawn instance) move
  * @returns {{changes: {bot: string, id: string, from: string, primary: {instanceId, model},
  *   fallback: {instanceId, model}[], dropped: {instanceId, model}[], body: object}[]}}
  *   `body` is the PATCH /api/bots/:id body: only `modelSelection` and/or `fallback`, whichever changed.
  *   Pool entries come first in `fallback`; entries the pool does not own follow; past 5, `dropped`.
  */
-function routing(bots, accounts, state, pool) {
+function routing(bots, accounts, state, pool, {keep = false} = {}) {
   pool = pool || {instanceOf: Object.fromEntries(ENGINES.map(e => [`${e}-default`, e])), accountOf: {}, engineOf: Object.fromEntries(ENGINES.map(e => [e, e]))};
   const chain = {};
   const isAcct = id => Boolean(pool.engineOf[id]) && !ENGINES.includes(id);
@@ -115,7 +121,8 @@ function routing(bots, accounts, state, pool) {
     // Owned: any acct instance, and exactly this engine's own instance with the bot's model. Any other
     // entry (another model, another engine) was set by hand and is kept.
     const owned = f => isAcct(f.instanceId) || (f.instanceId === engine && f.model === sel.model);
-    const pooled = ids.map(instanceId => ({instanceId, model: sel.model}));
+    const chainIds = keep && ids.includes(sel.instanceId) ? [sel.instanceId, ...ids.filter(i => i !== sel.instanceId)] : ids;
+    const pooled = chainIds.map(instanceId => ({instanceId, model: sel.model}));
     const all = [...pooled.slice(1), ...(b.fallback || []).filter(f => !owned(f)).map(entry)];
     const fallback = all.slice(0, MAX_FALLBACK), dropped = all.slice(MAX_FALLBACK);
     const primary = pooled[0], body = {};
@@ -209,6 +216,17 @@ function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 const mapFile = dataDir => path.join(dataDir, 'accounts', 'instances.json');
+const authFile = dataDir => path.join(dataDir, 'accounts', 'authorized');   // a person ran `accounts:sync` once
+const isAuthorized = dataDir => fs.existsSync(authFile(dataDir));
+function authorize(dataDir) {
+  fs.mkdirSync(path.dirname(authFile(dataDir)), {recursive: true, mode: 0o700});
+  fs.writeFileSync(authFile(dataDir), `${new Date().toISOString()}\n`, {mode: 0o600});
+}
+const hasFile = root => fs.existsSync(path.join(root, 'project', 'accounts.yaml'));
+/** 'file' (accounts.yaml), 'removed' (no file, account instances left to withdraw) or null (no pool). */
+const poolKind = (root, dataDir) => hasFile(root) ? 'file' : dataDir && Object.keys(readJson(mapFile(dataDir))).length ? 'removed' : null;
+/** The declared pool; without the file only the default accounts, so every account instance is withdrawn. */
+const loadPool = (root, secrets) => hasFile(root) ? pool_.load({root, secrets}) : {accounts: pool_.defaultAccounts(), errors: []};
 const cliFile = dataDir => path.join(dataDir, 'accounts', 'cli.json');   // {instanceId: wrapper set by us}
 
 /** Secrets of secrets.enc.yaml, decrypted on demand with sops like lib.sh `project_secret`. */
@@ -285,14 +303,19 @@ function signedOutInstances(state, accounts, pool, instances) {
  * Plan or apply the pool against OpenMausBot.
  *
  * @param {{mode: 'plan'|'apply', root: string, dataDir: string, port: number|string,
- *   secrets?: {get, names}, cli?: {claude?: string, codex?: string}, now?: Date}} o
- * @returns {Promise<{lines: string[], notes: string[], errors: string[], pending: string[], noop?: true}>}
+ *   secrets?: {get, names}, cli?: {claude?: string, codex?: string}, now?: Date,
+ *   authorize?: boolean, requireAuthorization?: boolean}} o
+ *   `authorize`: a person runs this apply; it records `${dataDir}/accounts/authorized`.
+ *   `requireAuthorization`: an automatic apply (bots.sh hooks); without that record it only prints how to enable.
+ * @returns {Promise<{lines: string[], notes: string[], errors: string[], pending: string[], noop?: true, unauthorized?: true}>}
  *   `lines`: what changed (or would); `notes`: accounts the pool cannot use for bots. Lines, notes
  *   and errors carry ids, names and HTTP statuses only, never a credential.
  */
 async function sync(o) {
-  if (!fs.existsSync(path.join(o.root, 'project', 'accounts.yaml'))) return {noop: true, lines: ['no project/accounts.yaml: nothing to sync'], notes: [], errors: [], pending: []};
+  if (!poolKind(o.root, o.dataDir)) return {noop: true, lines: ['no project/accounts.yaml: nothing to sync'], notes: [], errors: [], pending: []};
   if (o.mode !== 'apply') return syncOnce(o);
+  if (o.authorize) authorize(o.dataDir);
+  else if (o.requireAuthorization && !isAuthorized(o.dataDir)) return {lines: [ENABLE], notes: [], errors: [], pending: [], unauthorized: true};
   // One apply at a time (bots:apply, up and the watcher may overlap): two would create an instance twice.
   const lock = path.join(o.dataDir, 'accounts', 'sync.lock');
   fs.mkdirSync(path.dirname(lock), {recursive: true, mode: 0o700});
@@ -304,7 +327,7 @@ async function sync(o) {
 
 async function syncOnce({mode = 'plan', root, dataDir, port, secrets, cli = {}, now = new Date()}) {
   const apply = mode === 'apply', omb = client(port), lines = [], errors = [], pending = [];
-  const {accounts, errors: loadErrors} = pool_.load({root, secrets});
+  const {accounts, errors: loadErrors} = loadPool(root, secrets);
   errors.push(...loadErrors);
   const instances = (await omb.get('/api/instances')).instances || [];
   const r = reconcile(accounts, readJson(mapFile(dataDir)), instances), {pool} = r;
@@ -369,9 +392,10 @@ async function syncOnce({mode = 'plan', root, dataDir, port, secrets, cli = {}, 
   const state = await pool_.readState({env: {FYSO_OMB_PORT: port}, accounts, now, get: p => omb.get(p), dataDir, root});
   const fresh = apply && r.create.length ? (await omb.get('/api/instances')).instances || [] : instances;
   signedOutInstances(state, accounts, pool, fresh);
-  if (apply) pool_.writeState(dataDir, state);
+  // Usage unknown (stale): the last good state stays, and no bot is moved off an account it may still use.
+  if (apply && !state.stale) pool_.writeState(dataDir, state);
   const bots = (await omb.get('/api/bots?messages=0')).bots || [];
-  const {changes} = routing(bots, accounts, state, pool);
+  const {changes} = routing(bots, accounts, state, pool, {keep: Boolean(state.stale)});
   const described = planLines({changes}, pool);
   let failed = false;
   if (!apply) lines.push(...described);
@@ -412,17 +436,20 @@ const pendingFile = dataDir => path.join(dataDir, 'accounts', 'pending.json');  
 
 /**
  * One tick of the cap watcher: read the usage, and apply the routing only when the eligible order
- * differs from the one in the previous state.json, or an earlier apply left something pending. A
- * state built without usage data (`stale`) never applies and never replaces the last good state.
+ * differs from the one in the previous state.json, an earlier apply left something pending, the live
+ * bots differ from the routing (a hand edit, a Biz resync) or a withdrawn instance is left. A state
+ * built without usage data (`stale`) never applies and never replaces the last good state. Nothing
+ * happens until a person ran `accounts:sync` once.
  *
  * @param {{root: string, dataDir: string, port: number|string, secrets?: object, cli?: object, now?: Date}} o
  * @returns {Promise<{lines: string[], notes: string[], errors: string[], pending: string[], noop?: true}>}
  */
 async function watch({root, dataDir, port, secrets, cli, now = new Date()}) {
-  if (!fs.existsSync(path.join(root, 'project', 'accounts.yaml'))) return {noop: true, lines: [], notes: [], errors: [], pending: []};
+  if (!poolKind(root, dataDir)) return {noop: true, lines: [], notes: [], errors: [], pending: []};
+  if (!isAuthorized(dataDir)) return {lines: [ENABLE], notes: [], errors: [], pending: [], unauthorized: true};
   const unchanged = {lines: ['accounts: order unchanged'], notes: [], errors: [], pending: []};
   const omb = client(port);
-  const {accounts} = pool_.load({root, secrets});
+  const {accounts, errors: loadErrors} = loadPool(root, secrets);
   const previous = readJson(stateFile(dataDir)).order;
   const owed = readJson(pendingFile(dataDir)).pending;
   const retry = Array.isArray(owed) && owed.length > 0;
@@ -433,10 +460,18 @@ async function watch({root, dataDir, port, secrets, cli, now = new Date()}) {
   } catch { return unchanged; }
   if (state.stale) return unchanged;
   // Compare what a sync would act on: an instance OpenMausBot reports as signed out is out of the order.
-  signedOutInstances(state, accounts, reconcile(accounts, readJson(mapFile(dataDir)), instances).pool, instances);
+  const rec = reconcile(accounts, readJson(mapFile(dataDir)), instances);
+  signedOutInstances(state, accounts, rec.pool, instances);
   const changed = !isObj(previous) || !same(previous, state.order);
   pool_.writeState(dataDir, state);
-  if (!changed && !retry) return unchanged;
+  let drift = false;
+  if (!changed && !retry) {
+    try {
+      const bots = (await omb.get('/api/bots?messages=0')).bots || [];
+      drift = routing(bots, accounts, state, rec.pool).changes.length > 0 || (rec.withdrawn.length > 0 && !loadErrors.length);
+    } catch { return unchanged; }
+  }
+  if (!changed && !retry && !drift) return unchanged;
   // The new state is written, so the change is only owed through this marker: leave it before applying, so a throw cannot lose it.
   writeJson(pendingFile(dataDir), {pending: ['retry']});
   const out = await sync({mode: 'apply', root, dataDir, port, secrets, cli, now});
@@ -455,7 +490,7 @@ const pct = (u, w, cap) => {
 };
 
 async function status({root, dataDir, port, secrets}) {
-  if (!fs.existsSync(path.join(root, 'project', 'accounts.yaml'))) return ['no project/accounts.yaml: each engine uses its current login'];
+  if (!hasFile(root)) return ['no project/accounts.yaml: each engine uses its current login'];
   const {accounts, errors} = pool_.load({root, secrets});
   const omb = client(port);
   const state = await pool_.readState({env: {FYSO_OMB_PORT: port}, accounts, dataDir, root, get: p => omb.get(p)});
@@ -475,6 +510,7 @@ async function status({root, dataDir, port, secrets}) {
   }
   for (const a of state.alerts) lines.push(`alert: ${a.kind} ${a.account}${a.window ? ` (${a.window})` : ''}`);
   if (state.stale) lines.push('usage unknown: OpenMausBot plan usage was not available');
+  if (!isAuthorized(dataDir)) lines.push(`routing not enabled yet: run 'mise run accounts:sync' once`);
   for (const e of errors) lines.push(`error: ${e}`);
   return lines;
 }
@@ -532,7 +568,9 @@ async function main(argv) {
   if (!dataDir || !port) throw new Error('FYSO_DATA and FYSO_OMB_PORT must be set (run through mise)');
   const secrets = sopsSecrets(root, env);
   if (cmd === 'plan' || cmd === 'apply') {
-    const out = await sync({mode: cmd, root, dataDir, port, secrets, cli: {claude: findCli('claude', env), codex: findCli('codex', env)}});
+    // A person's `accounts:sync` enables the pool; the bots.sh hooks (--quiet) wait for it.
+    const auth = cmd === 'apply' ? (quiet ? {requireAuthorization: true} : {authorize: true}) : {};
+    const out = await sync({mode: cmd, root, dataDir, port, secrets, cli: {claude: findCli('claude', env), codex: findCli('codex', env)}, ...auth});
     if (!quiet) for (const l of out.notes) console.log(l);
     for (const l of out.lines) if (!quiet || !(out.noop || l === 'accounts: no changes')) console.log(l);
     for (const e of out.errors) console.error(`accounts: ${e}`);
@@ -546,8 +584,9 @@ async function main(argv) {
   }
   if (cmd === 'localize') {
     // bots.sh: keep routed bots on their accounts when a team file is applied or checked.
+    // Without the file every account is withdrawn: the team file's engine models are what bots go back to.
     const file = rest[0], map = readJson(mapFile(dataDir));
-    if (!file || !Object.keys(map).length) return 0;
+    if (!file || !hasFile(root) || !Object.keys(map).length) return 0;
     const team = JSON.parse(fs.readFileSync(file, 'utf8'));
     const bots = (await client(port).get('/api/bots?messages=0')).bots || [];
     if (localizeTeam(team, bots, map)) fs.writeFileSync(file, JSON.stringify(team));
@@ -563,4 +602,4 @@ if (require.main === module) {
     .catch(e => { console.error(`accounts: ${e.message}`); process.exitCode = 1; });
 }
 
-module.exports = {routing, reconcile, planLines, sync, watch, status, sopsSecrets, portableTeam, localizeTeam, readInstanceMap: dataDir => readJson(mapFile(dataDir))};
+module.exports = {routing, reconcile, planLines, sync, watch, status, authorize, isAuthorized, sopsSecrets, portableTeam, localizeTeam, readInstanceMap: dataDir => readJson(mapFile(dataDir))};

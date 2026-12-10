@@ -70,6 +70,11 @@ function bizAccount(name, rawValue) {
   return r;
 }
 
+/** The implicit `<engine>-default` accounts: each engine's current login, priority 0. */
+function defaultAccounts() {
+  return ENGINES.map(engine => ({id: `${engine}-default`, engine, kind: 'subscription', origin: 'default', priority: 0, cap: {}, credential: {type: 'login', dir: null}}));
+}
+
 /**
  * Load the account pool declaration.
  *
@@ -112,11 +117,10 @@ function load({root, secrets} = {}) {
     accounts.push(r.account);
   }
 
-  for (const engine of ENGINES) {
-    const id = `${engine}-default`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    accounts.push({id, engine, kind: 'subscription', origin: 'default', priority: 0, cap: {}, credential: {type: 'login', dir: null}});
+  for (const a of defaultAccounts()) {
+    if (seen.has(a.id)) continue;
+    seen.add(a.id);
+    accounts.push(a);
   }
 
   const biz = isObj(doc.biz) ? doc.biz : {};
@@ -354,4 +358,4 @@ function writeState(dataDir, state) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = {load, order, pick, ID, readState, writeState, instanceMap};
+module.exports = {load, defaultAccounts, order, pick, ID, readState, writeState, instanceMap};
