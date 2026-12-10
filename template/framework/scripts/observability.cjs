@@ -78,6 +78,7 @@ function aggregate(records, keyFields = GROUP_KEY) {
 
 // D84: subscription windows as OMB reports them (GET /api/plan-usage, its 45 s cache). Only the percentage, reset
 // and check time leave OMB; no account, token or error text. A missing or closed window is `null` (unknown), never 0.
+const accountsLib = require('./accounts.cjs');
 const WINDOWS = ['fiveHour','weekly'];
 const SUBSCRIPTION_MAX_AGE_MS = 5*60*1000;
 function normalizePlanUsage(report) {
@@ -168,7 +169,6 @@ function makeAlerts(settings, usage, runs, traces, now, subscription = [], pool 
 // secrets: the list is project/accounts.yaml (local + default accounts, secrets provider without names) plus Biz
 // accounts discovered only from ids that state.json mentions and the file does not; those are origin 'biz' with
 // unknown kind/priority/cap. Only ids, engines, kinds, priorities, caps, percents and resets are read or emitted.
-const STATE_WINDOWS = ['fiveHour','weekly'];
 function readPoolState(data) {
   try {
     const s = JSON.parse(fs.readFileSync(path.join(data,'accounts','state.json'),'utf8'));
@@ -177,14 +177,18 @@ function readPoolState(data) {
 }
 function poolAccounts(root, state) {
   let declared = [];
-  try { declared = require('./accounts.cjs').load({root}).accounts; } catch {}
+  try { declared = accountsLib.load({root}).accounts; } catch {}
   if (!declared.length) return [];
   const list = declared.map(a => ({id:a.id,engine:a.engine,kind:a.kind,origin:a.origin,priority:a.priority,cap:a.cap || {}}));
   const known = new Set(list.map(a => a.id));
   const orderOf = id => ['claude','codex'].find(e => Array.isArray(state?.order?.[e]) && state.order[e].includes(id)) || null;
   const mentioned = [...Object.keys(state?.usage || {}), ...['claude','codex'].flatMap(e => Array.isArray(state?.order?.[e]) ? state.order[e] : [])];
   for (const id of mentioned) if (typeof id === 'string' && !known.has(id)) {
-    known.add(id); list.push({id,engine:orderOf(id),kind:null,origin:'biz',priority:null,cap:{}});
+    known.add(id);
+    // Biz accounts: the watcher persists their non-secret facts in state.meta; without it they stay unknown.
+    const m = state?.meta?.[id], isObj = v => v && typeof v === 'object';
+    list.push({id,engine:['claude','codex'].includes(m?.engine) ? m.engine : orderOf(id),kind:['subscription','api'].includes(m?.kind) ? m.kind : null,
+      origin:'biz',priority:numeric(m?.priority),cap:isObj(m?.cap) ? pick(m.cap,['fiveHour','weekly','monthlyUsd']) : {}});
   }
   return list;
 }
@@ -220,7 +224,7 @@ async function collect(env = process.env, now = new Date()) {
   const billing = {...kinds,...settings.billingKinds};
   const poolState = readPoolState(data), accounts = poolAccounts(root, poolState), pooled = accounts.length > 0;
   const accountById = new Map(accounts.map(a => [a.id, a]));
-  const map = require('./accounts.cjs').instanceMap(data);
+  const map = accountsLib.instanceMap(data);
   const records = [], ledger = path.join(data,'omb/usage',`${month}.jsonl`);
   let invalidRows=0;
   try {
@@ -389,7 +393,7 @@ async function collect(env = process.env, now = new Date()) {
     const views=accounts.map(a=>accountView(a,poolState));
     const budgets=views.filter(v=>v.kind==='api' && numeric(v.cap.monthlyUsd)!==null && v.monthUsd!==null && v.monthUsd>=v.cap.monthlyUsd).map(v=>({account:v.id,value:v.monthUsd,limit:v.cap.monthlyUsd}));
     const allOverCap=[...new Set((Array.isArray(poolState?.alerts)?poolState.alerts:[]).filter(x=>x && x.kind==='allOverCap').map(x=>accountById.get(x.account)?.engine).filter(Boolean))];
-    poolOut={views,pool:{budgets,allOverCap,apiBudgets:budgets,
+    poolOut={views,pool:{apiBudgets:budgets,allOverCap,
       accountOf:id=>map.accountOf(id),
       capOf:(instanceId,window)=>{const a=accountById.get(map.accountOf(instanceId)); return a && a.kind!=='api' ? numeric(a.cap[window]) : null;}}};
   }

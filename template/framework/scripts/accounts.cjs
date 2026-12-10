@@ -257,6 +257,17 @@ function monthlyCosts(dataDir, root, now, map) {
   return sums;
 }
 
+/** Non-secret account facts for monitoring (the collector cannot decrypt Biz secrets): never the credential. */
+function metaOf(accounts) {
+  const meta = {};
+  for (const a of accounts) {
+    const cap = {};
+    for (const k of ['fiveHour', 'weekly', 'monthlyUsd']) if (num(a.cap && a.cap[k])) cap[k] = a.cap[k];
+    meta[a.id] = {engine: a.engine, kind: a.kind, origin: a.origin, priority: a.priority, cap};
+  }
+  return meta;
+}
+
 function derive(accounts, usage) {
   const orderBy = {}, alerts = [];
   for (const engine of ENGINES) {
@@ -288,7 +299,7 @@ async function readState({env = {}, accounts = [], now = new Date(), get, dataDi
   if (prev && !prev.stale && at - Date.parse(prev.checkedAt) < maxAgeMs && at - Date.parse(prev.checkedAt) >= 0) {
     const usage = {};
     for (const id of ids) usage[id] = prev.usage[id] || {signedIn: true, held: false, monthUsd: null};
-    const out = {checkedAt: prev.checkedAt, usage, ...derive(accounts, usage)};
+    const out = {checkedAt: prev.checkedAt, usage, ...derive(accounts, usage), meta: metaOf(accounts)};
     return out;
   }
   const map = instanceMap(dataDir), costs = monthlyCosts(dataDir, root, at, map);
@@ -312,7 +323,7 @@ async function readState({env = {}, accounts = [], now = new Date(), get, dataDi
       if (r.usedPercent >= 100) usage[id].held = true;
     }
   } catch { stale = true; }
-  const out = {checkedAt: at.toISOString(), usage, ...derive(accounts, usage)};
+  const out = {checkedAt: at.toISOString(), usage, ...derive(accounts, usage), meta: metaOf(accounts)};
   if (stale) out.stale = true;
   return out;
 }
@@ -321,6 +332,10 @@ async function readState({env = {}, accounts = [], now = new Date(), get, dataDi
 function writeState(dataDir, state) {
   const dir = path.join(dataDir, 'accounts'), file = statePath(dataDir), tmp = `${file}.${process.pid}.tmp`;
   const body = {checkedAt: state.checkedAt, usage: state.usage, order: state.order, alerts: state.alerts};
+  if (isObj(state.meta)) {
+    body.meta = {};
+    for (const [id, m] of Object.entries(state.meta)) if (isObj(m)) body.meta[id] = metaOf([{id, ...m}])[id];
+  }
   if (state.stale) body.stale = true;
   fs.mkdirSync(dir, {recursive: true});
   fs.writeFileSync(tmp, JSON.stringify(body, null, 2) + '\n', {mode: 0o600});

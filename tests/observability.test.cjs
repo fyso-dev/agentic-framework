@@ -356,3 +356,21 @@ test('accounts: the collector fires the account cap for a mapped instance window
     assert.equal(sub.length,1); assert.equal(sub[0].limit,80); assert.equal(sub[0].account,'work-claude');
   } finally {global.fetch=original;fx.cleanup();}
 });
+
+test('accounts: Biz accounts take kind, cap and priority from state.meta (api priced as api, budget alert); cap-less Biz stays unknown',async()=>{
+  const {collect}=require('../template/framework/scripts/observability.cjs');
+  const state={checkedAt:'2026-11-06T00:55:00.000Z',usage:{'biz-api':{monthUsd:7},'biz-bare':{}},order:{claude:['biz-bare'],codex:['biz-api']},alerts:[],
+    meta:{'biz-api':{engine:'codex',kind:'api',origin:'biz',priority:100.001,cap:{monthlyUsd:5}}}};
+  const fx=poolFixture('fyso-observation-pool-biz-',poolYaml,state);
+  require('node:fs').writeFileSync(require('node:path').join(fx.root,'project/pricing.json'),JSON.stringify({models:{'gpt-5':{input:1,cachedInput:1,output:1}}}));
+  fx.attempt('fyso-dev-task','dev-1',{'usage/agent.jsonl':JSON.stringify({v:1,step:'agent',provider:'codex',model:'gpt-5',input:1000000,output:0,cachedInput:0,costUsd:null})+'\n','accounts/agent.json':JSON.stringify({v:1,step:'agent',account:'biz-api',engine:'codex'})});
+  const original=global.fetch; global.fetch=poolFetch();
+  try {
+    const r=await collect(fx.env,new Date('2026-11-06T01:00:00Z'));
+    const byId=Object.fromEntries(r.accounts.map(a=>[a.id,a]));
+    assert.deepEqual([byId['biz-api'].kind,byId['biz-api'].priority,byId['biz-api'].cap],['api',100.001,{monthlyUsd:5}]);
+    assert.deepEqual([byId['biz-bare'].kind,byId['biz-bare'].priority,byId['biz-bare'].cap],[null,null,{}]);
+    assert.equal(r.usage.byAccount['biz-api'].estimatedApiUsd,1);
+    assert.deepEqual(r.alerts.filter(a=>a.kind==='accountApiBudget'),[{kind:'accountApiBudget',account:'biz-api',value:7,limit:5}]);
+  } finally {global.fetch=original;fx.cleanup();}
+});

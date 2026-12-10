@@ -329,7 +329,7 @@ test('writeState is atomic, 0600 and holds no credential', async () => {
   const file = path.join(dir, 'accounts/state.json');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.deepEqual(Object.keys(j).sort(), ['alerts', 'checkedAt', 'order', 'usage']);
+  assert.deepEqual(Object.keys(j).sort(), ['alerts', 'checkedAt', 'meta', 'order', 'usage']);
   assert.deepEqual(fs.readdirSync(path.join(dir, 'accounts')).sort(), ['instances.json', 'state.json']);
 });
 
@@ -369,4 +369,15 @@ test('maxAgeMs: 0 bypasses the reuse of a fresh state; the default keeps it', as
   assert.equal(calls, 0);
   await readState(base(dir, {get, maxAgeMs: 0}));
   assert.equal(calls, 1);
+});
+
+test('state.json meta carries only non-secret account facts', async () => {
+  const dir = dataDir();
+  const accts = [{id: 'biz-a', engine: 'claude', kind: 'subscription', origin: 'biz', priority: 100, cap: {weekly: 90, bogus: 1}, credential: {type: 'secret', name: 'SECRET_NAME_X', value: 'sk-LEAK'}, token: 'sk-LEAK'}];
+  const s = await readState({...base(dir, {get: async () => REPORT}), accounts: accts});
+  s.meta['biz-a'].credential = 'sk-LEAK';
+  writeState(dir, s);
+  const text = require('node:fs').readFileSync(require('node:path').join(dir, 'accounts', 'state.json'), 'utf8');
+  assert.equal(text.includes('sk-LEAK') || text.includes('SECRET_NAME_X'), false);
+  assert.deepEqual(JSON.parse(text).meta, {'biz-a': {engine: 'claude', kind: 'subscription', origin: 'biz', priority: 100, cap: {weekly: 90}}});
 });
