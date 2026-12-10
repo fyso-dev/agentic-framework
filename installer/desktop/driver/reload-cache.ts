@@ -3,21 +3,25 @@
 // the panel itself, from an embedded app on a sibling origin, and from a blank view; the session
 // cookie and the page's local storage stay. From the app and the blank view the plain load gets
 // the panel's cached page, whose image never answers: the reload must replace that load once it
-// commits, not wait for it to finish. Runs as Electron's main process, with throwaway data:
+// commits, not wait for it to finish. Runs as Electron's main process, with a throwaway profile
+// that the caller creates and removes once Electron has exited (Windows refuses to delete the
+// partition's files while Electron still holds them open):
 //
-//   node_modules/electron/dist/electron driver/reload-cache.ts     (on Linux: xvfb-run -a …)
+//   data=$(mktemp -d)
+//   FYSO_RELOAD_CACHE_DATA="$data" node_modules/electron/dist/electron driver/reload-cache.ts   (on Linux: xvfb-run -a …)
+//   rc=$?; rm -rf "$data"; exit $rc
 //
+// Without FYSO_RELOAD_CACHE_DATA it uses a new directory under the system's temp dir and leaves it.
 // Prints the evidence as JSON and exits 1 when a check fails.
 import { app, BaseWindow, session, WebContentsView } from "electron";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const data = mkdtempSync(join(tmpdir(), "fyso-reload-cache-"));
-app.setPath("userData", data);
+app.setPath("userData", process.env.FYSO_RELOAD_CACHE_DATA || mkdtempSync(join(tmpdir(), "fyso-reload-cache-")));
 
 // A 1×1 transparent GIF: an image that loads, so the page's load finishes.
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
@@ -125,6 +129,5 @@ app.whenReady()
   .finally(() => {
     server.closeAllConnections();
     server.close();
-    rmSync(data, { recursive: true, force: true });
     app.exit(code);
   });
