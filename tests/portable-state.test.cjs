@@ -34,14 +34,16 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     `brew ${'/' + 'opt/homebrew'}/bin/node`,
     `win C:\\Users\\otro\\Fyso\\demo`,
     `mixed C:\\Users\\otro/Fyso/demo/run.log`,
-    `spaced C:\\Users\\Jane Doe/Fyso/demo/run.log`,
-    `spaced-win C:\\Users\\Jane Doe\\Fyso\\demo`,
+    `spaced "C:\\Users\\Jane Doe/Fyso/demo/run.log"`,
+    `spaced-win 'C:\\Users\\Jane Doe\\Fyso\\demo'`,
+    `free C:\\Users\\Jane Doe/Fyso/demo/run.log`,
     `bare C:\\Users\\otro done`,
     'md `C:\\Users\\Jane Doe` then `/api/status`',
     'link [p](C:\\Users\\Jane Doe) and (/api/status)',
     `nested ${H}/build${H}/app/data`,
     'copied C:\\Users\\Sam and opened /api/status',
     'copied C:\\Users\\Sam and opened \\\\srv\\share',
+    'copied C:\\Users\\Sam and edited docs/PLAN.md',
   ].join('\n');
   const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
   assert.doesNotMatch(out, new RegExp(PATTERN));
@@ -53,16 +55,19 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'brew ${HOMEBREW_PREFIX}/bin/node',
     'win ${HOME}\\Fyso\\demo',
     'mixed ${HOME}/Fyso/demo/run.log',
-    'spaced ${HOME}/Fyso/demo/run.log',
-    'spaced-win ${HOME}\\Fyso\\demo',
+    'spaced "${HOME}/Fyso/demo/run.log"',
+    "spaced-win '${HOME}\\Fyso\\demo'",
+    // Undelimited, the name stops at the first space: the rest of the text is kept as is.
+    'free ${HOME} Doe/Fyso/demo/run.log',
     'bare ${HOME} done',
-    // Without a separator the name stops at the space: no log text is ever dropped.
-    'md `${HOME} Doe` then `/api/status`',
-    'link [p](${HOME} Doe) and (/api/status)',
+    // Delimited, a spaced name ends at the closing delimiter: a later path is never joined to it.
+    'md `${HOME}` then `/api/status`',
+    'link [p](${HOME}) and (/api/status)',
     'nested ${HOME}${HOME}/data',
     // Prose before a later path is never taken as a spaced profile name.
     'copied ${HOME} and opened /api/status',
     'copied ${HOME} and opened \\\\srv\\share',
+    'copied ${HOME} and edited docs/PLAN.md',
   ].join('\n'));
 });
 
@@ -74,4 +79,26 @@ test('residual markers stay off unless requested (team.yaml values are applied o
 test('known root and home still win over the residual markers', () => {
   const root = '/' + 'Users/otro/Fyso/demo';
   assert.equal(portable(`${root}/state ${'/' + 'Users/otro'}/notes`, root, '/' + 'Users/otro', { residual: true }), '${FYSO_ROOT}/state ${HOME}/notes');
+});
+
+test('the CLI never follows a symlink out of the copy into live data', () => {
+  const fs = require('node:fs'), path = require('node:path'), { execFileSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-portable-'));
+  try {
+    const live = path.join(dir, 'live/memory/log'), copy = path.join(dir, 'copy/memory');
+    fs.mkdirSync(live, { recursive: true });
+    fs.mkdirSync(copy, { recursive: true });
+    const original = 'opened ' + '/' + 'Users/otro/x\n';
+    fs.writeFileSync(path.join(live, 'day.md'), original);
+    fs.writeFileSync(path.join(dir, 'live/memory/top.md'), original);
+    fs.symlinkSync(live, path.join(copy, 'log'), 'dir');
+    fs.symlinkSync(path.join(dir, 'live/memory/top.md'), path.join(copy, 'top.md'));
+    fs.writeFileSync(path.join(copy, 'own.md'), original);
+    execFileSync(process.execPath, [require.resolve('../template/framework/scripts/portable-state.cjs'), path.join(dir, 'copy'), '--residual']);
+    assert.equal(fs.readFileSync(path.join(live, 'day.md'), 'utf8'), original);
+    assert.equal(fs.readFileSync(path.join(dir, 'live/memory/top.md'), 'utf8'), original);
+    assert.equal(fs.readFileSync(path.join(copy, 'own.md'), 'utf8'), 'opened ${HOME}/x\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

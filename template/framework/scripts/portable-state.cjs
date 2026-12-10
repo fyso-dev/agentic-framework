@@ -11,12 +11,12 @@ const RESIDUAL=[
   [/\/home\/[A-Za-z0-9._-]+\//g,'${HOME}/'],
   [/\/opt\/homebrew\//g,'${HOMEBREW_PREFIX}/'],
   // Only the profile segment: Windows paths may mix `\` and `/`, and the suffix must survive.
-  // A profile name may contain spaces, so take it whole up to the next separator; without one,
-  // stop at whitespace so surrounding log text is not swallowed. Markdown delimiters (code spans,
-  // link brackets) also end the name, so a later path in the same line is never joined to it.
-  // Windows drops trailing spaces from names, so a spaced name must end in a non-space right at the
-  // separator: `C:\Users\Sam and opened /api/status` keeps its prose and only `Sam` is replaced.
-  [/C:\\Users\\(?:[^\\/\r\n"'<>|:*?`()[\]]*[^\\/\s"'<>|:*?`()[\]](?=[\\/])|[^\\/\s"'<>|`()[\]]*)/g,'${HOME}'],
+  // A profile name may contain spaces, but only an explicitly delimited path (quotes, code span,
+  // brackets) can carry one: there the name runs to the next separator or closing delimiter.
+  [/(?<=["'`(\[<])C:\\Users\\[^\\/\r\n"'`<>|:*?()[\]]+(?=[\\/"'`)\]>])/g,'${HOME}'],
+  // In free text the name ends at the first whitespace, so prose after a drive-C profile with no
+  // separator (a later relative path such as docs/PLAN.md) is never swallowed into the name.
+  [/C:\\Users\\[^\\/\s"'<>|`()[\]]*/g,'${HOME}'],
 ];
 // Confined processes run with HOME inside the project, so also normalize the account's real home.
 function portable(text,root,home,{residual=false}={}) {
@@ -32,11 +32,16 @@ function portable(text,root,home,{residual=false}={}) {
 }
 if(require.main===module) {
   const [base,flag]=process.argv.slice(2),residual=flag==='--residual';
-  // readdirSync, not globSync: glob skips dotfiles and dot-dirs, which the snapshot copies and git tracks.
-  for(const file of fs.readdirSync(base,{recursive:true})) {
-    if(!/\.(md|ya?ml|json)$/.test(file))continue;
-    const name=path.join(base,file);
-    if(fs.lstatSync(name).isFile())fs.writeFileSync(name,portable(fs.readFileSync(name,'utf8'),process.env.FYSO_ROOT,process.env.HOME,{residual}));
-  }
+  // Own walk over real directories only: never follow a symlink out of the copy (it may point back
+  // into live OMB data) and never write through one. Dotfiles and dot-dirs are included on purpose.
+  const walk=dir=>{
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})) {
+      const name=path.join(dir,entry.name);
+      if(entry.isDirectory())walk(name);
+      else if(entry.isFile()&&/\.(md|ya?ml|json)$/.test(entry.name))
+        fs.writeFileSync(name,portable(fs.readFileSync(name,'utf8'),process.env.FYSO_ROOT,process.env.HOME,{residual}));
+    }
+  };
+  walk(base);
 }
 module.exports={portable};
