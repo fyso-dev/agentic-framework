@@ -96,6 +96,28 @@ export function recordCookies(jarText, host, setCookies, now = Date.now()) {
  * `{status, body, url}`; status 0 when the gateway did not answer. No Origin header is sent:
  * the browser guard refuses only a foreign Origin or a cross-site fetch.
  */
+function sendTunnelRequest(options, payload, saveCookies) {
+  return new Promise((resolve) => {
+    const failed = () => resolve({ status: 0, body: "" });
+    const request = httpRequest(options, (answer) => {
+      const chunks = [];
+      answer.on("data", (chunk) => chunks.push(chunk));
+      answer.once("error", failed);
+      answer.once("end", async () => {
+        await saveCookies(answer.headers["set-cookie"]);
+        resolve({
+          status: answer.statusCode ?? 0,
+          body: Buffer.concat(chunks).toString("utf8"),
+          location: answer.headers.location,
+        });
+      });
+    });
+    request.once("timeout", () => request.destroy());
+    request.once("error", failed);
+    request.end(payload);
+  });
+}
+
 export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel = ensureTunnel }) {
   const files = sessionFiles(home, id);
   const origin = hostUrl(panel);
@@ -125,6 +147,7 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
    * the state is gone (past the revocation), stopped.
    */
   async function openTunnel({ revoking = false } = {}) {
+    if (!remote) throw new Error("remote");
     if (!revoking && !admitted()) throw new Error("removed");
     const port = await tunnel({ home, id, target: remote.target, remotePort: remote.port });
     if (!revoking && !admitted()) {
@@ -167,6 +190,18 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     });
   }
 
+  function persistTunnelCookies(hostname, setCookie) {
+    // Use the grant lock so a response arriving after removal cannot recreate the jar.
+    return withGrantLock(grantFiles(home, id), async () => {
+      if (!admitted()) return;
+      ensureDir(files.dir);
+      let text = "";
+      try { text = readFileSync(files.jar, "utf8"); } catch {}
+      writeFileSync(files.jar, recordCookies(text, hostname, setCookie), { mode: 0o600 });
+      try { chmodSync(files.jar, 0o600); } catch {}
+    }).catch(() => null);
+  }
+
   /**
    * A remote environment (D113): the same request over this environment's SSH tunnel. The address
    * the person's browser would use stays in the URL and the Host header; only the connection goes to
@@ -182,8 +217,8 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
       try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "" }; }
       return deliver(target, state, local);
     };
-    const deliver = (target, state, local) => new Promise((resolve) => {
-      if (!revoking && !admitted()) return resolve({ status: 0, body: "" });
+    const deliver = (target, state, local) => {
+      if (!revoking && !admitted()) return { status: 0, body: "" };
       const address = new URL(target);
       const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
         headers: { Host: address.host, Accept: "application/json", ...headers }, timeout: timeout * 1000 };
@@ -200,31 +235,10 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
         out.headers["Content-Type"] ??= "application/json";
         out.headers["Content-Length"] = Buffer.byteLength(payload);
       }
-      const request = httpRequest(out, (answer) => {
-        const chunks = [];
-        answer.on("data", (chunk) => chunks.push(chunk));
-        answer.on("end", async () => {
-          const result = { status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), location: answer.headers.location };
-          if (persist && !state.token && !plain && answer.headers["set-cookie"]) {
-            // Under the grant lock, checked like the tunnel: `forget` deletes the state under the
-            // same lock and the jar after it, so a cookie answered after a removal is never kept.
-            await withGrantLock(grantFiles(home, id), async () => {
-              if (!admitted()) return;
-              ensureDir(files.dir);
-              let text = "";
-              try { text = readFileSync(files.jar, "utf8"); } catch {}
-              writeFileSync(files.jar, recordCookies(text, address.hostname, answer.headers["set-cookie"]), { mode: 0o600 });
-              try { chmodSync(files.jar, 0o600); } catch {}
-            }).catch(() => null);
-          }
-          resolve(result);
-        });
-        answer.on("error", () => resolve({ status: 0, body: "" }));
-      });
-      request.on("timeout", () => request.destroy());
-      request.on("error", () => resolve({ status: 0, body: "" }));
-      request.end(payload);
-    });
+      const saveCookies = (setCookie) =>
+        persist && !state.token && !plain && setCookie ? persistTunnelCookies(address.hostname, setCookie) : null;
+      return sendTunnelRequest(out, payload, saveCookies);
+    };
     const payload = body === undefined ? (method === "POST" ? "" : undefined) : typeof body === "string" ? body : JSON.stringify(body);
     const grant = !plain && readGrant(grantFiles(home, id)) ? grantFiles(home, id) : null;
     const state = { payload, token: grant ? await accessToken({ transport: raw, files: grant }) : null };
@@ -356,6 +370,40 @@ export function cookieHeader(jarText, url, now = Date.now()) {
   return pairs.join("; ");
 }
 
+function relayHeaders(source, upstream, cookieUrl, jar, token) {
+  const headers = { ...source };
+  for (const key of ["authorization", "cookie", "host", "origin", "connection"]) delete headers[key];
+  headers.host = upstream.host;
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  } else {
+    let text = "";
+    try { text = readFileSync(jar, "utf8"); } catch {}
+    const cookies = cookieHeader(text, cookieUrl);
+    if (cookies) headers.cookie = cookies;
+  }
+  return headers;
+}
+
+function relayFailure(response, status, error) {
+  response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify({ error }));
+}
+
+function relayResponse(answer, response, requestUrl, upstream) {
+  const { location, "set-cookie": _cookies, ...headers } = answer.headers;
+  if (location !== undefined) {
+    const allowed = relayRedirect(location, requestUrl, upstream);
+    if (!allowed) {
+      answer.resume();
+      relayFailure(response, 502, "upstream_redirect");
+      return;
+    }
+    response.setHeader("Location", allowed);
+  }
+  response.writeHead(answer.statusCode ?? 502, headers);
+  answer.pipe(response);
+}
+
 function relayRedirect(location, requestUrl, upstream) {
   if (typeof location !== "string") return null;
   let redirect;
@@ -382,6 +430,7 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
   const send = connect || upstream.protocol !== "https:" ? httpRequest : httpsRequest;
   // *.localhost names resolve to ::1 on some systems; the gateway listens on 127.0.0.1.
   const address = connect ? "127.0.0.1" : upstream.hostname.endsWith(".localhost") || upstream.hostname === "localhost" ? "127.0.0.1" : upstream.hostname;
+  const gatewayPort = upstream.port || (upstream.protocol === "https:" ? 443 : 80);
   const server = createServer(async (req, res) => {
     const given = Buffer.from(String(req.headers.authorization ?? ""));
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
@@ -399,22 +448,14 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
       return;
     }
     const requestUrl = new URL(requestPath, upstream);
-    const headers = { ...req.headers };
-    for (const key of ["authorization", "cookie", "host", "origin", "connection"]) delete headers[key];
-    headers.host = upstream.host;
-    let text = "";
-    try { text = readFileSync(jar, "utf8"); } catch {}
     const token = bearer ? await bearer().catch(() => null) : null;
     // Asked again after the token wait: a removal that started meanwhile sends nothing either.
     if (!admit()) {
       res.writeHead(410, { "Content-Type": "application/json" }).end('{"error":"removed"}');
       return;
     }
-    if (token) headers.authorization = `Bearer ${token}`;
-    else {
-      const cookies = cookieHeader(text, `${connect ? "https:" : upstream.protocol}//${upstream.host}${req.url ?? "/"}`);
-      if (cookies) headers.cookie = cookies;
-    }
+    const cookieUrl = `${connect ? "https:" : upstream.protocol}//${upstream.host}${requestPath}`;
+    const headers = relayHeaders(req.headers, upstream, cookieUrl, jar, token);
     let port = null;
     if (connect) {
       try { port = await connect.port(); } catch {}
@@ -423,22 +464,11 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
         return;
       }
     }
-    const out = send({ host: address, port: connect ? port : upstream.port || (upstream.protocol === "https:" ? 443 : 80),
-      servername: upstream.hostname, method: req.method, path: requestPath, headers }, (answer) => {
-      const back = { ...answer.headers };
-      delete back["set-cookie"];
-      if (back.location !== undefined) {
-        const location = relayRedirect(back.location, requestUrl, upstream);
-        if (!location) {
-          answer.resume();
-          res.writeHead(502, { "Content-Type": "application/json" }).end('{"error":"upstream_redirect"}');
-          return;
-        }
-        back.location = location;
-      }
-      res.writeHead(answer.statusCode ?? 502, back);
-      answer.pipe(res);
-    });
+    const destinationPort = connect ? port : gatewayPort;
+    const out = send({
+      host: address, port: destinationPort, servername: upstream.hostname,
+      method: req.method, path: requestPath, headers,
+    }, (answer) => relayResponse(answer, res, requestUrl, upstream));
     out.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); });
     req.pipe(out);
   });
