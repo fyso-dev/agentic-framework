@@ -47,17 +47,18 @@ const SOCKET_PREFIX = "fyso-tunnel-";
 const SHORT_TMP = "/tmp";
 
 /**
- * Whether ssh can take `socket` as the local end of `-L <socket>:host:port`: absolute, no `:` (the
- * forward separator) or whitespace, and short enough for `sun_path`.
+ * Whether ssh can take `socket` as the local end of `-L <socket>:host:port` verbatim: absolute, no `:`
+ * (the forward separator), whitespace, `%` (ssh expands `%` tokens in the path and exits 255 on an
+ * unknown one) or `\` (ssh drops it as an escape), and short enough for `sun_path`.
  */
 function sshSocketPath(socket) {
-  return typeof socket === "string" && isAbsolute(socket) && !/[:\s]/.test(socket) && Buffer.byteLength(socket) <= SOCKET_PATH_MAX;
+  return typeof socket === "string" && isAbsolute(socket) && !/[:\s%\\]/.test(socket) && Buffer.byteLength(socket) <= SOCKET_PATH_MAX;
 }
 
 /**
  * A new private directory for one supervisor's local socket: `mkdtemp` creates it (mode 0700, a name
  * nobody can claim first) under the system temp dir, or under `/tmp` when the TMPDIR socket path would
- * be one ssh rejects (too long, `:` or whitespace). The private directory keeps the isolation either way.
+ * be one ssh rejects or rewrites (too long, `:`, whitespace, `%` or `\`). The private directory keeps the isolation either way.
  */
 export function tunnelSocketDir(base = tmpdir()) {
   // mkdtemp appends six characters to the prefix.

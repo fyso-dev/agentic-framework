@@ -31,7 +31,7 @@ test("tunnel argv: a Unix-socket local end, no prompts, fail on forward error, k
   assert.throws(() => tunnelArgv({ target: "a b", socket: "/s", remotePort: 2 }));
   assert.throws(() => tunnelArgv({ target: "host", socket: "/s", remotePort: 0 }));
   // No TCP port and no relative or ambiguous path as the local end.
-  for (const socket of [50123, "s", "/a:b/s", "/a b/s", undefined]) assert.throws(() => tunnelArgv({ target: "host", socket, remotePort: 2 }));
+  for (const socket of [50123, "s", "/a:b/s", "/a b/s", "/a%20b/s", "/a\\b/s", undefined]) assert.throws(() => tunnelArgv({ target: "host", socket, remotePort: 2 }));
   assert.ok(!argv.some((word) => /password|token|secret/i.test(word)));
 });
 
@@ -76,9 +76,19 @@ test("a long TMPDIR still yields a private socket path ssh can bind", async () =
   }
 });
 
-test("a short TMPDIR with a space or ':' still yields a socket path ssh accepts", async () => {
+// The local end OpenSSH itself reads from an argv (`ssh -G` resolves the options and connects nowhere),
+// or null when ssh rejects it; undefined when no ssh is installed.
+function sshLocalForward(argv) {
+  const result = require("node:child_process").spawnSync("ssh", ["-G", "-F", "/dev/null", ...argv.filter((word) => word !== "-N" && word !== "-v")], { encoding: "utf8" });
+  if (result.error) return undefined;
+  if (result.status !== 0) return null;
+  const line = result.stdout.split("\n").find((l) => l.startsWith("localforward "));
+  return line ? line.split(" ")[1] : null;
+}
+
+test("a short TMPDIR with a space, ':', '%' or '\\' still yields a socket path ssh accepts verbatim", async () => {
   const { tunnelSocketDir, privateSocket, tunnelArgv } = await load("tunnel.mjs");
-  for (const name of ["a b", "a:b"]) {
+  for (const name of ["a b", "a:b", "a%20b", "a%%b", "a\\b"]) {
     const base = home();
     const odd = path.join(base, name);
     fs.mkdirSync(odd);
@@ -88,7 +98,8 @@ test("a short TMPDIR with a space or ':' still yields a socket path ssh accepts"
       socket = tunnelSocketDir(odd);
       assert.ok(!socket.startsWith(odd), socket);
       assert.equal(privateSocket(socket), true);
-      assert.doesNotThrow(() => tunnelArgv({ target: "host", socket, remotePort: 2 }));
+      const forwarded = sshLocalForward(tunnelArgv({ target: "host", socket, remotePort: 2 }));
+      if (forwarded !== undefined) assert.equal(forwarded, socket, `ssh reads ${forwarded}`);
     } finally {
       if (socket) fs.rmSync(path.dirname(socket), { recursive: true, force: true });
       finish(base);
