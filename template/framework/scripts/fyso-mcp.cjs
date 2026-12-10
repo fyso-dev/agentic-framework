@@ -183,7 +183,7 @@ const TOOLS = {
     run: ({bot_id}) => architect({OP: 'import', BOT_ID: bot_id}),
   },
   fyso_app_access: {
-    description: 'Read which connected applications (native OpenMausBot connectors) one bot may use, and the revision a later plan is based on. Applications are authorized by a person in this project\'s OpenMausBot; this only reads the bot\'s permissions.',
+    description: 'Read which connected applications (native OpenMausBot connectors) one bot may use, and the revision a later plan is based on. `available` lists the connected apps the bot can use now; `apps` gives each app\'s connection and access level (null native scopes mean every connected app). Applications are authorized by a person in this project\'s OpenMausBot; this only reads.',
     inputSchema: obj({bot_id: str('Exact native bot id (from fyso_bots_list)')}, ['bot_id']),
     annotations: {readOnlyHint: true},
     run: ({bot_id}) => workflow('fyso-app-access', {OP: 'read', BOT_ID: bot_id}),
