@@ -108,8 +108,9 @@ const services={
     };
     check();
   })),
-  // Its own restart stops this process: a detached child asks process-compose once the reply is out.
-  restartSelf:env=>{const child=pcRestart('connector-setup',env,{detached:true,stdio:'ignore'});child.on('error',()=>{});child.unref();},
+  // For a process that carries this very request: Caddy proxies it, and restarting this service
+  // stops this process. A detached child asks process-compose once the reply is out.
+  restartLater:(name,env)=>{const child=pcRestart(name,env,{detached:true,stdio:'ignore'});child.on('error',()=>{});child.unref();},
 };
 // Restart this process only after the caller has read the whole response and closed the
 // connection (update.sh's client exits right after), or a few seconds after it was sent.
@@ -147,7 +148,7 @@ function createServer(env=process.env,save=configure,manage=require('./managed-m
       updating=true;
       try{
         const result=await (extensionApply?applyExtension(input,env):update(ref,env));
-        if(!extensionApply&&Array.isArray(result?.pending)&&result.pending.includes('connector-setup'))afterReply(res,()=>service.restartSelf(env));
+        if(!extensionApply&&Array.isArray(result?.pending)&&result.pending.includes('connector-setup'))afterReply(res,()=>service.restartLater('connector-setup',env));
         return reply(200,result);
       }
       catch(error){if(error.detail)console.error(error.detail);return reply(error.status||500,{error:error.code||'updateFailed',...error.conflict,...(error.detail&&{detail:error.detail})});}
@@ -190,9 +191,11 @@ async function frameworkServices(operation,input,env,service,res,reply) {
   const order=RESTART_ORDER.filter(name=>wanted.has(name));
   if(updating)throw new SetupError('busy',409);
   updating=true;
-  try{for(const name of order)if(name!=='connector-setup')await service.restart(name,env);}
+  // The panel's request goes through Caddy to this service: both restart after the reply.
+  const later=order.filter(name=>name==='caddy'||name==='connector-setup');
+  try{for(const name of order)if(!later.includes(name))await service.restart(name,env);}
   finally{updating=false;}
-  if(wanted.has('connector-setup'))afterReply(res,()=>service.restartSelf(env));
+  if(later.length)afterReply(res,()=>later.forEach(name=>service.restartLater(name,env)));
   return reply(200,{restarted:order});
 }
 async function listenSocket(server,socket) {

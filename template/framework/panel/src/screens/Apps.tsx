@@ -461,7 +461,8 @@ function RestartPending({ refresh }: { refresh: string }) {
       catch { if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 2000)); }
     }
   }, [mock]);
-  useEffect(() => { void load(); }, [load, refresh]);
+  // After a panel update the connector service may be restarting itself: retry for a while.
+  useEffect(() => { void load(refresh === "ok" ? 10 : 1); }, [load, refresh]);
   if (!processes.length) return null;
   const restart = async () => {
     setBusy(true); setError(null);
@@ -469,7 +470,10 @@ function RestartPending({ refresh }: { refresh: string }) {
       await restartServices(mock, processes);
       await load(10);
     } catch (e) {
-      setError(e instanceof ServicesError && RESTART_ERRORS.includes(e.code) ? e.code : "failed");
+      const code = e instanceof ServicesError && RESTART_ERRORS.includes(e.code) ? e.code : "failed";
+      setError(code);
+      // A reply lost while services restart (network error, gateway 502): show the real state, not the old list.
+      if (code === "failed") await load(10);
     } finally { setBusy(false); }
   };
   return (

@@ -198,7 +198,7 @@ function closingRequest(url,{method='POST',headers={},body}={}){
 test('a panel update answers completely before the connector service restarts itself',()=>fixture(async f=>{
  const events=[];let pending=['connector-setup','dagu'];
  // A restart ends this process: every connection it still holds is cut at once.
- const service={status:()=>({processes:[]}),restart:async()=>{},restartSelf:env=>{events.push(['restartSelf',env.FYSO_ROOT]);server.closeAllConnections();}};
+ const service={status:()=>({processes:[]}),restart:async()=>{},restartLater:(name,env)=>{events.push([name,env.FYSO_ROOT]);server.closeAllConnections();}};
  const server=createServer(f.env,undefined,undefined,undefined,undefined,async()=>({from:'v1',to:'v2',commit:'abc',changed:true,restarted:['caddy'],pending}),undefined,service);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const url=`http://127.0.0.1:${server.address().port}/internal/framework-update`;
@@ -211,7 +211,7 @@ test('a panel update answers completely before the connector service restarts it
    assert.deepEqual(await response.json(),{from:'v1',to:'v2',commit:'abc',changed:true,restarted:['caddy'],pending:['connector-setup','dagu']},'the complete response arrives');
    // A keep-alive caller that does not close is not waited on for more than the grace period.
    for(let i=0;i<120&&!events.length;i++)await new Promise(r=>setTimeout(r,50));
-   assert.deepEqual(events,[['restartSelf',f.root]],'the restart still happens afterwards');
+   assert.deepEqual(events,[['connector-setup',f.root]],'the restart still happens afterwards');
   }
   pending=['dagu'];events.length=0;
   assert.equal((await closingRequest(url,{headers,body:'{}'})).status,200);
@@ -227,7 +227,7 @@ test('a panel update answers completely before the connector service restarts it
 
 test('the panel restarts only allowlisted framework processes, with web credentials and origin',()=>fixture(async f=>{
  const calls=[];let pending=['dagu','omb'];
- const service={status:()=>({processes:pending}),restart:async name=>{calls.push(name);},restartSelf:()=>{calls.push('self');}};
+ const service={status:()=>({processes:pending}),restart:async name=>{calls.push(name);},restartLater:name=>{calls.push(`later:${name}`);}};
  const server=createServer(f.env,undefined,undefined,undefined,undefined,undefined,undefined,service);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base=`http://127.0.0.1:${server.address().port}/api/framework/`;
@@ -247,14 +247,16 @@ test('the panel restarts only allowlisted framework processes, with web credenti
    assert.equal((await post('restart',{processes})).status,400,JSON.stringify(processes));
   assert.equal((await post('restart',{processes:['dagu'],extra:true})).status,400);
   assert.deepEqual(calls,[]);
-  const ok=await post('restart',{processes:['omb','dagu']});
-  assert.equal(ok.status,200);assert.deepEqual(await ok.json(),{restarted:['dagu','omb','caddy']});
-  assert.deepEqual(calls,['dagu','omb','caddy'],'caddy follows OMB: it holds a session minted at its start');
+  // The panel's request reaches this service through Caddy: Caddy restarts only once the reply is out.
+  const ok=await closingRequest(base+'restart',{headers,body:JSON.stringify({processes:['omb','dagu']})});
+  assert.equal(ok.status,200);assert.deepEqual(ok.json(),{restarted:['dagu','omb','caddy']});
+  await new Promise(r=>setTimeout(r,50));
+  assert.deepEqual(calls,['dagu','omb','later:caddy'],'caddy follows OMB: it holds a session minted at its start');
   calls.length=0;
   const self=await closingRequest(base+'restart',{headers,body:JSON.stringify({processes:['connector-setup','mcp-remote']})});
   assert.equal(self.status,200);assert.deepEqual(self.json(),{restarted:['mcp-remote','connector-setup']});
   await new Promise(r=>setTimeout(r,50));
-  assert.deepEqual(calls,['mcp-remote','self'],'the connector service restarts itself after it answered');
+  assert.deepEqual(calls,['mcp-remote','later:connector-setup'],'the connector service restarts itself after it answered');
   calls.length=0;service.restart=async()=>{throw new (require('../template/framework/scripts/composio-setup.cjs').SetupError)('restartFailed',500);};
   const failed=await post('restart',{processes:['web-auth']});
   assert.equal(failed.status,500);assert.deepEqual(await failed.json(),{error:'restartFailed'});
