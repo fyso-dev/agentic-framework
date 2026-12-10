@@ -122,12 +122,15 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 | 7.4 | Linux/Windows installers: Qt wizard + shared Dagu workflow (D38) | 🟡 implementation and Linux runtime routes verified; real engine and Windows-host acceptance pending |
 | 8 | Multi-host: execution hosts over SSH (Dagu workers, OMB computers) | ⬜ not started |
 | Herdr shell | Fyso as a Herdr desktop integration: design, gateway session and permissions, native screens, extensions and slot C (D110–D113) | 🟡 verified live as owner on `skalo`; click tests, restricted member and Biz view on live data pending · [status and open items](herdr-shell.md#status-and-open-items-2026-12-07) |
+| — | Merged tasks on the Fyso Dev Board: the native Merged view and a read-only script that lists each merged pull request with its merge date, filterable by release window | ✅ verified against the live board · [canary-merged-view.md](canary-merged-view.md) |
 
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
 
 - 2026-12-10. **Desktop toolbar reload: Blink's memory cache.** In Electron 45, a `loadURL` of the panel from an embedded app or a blank view ran the panel's script from Blink's in-memory copy before any reload could replace it. That held with a `pragma: no-cache` header (only the page was refetched) and with `session.clearData` of the panel origin's cache. The reload of an error page did not bypass the copy either. `reloadIgnoringCache` bypasses it only for a page already committed. Loading with `Network.setCacheDisabled` through `webContents.debugger` fetched the page and every asset again, and no cached copy ran. Cookies and local storage stayed, and the cache worked again once the debugger detached. Verified on macOS arm64 with `driver/reload-cache.ts`. [Desktop panel contract](../installer/desktop/README.md#panel-inside-the-app)
+
+- 2026-12-10. **Merged view and merge dates for the Fyso Dev Board.** The board's Merged view (`status:Merged`, with Repository and Linked pull requests) already existed and "View 1" has no filter, checked with `gh api graphql` (`views{name layout filter fields}`). No view was added. Projects have no merge-date field, so `scripts/canary-merged.py` reads each Merged item's pull request, or an issue's linked pull requests (`closedByPullRequestsReferences` with `includeClosedPrs: true`), and prints `mergedAt`. A real run of `python3 scripts/canary-merged.py --page-size 30` on 2026-12-10 read 74 items in three pages and listed 37 items with Status=Merged, the same count the board showed. That gave 34 pull request rows and 3 items without a linked pull request. [canary-merged-view.md](canary-merged-view.md)
 
 - 2026-12-09. **Decision IDs: the macOS signing decision is D115.** `main` and the Herdr shell work both took D110. Merging `main` into `canary` keeps D110–D113 for the Herdr shell and renumbers the Developer ID signing and `desktop-latest` decision to D115; every reference to it now says D115.
 
