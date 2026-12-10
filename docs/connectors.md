@@ -114,7 +114,7 @@ Open Connectors and choose **Set up Composio**. The form links directly to Compo
 
 The adapter reads `GET https://backend.composio.dev/api/v3.1/auth_configs?limit=1` to verify access without creating a session or account. It uses `sops set --value-stdin` to update only `COMPOSIO_API_KEY` in `secrets.enc.yaml`, preserves existing entries and commits only that encrypted file. Pending manual edits are rejected. A save failure leaves native OMB unchanged and restores the prior encrypted file. Native activation failure is reported separately from a successful encrypted save; retrying the form retries activation.
 
-OMB's native `PATCH /api/config` activates the project key; its private runtime credential representation remains native OMB behavior. The project source of truth is the encrypted file. `run-omb.sh` reads that current key at startup so stale supervisor environment values cannot replace a later panel update. No personal OMB instance or host Composio key is imported.
+OMB's native `PATCH /api/config` activates the project key; its private runtime credential representation remains native OMB behavior. This is the same request and handler OMB's own key form uses (it sends `PUT`), so both leave the same native state: the key, a Composio session and its user. Bots see connected apps immediately, with no restart; `fyso-app-access read` lists them as `available` (see [application permissions](#application-permissions-in-the-panel-d47)). The project source of truth is the encrypted file. `run-omb.sh` reads that current key at startup so stale supervisor environment values cannot replace a later panel update. No personal OMB instance or host Composio key is imported.
 
 `connector-setup` runs under native process-compose on a private Unix socket keyed by the project HTTP port, with only project credentials, native ports and the SOPS age context. Its health is checked by process-compose and doctor. Core tool pins remain unchanged.
 
@@ -235,7 +235,13 @@ saved and applied first; the native-only bot picker has the same application edi
 Account authorization remains available in the panel catalog, with only provider
 consent opening an external page. No OpenMausBot settings page is needed.
 
-`fyso-app-access` handles read/plan/apply for an exact native bot ID. It only patches
+`fyso-app-access` handles read/plan/apply for an exact native bot ID. `read` returns the
+three native fields plus the merged view the panel shows: `configured`,
+`inventoryComplete`, `apps` (each slug with `connected` and its `off`/`read`/`write`
+access) and `available` (connected apps the bot can use now). A bot never edited has
+`connectorScopes: null`, which natively means every connected app; without the merged
+list an agent read that `null` as "no apps" (#185) while the panel, which merged the
+account inventory itself, showed them. The key is never part of the result. It only patches
 `composio`, `connectorScopes` and `connectorTools` through the native OMB bot API.
 The strict native team CLI does not accept these fields, so they cannot be added to
 `team.yaml`. The workflow preserves unrelated app scopes and existing partial tool
