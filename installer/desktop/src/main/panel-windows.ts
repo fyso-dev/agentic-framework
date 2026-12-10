@@ -14,8 +14,8 @@ import { loopback } from "../biz/oauth.ts";
 import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
-import type { PanelToolbar } from "../shared/api.ts";
-import { browserUrl, forceReload, loadFresh, MAC_TITLEBAR_HEIGHT, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
+import { overlayBounds, overlayPage, type OverlayLabels } from "./panel-overlay.ts";
+import { browserUrl, forceReload, loadFresh, type PanelToolbar } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
   readonly id: string;
@@ -54,7 +54,7 @@ export class PanelWindows {
   #view: WebContentsView | null = null;
   #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
-  /** The environment being signed in to before its panel shows; the toolbar already serves it. */
+  /** The environment being signed in to before its panel shows; reload and the browser already serve it. */
   #opening: PanelTarget | null = null;
   /** "Reload" was pressed while this environment was still opening: it loads without the cache. */
   #reloadOpening: PanelTarget | null = null;
@@ -65,15 +65,21 @@ export class PanelWindows {
   #load: PanelLoad | null = null;
   /** "Reload" was pressed while a switch to this environment had not reached the window yet. */
   #reloadNext: string | null = null;
-  /** The environment a switch under way is opening (main.ts), published with the toolbar. */
+  /** The environment a switch under way is opening (main.ts); reload and the browser act on it. */
   #pending: string | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
+  /**
+   * The floating "Reload" and "Open in browser" buttons: a transparent view over the panel's,
+   * added after it so it stacks on top, and only as big as the pill (panel-overlay.ts).
+   */
+  #overlay: WebContentsView | null = null;
   #shown = false;
   readonly #window: () => BrowserWindow;
   readonly #appTitle: () => string;
   readonly #preload: string;
   readonly #background: () => string;
   readonly #loopbackPage: (ok: boolean) => string;
+  readonly #overlaySetup: { readonly preload: string; readonly labels: () => OverlayLabels };
   readonly #resize = () => this.#fit();
 
   constructor(options: {
@@ -83,12 +89,15 @@ export class PanelWindows {
     preload: string;
     background: () => string;
     loopbackPage: (ok: boolean) => string;
+    /** The overlay's preload and its button texts (locales). */
+    overlay: { preload: string; labels: () => OverlayLabels };
   }) {
     this.#window = options.window;
     this.#appTitle = options.appTitle;
     this.#preload = options.preload;
     this.#background = options.background;
     this.#loopbackPage = options.loopbackPage;
+    this.#overlaySetup = options.overlay;
   }
 
   /** The environment the window shows now, or null while it shows the list. */
@@ -97,28 +106,28 @@ export class PanelWindows {
   }
 
   /**
-   * The window's toolbar: shown over every panel, also while it is blank or still signing in, so
-   * reloading, the browser and the selector stay at hand; "Back to panel" when an embedded app
-   * took the view away from the panel's own site.
+   * What reload and the browser act on: the shown panel, also while it is blank or still signing
+   * in, and `pending`, the environment a switch under way is opening.
    */
   get toolbar(): PanelToolbar {
     const target = this.#target;
     const opening = !!this.#opening && this.#opening === target;
     const visible = !!target && (this.#shown || opening);
-    const contents = this.#view?.webContents;
-    const embedded = this.#shown && !!target && !!contents && !contents.isDestroyed()
-      && !!contents.getURL() && !panelOrigin(contents.getURL(), target.panelUrl);
-    return { visible, current: visible ? target.id : null, pending: visible ? this.#pending : null, embedded, opening };
+    return { visible, current: visible ? target.id : null, pending: visible ? this.#pending : null, opening };
   }
 
   /**
    * The environment a switch under way is opening, or null when none is (main.ts's latestSwitch).
-   * The window's toolbar gets it at once, wherever the switch started.
+   * Reload and the browser act on it at once, wherever the switch started.
    */
   set pending(id: string | null) {
-    if (this.#pending === id) return;
     this.#pending = id;
-    this.#updateToolbar();
+  }
+
+  /** Whether an IPC call comes from the floating buttons. */
+  isOverlay(sender: WebContents): boolean {
+    const overlay = this.#overlay;
+    return !!overlay && !overlay.webContents.isDestroyed() && sender === overlay.webContents;
   }
 
   /** Whether an IPC call comes from the panel while it shows its environment's site. */
@@ -137,19 +146,15 @@ export class PanelWindows {
       this.#reloadNext = null;
     }
     const host = this.#attach();
-    this.#updateToolbar();
-    // The toolbar serves the opening from now on: a window hidden in the tray or minimized shows
-    // it while signing in, not only once the panel has loaded.
+    // A window hidden in the tray or minimized shows while signing in, not only once the panel
+    // has loaded.
     if (host.isMinimized()) host.restore();
     if (!host.isVisible()) host.show();
     try {
       return await this.#open(view, target, reuse);
     } finally {
       if (this.#reloadOpening === target) this.#reloadOpening = null;
-      if (this.#opening === target) {
-        this.#opening = null;
-        this.#updateToolbar();
-      }
+      if (this.#opening === target) this.#opening = null;
     }
   }
 
@@ -204,11 +209,6 @@ export class PanelWindows {
   /** A panel load that does not throw: an error, or a load replaced by a later one, is logged. */
   #loading(promise: Promise<unknown>, target: PanelTarget): Promise<void> {
     return promise.then(() => {}, (error) => console.error(`panel ${target.id}:`, (error as Error).message));
-  }
-
-  /** Use the registered panel URL even when an embedded app took over the whole view. */
-  async returnToPanel(): Promise<void> {
-    if (this.#shown && this.#target) await this.open({ ...this.#target }, { reset: true });
   }
 
   /**
@@ -310,18 +310,15 @@ export class PanelWindows {
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
   hide(): void {
-    if (this.#opening && !this.#shown) {
-      // Back to the list while still signing in: the toolbar leaves; the panel shows once ready.
-      this.#opening = null;
-      if (this.#host && !this.#host.isDestroyed()) this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
-    }
+    // Back to the list while still signing in: the panel shows once ready.
+    if (this.#opening && !this.#shown) this.#opening = null;
     if (!this.#shown) return;
     this.#shown = false;
     this.#opening = null;
     if (this.#host && !this.#host.isDestroyed() && this.#view) {
+      if (this.#overlay) this.#host.contentView.removeChildView(this.#overlay);
       this.#host.contentView.removeChildView(this.#view);
-      this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
-      this.#setTitle(this.#appTitle());
+      this.#host.setTitle(this.#appTitle());
       this.#host.webContents.focus();
     }
   }
@@ -329,7 +326,9 @@ export class PanelWindows {
   close(): void {
     this.hide();
     if (this.#view && !this.#view.webContents.isDestroyed()) this.#view.webContents.close();
+    if (this.#overlay && !this.#overlay.webContents.isDestroyed()) this.#overlay.webContents.close();
     this.#view = null;
+    this.#overlay = null;
     this.#target = null;
   }
 
@@ -341,8 +340,10 @@ export class PanelWindows {
       this.#shown = true;
       this.#grow(host);
       host.contentView.addChildView(view);
+      // After the panel's view, so it stacks above it (a later child is drawn on top).
+      host.contentView.addChildView(this.#ensureOverlay());
     }
-    this.#updateToolbar();
+    this.#fit();
     this.#title(view.webContents.getTitle());
     if (host.isMinimized()) host.restore();
     host.show();
@@ -357,6 +358,9 @@ export class PanelWindows {
     this.#host = host;
     this.#shown = false;
     host.on("resize", this.#resize);
+    // Full screen changes the content area: the view and the buttons follow it.
+    host.on("enter-full-screen", this.#resize);
+    host.on("leave-full-screen", this.#resize);
     host.once("closed", () => {
       if (this.#host !== host) return;
       this.#host = null;
@@ -365,18 +369,27 @@ export class PanelWindows {
     return host;
   }
 
-  #updateToolbar(): void {
-    if (!this.#host || this.#host.isDestroyed()) return;
-    this.#fit();
-    this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
-  }
-
+  /** The panel's view fills the whole content area; the buttons sit in its lower right corner. */
   #fit(): void {
     const host = this.#host;
     if (!host || host.isDestroyed() || !this.#view || !this.#shown) return;
     const { width, height } = host.getContentBounds();
-    const y = TOOLBAR_HEIGHT + (process.platform === "darwin" ? MAC_TITLEBAR_HEIGHT : 0);
-    this.#view.setBounds({ x: 0, y, width, height: Math.max(0, height - y) });
+    this.#view.setBounds({ x: 0, y: 0, width, height });
+    this.#overlay?.setBounds(overlayBounds({ width, height }));
+  }
+
+  #ensureOverlay(): WebContentsView {
+    if (this.#overlay && !this.#overlay.webContents.isDestroyed()) return this.#overlay;
+    const overlay = new WebContentsView({
+      // The page is made here and takes no input but its two buttons (the preload reads their clicks).
+      webPreferences: { preload: this.#overlaySetup.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
+    });
+    overlay.setBackgroundColor("#00000000");
+    overlay.webContents.on("will-navigate", (event) => event.preventDefault());
+    overlay.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    void overlay.webContents.loadURL(overlayPage(this.#overlaySetup.labels()));
+    this.#overlay = overlay;
+    return overlay;
   }
 
   /** The list's window is small for a panel: it grows once, within the screen it is on. */
@@ -395,13 +408,7 @@ export class PanelWindows {
   #title(title: string): void {
     if (!this.#shown || !this.#host || this.#host.isDestroyed()) return;
     const name = this.#target?.name ?? "";
-    this.#setTitle(title && title !== name && !title.includes(name) ? `${name} — ${title}` : title || name);
-  }
-
-  #setTitle(title: string): void {
-    if (!this.#host || this.#host.isDestroyed()) return;
-    this.#host.setTitle(title);
-    if (process.platform === "darwin") this.#host.webContents.send("fyso:window-title", title);
+    this.#host.setTitle(title && title !== name && !title.includes(name) ? `${name} — ${title}` : title || name);
   }
 
   #ensure(): WebContentsView {
@@ -419,7 +426,6 @@ export class PanelWindows {
     view.setBackgroundColor(this.#background());
     this.#view = view;
     const contents = view.webContents;
-    contents.on("did-navigate", () => this.#updateToolbar());
     contents.on("page-title-updated", (_event, title) => this.#title(title));
     const staysInPanel = (url: string) => {
       const panelUrl = this.#target?.panelUrl;

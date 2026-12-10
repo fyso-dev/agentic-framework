@@ -267,33 +267,7 @@ export type UpdateView =
 export type UpdateCommand = "download" | "restart";
 export const UPDATE_COMMANDS: readonly UpdateCommand[] = ["download", "restart"];
 
-/**
- * The window's toolbar over a panel (src/main/panel-windows.ts). `visible` while a panel is shown
- * or still signing in; `current` is the environment it shows; `embedded` when an embedded app
- * took the view away from the panel's own site ("Back to panel"). `pending` is the environment a
- * switch under way is opening, wherever it started (the toolbar's selector or the panel's own
- * switcher): the selector names it, and reload and the browser act on it.
- */
-export type PanelToolbar = {
-  readonly visible: boolean;
-  readonly current: string | null;
-  readonly pending: string | null;
-  readonly embedded: boolean;
-  readonly opening: boolean;
-};
-
 export type FysoApi = {
-  macTitlebar: boolean;
-  onWindowTitle(listener: (title: string) => void): void;
-  panelToolbar(): Promise<PanelToolbar>;
-  onPanelToolbar(listener: (toolbar: PanelToolbar) => void): void;
-  returnToPanel(): Promise<void>;
-  /** Reload the shown panel without the HTTP cache; cookies and local storage stay. */
-  reloadPanel(): Promise<void>;
-  /** The shown environment's panel in the system's default browser. */
-  openPanelInBrowser(): Promise<void>;
-  /** Show another environment's panel in the same window (started first when stopped). */
-  switchPanel(id: string): Promise<boolean>;
   snapshot(): Promise<Snapshot>;
   texts(): Promise<Texts>;
   act(kind: ActionKind, id: string): Promise<void>;

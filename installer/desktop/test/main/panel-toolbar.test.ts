@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { browserUrl, forceReload, latestSwitch, loadFresh, openEnvironment, selectable, TOOLBAR_HEIGHT, type ReloadContents } from "../../src/main/panel-toolbar.ts";
-import { panelSelection } from "../../src/renderer/panel-selector.js";
+import { browserUrl, forceReload, latestSwitch, loadFresh, openEnvironment, type ReloadContents } from "../../src/main/panel-toolbar.ts";
+import { BOTTOM_INSET, MARGIN, OVERLAY_SIZE, overlayBounds, overlayHtml, overlayPage, PILL, SHADOW } from "../../src/main/panel-overlay.ts";
 import type { EnvironmentView, RunState, Snapshot } from "../../src/shared/api.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -145,7 +145,7 @@ function registry(...environments: EnvironmentView[]) {
   };
 }
 
-test("with two environments, the selector goes from a non-Pro one to the other panel and back", async () => {
+test("with two environments, switching goes from a non-Pro one to the other panel and back", async () => {
   const app = registry(environment("local", "running", "local"), environment("pro", "running", "biz"));
   assert.equal(await openEnvironment("pro", app.deps), true);
   assert.equal(await openEnvironment("local", app.deps), true);
@@ -153,7 +153,7 @@ test("with two environments, the selector goes from a non-Pro one to the other p
   assert.deepEqual(app.started, []);
 });
 
-test("the selector works the same between two non-Pro environments", async () => {
+test("switching works the same between two non-Pro environments", async () => {
   const app = registry(environment("a", "running", "local"), environment("b", "running", "local"));
   assert.equal(await openEnvironment("b", app.deps), true);
   assert.equal(await openEnvironment("a", app.deps), true);
@@ -176,26 +176,6 @@ test("missing, unknown, not starting or malformed environments do not open", asy
   stuck.deps.start = async (id) => void stuck.started.push(id);
   assert.equal(await openEnvironment("b", stuck.deps), false);
   assert.deepEqual(stuck.opened, []);
-  assert.deepEqual([selectable({ state: "running" }), selectable({ state: "stopped" }), selectable({ state: "failed" })], [true, true, true]);
-  assert.deepEqual([selectable({ state: "starting" }), selectable({ state: "missing" })], [false, false]);
-});
-
-test("TOOLBAR_HEIGHT matches the renderer's toolbar over a panel", async () => {
-  const css = await readFile(join(root, "src", "renderer", "style.css"), "utf8");
-  const height = /\.panel-open \.topbar \{ height: (\d+)px; \}/.exec(css)?.[1];
-  assert.equal(Number(height), TOOLBAR_HEIGHT);
-});
-
-test("the toolbar's three controls live in the existing top bar, and every call the window makes has a handler", async () => {
-  const html = await readFile(join(root, "src", "renderer", "index.html"), "utf8");
-  const topbar = /<header class="topbar">([\s\S]*?)<\/header>/.exec(html)?.[1] ?? "";
-  for (const id of ["reload-panel", "open-panel-in-browser", "panel-environment", "return-to-panel"]) assert.match(topbar, new RegExp(`id="${id}"`));
-  assert.equal(html.match(/<header/g)?.length, 1, "no second header over the panel");
-  const preload = await readFile(join(root, "src", "preload", "preload.cjs"), "utf8");
-  const main = await readFile(join(root, "src", "main", "main.ts"), "utf8");
-  const channels = [...preload.matchAll(/invoke\("([^"]+)"/g)].map((m) => m[1]!);
-  for (const channel of ["fyso:panel-toolbar", "fyso:reload-panel", "fyso:open-panel-in-browser", "fyso:switch-panel"]) assert.ok(channels.includes(channel), channel);
-  for (const channel of channels) assert.ok(main.includes(`ipcMain.handle("${channel}"`), `no handler for ${channel}`);
 });
 
 /** A promise settled from outside, to hold a switch while it signs in. */
@@ -204,32 +184,6 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
-
-test("the selector stays usable while a panel opens, and the latest choice wins", async () => {
-  const switches: { id: string; done: ReturnType<typeof deferred<boolean>> }[] = [];
-  const selection = panelSelection((id) => {
-    const done = deferred<boolean>();
-    switches.push({ id, done });
-    return done.promise;
-  });
-  assert.equal(selection.shown("a"), "a");
-  const toB = selection.choose("b", "a");
-  assert.equal(selection.shown("a"), "b", "while B opens, the selector names B");
-  assert.equal(await Promise.race([selection.choose("b", "a"), "not settled"]), false, "B again: no second switch");
-  // Back to A before B finished: A is switched to again, so it wins over B.
-  const toA = selection.choose("a", "a");
-  assert.equal(selection.shown("a"), "a");
-  assert.deepEqual(switches.map((s) => s.id), ["b", "a"]);
-  switches[0]!.done.resolve(false);
-  await toB;
-  assert.equal(selection.shown("a"), "a", "the older switch ending does not undo the latest choice");
-  switches[1]!.done.resolve(true);
-  assert.equal(await toA, true);
-  assert.equal(selection.shown("a"), "a");
-  // Nothing under way: choosing the panel on screen does nothing.
-  assert.equal(await selection.choose("a", "a"), false);
-  assert.equal(switches.length, 2);
-});
 
 test("only the latest switch opens its panel, even when an earlier one is still starting", async () => {
   const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
@@ -246,16 +200,6 @@ test("only the latest switch opens its panel, even when an earlier one is still 
   assert.equal(await toB, false, "B was started, but A was chosen after it");
   assert.deepEqual(app.opened, ["a"]);
   assert.deepEqual(app.started, ["b"]);
-});
-
-test("the selector gets the first snapshot too, not only later registry updates", async () => {
-  const app = await readFile(join(root, "src", "renderer", "app.js"), "utf8");
-  // render() takes both the first snapshot and every update (fyso.onSnapshot(render)).
-  const render = /\nfunction render\(snapshot\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
-  assert.match(render, /toolbarEnvironments = snapshot\.environments;\s*renderPanelEnvironments\(\);/);
-  assert.match(app, /fyso\.onSnapshot\(render\);/);
-  assert.match(app, /render\(first\);/);
-  assert.equal(app.match(/\n\s+toolbarEnvironments = /g)?.length, 1, "one place feeds the selector");
 });
 
 test("a switch whose project read ends after a later one does not open its panel", async () => {
@@ -299,7 +243,7 @@ test("while a switch is under way, reload and the browser target the environment
   assert.match(main, /const pending = panels\.toolbar\.pending;\s*return panels\.openInBrowser\(pending && pending !== panels\.toolbar\.current \? await environments\.panelUrl\(pending\)/);
 });
 
-test("a switch to stopped B started from the panel's switcher: choosing A in the selector before B runs goes back to A", async () => {
+test("a switch to stopped B, then A chosen before B runs, goes back to A", async () => {
   const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
   const starting = deferred<void>();
   const start = app.deps.start;
@@ -316,24 +260,18 @@ test("a switch to stopped B started from the panel's switcher: choosing A in the
     },
     onPending: (id) => (published = id),
   });
-  // Both go through the window's one latestSwitch, as main.ts wires them (fyso-panel:open, the toolbar).
-  const selection = panelSelection((id) => switchTo(id));
   const toB = switchTo("b");
-  assert.equal(selection.shown("a", published), "b");
-  const toA = selection.choose("a", "a", published);
+  assert.equal(published, "b");
+  const toA = switchTo("a");
   assert.equal(published, "a", "A replaced the pending switch to B");
   assert.equal(await toA, true);
   starting.resolve();
   assert.equal(await toB, false, "B's switch, no longer the latest, does not open its panel");
   assert.deepEqual(opened, ["a"]);
   assert.equal(published, null);
-  // Nothing under way: choosing the panel on screen does nothing.
-  assert.equal(await selection.choose("a", "a", published), false);
-  const appJs = await readFile(join(root, "src", "renderer", "app.js"), "utf8");
-  assert.match(appJs, /selection\.choose\(panelEnvironment\.value, panelToolbar\.current, panelToolbar\.pending\)/);
 });
 
-test("a switch started from the panel's own switcher: the selector, reload and the browser all name B while it starts", async () => {
+test("a switch started from the panel's own switcher: reload and the browser both name B while it starts", async () => {
   const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
   const starting = deferred<void>();
   const start = app.deps.start;
@@ -341,23 +279,81 @@ test("a switch started from the panel's own switcher: the selector, reload and t
     await starting.promise;
     await start(id);
   };
-  // As main.ts: the switch publishes its environment with the toolbar (PanelWindows.pending).
+  // As main.ts: the switch publishes its environment (PanelWindows.pending).
   let published: string | null = null;
   const toolbar = () => ({ visible: true, current: "a", pending: published });
   const switchTo = latestSwitch({ ...app.deps, onPending: (id) => (published = id) });
-  // The window's selector made no choice: the switch came from panel A's header (fyso-panel:open).
-  const selection = panelSelection(async () => assert.fail("the toolbar's selector was not used"));
   const toB = switchTo("b");
-  const shown = selection.shown(toolbar().current, toolbar().pending);
   // What main.ts's reload and browser handlers act on (panels.toolbar.pending).
   const reloadTarget = toolbar().pending ?? toolbar().current;
   const browserTarget = toolbar().pending ?? toolbar().current;
-  assert.deepEqual({ shown, reloadTarget, browserTarget }, { shown: "b", reloadTarget: "b", browserTarget: "b" }, "B is still starting; all three name it");
+  assert.deepEqual({ reloadTarget, browserTarget }, { reloadTarget: "b", browserTarget: "b" }, "B is still starting; both name it");
   starting.resolve();
   assert.equal(await toB, true);
   assert.equal(published, null, "once B opened, nothing is pending");
-  const appJs = await readFile(join(root, "src", "renderer", "app.js"), "utf8");
-  assert.match(appJs, /selection\.shown\(panelToolbar\.current, panelToolbar\.pending\)/);
   const main = await readFile(join(root, "src", "main", "main.ts"), "utf8");
   assert.match(main, /onPending: \(id\) => \{\s*panels\.pending = id;/);
+});
+
+test("the panel fills the whole window, with no toolbar strip and no custom title bar", async () => {
+  const windows = await readFile(join(root, "src", "main", "panel-windows.ts"), "utf8");
+  assert.match(windows, /this\.#view\.setBounds\(\{ x: 0, y: 0, width, height \}\)/, "the view starts at the top and takes the full content area");
+  assert.match(windows, /host\.on\("resize", this\.#resize\);\s*[^\n]*\s*host\.on\("enter-full-screen", this\.#resize\);\s*host\.on\("leave-full-screen", this\.#resize\);/, "resize and full screen refit it");
+  const everything = (await Promise.all(["main.ts", "panel-windows.ts", "panel-toolbar.ts"].map((f) => readFile(join(root, "src", "main", f), "utf8")))).join("\n");
+  for (const gone of ["titleBarStyle", "titleBarOverlay", "trafficLightPosition", "TOOLBAR_HEIGHT", "fyso:panel-toolbar", "fyso:return-to-panel", "fyso:switch-panel", "fyso:panel-menu", "signOut"]) {
+    assert.ok(!everything.includes(gone), `${gone} is gone`);
+  }
+  const html = await readFile(join(root, "src", "renderer", "index.html"), "utf8");
+  assert.equal(html.match(/<header/g)?.length, 1, "the list keeps its one bar; no second header");
+  for (const gone of ["panel-environment", "reload-panel", "return-to-panel", "panel-open"]) assert.ok(!html.includes(gone), `${gone} is not in the list's bar`);
+});
+
+test("the floating buttons leave room for the composer and keep their place on resize", () => {
+  for (const content of [{ width: 1280, height: 860 }, { width: 2560, height: 1440 }, { width: 700, height: 500 }]) {
+    const box = overlayBounds(content);
+    assert.deepEqual({ width: box.width, height: box.height }, OVERLAY_SIZE);
+    // Leave the bottom row clear for the panel's own controls.
+    assert.equal(content.width - (box.x + SHADOW + PILL.width), MARGIN);
+    assert.equal(content.height - (box.y + SHADOW + PILL.height), BOTTOM_INSET);
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= content.width && box.y + box.height <= content.height, "inside the content");
+  }
+  // Only as big as the pill and its shadow: it does not take clicks elsewhere.
+  assert.ok(OVERLAY_SIZE.width < 100 && OVERLAY_SIZE.height < 60);
+  // A window smaller than the buttons keeps them at the origin instead of off-screen.
+  assert.deepEqual(overlayBounds({ width: 10, height: 10 }), { x: 0, y: 0, ...OVERLAY_SIZE });
+});
+
+test("the overlay's page has exactly the two buttons, named and explained from the locales, with no script", async () => {
+  const labels = { reload: "Recargar", reloadHint: 'Recargar sin caché "ya"', openInBrowser: "Abrir en el navegador", openInBrowserHint: "Abrir <este> panel" };
+  const html = overlayHtml(labels);
+  assert.deepEqual([...html.matchAll(/data-action="(\w+)"/g)].map((m) => m[1]), ["reload", "browser"]);
+  assert.match(html, /aria-label="Recargar" title="Recargar sin caché &quot;ya&quot;"/);
+  assert.match(html, /aria-label="Abrir en el navegador" title="Abrir &lt;este&gt; panel"/);
+  assert.doesNotMatch(html, /<script/);
+  assert.match(html, /background: transparent/);
+  assert.match(html, /prefers-color-scheme: dark/);
+  assert.ok(overlayPage(labels).startsWith("data:text/html;charset=utf-8,"));
+  for (const lng of ["en", "es"]) {
+    const locale = JSON.parse(await readFile(join(root, "locales", `${lng}.json`), "utf8")) as Record<string, string>;
+    for (const key of ["overlay.reload", "overlay.reload_hint", "overlay.open_in_browser", "overlay.open_in_browser_hint"]) assert.ok(locale[key], `${lng}: ${key}`);
+    assert.ok(!Object.keys(locale).some((k) => k.startsWith("toolbar.")), `${lng}: no toolbar keys left`);
+  }
+});
+
+test("the overlay stacks above the panel's view, and its two calls have handlers that only its own view may use", async () => {
+  const windows = await readFile(join(root, "src", "main", "panel-windows.ts"), "utf8");
+  assert.match(windows, /host\.contentView\.addChildView\(view\);[\s\S]*?host\.contentView\.addChildView\(this\.#ensureOverlay\(\)\)/, "added after the panel's view");
+  assert.match(windows, /setBackgroundColor\("#00000000"\)/);
+  const preload = await readFile(join(root, "src", "preload", "overlay-preload.cjs"), "utf8");
+  const main = await readFile(join(root, "src", "main", "main.ts"), "utf8");
+  const channels = [...preload.matchAll(/invoke\("([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(channels, ["fyso:reload-panel", "fyso:open-panel-in-browser"]);
+  for (const channel of channels) {
+    const handler = new RegExp(`ipcMain\\.handle\\("${channel}", (?:async )?\\(event\\) => \\{\\s*if \\(!?fromOverlay\\(event\\)\\)`).test(main);
+    assert.ok(handler, `${channel} is answered only to the overlay`);
+  }
+  assert.match(main, /panels\.reload\(panels\.toolbar\.pending\)/);
+  assert.match(main, /const pending = panels\.toolbar\.pending;\s*return panels\.openInBrowser\(pending && pending !== panels\.toolbar\.current \? await environments\.panelUrl\(pending\)/);
+  const mainWorld = await readFile(join(root, "src", "preload", "preload.cjs"), "utf8");
+  for (const gone of ["reload-panel", "open-panel-in-browser", "panel-toolbar"]) assert.ok(!mainWorld.includes(gone), `${gone} is not in the list window's preload`);
 });

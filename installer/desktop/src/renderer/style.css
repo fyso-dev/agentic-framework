@@ -131,22 +131,6 @@ button:disabled { background: var(--fy-surface-2); color: var(--fy-mute); cursor
 button.ghost:disabled, button.danger-text:disabled { background: transparent; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-/* The native traffic lights stay above the draggable title bar. */
-.mac-titlebar {
-  position: sticky; top: 0; z-index: 11;
-  display: flex; align-items: center; gap: 12px; height: 34px;
-  padding: 0 8px 0 max(76px, env(titlebar-area-x, 0px));
-  background: var(--fy-surface); color: var(--fy-mute);
-  -webkit-app-region: drag; user-select: none;
-}
-#mac-window-title {
-  min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  font-size: 13px; font-weight: 700;
-}
-#mac-titlebar-actions { display: flex; align-items: center; gap: 4px; }
-#mac-titlebar-actions button { height: 26px; padding: 0 9px; -webkit-app-region: no-drag; }
-.has-mac-titlebar .topbar { top: 34px; }
-
 /* ---------- Top bar ---------- */
 .topbar {
   position: sticky; top: 0; z-index: 10;
@@ -156,17 +140,6 @@ button.ghost:disabled, button.danger-text:disabled { background: transparent; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   max-width: calc(var(--page) + 48px); min-height: 56px; margin: 0 auto; padding: 8px 24px;
 }
-/* The native panel view begins below this bar (see panel-windows.ts). */
-.panel-open .topbar { height: 56px; }
-.panel-open .topbar-inner { height: 100%; min-height: 0; max-width: none; flex-wrap: nowrap; }
-.panel-open :is(.page, #summary, #attention, #new, .brand-name) { display: none; }
-/* The toolbar's own controls (force reload, browser, environment), only over a panel. */
-.panel-controls { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.panel-controls select {
-  height: 32px; max-width: 280px; padding: 0 12px; border: 1px solid var(--fy-line); border-radius: var(--fy-radius-pill);
-  background: var(--fy-surface); font-size: 13px; font-weight: 700; cursor: pointer;
-}
-.panel-opening { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fy-mute); white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 10px; }
 /* The Fyso mark, never redrawn: gradient on light, white on dark. */
 .logo { width: 28px; height: auto; display: block; }

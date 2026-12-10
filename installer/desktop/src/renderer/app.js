@@ -3,7 +3,6 @@
 // page, so nothing strips TypeScript types here); tsc checks it through these JSDoc types.
 // @ts-expect-error served by main.ts's app:// handler from node_modules/i18next
 import i18nextModule from "./vendor/i18next.js";
-import { panelSelection } from "./panel-selector.js";
 
 /** @typedef {import("../shared/api.ts").Snapshot} Snapshot */
 /** @typedef {import("../shared/api.ts").EnvironmentView} EnvironmentView */
@@ -29,8 +28,6 @@ const t = i18next.t.bind(i18next);
 document.documentElement.lang = texts.lng;
 document.title = t("app.title");
 for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(/** @type {string} */ (el.getAttribute("data-i18n")));
-for (const el of document.querySelectorAll("[data-i18n-title]")) el.setAttribute("title", t(/** @type {string} */ (/** @type {HTMLElement} */ (el).dataset.i18nTitle)));
-for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(/** @type {string} */ (/** @type {HTMLElement} */ (el).dataset.i18nLabel)));
 
 const list = /** @type {HTMLElement} */ (document.getElementById("list"));
 const notice = /** @type {HTMLElement} */ (document.getElementById("notice"));
@@ -40,70 +37,6 @@ const newView = /** @type {HTMLElement} */ (document.getElementById("new-view"))
 function byId(id) {
   return /** @type {HTMLElement} */ (document.getElementById(id));
 }
-
-// The toolbar over a panel (src/main/panel-windows.ts): back to the panel when an embedded app
-// took the view, force reload, the panel in the browser and the environment selector.
-const returnToPanel = /** @type {HTMLButtonElement} */ (byId("return-to-panel"));
-const reloadPanel = /** @type {HTMLButtonElement} */ (byId("reload-panel"));
-const openInBrowser = /** @type {HTMLButtonElement} */ (byId("open-panel-in-browser"));
-if (fyso.macTitlebar) {
-  const titlebar = byId("mac-titlebar");
-  const title = byId("mac-window-title");
-  title.textContent = document.title;
-  fyso.onWindowTitle((text) => { title.textContent = text; });
-  byId("mac-titlebar-actions").append(reloadPanel, openInBrowser);
-  titlebar.hidden = false;
-  document.body.classList.add("has-mac-titlebar");
-}
-const panelControls = byId("panel-controls");
-const panelEnvironment = /** @type {HTMLSelectElement} */ (byId("panel-environment"));
-const panelOpening = byId("panel-opening");
-/** @type {import("../shared/api.ts").PanelToolbar} */
-let panelToolbar = { visible: false, current: null, pending: null, embedded: false, opening: false };
-/** @type {readonly EnvironmentView[]} */
-let toolbarEnvironments = [];
-const selection = panelSelection((id) => fyso.switchPanel(id));
-
-function renderPanelEnvironments() {
-  // The main process publishes a switch under way (panelToolbar.pending), wherever it started.
-  const shown = selection.shown(panelToolbar.current, panelToolbar.pending);
-  const options = toolbarEnvironments.map((e) => {
-    const selectable = e.state === "running" || e.state === "stopped" || e.state === "failed";
-    const option = el("option", { value: e.id }, e.state === "running" ? e.name : `${e.name} (${t(`state.${e.state}`)})`);
-    /** @type {HTMLOptionElement} */ (option).disabled = !selectable && e.id !== shown;
-    return option;
-  });
-  panelEnvironment.replaceChildren(...options);
-  panelEnvironment.value = shown;
-}
-
-/** @param {import("../shared/api.ts").PanelToolbar} toolbar */
-function showPanelToolbar(toolbar) {
-  panelToolbar = toolbar;
-  document.body.classList.toggle("panel-open", toolbar.visible);
-  panelControls.hidden = !toolbar.visible;
-  reloadPanel.hidden = openInBrowser.hidden = !toolbar.visible;
-  returnToPanel.hidden = !toolbar.visible || !toolbar.embedded;
-  panelOpening.hidden = !toolbar.opening;
-  renderPanelEnvironments();
-}
-fyso.onPanelToolbar(showPanelToolbar);
-void fyso.panelToolbar().then((toolbar) => toolbar && showPanelToolbar(toolbar));
-/**
- * @param {HTMLButtonElement} control
- * @param {() => Promise<unknown>} action
- */
-function busyWhile(control, action) {
-  control.disabled = true;
-  void action().finally(() => { control.disabled = false; });
-}
-returnToPanel.addEventListener("click", () => busyWhile(returnToPanel, () => fyso.returnToPanel()));
-reloadPanel.addEventListener("click", () => busyWhile(reloadPanel, () => fyso.reloadPanel()));
-openInBrowser.addEventListener("click", () => busyWhile(openInBrowser, () => fyso.openPanelInBrowser()));
-// The selector stays usable while another panel signs in: the latest choice wins.
-panelEnvironment.addEventListener("change", () => {
-  void selection.choose(panelEnvironment.value, panelToolbar.current, panelToolbar.pending).finally(() => renderPanelEnvironments());
-});
 
 /** @type {"list" | "new"} */
 let currentView = "list";
@@ -363,9 +296,6 @@ function copyText(copy) {
 /** @param {Snapshot} snapshot */
 function render(snapshot) {
   lastSnapshot = snapshot;
-  // The first snapshot and every later one feed the toolbar's selector too.
-  toolbarEnvironments = snapshot.environments;
-  renderPanelEnvironments();
   environments = snapshot.environments;
   notice.hidden = snapshot.traySupported && !snapshot.error;
   notice.textContent = snapshot.error ? `${t("error.registry")} ${snapshot.error}` : t("tray.unavailable");

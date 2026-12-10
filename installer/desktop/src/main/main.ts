@@ -219,6 +219,15 @@ async function main(): Promise<void> {
     appTitle: () => t("app.title"),
     loopbackPage: (ok) => bizReturnPage(ok, "biz.page_received"),
     preload: join(root, "src", "preload", "panel-preload.cjs"),
+    overlay: {
+      preload: join(root, "src", "preload", "overlay-preload.cjs"),
+      labels: () => ({
+        reload: t("overlay.reload"),
+        reloadHint: t("overlay.reload_hint"),
+        openInBrowser: t("overlay.open_in_browser"),
+        openInBrowserHint: t("overlay.open_in_browser_hint"),
+      }),
+    },
     background: () => (nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6"),
   });
 
@@ -485,10 +494,6 @@ async function main(): Promise<void> {
       minWidth: 560,
       minHeight: 480,
       title: t("app.title"),
-      ...(process.platform === "darwin" ? {
-        titleBarStyle: "hidden",
-        titleBarOverlay: true,
-      } : {}),
       icon: join(brandAssets, "brand", "fyso-mark.png"),
       // The page's own background (--fy-bg), so the window never flashes another colour.
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6",
@@ -523,14 +528,13 @@ async function main(): Promise<void> {
   // The panel window's instance switcher (D102, panel-preload.cjs): only that window, only on
   // its environment's own site. Ids are checked against the snapshot; nothing else comes in.
   const fromPanel = (event: IpcMainInvokeEvent) => panels.isPanel(event.sender, event.senderFrame?.url);
-  // The panel's switcher and the window's toolbar selector open an environment the same way;
-  // the latest choice wins.
+  // The panel's switcher opens an environment; the latest choice wins.
   const switchTo = latestSwitch({
     snapshot: () => environments.snapshot,
     start: (id) => environments.act("start", id),
     refresh: () => environments.refresh(),
     openPanel: (id, latest) => environments.act("open-panel", id, latest),
-    // Published with the toolbar: the selector, reload and the browser all read this one state.
+    // Reload and the browser (the floating buttons) act on the environment a switch is opening.
     onPending: (id) => {
       panels.pending = id;
     },
@@ -560,23 +564,17 @@ async function main(): Promise<void> {
   });
 
   ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources, defaults: textDefaults(build.traits.productName) } : null));
-  // The window's toolbar over a panel: only the app's own window asks.
-  const fromWindow = (event: IpcMainInvokeEvent) => fromApp(event) && event.sender === window?.webContents;
-  ipcMain.handle("fyso:panel-toolbar", (event) => (fromWindow(event) ? panels.toolbar : null));
-  ipcMain.handle("fyso:return-to-panel", (event) => {
-    if (fromWindow(event)) return panels.returnToPanel();
-  });
-  // While a switch is under way (from the selector or the panel's switcher) the toolbar publishes
-  // its environment and the selector names it: reload and the browser act on that same one.
+  // The floating buttons over a panel (panel-overlay.ts): only their own view asks. While a switch
+  // is under way (from the panel's switcher) they act on the environment it is opening.
+  const fromOverlay = (event: IpcMainInvokeEvent) => panels.isOverlay(event.sender);
   ipcMain.handle("fyso:reload-panel", (event) => {
-    if (fromWindow(event)) return panels.reload(panels.toolbar.pending);
+    if (fromOverlay(event)) return panels.reload(panels.toolbar.pending);
   });
   ipcMain.handle("fyso:open-panel-in-browser", async (event) => {
-    if (!fromWindow(event)) return;
+    if (!fromOverlay(event)) return;
     const pending = panels.toolbar.pending;
     return panels.openInBrowser(pending && pending !== panels.toolbar.current ? await environments.panelUrl(pending) : undefined);
   });
-  ipcMain.handle("fyso:switch-panel", (event, id: unknown) => (fromWindow(event) ? switchTo(id) : false));
   ipcMain.handle("fyso:snapshot", (event) => (fromApp(event) ? environments.snapshot : null));
   ipcMain.handle("fyso:act", async (event, kind: unknown, id: unknown) => {
     if (!fromApp(event) || !ACTION_KINDS.includes(kind as ActionKind) || typeof id !== "string") return;
