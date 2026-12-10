@@ -129,3 +129,29 @@ test('biz account validation errors never contain the credential', () => {
   assert.equal(r.errors.length, 3);
   assert.ok(!r.errors.join('\n').includes('LEAKME'));
 });
+
+test('a secret store whose get() throws becomes a per-secret error; other accounts still load', () => {
+  const s = {
+    names: () => ['ACCOUNT_SHARED_BOOM', 'ACCOUNT_SHARED_OK'],
+    get: n => { if (n === 'ACCOUNT_SHARED_BOOM') throw new Error('decrypt failed for sk-LEAKME'); return JSON.stringify({id: 'org-ok', engine: 'claude', kind: 'subscription', priority: 1, credential: 't'}); },
+  };
+  const r = load({root: project(SAMPLE), secrets: s});
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /ACCOUNT_SHARED_BOOM/);
+  assert.ok(!r.errors.join('\n').includes('LEAKME'));
+  assert.ok(byId(r)['org-ok']);
+});
+
+test('a biz account own priority must be an integer from 0 to 999', () => {
+  for (const p of [-1, 1000, 1.5, '5']) {
+    const s = store(shared('ACCOUNT_SHARED_P', {id: 'org-p', engine: 'claude', kind: 'subscription', priority: p, credential: 't'}));
+    const r = load({root: project(SAMPLE), secrets: s});
+    assert.equal(r.errors.length, 1, `priority ${p}`);
+    assert.match(r.errors[0], /ACCOUNT_SHARED_P.*priority/);
+    assert.equal(byId(r)['org-p'], undefined);
+  }
+  for (const p of [0, 999]) {
+    const s = store(shared('ACCOUNT_SHARED_P', {id: 'org-p', engine: 'claude', kind: 'subscription', priority: p, credential: 't'}));
+    assert.deepEqual(load({root: project(SAMPLE), secrets: s}).errors, []);
+  }
+});

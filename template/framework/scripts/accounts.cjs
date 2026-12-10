@@ -62,6 +62,7 @@ function bizAccount(name, rawValue) {
   const r = checkCommon(raw, 'biz');
   if (r.error) return {error: `shared account secret ${name}: ${r.error}`};
   if (typeof raw.credential !== 'string' || !raw.credential) return {error: `shared account secret ${name} needs a credential string`};
+  if (!Number.isInteger(raw.priority) || raw.priority < 0 || raw.priority > 999) return {error: `shared account secret ${name} priority must be an integer from 0 to 999`};
   if (raw.engine === 'codex' && raw.kind === 'subscription') return {error: 'shared codex accounts must be API keys'};
   r.account.credential = {type: 'secret', name};
   return r;
@@ -113,7 +114,9 @@ function load({root, secrets} = {}) {
   if (biz.use !== false && secrets && typeof secrets.names === 'function') {
     const base = num(biz.priority) ? biz.priority : DEFAULT_BIZ_PRIORITY;
     for (const name of secrets.names().filter(n => n.startsWith(SHARED_PREFIX)).sort()) {
-      const r = bizAccount(name, secrets.get(name));
+      let value;
+      try { value = secrets.get(name); } catch { errors.push(`shared account secret ${name} could not be read`); continue; }
+      const r = bizAccount(name, value);
       if (r.error) { errors.push(r.error); continue; }
       if (seen.has(r.account.id)) { errors.push(`shared account secret ${name}: duplicate account id ${r.account.id}`); continue; }
       seen.add(r.account.id);
