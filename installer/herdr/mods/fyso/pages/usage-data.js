@@ -26,6 +26,9 @@ export function parseObservation(json) {
     traces: Array.isArray(json.traces) ? json.traces.filter((r) => r && typeof r.id === "string") : [],
     alerts: Array.isArray(json.alerts) ? json.alerts.filter((a) => a && typeof a.kind === "string") : [],
     pricing: json.pricing ?? null,
+    // Account pool (only when the project declares accounts): public fields only, never anything else.
+    accounts: (Array.isArray(json.accounts) ? json.accounts : []).filter((a) => a && typeof a.id === "string" && a.id).map(accountFields),
+    byAccount: json.usage?.byAccount && typeof json.usage.byAccount === "object" ? json.usage.byAccount : {},
   };
 }
 
@@ -112,6 +115,69 @@ export function accounts(subscription) {
     known: windows.some((w) => finite(w.usedPercent) !== null),
   }));
   return { known: all.filter((a) => a.known), unknown: all.filter((a) => !a.known) };
+}
+
+const STATUSES = ["active", "backup", "overCap", "signedOut", "unknown"];
+const windowFields = (w) => (w && typeof w === "object" ? { usedPercent: finite(w.usedPercent), resetsAt: typeof w.resetsAt === "string" ? w.resetsAt : null } : null);
+const text = (v, allowed) => (typeof v === "string" && (!allowed || allowed.includes(v)) ? v : null);
+
+/** The fields of one account the screen may show: ids, engine, kind, origin, priority, caps, percents, resets. */
+function accountFields(a) {
+  const cap = a.cap && typeof a.cap === "object" ? a.cap : {};
+  return {
+    id: a.id, engine: text(a.engine), kind: text(a.kind, ["subscription", "api"]), origin: text(a.origin, ["local", "biz", "default"]),
+    priority: finite(a.priority), status: text(a.status, STATUSES) ?? "unknown",
+    fiveHour: windowFields(a.fiveHour), weekly: windowFields(a.weekly), monthUsd: finite(a.monthUsd),
+    cap: { fiveHour: finite(cap.fiveHour), weekly: finite(cap.weekly), monthlyUsd: finite(cap.monthlyUsd) },
+    resetsAt: text(a.resetsAt),
+  };
+}
+
+/**
+ * How full a meter is: "over" at or past its cap, "warn" within 15 % of it; without a cap the plain
+ * 70/90 thresholds ("warn"/"danger"). Unknown stays "unknown".
+ */
+export function capLevel(used, cap) {
+  if (finite(used) === null) return "unknown";
+  if (finite(cap) !== null) return used >= cap ? "over" : used >= cap * 0.85 ? "warn" : "ok";
+  return used >= 90 ? "danger" : used >= 70 ? "warn" : "ok";
+}
+
+/**
+ * The pool as the routing reads it: one group per engine (accounts without a known engine last), each in
+ * priority order (unknown priority last). Subscription accounts carry their two windows against the caps;
+ * API-key accounts carry the month's USD against `monthlyUsd`. `usage` is the month's consumption, null when
+ * nothing ran on it. `allOverCap` marks an engine whose every account is over its cap.
+ */
+export function accountGroups(data) {
+  const allOver = new Set(data.alerts.filter((a) => a.kind === "accountsAllOverCap").map((a) => a.engine));
+  const byEngine = new Map();
+  for (const a of data.accounts) byEngine.set(a.engine, [...(byEngine.get(a.engine) ?? []), a]);
+  const rank = (p) => (p === null ? Infinity : p);
+  return [...byEngine.entries()]
+    .sort(([a], [b]) => (a === null) - (b === null) || String(a).localeCompare(String(b)))
+    .map(([engine, list]) => ({
+      engine, allOverCap: allOver.has(engine),
+      accounts: [...list].sort((a, b) => rank(a.priority) - rank(b.priority) || a.id.localeCompare(b.id)).map((a) => ({
+        ...a,
+        windows: a.kind === "api" ? [] : ["fiveHour", "weekly"].map((name) => ({
+          name, used: a[name]?.usedPercent ?? null, cap: a.cap[name], resetsAt: a[name]?.resetsAt ?? null, level: capLevel(a[name]?.usedPercent ?? null, a.cap[name]),
+        })),
+        budget: a.kind === "api" ? { used: a.monthUsd, cap: a.cap.monthlyUsd, level: capLevel(a.monthUsd, a.cap.monthlyUsd) } : null,
+        usage: data.byAccount[a.id] && typeof data.byAccount[a.id] === "object" ? data.byAccount[a.id] : null,
+      })),
+    }));
+}
+
+/** Provider windows of engines no account covers: the plain subscription block still shows them. */
+export function uncoveredSubscription(subscription, accounts) {
+  const covered = new Set(accounts.map((a) => a.engine).filter(Boolean));
+  return subscription.filter((w) => !covered.has(w.engine ?? w.instanceId));
+}
+
+/** The locale key of an alert: a subscription alert on an account cap names the account. */
+export function alertKey(alert) {
+  return alert.kind === "subscription" && typeof alert.account === "string" && alert.account ? "subscriptionAccount" : alert.kind;
 }
 
 export function uniqueValues(daily, key) {

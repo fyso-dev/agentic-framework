@@ -386,7 +386,7 @@
     "title": "AI usage",
     "subtitle": "How much the project's agents use AI: tokens, cost and your subscription usage.",
     "refresh": "Refresh data",
-    "mock": "This view requires the real stack; no invented consumption is displayed.",
+    "mock": "Demo mode: the consumption and accounts shown are sample data.",
     "loadError": "The summary could not be loaded. Refresh it and, if it fails, check the log in Automations.",
     "unknown": "Unknown",
     "window": "{{from}} → {{to}} · UTC",
@@ -446,7 +446,10 @@
       "failures": "{{value}} failures in recent runs · threshold {{limit}}",
       "longRun": "Run active for {{value}} s · threshold {{limit}} s",
       "longConversation": "Conversation active for {{value}} s · threshold {{limit}} s",
-      "subscription": "Your subscription usage ({{engine}} · {{window}}): {{value}}% · threshold {{limit}}%"
+      "subscription": "Your subscription usage ({{engine}} · {{window}}): {{value}}% · threshold {{limit}}%",
+      "subscriptionAccount": "Account {{account}} ({{engine}} · {{window}}): {{value}}% · cap {{limit}}%",
+      "accountApiBudget": "Account {{account}}: {{value}} this month · budget {{limit}}",
+      "accountsAllOverCap": "Every {{engine}} account is over its cap; the one that resets first is used."
     },
     "tokenNote": "New input + cached input = total input. Reasoning is included in output.",
     "tokens": "Tokens",
@@ -478,6 +481,42 @@
       "checked": "Checked {{when}}",
       "unknownNote": "\"Unknown\" is normal: some plans lack one of the windows, or the provider did not answer.",
       "unknownAccounts": "No data for now: {{engines}}."
+    },
+    "accounts": {
+      "title": "Accounts",
+      "note": "In routing order: each engine runs on its first available account and moves to the next when one crosses its cap or signs out. Percentages are reported by the provider and belong to the account, not the project; the vertical mark is the cap.",
+      "allOverCap": "All over cap",
+      "allOverCapNote": "Every {{engine}} account is over its cap; the one that resets first stays in use.",
+      "status": {
+        "active": "Active",
+        "backup": "Backup",
+        "overCap": "Over cap",
+        "signedOut": "Signed out",
+        "unknown": "Unknown"
+      },
+      "origin": {
+        "local": "Local",
+        "biz": "Biz",
+        "default": "Default login"
+      },
+      "kind": {
+        "subscription": "Subscription",
+        "api": "API key"
+      },
+      "originLabel": "Origin",
+      "kindLabel": "Kind",
+      "priority": "Priority {{value}}",
+      "noPriority": "Priority unknown",
+      "cap": "cap {{value}}",
+      "noCap": "no cap",
+      "capMark": "Cap {{value}}",
+      "budget": "Spent this month",
+      "budgetOf": "{{value}} of {{limit}}",
+      "noBudget": "No monthly budget: no agent is routed to it.",
+      "nextReset": "Next reset {{when}}",
+      "month": "This month: {{turns}} turns · {{tokens}} tokens · {{usd}}",
+      "monthNone": "This month: no recorded use",
+      "listLabel": "{{engine}} accounts"
     },
     "pricing": "Amounts the engine does not report (for example Codex) are estimated with the list-price table of {{date}}: an estimated equivalent, not your bill or a share of your subscription. A model not in the table shows as \"{{unknown}}\".",
     "pricingProject": "Includes this project's own prices from project/pricing.json.",
