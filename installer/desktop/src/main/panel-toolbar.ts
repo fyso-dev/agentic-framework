@@ -17,12 +17,14 @@ export type ReloadContents = {
 /**
  * Reload what the panel shows without the HTTP cache: the page and every asset it loads are
  * fetched again. Cookies and the page's local storage stay, so the session and local settings
- * survive. A panel that never loaded a page (blank) loads its own address the same way.
+ * survive. The page is kept only while it is on the panel's own origin: a blank panel, or one
+ * where an embedded app (OpenMausBot, …) took the view, loads the registered panel address the
+ * same way, so the panel's assets are the ones refetched.
  */
 export async function forceReload(contents: ReloadContents, panelUrl: string): Promise<"reloaded" | "loaded" | "none"> {
   if (contents.isDestroyed()) return "none";
   const url = contents.getURL();
-  if (url && url !== "about:blank") {
+  if (URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin) {
     contents.reloadIgnoringCache();
     return "reloaded";
   }

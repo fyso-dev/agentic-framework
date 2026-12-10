@@ -41,6 +41,12 @@ test("force reload of a blank panel loads its own address, then reloads it bypas
   }
 });
 
+test("force reload while an embedded app took the view loads the selected panel's address, not the app", async () => {
+  const embedded = contents("http://omb.demo-20000.localhost:20000/chat");
+  assert.equal(await forceReload(embedded, "http://panel.demo-20000.localhost:20000/"), "loaded");
+  assert.deepEqual(embedded.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
+});
+
 test("a reload pressed while a panel opens loads that environment's address without the cache", async () => {
   // The page on screen is still A's; B is the one opening.
   const shown = contents("http://panel.a-20000.localhost:20000/runs");
