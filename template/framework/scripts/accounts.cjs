@@ -242,12 +242,17 @@ function readPrevious(dataDir) {
   } catch { return null; }
 }
 
-/** Sum of this month's OMB ledger cost per account id (reported, else estimated); unknown stays absent. */
-function monthlyCosts(dataDir, root, now, map) {
+/**
+ * Sum of this month's cost per account id (reported, else estimated at list price; unknown stays absent):
+ * the OMB ledger (bots) plus workflow steps that recorded their account in Dagu artifacts
+ * (`accounts/<step>.json` under `${dataDir}/dagu/data/artifacts`).
+ */
+function monthlyCosts(dataDir, root, now, map, ids) {
   const obs = require('./observability.cjs');
-  const month = now.toISOString().slice(0, 7), rows = [];
+  const month = now.toISOString().slice(0, 7);
+  const rows = obs.accountStepRows(path.join(dataDir, 'dagu', 'data', 'artifacts'), now, new Set(ids));
   let text = '';
-  try { text = fs.readFileSync(path.join(dataDir, 'omb/usage', `${month}.jsonl`), 'utf8'); } catch { return {}; }
+  try { text = fs.readFileSync(path.join(dataDir, 'omb/usage', `${month}.jsonl`), 'utf8'); } catch { /* no bot spend */ }
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     try {
@@ -309,7 +314,7 @@ async function readState({env = {}, accounts = [], now = new Date(), get, dataDi
     const out = {checkedAt: prev.checkedAt, usage, ...derive(accounts, usage), meta: metaOf(accounts)};
     return out;
   }
-  const map = instanceMap(dataDir), costs = monthlyCosts(dataDir, root, at, map);
+  const map = instanceMap(dataDir), costs = monthlyCosts(dataDir, root, at, map, ids);
   const usage = {};
   for (const id of ids) usage[id] = {signedIn: true, held: false, monthUsd: costs[id] ?? null};
   let stale = false;

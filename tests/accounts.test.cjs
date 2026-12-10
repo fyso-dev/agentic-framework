@@ -396,3 +396,33 @@ test('a local secret account whose secret is not in the store is rejected, namin
   assert.ok(byId(load({root, secrets: none}))['claude-team']);
   assert.ok(byId(load({root}))['claude-team']);
 });
+
+test('monthUsd adds this month workflow-step spend attributed by accounts/<step>.json: a workflow-only API key reaches its cap', async () => {
+  const dir = dataDir();
+  const accounts = [
+    {id: 'codex-key', engine: 'codex', kind: 'api', origin: 'local', priority: 10, cap: {monthlyUsd: 5}, credential: {type: 'secret', name: 'K'}},
+    {id: 'claude-api', engine: 'claude', kind: 'api', origin: 'local', priority: 10, cap: {monthlyUsd: 50}, credential: {type: 'secret', name: 'A'}},
+    {id: 'codex-default', engine: 'codex', kind: 'subscription', origin: 'default', priority: 20, cap: {}, credential: {type: 'login', dir: null}},
+  ];
+  const attempt = (name, runId, startedAt, files) => {
+    const at = path.join(dir, 'dagu/data/artifacts', name, `dag-run_${runId}`, 'attempt_1');
+    fs.mkdirSync(path.dirname(at), {recursive: true});
+    fs.writeFileSync(at + '.meta', JSON.stringify({name, dagRunId: runId, attemptId: 'attempt_1', startedAt}));
+    for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(at, f)), {recursive: true}); fs.writeFileSync(path.join(at, f), text); }
+  };
+  const codexRun = JSON.stringify({type: 'turn.completed', usage: {input_tokens: 1e6, cached_input_tokens: 0, output_tokens: 4e5}});
+  const art = (step, account, extra = {}) => JSON.stringify({v: 1, step, account, engine: 'codex', ...extra});
+  // 1M input + 0.4M output of gpt-6.1-sol at list price = 2 + 4 = 6 USD.
+  attempt('fyso-dev-task', 'r1', '2026-12-05T10:00:00Z', {'agent.txt': codexRun, 'accounts/agent_codex.json': art('agent_codex', 'codex-key', {model: 'gpt-6.1-sol'})});
+  // Last month, an unknown account, and a usage file with a reported amount.
+  attempt('fyso-dev-task', 'r0', '2026-11-30T10:00:00Z', {'agent.txt': codexRun, 'accounts/agent_codex.json': art('agent_codex', 'codex-key', {model: 'gpt-6.1-sol'})});
+  attempt('fyso-dev-task', 'r2', '2026-12-06T10:00:00Z', {'agent.txt': codexRun, 'accounts/agent_codex.json': art('agent_codex', 'someone-else', {model: 'gpt-6.1-sol'})});
+  attempt('triage', 'r3', '2026-12-07T10:00:00Z', {
+    'usage/triage.jsonl': JSON.stringify({v: 1, step: 'triage', provider: 'claude', model: 'm', input: 1, output: 1, costUsd: 1.25}) + '\n',
+    'accounts/triage.json': JSON.stringify({v: 1, step: 'triage', account: 'claude-api', engine: 'claude'})});
+  const s = await readState({env: {}, accounts, now: NOW, dataDir: dir, root: dir, get: async () => ({providers: []})});
+  assert.equal(s.usage['codex-key'].monthUsd, 6);
+  assert.equal(s.usage['claude-api'].monthUsd, 1.25);
+  assert.deepEqual(s.order.codex, ['codex-default'], 'over its cap: never selected');
+  assert.ok(s.alerts.some(a => a.kind === 'overCap' && a.account === 'codex-key' && a.window === 'monthlyUsd'));
+});

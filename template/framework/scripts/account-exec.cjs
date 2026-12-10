@@ -8,7 +8,8 @@
 // ANTHROPIC_API_KEY | CODEX_HOME with an API-key auth.json). The command gets the inherited stdio and
 // this process exits with its code. With a secret account, the command's stdout and stderr pass
 // through redact() line by line, so a credential echoed by the CLI never reaches Dagu's logs.
-// `${DAG_RUN_ARTIFACTS_DIR}/accounts/<step>.json` records {"v":1,"step","account","engine"}.
+// `${DAG_RUN_ARTIFACTS_DIR}/accounts/<step>.json` records {"v":1,"step","account","engine","model"?}
+// (`model`: the command's `--model` value, so monitoring and API caps can price the step).
 //
 // `--model ""` in the command (MODEL left empty) is dropped, as harness.run drops empty keys; any
 // other empty value is passed through.
@@ -108,10 +109,16 @@ function prepare({engine, root, dataDir, env, secrets, platform = process.platfo
   return {env: out, account: account.id, values, notes};
 }
 
-function writeArtifact(dir, step, account, engine) {
+function writeArtifact(dir, step, account, engine, model) {
   const target = path.join(dir, 'accounts');
   fs.mkdirSync(target, {recursive: true});
-  fs.writeFileSync(path.join(target, `${step}.json`), JSON.stringify({v: 1, step, account, engine}) + '\n');
+  fs.writeFileSync(path.join(target, `${step}.json`), JSON.stringify({v: 1, step, account, engine, ...(model ? {model} : {})}) + '\n');
+}
+
+/** The value of `--model` in a command, or null. */
+function modelOf(command) {
+  const i = command.indexOf('--model');
+  return i >= 0 && typeof command[i + 1] === 'string' && command[i + 1] ? command[i + 1] : null;
 }
 
 /** Copy `src` to `dst` a line at a time with every value redacted (a value never spans a line). */
@@ -144,7 +151,7 @@ function main(argv, env = process.env) {
   values = p.values;
   for (const n of p.notes) console.error(redact(n, values));
   if (p.account && env.DAG_RUN_ARTIFACTS_DIR) {
-    try { writeArtifact(env.DAG_RUN_ARTIFACTS_DIR, args.step, p.account, args.engine); }
+    try { writeArtifact(env.DAG_RUN_ARTIFACTS_DIR, args.step, p.account, args.engine, modelOf(args.command)); }
     catch (e) { console.error(`account-exec: could not record the account: ${redact(e.message, values)}`); }
   }
   const piped = values.length > 0;

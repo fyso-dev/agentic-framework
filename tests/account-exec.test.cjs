@@ -207,3 +207,10 @@ test('only an empty --model is dropped; other empty values are passed through', 
   assert.deepEqual(parseArgs(['claude', '--', 'claude', '--append-system-prompt', '', '--model', '', '-p', 'x']).command,
     ['claude', '--append-system-prompt', '', '-p', 'x']);
 });
+
+test('the account artifact records the --model the step runs, so workflow spend can be priced', () => {
+  const fx = fixture(LOGIN);
+  const r = fx.run('claude', {}, ['--model', 'claude-sonnet-5']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(fx.artifact(), {v: 1, step: 'agent_x', account: 'claude-main', engine: 'claude', model: 'claude-sonnet-5'});
+});

@@ -213,6 +213,55 @@ function accountView(a, state) {
     monthUsd:numeric(u?.monthUsd),cap:a.cap,resetsAt:resets.length ? new Date(Math.min(...resets)).toISOString() : null};
 }
 
+// accounts/<step>.json (account-exec.cjs): {v:1,step,account,engine,model?}. Ids `known` rejects and malformed files
+// map to null. Returns step -> {account, model} (a lone artifact also answers for the dev-task `agent` step).
+function readAccountArtifacts(dir, known) {
+  const byStep = new Map();
+  try {
+    for (const f of fs.readdirSync(path.join(dir,'accounts')).filter(f => f.endsWith('.json'))) {
+      try {
+        const a = JSON.parse(fs.readFileSync(path.join(dir,'accounts',f),'utf8'));
+        if (a && a.v === 1 && typeof a.account === 'string' && known(a.account))
+          byStep.set(typeof a.step === 'string' && a.step ? a.step : f.slice(0,-5), {account:a.account,model:typeof a.model === 'string' && a.model ? a.model : null});
+      } catch {}
+    }
+  } catch {}
+  return step => byStep.get(step) ?? (step === 'agent' && byStep.size === 1 ? [...byStep.values()][0] : null);
+}
+
+// This month's workflow-step spend per pool account (API caps count it with the OMB ledger), unpriced: rows
+// {id: account, model, input, output, cachedInput, costUsd}. Only attempts that recorded an account are read.
+function accountStepRows(artifacts, now, ids) {
+  const month = now.toISOString().slice(0,7), rows = [], seen = new Set();
+  let metas = [];
+  try { metas = fs.globSync('**/*.meta',{cwd:artifacts}); } catch { return rows; }
+  for (const file of metas) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(artifacts,file),'utf8'));
+      const started = Date.parse(meta.startedAt);
+      if (typeof meta.name !== 'string' || !meta.dagRunId || !Number.isFinite(started) || new Date(started).toISOString().slice(0,7) !== month || started > now.getTime()) continue;
+      const key = `${meta.name}/${meta.dagRunId}/${meta.attemptId}`;
+      if (seen.has(key)) continue; seen.add(key);
+      const dir = path.join(artifacts,file.slice(0,-5)), accountOf = readAccountArtifacts(dir,id => ids.has(id));
+      const usage = readUsageFiles(dir);
+      if (usage.present) {
+        for (const r of usage.rows) {
+          const step = accountOf(r.file.replace(/\.jsonl$/,''));
+          if (step) rows.push({id:step.account,model:r.model ?? step.model,input:r.input,output:r.output,cachedInput:r.cachedInput,costUsd:r.costUsd});
+        }
+        continue;
+      }
+      const step = accountOf('agent');
+      if (!step) continue;
+      let text = '';
+      try { text = fs.readFileSync(path.join(dir,'agent.txt'),'utf8'); } catch {}
+      const provider = harnessProvider(text);
+      if (provider !== 'unknown') rows.push({id:step.account,model:step.model,...normalizeHarness(text,provider)});
+    } catch {}
+  }
+  return rows;
+}
+
 async function collect(env = process.env, now = new Date()) {
   const root = env.FYSO_ROOT, data = env.FYSO_DATA;
   if (!root || !data || !env.FYSO_DAGU_PORT || !env.FYSO_OMB_PORT) throw new Error('missing project environment');
@@ -293,20 +342,7 @@ async function collect(env = process.env, now = new Date()) {
   } catch {sources.runs='unavailable';}
   let artifactFailures=0,invalidUsageRows=0;
   const artifacts=path.join(data,'dagu/data/artifacts');
-  // accounts/<step>.json (Task 5): {v:1,step,account,engine}. Unknown ids and malformed files map to null.
   const accountKind = id => id && accountById.get(id)?.kind === 'api' ? 'api' : null;
-  function readAccountArtifacts(dir) {
-    const byStep = new Map();
-    try {
-      for (const f of fs.readdirSync(path.join(dir,'accounts')).filter(f => f.endsWith('.json'))) {
-        try {
-          const a = JSON.parse(fs.readFileSync(path.join(dir,'accounts',f),'utf8'));
-          if (a && a.v === 1 && typeof a.account === 'string' && accountById.has(a.account)) byStep.set(typeof a.step === 'string' && a.step ? a.step : f.slice(0,-5), a.account);
-        } catch {}
-      }
-    } catch {}
-    return step => byStep.get(step) ?? (step === 'agent' && byStep.size === 1 ? [...byStep.values()][0] : null);
-  }
   const engineKind = provider => ['api','subscription'].includes(billing[provider]) ? billing[provider] : 'unknown';
   try {
     const attempts=[],identities=new Set();
@@ -326,7 +362,7 @@ async function collect(env = process.env, now = new Date()) {
         }
         // Workflows outside dev-task count only when they publish usage; dev-task keeps an explicit unknown attempt.
         if (!usage.present && provider==='unknown' && !isDevTask(meta.name)) continue;
-        attempts.push({id,meta,usage,text,provider,accountOf:pooled ? readAccountArtifacts(dir) : null});
+        attempts.push({id,meta,usage,text,provider,accountOf:pooled ? readAccountArtifacts(dir,a=>accountById.has(a)) : null});
       } catch {artifactFailures++;}
     }
     // Runs with usage stay listed even when the bounded recent list no longer contains them.
@@ -345,14 +381,14 @@ async function collect(env = process.env, now = new Date()) {
       const day=new Date(meta.startedAt).toISOString().slice(0,10);
       if (usage.present) {
         for (const r of usage.rows) {
-          const account = accountOf ? accountOf(r.file.replace(/\.jsonl$/,'')) : null;
+          const account = accountOf ? accountOf(r.file.replace(/\.jsonl$/,''))?.account ?? null : null;
           records.push({id:`${id}/${r.file}:${r.line}`,source:'harness',day,engine:r.provider,reasoning:null,bot,model:r.model ?? r.provider,billingKind:accountKind(account) ?? engineKind(r.provider),account,
           input:r.input,output:r.output,cachedInput:r.cachedInput,costUsd:r.costUsd,costSource:'reported',runId:meta.dagRunId});
         }
         continue;
       }
-      const account = accountOf ? accountOf('agent') : null;
-      records.push({id,source:'harness',day,engine:provider,reasoning:null,bot,model:runs.find(r=>r.id===meta.dagRunId && r.dag===meta.name)?.model || provider,billingKind:provider === 'unknown' ? 'unknown' : accountKind(account) ?? 'subscription',account,...normalizeHarness(text,provider),costSource:'reported',runId:meta.dagRunId});
+      const step = accountOf ? accountOf('agent') : null, account = step?.account ?? null;
+      records.push({id,source:'harness',day,engine:provider,reasoning:null,bot,model:runs.find(r=>r.id===meta.dagRunId && r.dag===meta.name)?.model || step?.model || provider,billingKind:provider === 'unknown' ? 'unknown' : accountKind(account) ?? 'subscription',account,...normalizeHarness(text,provider),costSource:'reported',runId:meta.dagRunId});
     }
     sources.harness='ok';
   } catch {sources.harness='unavailable';}
@@ -413,4 +449,4 @@ if (require.main === module) {
     console.log(JSON.stringify({collectedAt:result.collectedAt,sources:result.sources,records:result.usage.totals.turns,durationMs:Math.round(performance.now()-started)}));
   }).catch(()=>{console.error('observability collection failed; previous snapshot retained');process.exitCode=1;});
 }
-module.exports={normalizeHarness,readUsageFiles,normalizePlanUsage,aggregate,makeAlerts,loadPricing,estimateUsd,applyPricing,collect};
+module.exports={accountStepRows,normalizeHarness,readUsageFiles,normalizePlanUsage,aggregate,makeAlerts,loadPricing,estimateUsd,applyPricing,collect};
