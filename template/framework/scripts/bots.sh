@@ -23,6 +23,8 @@ repair_models() {
 }
 case $mode in apply|repair) repair_models "$source_file" ;; esac
 node framework/scripts/render-team.cjs "$source_file" > "$rendered"
+# Bots routed to an account keep it: their engine model is written as that account's instance.
+node framework/scripts/accounts-sync.cjs localize "$rendered" || true
 omb() { openmausbot "$@" --port "$FYSO_OMB_PORT"; }
 case "$mode" in
   plan)  omb team apply "$rendered" --dry-run ;;

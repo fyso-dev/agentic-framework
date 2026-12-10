@@ -376,3 +376,128 @@ test('sopsSecrets lists names without decrypting; no file means no secrets; a br
   fs.writeFileSync(path.join(root, 'secrets.enc.yaml'), 'a: [unclosed\n');
   assert.throws(() => sopsSecrets(root).names());
 });
+
+// ---- fix round 1 ----
+
+test('a hand-set fallback on the engine own instance with another model is kept; same model is pool-owned', () => {
+  const b = bot('Helper', 'claude', 'opus', [{instanceId: 'claude', model: 'haiku'}, {instanceId: 'claude', model: 'opus'}]);
+  const c = routing([b], ACCOUNTS, {usage: {}}, POOL).changes[0];
+  assert.deepEqual(c.fallback, [{instanceId: 'claude-bbb', model: 'opus'}, {instanceId: 'claude', model: 'opus'}, {instanceId: 'claude', model: 'haiku'}]);
+});
+
+test('an engine with no acct instance is not pooled: its bots and fallbacks are left alone', () => {
+  const b = bot('Coder', 'codex', 'gpt-6', [{instanceId: 'codex', model: 'gpt-6'}]);
+  assert.deepEqual(routing([b], ACCOUNTS, {usage: {}}, POOL).changes, []);
+  assert.deepEqual(routing([bot('Helper', 'claude', 'm', [{instanceId: 'claude', model: 'x'}])], sorted(DEFAULTS), {usage: {}}).changes, []);
+});
+
+test('no eligible account with an instance: a bot on a withdrawn instance moves to the engine own instance', () => {
+  const p = pool({'claude-main': ['claude-aaa', 'claude']}, {'claude-gone': ['org-gone', 'claude']});
+  const accounts = sorted([{...DEFAULTS[0], priority: 50}, DEFAULTS[1], acct('claude-main', 'claude', 10), acct('claude-new', 'claude', 5)]);
+  // claude-new has no instance yet; claude-main and the default are signed out.
+  const usage = {'claude-main': {signedIn: false}, 'claude-default': {signedIn: false}};
+  const c = routing([bot('Helper', 'claude-gone', 'm')], accounts, {usage}, p).changes[0];
+  assert.equal(c.primary.instanceId, 'claude');
+});
+
+test('sync: withdrawn instances are kept while any bot could not be moved (busy)', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const busy = new Set();
+  const omb = fakeOmb({bots, busy});
+  const port = await omb.listen();
+  const only = `version: 1
+accounts:
+  - {id: claude-default, engine: claude, kind: subscription, priority: 50, credential: login}
+  - {id: claude-team, engine: claude, kind: subscription, priority: 20, credential: {secret: TEAM_TOKEN}}
+`;
+  const root = projectRoot(only), dataDir = path.join(root, '.data');
+  const opts = {root, dataDir, port, secrets: SECRETS, cli: {claude: '/usr/bin/true'}, mode: 'apply'};
+  try {
+    await sync(opts);
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), 'version: 1\naccounts: []\n');
+    busy.add('b-helper');
+    const out = await sync(opts);
+    assert.ok(out.lines.some(l => /pending \(busy\)/.test(l)));
+    assert.ok(omb.instances.some(i => i.instanceId === 'claude-1'), 'instance kept');
+    assert.ok(fs.existsSync(path.join(dataDir, 'accounts', 'claude-team', 'credential')), 'credential kept while in use');
+    assert.equal(omb.calls.filter(c => c.method === 'DELETE').length, 0);
+    busy.clear();
+    await sync(opts);
+    assert.equal(omb.instances.some(i => i.instanceId === 'claude-1'), false);
+  } finally { omb.srv.close(); }
+});
+
+test('sync: a secret account switched to login loses its credential, wrapper and cli (reset to "")', async () => {
+  const bots = [bot('Helper', 'claude', 'm')];
+  const omb = fakeOmb({bots});
+  const port = await omb.listen();
+  const secretYaml = `version: 1
+accounts:
+  - {id: claude-team, engine: claude, kind: subscription, priority: 20, credential: {secret: TEAM_TOKEN}}
+`;
+  const root = projectRoot(secretYaml), dataDir = path.join(root, '.data');
+  const opts = {root, dataDir, port, secrets: SECRETS, cli: {claude: '/usr/bin/true'}, mode: 'apply'};
+  const dir = path.join(dataDir, 'accounts', 'claude-team');
+  try {
+    await sync(opts);
+    assert.ok(fs.existsSync(path.join(dir, 'credential')));
+    assert.match(omb.instances.find(i => i.instanceId === 'claude-1').cli, /bin\/claude$/);
+    fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), secretYaml.replace('{secret: TEAM_TOKEN}', 'login'));
+    const out = await sync(opts);
+    assert.ok(out.lines.some(l => /no longer runs through a credential wrapper/.test(l)), out.lines.join('\n'));
+    assert.equal(omb.instances.find(i => i.instanceId === 'claude-1').cli, '');
+    for (const f of ['credential', 'bin', '.fyso-secret']) assert.equal(fs.existsSync(path.join(dir, f)), false, f);
+    assert.ok(fs.existsSync(dir), 'the login directory stays');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'accounts', 'cli.json'), 'utf8')), {});
+    const again = omb.calls.length;
+    await sync(opts);
+    assert.deepEqual(omb.calls.slice(again).filter(c => c.method === 'PATCH'), []);
+  } finally { omb.srv.close(); }
+});
+
+test('portableTeam: exported pool instances become the engine; pool-owned fallback entries are dropped', () => {
+  const {portableTeam} = require('../template/framework/scripts/accounts-sync.cjs');
+  const map = {'claude-team': 'claude-54f2', 'codex-main': 'chatgpt-9a'};
+  const team = {version: 1, bots: [
+    {name: 'Helper', model: 'claude-54f2/claude-sonnet-5', fallback: [{instanceId: 'claude', model: 'claude-sonnet-5'}, {instanceId: 'claude-54f2', model: 'claude-sonnet-5'}, {instanceId: 'grok', model: 'grok-4'}]},
+    {name: 'Coder', model: 'chatgpt-9a/gpt-6', fallback: ['codex/gpt-6']},
+    {name: 'Other', model: 'claude-unknown/x'},
+    {name: 'Plain', model: 'claude/claude-haiku', fallback: ['claude/claude-opus']},
+  ]};
+  portableTeam(team, map);
+  assert.deepEqual(team.bots, [
+    {name: 'Helper', model: 'claude/claude-sonnet-5', fallback: [{instanceId: 'grok', model: 'grok-4'}]},
+    {name: 'Coder', model: 'codex/gpt-6'},
+    {name: 'Other', model: 'claude-unknown/x'},
+    {name: 'Plain', model: 'claude/claude-haiku', fallback: ['claude/claude-opus']},
+  ]);
+  assert.deepEqual(portableTeam({bots: [{name: 'A', model: 'claude/m'}]}, {}), {bots: [{name: 'A', model: 'claude/m'}]});
+});
+
+test('localizeTeam: a declared engine model is written as the live account instance so check/apply see no drift', () => {
+  const {localizeTeam} = require('../template/framework/scripts/accounts-sync.cjs');
+  const map = {'claude-team': 'claude-54f2'};
+  const team = {version: 1, bots: [
+    {name: 'Helper', model: 'claude/claude-sonnet-5'},
+    {name: 'Changed', model: 'claude/claude-opus-5'},
+    {name: 'Sectioned', team: 'Ops', model: 'claude/m'},
+    {name: 'Coder', model: 'codex/gpt-6'},
+  ]};
+  const live = [
+    {name: 'Helper', modelSelection: {instanceId: 'claude-54f2', model: 'claude-sonnet-5'}},
+    {name: 'Changed', modelSelection: {instanceId: 'claude-54f2', model: 'claude-sonnet-5'}},
+    {name: 'Sectioned', section: 'Other', modelSelection: {instanceId: 'claude-54f2', model: 'm'}},
+    {name: 'Coder', modelSelection: {instanceId: 'codex', model: 'gpt-6'}},
+  ];
+  assert.equal(localizeTeam(team, live, map), 1);
+  assert.deepEqual(team.bots.map(b => b.model), ['claude-54f2/claude-sonnet-5', 'claude/claude-opus-5', 'claude/m', 'codex/gpt-6']);
+});
+
+test('materialize: a Codex account switched from API key to login loses the API-key auth.json', () => {
+  const dataDir = tmp();
+  const key = acct('x-acc', 'codex', 1, {kind: 'api', credential: {type: 'secret', name: 'K'}});
+  const r = materialize(key, {dataDir, secrets: {get: () => 'sk-openai'}, cli: '/usr/bin/true'});
+  materialize({...key, kind: 'subscription', credential: {type: 'login'}}, {dataDir});
+  for (const f of ['auth.json', 'bin', '.fyso-secret']) assert.equal(fs.existsSync(path.join(r.dir, f)), false, f);
+});

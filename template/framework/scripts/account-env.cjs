@@ -78,6 +78,10 @@ function materialize(account, {dataDir, secrets, cli} = {}) {
   privateDir(path.join(dataDir, 'accounts'));
   privateDir(dir);
   if (secret) writePrivate(path.join(dir, SECRET_MARK), '');
+  else if (fs.existsSync(path.join(dir, SECRET_MARK))) {
+    // Was a secret account: its credential, API-key auth.json and wrapper must not outlive the switch.
+    for (const f of ['credential', 'auth.json', 'bin', SECRET_MARK]) fs.rmSync(path.join(dir, f), {recursive: true, force: true});
+  }
   const env = {};
   let credentialVar = null;
   if (account.engine === 'claude') {

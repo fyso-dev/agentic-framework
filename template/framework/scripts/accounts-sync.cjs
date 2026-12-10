@@ -7,6 +7,7 @@
 //   node accounts-sync.cjs apply [--quiet] apply it; a busy bot is left for the next run
 //   node accounts-sync.cjs status          the order and usage of every account (never a secret)
 //   node accounts-sync.cjs login <id>      sign in a login account with the engine's own CLI
+//   node accounts-sync.cjs localize <file> point a rendered team's routed bots at their accounts
 // Without project/accounts.yaml every command is a no-op.
 'use strict';
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
@@ -93,10 +94,15 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function routing(bots, accounts, state, pool) {
   pool = pool || {instanceOf: Object.fromEntries(ENGINES.map(e => [`${e}-default`, e])), accountOf: {}, engineOf: Object.fromEntries(ENGINES.map(e => [e, e]))};
   const chain = {};
+  const isAcct = id => Boolean(pool.engineOf[id]) && !ENGINES.includes(id);
   for (const engine of ENGINES) {
+    // An engine with no acct instance (live or withdrawn) is not pooled: its bots stay as they are.
+    if (!Object.keys(pool.engineOf).some(id => isAcct(id) && pool.engineOf[id] === engine)) continue;
     const r = pool_.order(accounts, engine, state);
     let ids = r.eligible.map(a => pool.instanceOf[a.id]).filter(Boolean);
-    if (!r.eligible.length && r.fallback && pool.instanceOf[r.fallback.id]) ids = [pool.instanceOf[r.fallback.id]];
+    // Nothing eligible has an instance: the selection's fallback, else the engine's own instance,
+    // so a bot never stays on a withdrawn account.
+    if (!ids.length) ids = [(r.fallback && pool.instanceOf[r.fallback.id]) || engine];
     chain[engine] = ids;
   }
   const changes = [];
@@ -105,10 +111,11 @@ function routing(bots, accounts, state, pool) {
     if (!sel || !sel.model || !pool.engineOf[sel.instanceId]) continue;
     const engine = pool.engineOf[sel.instanceId], ids = chain[engine];
     if (!ids || !ids.length) continue;
-    // Owned: any acct instance, and this engine's own instance; another engine's own instance was set by hand.
-    const owned = id => pool.engineOf[id] && (!ENGINES.includes(id) || id === engine);
+    // Owned: any acct instance, and exactly this engine's own instance with the bot's model. Any other
+    // entry (another model, another engine) was set by hand and is kept.
+    const owned = f => isAcct(f.instanceId) || (f.instanceId === engine && f.model === sel.model);
     const pooled = ids.map(instanceId => ({instanceId, model: sel.model}));
-    const all = [...pooled.slice(1), ...(b.fallback || []).filter(f => !owned(f.instanceId)).map(entry)];
+    const all = [...pooled.slice(1), ...(b.fallback || []).filter(f => !owned(f)).map(entry)];
     const fallback = all.slice(0, MAX_FALLBACK), dropped = all.slice(MAX_FALLBACK);
     const primary = pooled[0], body = {};
     if (sel.instanceId !== primary.instanceId) {
@@ -134,6 +141,61 @@ function planLines({changes = []}, pool = {accountOf: {}}) {
     for (const d of c.dropped) lines.push(`bot "${c.bot}": drops fallback ${d.instanceId}/${d.model} (OpenMausBot keeps at most ${MAX_FALLBACK})`);
   }
   return lines;
+}
+
+// ---- team files: versioned copies name engines, live bots run on accounts ----
+
+// OpenMausBot names added accounts `claude-<uuid>` / `chatgpt-<uuid>` (Codex).
+const instanceEngine = id => (/^claude-/.test(id) ? 'claude' : /^chatgpt-/.test(id) ? 'codex' : null);
+const splitModel = m => { const i = String(m).indexOf('/'); return i > 0 ? [m.slice(0, i), m.slice(i + 1)] : [null, m]; };
+
+/**
+ * Make an exported team machine-independent. Pure; changes `team` in place and returns it.
+ * A model on a pool instance (`claude-<uuid>/m`, any instance in `map`) becomes `<engine>/m`, and
+ * fallback entries the pool owns (pool instances, `<engine>/m` of the bot's own model) are dropped.
+ *
+ * @param {{defaults?: object, bots?: object[]}} team  parsed team file
+ * @param {Object<string,string>} map  instances.json {accountId: instanceId}
+ */
+function portableTeam(team, map) {
+  const owned = new Set(Object.values(isObj(map) ? map : {}).filter(v => typeof v === 'string' && instanceEngine(v)));
+  for (const bot of [team && team.defaults, ...(team && Array.isArray(team.bots) ? team.bots : [])]) {
+    if (!isObj(bot) || typeof bot.model !== 'string') continue;
+    const [inst, model] = splitModel(bot.model);
+    if (owned.has(inst)) bot.model = `${instanceEngine(inst)}/${model}`;
+    if (!Array.isArray(bot.fallback)) continue;
+    const [engine] = splitModel(bot.model);
+    bot.fallback = bot.fallback.filter(f => {
+      const [fi, fm] = typeof f === 'string' ? splitModel(f) : [f && f.instanceId, f && f.model];
+      return !owned.has(fi) && !(fi === engine && ENGINES.includes(fi) && fm === model);
+    });
+    if (!bot.fallback.length) delete bot.fallback;
+  }
+  return team;
+}
+
+/**
+ * The reverse, for applying or checking a team file against routed bots. Pure; in place.
+ * A declared `<engine>/m` whose live bot (same name, same team) runs `m` on a pool instance of that
+ * engine is written as that instance, so `team apply` keeps the bot on its account and `--check`
+ * sees no drift. A changed model is left alone (the next sync routes it again).
+ *
+ * @returns {number} entries rewritten
+ */
+function localizeTeam(team, bots, map) {
+  const owned = new Set(Object.values(isObj(map) ? map : {}).filter(v => typeof v === 'string' && instanceEngine(v)));
+  let n = 0;
+  for (const entry of team && Array.isArray(team.bots) ? team.bots : []) {
+    if (!isObj(entry) || typeof entry.model !== 'string') continue;
+    const [engine, model] = splitModel(entry.model);
+    if (!ENGINES.includes(engine)) continue;
+    const live = (bots || []).find(b => b.name === entry.name && (!entry.team || b.section === entry.team));
+    const sel = live && live.modelSelection;
+    if (!sel || !owned.has(sel.instanceId) || instanceEngine(sel.instanceId) !== engine || sel.model !== model) continue;
+    entry.model = `${sel.instanceId}/${model}`;
+    n++;
+  }
+  return n;
 }
 
 // ---- runtime ----
@@ -278,7 +340,18 @@ async function syncOnce({mode = 'plan', root, dataDir, port, secrets, cli = {}, 
       const real = wrapped ? cli.claude : undefined;
       if (wrapped && !real) throw new Error(`account ${a.id}: the claude CLI was not found on PATH`);
       const {bin} = materialize(a, {dataDir, secrets, cli: real});
-      if (!wrapped || cliSet[inst] === bin) continue;
+      if (!wrapped) {
+        // No longer a secret account: back to the instance's own executable (the wrapper is gone).
+        if (!cliSet[inst]) continue;
+        const res = await omb.call('PATCH', `/api/instances/${encodeURIComponent(inst)}`, {cli: ''});
+        if (res.status === 409) { pending.push(a.id); delete pool.instanceOf[a.id]; lines.push(`acct-${a.id}: credential wrapper removal pending (busy), retried next run`); continue; }
+        if (!res.ok) { delete pool.instanceOf[a.id]; errors.push(`acct-${a.id}: removing its credential wrapper failed (${why(res)})`); continue; }
+        delete cliSet[inst];
+        writeJson(cliFile(dataDir), cliSet);
+        lines.push(`acct-${a.id} no longer runs through a credential wrapper`);
+        continue;
+      }
+      if (cliSet[inst] === bin) continue;
       const res = await omb.call('PATCH', `/api/instances/${encodeURIComponent(inst)}`, {cli: bin});
       if (res.status === 409) { pending.push(a.id); delete pool.instanceOf[a.id]; lines.push(`acct-${a.id}: credential wrapper pending (busy), retried next run`); continue; }
       if (!res.ok) { delete pool.instanceOf[a.id]; errors.push(`acct-${a.id}: setting its credential wrapper failed (${why(res)})`); continue; }
@@ -299,23 +372,25 @@ async function syncOnce({mode = 'plan', root, dataDir, port, secrets, cli = {}, 
   const bots = (await omb.get('/api/bots?messages=0')).bots || [];
   const {changes} = routing(bots, accounts, state, pool);
   const described = planLines({changes}, pool);
+  let failed = false;
   if (!apply) lines.push(...described);
   else {
     for (const c of changes) {
       const res = await omb.call('PATCH', `/api/bots/${encodeURIComponent(c.id)}`, c.body);
       const text = planLines({changes: [c]}, pool);
       if (res.status === 409) { pending.push(c.bot); lines.push(`bot "${c.bot}": pending (busy), retried next run`); }
-      else if (!res.ok) errors.push(`bot "${c.bot}": routing failed (${why(res)})`);
+      else if (!res.ok) { failed = true; errors.push(`bot "${c.bot}": routing failed (${why(res)})`); }
       else lines.push(...text);
     }
   }
 
   // A withdrawn account (removed, or frozen in Biz): bots were moved above; its instance goes once
   // nothing uses it, and a secret account's directory with it. Skipped when loading had errors, so an
-  // unreadable secret never removes a working account.
+  // unreadable secret never removes a working account, and when any bot could not be moved.
   for (const w of r.withdrawn) {
     if (!apply) { lines.push(`remove instance acct-${w.id} (account withdrawn)`); continue; }
-    if (loadErrors.length) continue;
+    // Bots not moved off yet (busy, failed): removing now would strand them; retry next run.
+    if (loadErrors.length || pending.length || failed) continue;
     const res = await omb.call('DELETE', `/api/instances/${encodeURIComponent(w.instanceId)}`);
     if (res.status === 409) { lines.push(`acct-${w.id}: withdrawn, still in use; removed on a later run`); continue; }
     if (!res.ok && res.status !== 404) { errors.push(`remove instance acct-${w.id}: ${why(res)}`); continue; }
@@ -420,9 +495,18 @@ async function main(argv) {
     for (const e of out.errors) console.error(`accounts: ${e}`);
     return out.errors.length ? 1 : 0;
   }
+  if (cmd === 'localize') {
+    // bots.sh: keep routed bots on their accounts when a team file is applied or checked.
+    const file = rest[0], map = readJson(mapFile(dataDir));
+    if (!file || !Object.keys(map).length) return 0;
+    const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const bots = (await client(port).get('/api/bots?messages=0')).bots || [];
+    if (localizeTeam(team, bots, map)) fs.writeFileSync(file, JSON.stringify(team));
+    return 0;
+  }
   if (cmd === 'status') { for (const l of await status({root, dataDir, port, secrets})) console.log(l); return 0; }
   if (cmd === 'login') { await login(rest.find(a => !a.startsWith('--')), {root, dataDir, port}); return 0; }
-  throw new Error('usage: accounts-sync.cjs plan|apply [--quiet]|status|login <id>');
+  throw new Error('usage: accounts-sync.cjs plan|apply [--quiet]|status|login <id>|localize <rendered team>');
 }
 
 if (require.main === module) {
@@ -430,4 +514,4 @@ if (require.main === module) {
     .catch(e => { console.error(`accounts: ${e.message}`); process.exitCode = 1; });
 }
 
-module.exports = {routing, reconcile, planLines, sync, status, sopsSecrets};
+module.exports = {routing, reconcile, planLines, sync, status, sopsSecrets, portableTeam, localizeTeam, readInstanceMap: dataDir => readJson(mapFile(dataDir))};
