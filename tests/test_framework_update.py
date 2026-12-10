@@ -79,6 +79,8 @@ class FrameworkUpdate(unittest.TestCase):
                         "const fs=require('fs');\n"
                         f"fs.appendFileSync('.data/activation', '{step}\\n');\n"
                         f"if(fs.readFileSync('.data/fail','utf8').trim()==='{step}') process.exit(1);\n")
+                # framework/scripts is template-owned: the target revision ships it, as the real template does.
+                shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
                 (project / '.gitignore').write_text('.data/\n')
                 (project / '.data').mkdir()
                 (toolbin / 'mise').write_text('#!/usr/bin/env bash\nset -eu\n'
@@ -185,6 +187,8 @@ class FrameworkUpdate(unittest.TestCase):
             shutil.copy2(ROOT / 'template/framework/scripts' / file, scripts)
         for file in ['mcp-config.cjs', 'panel-data.cjs']:
             (scripts / file).write_text('')
+        # framework/scripts is template-owned: the target revision ships it, as the real template does.
+        shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
         (project / '.gitignore').write_text('.data/\n' + ('/framework/\n' if archive else ''))
         (project / '.data').mkdir()
         (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
@@ -318,6 +322,8 @@ esac
                 shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
             for name in ['mcp-config.cjs', 'panel-data.cjs']:
                 (scripts / name).write_text('')
+            # framework/scripts is template-owned: the target revision ships it, as the real template does.
+            shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
             (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
             (toolbin / 'mise').chmod(0o755)
             (project / '.gitignore').write_text('.data/\n')
@@ -402,6 +408,8 @@ esac
             shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
         for name in ['mcp-config.cjs', 'panel-data.cjs']:
             (scripts / name).write_text('')
+        # framework/scripts is template-owned: the target revision ships it, as the real template does.
+        shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
         (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
         (toolbin / 'mise').chmod(0o755)
         (project / '.gitignore').write_text('.data/\n')
