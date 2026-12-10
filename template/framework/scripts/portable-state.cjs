@@ -11,14 +11,7 @@ const RESIDUAL=[
   [/\/home\/[A-Za-z0-9._-]+\//g,'${HOME}/'],
   [/\/opt\/homebrew\//g,'${HOMEBREW_PREFIX}/'],
   // Only the profile segment: Windows paths may mix `\` and `/`, and the suffix must survive.
-  // A profile name may contain spaces only where the boundary is unambiguous: a quote or code span
-  // that closes right after the name. The name cannot end with a dot (Windows forbids it), so a
-  // quoted sentence is not taken as a name. Any suffix (`\` or `/`) or brackets may wrap prose
-  // (`"${HOME} and edited docs\PLAN.md"` in the original log), so those fall through to the
-  // first-space rule below.
-  [/(["'`])C:\\Users\\(?:[^\\/\r\n"'`<>|:*?]*[^\\/\s"'`<>|:*?.])(?=\1)/g,'$1${HOME}'],
-  // Otherwise the name ends at the first whitespace, so prose after a drive-C profile (a later
-  // relative path such as docs/PLAN.md) is never swallowed into the name.
+  // Stop at the first whitespace so text after the profile segment survives.
   [/C:\\Users\\[^\\/\s"'<>|`()[\]]*/g,'${HOME}'],
 ];
 // Confined processes run with HOME inside the project, so also normalize the account's real home.
@@ -27,10 +20,12 @@ function portable(text,root,home,{residual=false}={}) {
   const homes=[...new Set([home,os.userInfo().homedir].filter(h=>h&&h!=='/'))].sort((a,b)=>b.length-a.length);
   for(const h of homes)text=text.replaceAll(h,'${HOME}');
   // Repeat until stable: replacing an outer home can leave a nested one (a home under a home) behind.
-  for(let before=null;residual&&before!==text;) {
-    before=text;
-    for(const [pattern,marker] of RESIDUAL)text=text.replace(pattern,marker);
-  }
+  if (!residual) return text;
+  let before;
+  do {
+    before = text;
+    for (const [pattern, marker] of RESIDUAL) text = text.replace(pattern, marker);
+  } while (before !== text);
   return text;
 }
 if(require.main===module) {

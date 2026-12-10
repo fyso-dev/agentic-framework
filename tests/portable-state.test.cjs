@@ -52,6 +52,7 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     '(C:\\Users\\Sam was removed after migration.)',
     '"C:\\Users\\Sam was removed after migration."',
     '"C:\\Users\\Jane Doe"',
+    '"C:\\Users\\Sam was removed after migration"',
   ].join('\n');
   const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
   assert.doesNotMatch(out, new RegExp(PATTERN));
@@ -69,8 +70,8 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     // Undelimited, the name stops at the first space: the rest of the text is kept as is.
     'free ${HOME} Doe/Fyso/demo/run.log',
     'bare ${HOME} done',
-    // Quoted, a spaced name ends at the closing delimiter: a later path is never joined to it.
-    'md `${HOME}` then `/api/status`',
+    // Quoted or bracketed, the name still stops at the first space: a later path is never joined.
+    'md `${HOME} Doe` then `/api/status`',
     'link [p](${HOME} Doe) and (/api/status)',
     'nested ${HOME}${HOME}/data',
     // Prose before a later path is never taken as a spaced profile name.
@@ -86,7 +87,9 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     '"${HOME} and edited docs\\PLAN.md"',
     '(${HOME} was removed after migration.)',
     '"${HOME} was removed after migration."',
-    '"${HOME}"',
+    // No delimiter proves where a spaced name ends, so even a whole quoted sentence survives.
+    '"${HOME} Doe"',
+    '"${HOME} was removed after migration"',
   ].join('\n'));
 });
 
