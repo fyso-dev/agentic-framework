@@ -112,6 +112,10 @@ jobs:
         run: |
           npm run typecheck
           npm test
+      - name: Test the stable PowerShell installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./test/install/stable.ps1
       # The toolbar's force reload in real Electron: a changed script under the same URL is
       # refetched and its cached copy never runs, the session cookie and local storage stay
       # (driver/reload-cache.ts).

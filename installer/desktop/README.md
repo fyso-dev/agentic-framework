@@ -2,32 +2,18 @@
 
 One window and one tray icon over the person's Fyso environments ([ADR 0005](../../docs/adr/0005-desktop-app-electron.md), [plan](../../docs/desktop-app-plan.md)). It creates an environment with `installer/qt/runtime/install.py` (the same Dagu workflow the Qt wizard and the macOS installer run), starts and stops it with the project's own `mise run up|down`, and reads its state from the project's process-compose socket.
 
-## Try the desktop preview (Windows)
+<a id="try-the-desktop-preview-windows"></a>
+## Install on Windows
 
-**Windows 11 (x64 or Arm).** Open a terminal (Command Prompt, Windows PowerShell or PowerShell 7) and paste:
+On Windows 11, run this from PowerShell:
 
-```
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1 | iex"
-```
-
-Start the command with `powershell` as shown: it then works from any terminal and runs in Windows PowerShell with the right settings, whatever the terminal is. No administrator rights are needed. The script picks the build for the PC (x64 or Arm), shows an ASCII progress bar, verifies the download's SHA-256 and installs the app in `%LOCALAPPDATA%\Programs\Fyso`. Then open **Fyso Preview** from Start or the Desktop.
-
-**Mac:** use the `.dmg` from [Download](#download). The preview also publishes `install.sh` and a macOS ZIP, but that app does not carry the installer files, so it cannot create an environment yet.
-
-**Update.** Quit Fyso (tray icon, then Quit) and run the same command again.
-
-**Uninstall**, keeping environments and their data:
-
-```
-powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1))) -Uninstall"
+```powershell
+irm https://github.com/fyso-dev/agentic-framework/releases/download/desktop-latest/install.ps1 | iex
 ```
 
-**Good to know**
+The script checks the installer against GitHub's SHA-256 digest and runs Fyso Setup for your user. On Windows on Arm, it uses the native installer when one is published, or the x64 installer under emulation. Open **Fyso** from Start. Like the macOS app, it checks the stable release feed for subsequent updates.
 
-- Creating the first environment downloads the runtime for the PC from the same preview, about 360–390 MB, once.
-- If the command still runs a previous version of the installer right after an update, add `?v=2` (any number) to the end of the URL to skip a cached copy.
-- An existing installation in `%LOCALAPPDATA%\Programs\Fyso` made by another installer must be removed first.
-- For another `preview-*` tag, replace `preview-desktop` in the URL and add `-Tag <tag>`.
+Quit Fyso from the tray before using the script to upgrade an existing installation. The script replaces a previous ZIP installation while keeping its environment data. To uninstall Fyso, use **Settings → Apps → Installed apps**.
 
 ## Download
 
