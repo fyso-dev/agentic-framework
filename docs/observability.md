@@ -51,6 +51,10 @@ panel counts it under the workflow's name. The step appends to
   unless mapped there).
 - Only these fields are read. Never write prompts, responses or transcripts to
   these files.
+- The account is not a field of the row. With an account pool, a step run through
+  `account-exec.cjs` writes `accounts/<step>.json` beside `usage/<step>.jsonl`, and the
+  collector attributes the step's rows to that account (see
+  [Account pool](#account-pool-additive-version-stays-2)).
 
 The collector scans the attempts of every workflow started in the current UTC
 month. A line that is not valid JSON or breaks the rules above is skipped and
