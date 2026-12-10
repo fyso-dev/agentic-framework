@@ -141,7 +141,11 @@ function routing(bots, accounts, state, pool, {keep = false} = {}) {
 /** One line per bot change and per dropped fallback entry. */
 function planLines({changes = []}, pool = {accountOf: {}}) {
   const label = id => (pool.accountOf && pool.accountOf[id]) || (ENGINES.includes(id) ? `${id}-default` : id);
-  const fb = (f, c) => (pool.engineOf && pool.engineOf[f.instanceId]) || f.instanceId === c.primary.instanceId ? label(f.instanceId) : `${f.instanceId}/${f.model}`;
+  // A pool entry (an account of the bot's engine, the bot's model) shows its account; an entry set by
+  // hand (another engine or model, e.g. codex/gpt-5.5 on a Claude bot) keeps instance/model.
+  const engineOf = id => (pool.engineOf && pool.engineOf[id]) || (ENGINES.includes(id) ? id : null);
+  const fb = (f, c) => f.model === c.primary.model && engineOf(f.instanceId) && engineOf(f.instanceId) === engineOf(c.primary.instanceId)
+    ? label(f.instanceId) : `${f.instanceId}/${f.model}`;
   const lines = [];
   for (const c of changes) {
     const head = c.from === c.primary.instanceId ? `stays on ${label(c.from)}` : `${label(c.from)} -> ${label(c.primary.instanceId)}`;

@@ -56,6 +56,12 @@ test('Review Focus 4: foreign fallback entries are kept after the pool, total at
   assert.ok(planLines({changes}).some(l => l.includes('openrouter/x/y')), 'the plan names the dropped entry');
 });
 
+test('the plan shows a hand-set fallback on another engine as instance/model, not as that engine\'s default account', () => {
+  const {changes} = routing([bot('Helper', 'claude', 'm', [{instanceId: 'codex', model: 'gpt-5.5'}, {instanceId: 'claude', model: 'other'}])], ACCOUNTS, {usage: {}}, POOL);
+  assert.deepEqual(planLines({changes}, POOL),
+    ['bot "Helper": claude-default -> claude-main (m); fallback: claude-team, claude-default, codex/gpt-5.5, claude/other']);
+});
+
 test('Review Focus 2: a withdrawn Biz account disappears from primary and fallback; no orphan acct primary', () => {
   const biz = {id: 'org-claude', engine: 'claude', kind: 'subscription', origin: 'biz', priority: 100.001, cap: {}, credential: {type: 'secret', name: 'ACCOUNT_SHARED_ORG'}};
   const withBiz = pool({'org-claude': ['claude-biz', 'claude']});
