@@ -103,6 +103,13 @@ if [[ ! -f framework-pin.json ]]; then
     mkdir -p framework
     cp -R "$render/framework/." framework/
   fi
+  # A committed file under framework/ that the target does not render (a chunk an older
+  # build left behind) goes too: framework/ is the target's, file for file.
+  while IFS= read -r -d '' path; do
+    [[ -e $render/$path || -L $render/$path ]] && continue
+    git rm -q --cached -- "$path" >/dev/null
+    rm -f -- "$path"
+  done < <(git ls-files -z -- framework)
 fi
 if [[ $src != "$origin" ]]; then
   answer _src_path "$answers" "$origin"
