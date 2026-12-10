@@ -56,8 +56,8 @@ test("automatic: a newer version downloads by itself and waits for the restart",
   ]);
   await updates.check();
   assert.deepEqual(f.calls, ["check", "download"], "no check while a version waits for the restart");
-  assert.equal(updates.restart(), true);
-  assert.deepEqual(f.calls.at(-1), "install true true");
+  assert.equal(updates.restart(() => f.calls.push("quitting")), true);
+  assert.deepEqual(f.calls.slice(-2), ["quitting", "install true true"], "the app knows it is quitting before the install closes its windows");
 });
 
 test("manual: a newer version is only announced, never downloaded", async () => {
@@ -68,7 +68,8 @@ test("manual: a newer version is only announced, never downloaded", async () => 
   f.emit("update-available", { version: "0.1.7" });
   assert.deepEqual(views, [{ kind: "available", version: "0.1.7" }]);
   assert.deepEqual(f.calls, ["check"]);
-  assert.equal(updates.restart(), false, "nothing to install");
+  assert.equal(updates.restart(() => f.calls.push("quitting")), false, "nothing to install");
+  assert.ok(!f.calls.includes("quitting"), "no update, no quit");
   f.emit("update-not-available", {});
   assert.deepEqual(updates.view, { kind: "none" }, "a withdrawn release clears the notice");
 });

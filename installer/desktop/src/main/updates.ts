@@ -121,9 +121,15 @@ export class Updates {
     await this.#updater.checkForUpdates().catch((error: unknown) => this.#failed(error));
   }
 
-  /** "Reiniciar y actualizar": only with a downloaded version. */
-  restart(): boolean {
+  /**
+   * "Reiniciar y actualizar": only with a downloaded version. `quitting` runs first, before
+   * quitAndInstall: on macOS Electron closes every window before it emits `before-quit`, so a
+   * window that hides to the tray must already know the app is quitting, or it vetoes its close
+   * and the old process stays alive with the new version staged.
+   */
+  restart(quitting: () => void): boolean {
     if (this.#view.kind !== "ready") return false;
+    quitting();
     // Silent and opened again afterwards: Windows' per-user installer shows no wizard.
     this.#updater.quitAndInstall(true, true);
     return true;

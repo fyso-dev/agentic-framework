@@ -400,7 +400,8 @@ async function main(): Promise<void> {
   }
   function update(command: UpdateCommand): void {
     if (!updates) return;
-    if (command === "restart") updates.restart();
+    // Quitting before the install: the window's close-to-tray must not veto the restart (macOS).
+    if (command === "restart") updates.restart(() => (quitting = true));
     else void shell.openExternal(downloadPage(build.traits.updateRelease));
   }
 
