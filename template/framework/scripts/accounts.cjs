@@ -197,4 +197,117 @@ function pick(accounts, engine, state) {
   return r.eligible[0] ?? r.fallback;
 }
 
-module.exports = {load, order, pick, ID};
+// ---- usage state ----
+
+const STATE_TTL_MS = 5 * 60 * 1000;
+const GET_TIMEOUT_MS = 10000;
+
+/** OMB instance id -> account id: `acct-<id>` -> `<id>`, `claude`/`codex` -> `<engine>-default`. */
+function instanceToAccount(instanceId) {
+  if (typeof instanceId !== 'string') return null;
+  if (instanceId.startsWith('acct-')) return instanceId.slice(5);
+  return ENGINES.includes(instanceId) ? `${instanceId}-default` : null;
+}
+
+function statePath(dataDir) { return path.join(dataDir, 'accounts', 'state.json'); }
+
+function readPrevious(dataDir) {
+  try {
+    const s = JSON.parse(fs.readFileSync(statePath(dataDir), 'utf8'));
+    return s && typeof s === 'object' && s.usage && typeof s.usage === 'object' && Number.isFinite(Date.parse(s.checkedAt)) ? s : null;
+  } catch { return null; }
+}
+
+/** Sum of this month's OMB ledger cost per account id (reported, else estimated); unknown stays absent. */
+function monthlyCosts(dataDir, root, now) {
+  const obs = require('./observability.cjs');
+  const month = now.toISOString().slice(0, 7), rows = [];
+  let text = '';
+  try { text = fs.readFileSync(path.join(dataDir, 'omb/usage', `${month}.jsonl`), 'utf8'); } catch { return {}; }
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const r = JSON.parse(line), id = instanceToAccount(r.instanceId);
+      if (!id || typeof r.at !== 'string' || r.at.slice(0, 7) !== month || Date.parse(r.at) > now.getTime()) continue;
+      const n = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+      rows.push({id, model: r.model, input: n(r.input), output: n(r.output), cachedInput: n(r.cachedInput), costUsd: n(r.costUsd)});
+    } catch { /* skip invalid ledger rows */ }
+  }
+  if (!rows.length) return {};
+  obs.applyPricing(rows, obs.loadPricing(root));
+  const sums = {};
+  for (const r of rows) if (r.costUsd !== null) sums[r.id] = (sums[r.id] || 0) + r.costUsd;
+  return sums;
+}
+
+function derive(accounts, usage) {
+  const orderBy = {}, alerts = [];
+  for (const engine of ENGINES) {
+    const r = order(accounts, engine, {usage});
+    orderBy[engine] = r.eligible.map(a => a.id);
+    alerts.push(...r.alerts);
+  }
+  return {order: orderBy, alerts};
+}
+
+async function defaultGet(env, p) {
+  const res = await fetch(`http://127.0.0.1:${env.FYSO_OMB_PORT}${p}`, {signal: AbortSignal.timeout(GET_TIMEOUT_MS)});
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Usage state of the pool. A state file younger than 5 minutes is reused (no `get`). When `get`
+ * fails, percents are unknown and `stale: true` is set so a watcher never reorders on missing data.
+ *
+ * @param {{env: object, accounts: Account[], now?: Date|number, get?: (path: string) => Promise<object>,
+ *   dataDir: string, root?: string}} o
+ * @returns {Promise<{checkedAt: string, usage: object, order: {claude: string[], codex: string[]}, alerts: Alert[], stale?: true}>}
+ */
+async function readState({env = {}, accounts = [], now = new Date(), get, dataDir, root = dataDir} = {}) {
+  const at = new Date(now), prev = readPrevious(dataDir);
+  const ids = accounts.map(a => a.id);
+  if (prev && at - Date.parse(prev.checkedAt) < STATE_TTL_MS && at - Date.parse(prev.checkedAt) >= 0) {
+    const usage = {};
+    for (const id of ids) usage[id] = prev.usage[id] || {signedIn: true, held: false, monthUsd: null};
+    const out = {checkedAt: prev.checkedAt, usage, ...derive(accounts, usage)};
+    if (prev.stale) out.stale = true;
+    return out;
+  }
+  const costs = monthlyCosts(dataDir, root, at);
+  const usage = {};
+  for (const id of ids) usage[id] = {signedIn: true, held: false, monthUsd: costs[id] ?? null};
+  let stale = false;
+  try {
+    const report = await (get || (p => defaultGet(env, p)))('/api/plan-usage');
+    const rows = require('./observability.cjs').normalizePlanUsage(report);
+    for (const p of report.providers) {
+      const id = p && instanceToAccount(p.id);
+      if (!id || !usage[id]) continue;
+      const limited = p.ok === false && typeof p.error === 'string' && /limit/i.test(p.error);
+      usage[id].signedIn = p.ok !== false || limited;
+      if (limited) usage[id].held = true;
+    }
+    for (const r of rows) {
+      const id = instanceToAccount(r.instanceId);
+      if (!id || !usage[id] || r.usedPercent === null) continue;
+      usage[id][r.window] = {usedPercent: r.usedPercent, resetsAt: r.resetsAt};
+      if (r.usedPercent >= 100) usage[id].held = true;
+    }
+  } catch { stale = true; }
+  const out = {checkedAt: at.toISOString(), usage, ...derive(accounts, usage)};
+  if (stale) out.stale = true;
+  return out;
+}
+
+/** Write `${dataDir}/accounts/state.json` atomically (tmp + rename), mode 0600. */
+function writeState(dataDir, state) {
+  const dir = path.join(dataDir, 'accounts'), file = statePath(dataDir), tmp = `${file}.${process.pid}.tmp`;
+  const body = {checkedAt: state.checkedAt, usage: state.usage, order: state.order, alerts: state.alerts};
+  if (state.stale) body.stale = true;
+  fs.mkdirSync(dir, {recursive: true});
+  fs.writeFileSync(tmp, JSON.stringify(body, null, 2) + '\n', {mode: 0o600});
+  fs.renameSync(tmp, file);
+}
+
+module.exports = {load, order, pick, ID, readState, writeState};

@@ -243,3 +243,87 @@ test('biz accounts sort after local at biz.priority', () => {
   const r = order(loaded.accounts, 'claude', {usage: {}});
   assert.deepEqual(ids(r.ordered), ['claude-default', 'claude-main', 'claude-team', 'org-z']);
 });
+
+// ---- usage state (Task 3) ----
+const {readState, writeState} = require('../template/framework/scripts/accounts.cjs');
+const NOW = new Date('2026-12-10T12:00:00.000Z');
+const mkAcct = (id, engine) => ({id, engine, kind: 'subscription', origin: 'local', priority: 10, cap: {}, credential: 'login'});
+const ACCTS = [mkAcct('claude-main', 'claude'), mkAcct('claude-team', 'claude'), mkAcct('codex-default', 'codex')];
+const pw = (p, r) => ({available: true, usedPercent: p, resetsAt: r});
+const REPORT = {fetchedAt: '2026-12-10T11:59:00Z', providers: [
+  {id: 'acct-claude-main', driver: 'claude', ok: true, fiveHour: pw(40, '2026-12-10T15:00:00Z'), weekly: pw(70, '2026-12-14T00:00:00Z')},
+  {id: 'acct-claude-team', driver: 'claude', ok: false, error: 'Not signed in'},
+  {id: 'codex', driver: 'codex', ok: true, fiveHour: pw(100, '2026-12-10T14:00:00Z'), weekly: pw(10, '2026-12-15T00:00:00Z')},
+  {id: 'grok', driver: 'grok', ok: true, fiveHour: pw(5, null)},
+]};
+function dataDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'accounts-data-')); }
+function ledger(dir, rows, month = '2026-12') {
+  fs.mkdirSync(path.join(dir, 'omb/usage'), {recursive: true});
+  fs.writeFileSync(path.join(dir, `omb/usage/${month}.jsonl`), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+}
+const base = (dir, extra) => ({env: {FYSO_OMB_PORT: '1'}, accounts: ACCTS, now: NOW, dataDir: dir, root: dir, ...extra});
+
+test('readState maps provider windows to accounts and flags signed out / held', async () => {
+  const s = await readState(base(dataDir(), {get: async () => REPORT}));
+  assert.equal(s.usage['claude-main'].fiveHour.usedPercent, 40);
+  assert.equal(s.usage['claude-main'].weekly.resetsAt, '2026-12-14T00:00:00.000Z');
+  assert.equal(s.usage['claude-main'].signedIn, true);
+  assert.equal(s.usage['claude-team'].signedIn, false);
+  assert.equal(s.usage['codex-default'].held, true);
+  assert.equal(s.usage['claude-main'].held, false);
+  assert.equal(s.stale, undefined);
+  assert.deepEqual(s.order.claude, ['claude-main']);
+});
+
+test('usage-limit error keeps the account signed in but held; no row means unknown', async () => {
+  const rep = {fetchedAt: REPORT.fetchedAt, providers: [{id: 'acct-claude-main', driver: 'claude', ok: false, error: 'Usage limit reached'}]};
+  const s = await readState(base(dataDir(), {get: async () => rep}));
+  assert.equal(s.usage['claude-main'].signedIn, true);
+  assert.equal(s.usage['claude-main'].held, true);
+  assert.deepEqual(s.usage['claude-team'], {signedIn: true, held: false, monthUsd: null});
+});
+
+test('state younger than 5 minutes is reused without calling get', async () => {
+  const dir = dataDir();
+  const first = await readState(base(dir, {get: async () => REPORT, now: new Date('2026-12-10T11:57:00Z')}));
+  writeState(dir, first);
+  let calls = 0;
+  const s = await readState(base(dir, {get: async () => { calls++; return REPORT; }}));
+  assert.equal(calls, 0);
+  assert.equal(s.usage['claude-main'].fiveHour.usedPercent, 40);
+});
+
+test('get throws and state older than 5 minutes: percents null, stale flag, no reorder data', async () => {
+  const dir = dataDir();
+  writeState(dir, await readState(base(dir, {get: async () => REPORT, now: new Date('2026-12-10T11:00:00Z')})));
+  const s = await readState(base(dir, {get: async () => { throw new Error('down'); }}));
+  assert.equal(s.stale, true);
+  assert.equal(s.usage['claude-main'].fiveHour, undefined);
+  assert.equal(s.usage['claude-main'].signedIn, true);
+  assert.equal(s.usage['codex-default'].held, false);
+  const none = await readState(base(dataDir(), {get: async () => { throw new Error('down'); }}));
+  assert.equal(none.stale, true);
+});
+
+test('monthUsd sums the current month ledger by mapped instance, reported else estimated', async () => {
+  const dir = dataDir();
+  const row = (instanceId, extra) => ({botId: 'b', threadId: 't', at: '2026-12-02T10:00:00Z', model: 'unknown-model', input: 10, output: 10, instanceId, ...extra});
+  ledger(dir, [row('acct-claude-main', {costUsd: 1.5, costSource: 'reported'}), row('acct-claude-main', {costUsd: 0.25}),
+    row('codex', {costUsd: 2}), row('acct-claude-team', {}), row('grok', {costUsd: 9})]);
+  ledger(dir, [row('acct-claude-main', {costUsd: 100, at: '2026-11-02T10:00:00Z'})], '2026-11');
+  const s = await readState(base(dir, {get: async () => REPORT}));
+  assert.equal(s.usage['claude-main'].monthUsd, 1.75);
+  assert.equal(s.usage['codex-default'].monthUsd, 2);
+  assert.equal(s.usage['claude-team'].monthUsd, null);
+});
+
+test('writeState is atomic, 0600 and holds no credential', async () => {
+  const dir = dataDir();
+  const s = await readState(base(dir, {get: async () => REPORT}));
+  writeState(dir, s);
+  const file = path.join(dir, 'accounts/state.json');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(j).sort(), ['alerts', 'checkedAt', 'order', 'usage']);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'accounts')), ['state.json']);
+});
