@@ -172,7 +172,7 @@ export class PanelWindows {
 
   /**
    * The opening environment's load once signed in. "Reload" pressed while it was opening: this
-   * environment's address again, without the HTTP cache, and with the session it just got. Pressed
+   * environment's address again, without any cache, and with the session it just got. Pressed
    * during this load, it replaces the load at once (reload() → #loadFresh), so a load that stalls
    * cannot hold it back. "stale" when another switch started or the window closed meanwhile.
    */
@@ -194,7 +194,7 @@ export class PanelWindows {
     return reload || load.fresh ? "loaded" : "kept";
   }
 
-  /** Load the opening environment's address without the HTTP cache now, replacing its load. */
+  /** Load the opening environment's address without any cache now (panel-toolbar.ts), replacing its load. */
   #loadFresh(view: WebContentsView, load: PanelLoad): void {
     if (this.#reloadOpening === load.target) this.#reloadOpening = null;
     load.fresh = true;

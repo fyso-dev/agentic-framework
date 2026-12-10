@@ -1,11 +1,12 @@
 // The toolbar's force reload (src/main/panel-toolbar.ts) in real Electron: a panel whose script
 // changed under the same URL, and was cached for an hour, shows the new script after a reload from
 // the panel itself, from an embedded app on a sibling origin, and from a blank view; the session
-// cookie and the page's local storage stay. From the app and the blank view the plain load gets
-// the panel's cached page, whose image never answers: the reload must replace that load once it
-// commits, not wait for it to finish. Runs as Electron's main process, with a throwaway profile
-// that the caller creates and removes once Electron has exited (Windows refuses to delete the
-// partition's files while Electron still holds them open):
+// cookie and the page's local storage stay. The cached script must never run once the reload is
+// pressed, not even for a moment before a fresh copy replaces it (the script logs every run in
+// local storage), and the cache works again afterwards. An image of an older page never answers,
+// so a load that served the cached page would not finish. Runs as Electron's main process, with a
+// throwaway profile that the caller creates and removes once Electron has exited (Windows refuses
+// to delete the partition's files while Electron still holds them open):
 //
 //   data=$(mktemp -d)
 //   FYSO_RELOAD_CACHE_DATA="$data" node_modules/electron/dist/electron driver/reload-cache.ts   (on Linux: xvfb-run -a …)
@@ -52,7 +53,8 @@ const server = createServer((request, response) => {
   if (request.url === "/app.js") {
     // Cached for an hour, as a bundler's asset under a fixed name would be by a misconfigured server.
     response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=3600" });
-    response.end(`window.assetVersion = ${version};`);
+    // It records every run in the page's local storage: a stale copy that ran even once shows up.
+    response.end(`window.assetVersion = ${version}; localStorage.setItem("fyso-runs", JSON.stringify([...JSON.parse(localStorage.getItem("fyso-runs") ?? "[]"), ${version}]));`);
     return;
   }
   if (request.url === "/seed") {
@@ -64,7 +66,7 @@ const server = createServer((request, response) => {
   // The page tells what it runs in its title: the script's version and its local setting.
   response.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600" });
   response.end(site === "panel"
-    ? `<!doctype html><script src="/app.js"></script><script>document.title = JSON.stringify({ assetVersion: window.assetVersion, localStorage: localStorage.getItem("fyso-setting") })</script><img src="/stall?v=${version}">`
+    ? `<!doctype html><script src="/app.js"></script><script>document.title = JSON.stringify({ assetVersion: window.assetVersion, localStorage: localStorage.getItem("fyso-setting"), runs: JSON.parse(localStorage.getItem("fyso-runs")) })</script><img src="/stall?v=${version}">`
     : `<!doctype html><title>embedded app</title>`);
 });
 
@@ -83,7 +85,7 @@ async function run(): Promise<Record<string, unknown>> {
   // Read from the page's title, not executeJavaScript: right after a navigation that can still
   // target the frame it replaced and never answer.
   const state = async () => ({
-    ...(JSON.parse(contents.getTitle()) as { assetVersion: number; localStorage: string | null }),
+    ...(JSON.parse(contents.getTitle()) as { assetVersion: number; localStorage: string | null; runs: number[] }),
     cookie: (await panels.cookies.get({ url: panelUrl, name: "fyso_session" }))[0]?.value ?? null,
   });
   const evidence: Record<string, unknown> = { electron: process.versions.electron, platform: process.platform };
@@ -92,6 +94,7 @@ async function run(): Promise<Record<string, unknown>> {
   await contents.loadURL(panelUrl);
   evidence.first = await state();
   assert.equal((evidence.first as { assetVersion: number }).assetVersion, 1);
+  let runs = 1;
 
   const steps: [string, () => Promise<unknown>, number][] = [
     ["from the panel", async () => undefined, 2],
@@ -111,11 +114,23 @@ async function run(): Promise<Record<string, unknown>> {
     ]).finally(() => clearTimeout(timer));
     // A reload of the page on screen is started, not awaited; a load from elsewhere ends with its reload.
     if (result === "reloaded") await finished;
-    const after = await state();
-    evidence[name] = { result, ...after, requests: [...requests] };
+    const { runs: all, ...after } = await state();
+    // The scripts that ran since the reload was pressed: only the new one, never the cached copy.
+    const ran = all.slice(runs);
+    runs = all.length;
+    evidence[name] = { result, ...after, ran, requests: [...requests] };
     assert.deepEqual(after, { assetVersion: expected, localStorage: "kept", cookie: "kept" }, `force reload ${name}`);
+    assert.deepEqual(ran, [expected], `force reload ${name} ran only the new script`);
     assert.ok(requests.includes("panel/app.js"), `force reload ${name} fetched the script again`);
   }
+
+  // The cache is back on once the reload ended: a plain load of the same page serves the script
+  // from it again, and the debugger the fresh load used is detached.
+  requests.length = 0;
+  await contents.loadURL(panelUrl);
+  evidence.afterwards = { debuggerAttached: contents.debugger.isAttached(), requests: [...requests] };
+  assert.equal(contents.debugger.isAttached(), false, "the fresh load detached the debugger");
+  assert.ok(!requests.includes("panel/app.js"), "the cache is on again after a fresh load");
   return evidence;
 }
 

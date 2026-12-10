@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,58 +9,53 @@ import type { EnvironmentView, RunState, Snapshot } from "../../src/shared/api.t
 const root = join(import.meta.dirname, "..", "..");
 
 /**
- * A panel's web contents that records what was asked of it, as Electron's WebContents commits a
- * load (`did-navigate`) and emits a reload's end; it fails on anything that drops state or serves
- * cached assets. `load: "stall"` is a load whose page commits but never finishes (a resource of
- * the cached page left pending), as Electron's `loadURL` does it ends only once another
- * navigation replaces it, as aborted.
+ * A panel's web contents that records what was asked of it, Electron's debugger included; it
+ * fails on anything that drops state or serves cached assets. `load: "fail"` is a load that fails.
  */
-function contents(url: string, { reload = "finish" as "finish" | "fail" | "subframe-fail-then-finish", load = "finish" as "finish" | "stall" } = {}) {
+function contents(url: string, { load = "finish" as "finish" | "fail", attached = false } = {}) {
   const calls: string[] = [];
-  const events = new EventEmitter();
   let shownUrl = url;
-  let abort: (() => void) | null = null;
-  const fake = Object.assign(events, {
+  let debuggerAttached = attached;
+  const fake = {
     calls,
     isDestroyed: () => false,
     getURL: () => shownUrl,
-    loadURL: (target: string) => {
+    loadURL: async (target: string) => {
       calls.push(`loadURL ${target}`);
-      return new Promise<void>((resolve, reject) => {
-        abort = () => reject(new Error(`ERR_ABORTED (-3) loading '${target}'`));
-        setImmediate(() => {
-          shownUrl = fake.redirect ?? target;
-          events.emit("did-navigate", {}, shownUrl, 200, "OK");
-          if (load === "finish") setImmediate(() => (abort = null, resolve()));
-        });
-      });
+      await new Promise((resolve) => setImmediate(resolve));
+      if (load === "fail") throw new Error(`ERR_CONNECTION_REFUSED (-102) loading '${target}'`);
+      shownUrl = target;
     },
-    redirect: null as string | null,
-    reloadIgnoringCache: () => {
-      calls.push("reloadIgnoringCache");
-      const replaced = abort;
-      abort?.();
-      abort = null;
-      setImmediate(() => {
-        // Electron reports the plain load the reload replaced as aborted, after the reload started.
-        if (replaced) events.emit("did-fail-load", {}, -3, "ERR_ABORTED", shownUrl, true);
-        if (reload === "fail") events.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", shownUrl, true);
-        else {
-          if (reload === "subframe-fail-then-finish") events.emit("did-fail-load", {}, -3, "ERR_ABORTED", "http://x/frame", false);
-          events.emit("did-finish-load");
-        }
-      });
-    },
+    reloadIgnoringCache: () => void calls.push("reloadIgnoringCache"),
     // A plain reload keeps cached assets; clearing the session would sign out and drop settings.
     reload: () => assert.fail("a plain reload would serve cached assets"),
     session: {
       clearCache: () => assert.fail("the session's cache is shared by every environment"),
       clearStorageData: () => assert.fail("clearing storage drops the session cookies and local settings"),
     },
-  });
+    debugger: {
+      isAttached: () => debuggerAttached,
+      attach: () => {
+        assert.ok(!debuggerAttached, "attached twice");
+        debuggerAttached = true;
+        calls.push("attach");
+      },
+      detach: () => {
+        debuggerAttached = false;
+        calls.push("detach");
+      },
+      sendCommand: async (method: string, params?: object) => {
+        assert.ok(debuggerAttached, `${method} without a debugger`);
+        calls.push(params ? `${method} ${JSON.stringify(params)}` : method);
+        return {};
+      },
+    },
+  };
   const typed: ReloadContents = fake;
-  return Object.assign(typed, { calls, setUrl: (next: string) => void (shownUrl = next), redirectTo: (next: string) => void (fake.redirect = next) });
+  return Object.assign(typed, { calls });
 }
+
+const disabled = ["Network.enable", 'Network.setCacheDisabled {"cacheDisabled":true}'];
 
 test("force reload reloads the shown page bypassing the HTTP cache, keeping cookies and storage", async () => {
   const shown = contents("http://panel.demo-20000.localhost:20000/runs");
@@ -69,57 +63,47 @@ test("force reload reloads the shown page bypassing the HTTP cache, keeping cook
   assert.deepEqual(shown.calls, ["reloadIgnoringCache"]);
 });
 
-test("force reload of a blank panel loads its own address, then reloads it bypassing every cache", async () => {
+test("force reload of a blank panel loads its own address with the cache disabled, then turns it back on", async () => {
   for (const url of ["", "about:blank"]) {
     const blank = contents(url);
     assert.equal(await forceReload(blank, "http://panel.demo-20000.localhost:20000/"), "loaded");
-    assert.deepEqual(blank.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
+    assert.deepEqual(blank.calls, ["attach", ...disabled, "loadURL http://panel.demo-20000.localhost:20000/", "detach"]);
   }
 });
 
 test("force reload while an embedded app took the view loads the selected panel's address, not the app", async () => {
   const embedded = contents("http://omb.demo-20000.localhost:20000/chat");
   assert.equal(await forceReload(embedded, "http://panel.demo-20000.localhost:20000/"), "loaded");
-  assert.deepEqual(embedded.calls, ["loadURL http://panel.demo-20000.localhost:20000/", "reloadIgnoringCache"]);
+  assert.deepEqual(embedded.calls, ["attach", ...disabled, "loadURL http://panel.demo-20000.localhost:20000/", "detach"]);
 });
 
 test("a reload pressed while a panel opens loads that environment's address without the cache", async () => {
   // The page on screen is still A's; B is the one opening.
   const shown = contents("http://panel.a-20000.localhost:20000/runs");
   await loadFresh(shown, "http://panel.b-20020.localhost:20020/");
-  assert.deepEqual(shown.calls, ["loadURL http://panel.b-20020.localhost:20020/", "reloadIgnoringCache"]);
+  assert.deepEqual(shown.calls, ["attach", ...disabled, "loadURL http://panel.b-20020.localhost:20020/", "detach"]);
 });
 
-test("a fresh load ends with its reload: a failed load or reload rejects, a subframe's failure does not", async () => {
+test("a failed fresh load rejects and still turns the cache back on", async () => {
   const panel = "http://panel.demo-20000.localhost:20000/";
-  const refused = contents("http://omb.demo-20000.localhost:20000/chat");
-  refused.loadURL = async (target) => {
-    refused.calls.push(`loadURL ${target}`);
-    throw new Error("ERR_CONNECTION_REFUSED");
-  };
+  const refused = contents("http://omb.demo-20000.localhost:20000/chat", { load: "fail" });
   await assert.rejects(loadFresh(refused, panel), /ERR_CONNECTION_REFUSED/);
-  assert.deepEqual(refused.calls, [`loadURL ${panel}`], "nothing to reload once the load failed");
-
-  await assert.rejects(loadFresh(contents("", { reload: "fail" }), panel), /ERR_CONNECTION_REFUSED/);
-  const framed = contents("", { reload: "subframe-fail-then-finish" });
-  await loadFresh(framed, panel);
-  assert.deepEqual(framed.calls, [`loadURL ${panel}`, "reloadIgnoringCache"]);
+  assert.deepEqual(refused.calls, ["attach", ...disabled, `loadURL ${panel}`, "detach"]);
 });
 
-test("a fresh load whose cached page never finishes is replaced by the reload once it commits", async () => {
+test("a second fresh load replacing the first keeps the cache disabled until the last one ends", async () => {
   const panel = "http://panel.demo-20000.localhost:20000/";
-  const stalled = contents("http://omb.demo-20000.localhost:20000/chat", { load: "stall" });
-  assert.equal(await forceReload(stalled, panel), "loaded");
-  assert.deepEqual(stalled.calls, [`loadURL ${panel}`, "reloadIgnoringCache"]);
-  // A reload that fails after replacing the stalled load still rejects.
-  await assert.rejects(loadFresh(contents("", { load: "stall", reload: "fail" }), panel), /ERR_CONNECTION_REFUSED/);
+  const twice = contents("");
+  await Promise.all([loadFresh(twice, panel), loadFresh(twice, panel)]);
+  assert.deepEqual(twice.calls, ["attach", disabled[0], disabled[0], disabled[1], disabled[1], `loadURL ${panel}`, `loadURL ${panel}`, "detach"]);
 });
 
-test("a fresh load sent off the panel's site (a sign-in elsewhere) is not reloaded there", async () => {
-  const away = contents("");
-  away.redirectTo("https://biz.example/login");
-  await loadFresh(away, "http://panel.demo-20000.localhost:20000/");
-  assert.deepEqual(away.calls, ["loadURL http://panel.demo-20000.localhost:20000/"]);
+test("a debugger someone else attached is used and left attached, with the cache back on", async () => {
+  const panel = "http://panel.demo-20000.localhost:20000/";
+  const inspected = contents("", { attached: true });
+  await loadFresh(inspected, panel);
+  assert.deepEqual(inspected.calls, [...disabled, `loadURL ${panel}`, 'Network.setCacheDisabled {"cacheDisabled":false}']);
+  assert.equal(inspected.debugger.isAttached(), true);
 });
 
 test("force reload does nothing on a closed panel", async () => {

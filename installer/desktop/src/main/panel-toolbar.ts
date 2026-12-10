@@ -12,11 +12,12 @@ export type ReloadContents = {
   getURL(): string;
   reloadIgnoringCache(): void;
   loadURL(url: string): Promise<unknown>;
-  once(event: "destroyed", listener: () => void): unknown;
-  on(event: "did-finish-load", listener: () => void): unknown;
-  on(event: "did-navigate", listener: (event: unknown, url: string) => void): unknown;
-  on(event: "did-fail-load", listener: (event: unknown, code: number, description: string, url: string, isMainFrame: boolean) => void): unknown;
-  removeListener(event: "did-navigate" | "did-finish-load" | "did-fail-load" | "destroyed", listener: (...args: any[]) => void): unknown;
+  readonly debugger: {
+    isAttached(): boolean;
+    attach(protocolVersion?: string): void;
+    detach(): void;
+    sendCommand(method: string, params?: object): Promise<unknown>;
+  };
 };
 
 /**
@@ -28,7 +29,7 @@ export type ReloadContents = {
  */
 export async function forceReload(contents: ReloadContents, panelUrl: string): Promise<"reloaded" | "loaded" | "none"> {
   if (contents.isDestroyed()) return "none";
-  if (onPanel(contents, panelUrl)) {
+  if (sameOrigin(contents.getURL(), panelUrl)) {
     contents.reloadIgnoringCache();
     return "reloaded";
   }
@@ -36,71 +37,51 @@ export async function forceReload(contents: ReloadContents, panelUrl: string): P
   return "loaded";
 }
 
-function onPanel(contents: ReloadContents, panelUrl: string): boolean {
-  return sameOrigin(contents.getURL(), panelUrl);
-}
-
 function sameOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
 /**
- * Load a panel's address without the HTTP cache: a blank panel, an embedded app, or a reload asked
- * for while the panel was still signing in (panel-windows.ts) loads the selected environment this
- * way, not the page on screen. Electron's `loadURL` has no cache-bypassing mode, and a plain load
- * may reuse assets Blink already holds, so as soon as the load commits on the panel's origin
- * (`did-navigate`) it is reloaded with Electron's own `reloadIgnoringCache`, the same as the
- * toolbar does over the panel. The reload replaces the plain load right there: it does not wait
- * for the cached page's resources, so one that stalls cannot keep the fresh load from happening.
- * Resolves when the reload finishes; rejects when the load or the reload fails.
+ * The fresh loads under way per web contents (a second "Reload" replaces the first's load), and
+ * whether they attached the debugger: the last one to end turns the cache back on.
  */
-export function loadFresh(contents: ReloadContents, panelUrl: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    let reloading = false;
-    let settled = false;
-    const settle = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      contents.removeListener("did-navigate", navigated);
-      contents.removeListener("did-finish-load", finished);
-      contents.removeListener("did-fail-load", failed);
-      contents.removeListener("destroyed", finished);
-      if (error) reject(error);
-      else resolve();
-    };
-    const finished = () => settle();
-    const failed = (_event: unknown, code: number, description: string, _url: string, isMainFrame: boolean) => {
-      // -3 (ERR_ABORTED) is the plain load the reload just replaced, reported after it started.
-      if (isMainFrame && code !== -3) settle(new Error(`${description} (${code}) reloading ${panelUrl}`));
-    };
-    const reload = () => {
-      if (reloading || settled) return;
-      reloading = true;
-      contents.on("did-finish-load", finished);
-      contents.on("did-fail-load", failed);
-      contents.reloadIgnoringCache();
-    };
-    const navigated = (_event: unknown, url: string) => {
-      if (reloading || settled) return;
-      // Sent off the panel's site (a sign-in elsewhere): nothing of the panel to refetch there.
-      if (sameOrigin(url, panelUrl)) reload();
-      else contents.removeListener("did-navigate", navigated);
-    };
-    contents.on("did-navigate", navigated);
-    contents.once("destroyed", finished);
-    contents.loadURL(panelUrl).then(
-      // Ended without a commit seen (none is expected): reload it now if it is on the panel.
-      () => {
-        if (reloading || settled) return;
-        if (!contents.isDestroyed() && onPanel(contents, panelUrl)) reload();
-        else settle();
-      },
-      // Once the reload started it replaces the plain load, which then ends as aborted.
-      (error: Error) => {
-        if (!reloading) settle(error);
-      },
-    );
-  });
+const freshLoads = new WeakMap<ReloadContents, { loads: number; attached: boolean }>();
+
+/**
+ * Load a panel's address without any cache: a blank panel, an embedded app, or a reload asked for
+ * while the panel was still opening (panel-windows.ts) loads the selected environment this way,
+ * not the page on screen. Electron's `loadURL` bypasses neither the HTTP cache for the page's
+ * assets nor the copies Blink keeps in memory, and `reloadIgnoringCache` only reloads a page that
+ * already ran its cached assets. So, through Electron's `webContents.debugger`, the load runs with
+ * the cache disabled (`Network.setCacheDisabled`, DevTools' "Disable cache"), for this web contents
+ * only: the page and every asset are fetched again and no cached copy runs, not even for a moment.
+ * Cookies, local storage and the other environments' cache stay. A load already under way is
+ * replaced. Resolves when the load finishes; rejects when it fails.
+ */
+export async function loadFresh(contents: ReloadContents, panelUrl: string): Promise<void> {
+  const { debugger: devtools } = contents;
+  let fresh = freshLoads.get(contents);
+  if (!fresh) {
+    // Already attached by someone else (DevTools' own client does not count): use it, leave it attached.
+    fresh = { loads: 0, attached: !devtools.isAttached() };
+    if (fresh.attached) devtools.attach("1.3");
+    freshLoads.set(contents, fresh);
+  }
+  fresh.loads++;
+  try {
+    await devtools.sendCommand("Network.enable");
+    await devtools.sendCommand("Network.setCacheDisabled", { cacheDisabled: true });
+    await contents.loadURL(panelUrl);
+  } finally {
+    if (--fresh.loads === 0) {
+      freshLoads.delete(contents);
+      // Detaching ends the session and its setting; a session kept attached gets the cache back.
+      if (!contents.isDestroyed() && devtools.isAttached()) {
+        if (fresh.attached) devtools.detach();
+        else await devtools.sendCommand("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
+      }
+    }
+  }
 }
 
 /** The panel address to give to the system browser, only http(s). */
