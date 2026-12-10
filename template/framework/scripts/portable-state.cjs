@@ -12,11 +12,11 @@ const RESIDUAL=[
   [/\/opt\/homebrew\//g,'${HOMEBREW_PREFIX}/'],
   // Only the profile segment: Windows paths may mix `\` and `/`, and the suffix must survive.
   // A profile name may contain spaces only where the boundary is unambiguous: a quote or code span
-  // that closes right after the name, or after a backslash-only suffix with no spaces. The name
-  // cannot end with a dot (Windows forbids it), so a quoted sentence is not taken as a name.
-  // A `/` suffix or brackets may wrap prose (`(${HOME} and edited docs/PLAN.md)` in the original
-  // log), so those fall through to the first-space rule below.
-  [/(["'`])C:\\Users\\(?:[^\\/\r\n"'`<>|:*?]*[^\\/\s"'`<>|:*?.])(?=(?:\\[^\\/\s"'`<>|:*?]+)*\1)/g,'$1${HOME}'],
+  // that closes right after the name. The name cannot end with a dot (Windows forbids it), so a
+  // quoted sentence is not taken as a name. Any suffix (`\` or `/`) or brackets may wrap prose
+  // (`"${HOME} and edited docs\PLAN.md"` in the original log), so those fall through to the
+  // first-space rule below.
+  [/(["'`])C:\\Users\\(?:[^\\/\r\n"'`<>|:*?]*[^\\/\s"'`<>|:*?.])(?=\1)/g,'$1${HOME}'],
   // Otherwise the name ends at the first whitespace, so prose after a drive-C profile (a later
   // relative path such as docs/PLAN.md) is never swallowed into the name.
   [/C:\\Users\\[^\\/\s"'<>|`()[\]]*/g,'${HOME}'],
