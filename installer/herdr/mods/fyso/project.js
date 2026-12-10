@@ -1,6 +1,8 @@
 import { appHome, exec, readTextFile, writeTextFile } from "herdr";
 import { randomUUID } from "crypto";
-import { json, parseRole, projectWorkflows, redactText, REMOTE_SHELL, remoteEnv, remoteScript, workflowCanRun } from "./lib.js";
+import { json, parseRole, projectWorkflows, redactText, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteEnv, remoteScript, workflowCanRun } from "./lib.js";
+
+export { REMOTE_PROCESS_LOG };
 
 const read = (folder, file, machine) => readTextFile(`${folder}/${file}`, machine ? { on: machine } : undefined).catch(() => null);
 
@@ -94,6 +96,18 @@ export async function service(project, action, ...args) {
   return result?.code === 0 ? json(result.stdout) : undefined;
 }
 
+/**
+ * Starts a workflow run. A remote environment's workflow is checked against that machine's own
+ * inventory here, since the helper runs on this computer, away from the project's files.
+ */
+export async function startWorkflow(project, name) {
+  if (project.machine && !["fyso-setup-check", "fyso-snapshot"].includes(name)) {
+    const data = await inventory(project);
+    if (!data?.workflows.some((workflow) => workflow.name === name && workflow.runnable)) return undefined;
+  }
+  return service(project, "start", name);
+}
+
 /** The person's session with the environment (session.mjs): status, sign-in or sign-out. */
 export async function session(project, command) {
   const [program, ...argv] = nodeArgs(project, "session.mjs", [command]);
@@ -120,13 +134,18 @@ export function logTab(project, name, id, unavailable, pause) {
 }
 
 export function processLogTab(project, name, unavailable) {
-  // On a remote machine the tab is a terminal of that machine's space: mise run logs runs there.
-  if (project.machine) return ["mise", "run", "logs", "--", name];
+  // On a remote machine the tab is a terminal of that machine's space: the logs are read and redacted there.
+  if (project.machine) return ["mise", "exec", "--", "node", "-e", REMOTE_PROCESS_LOG, name];
   return serviceArgs(project, "process-log", [name, "", unavailable]);
 }
 
+/**
+ * The helper starts when the tab opens and reads the message itself (services.mjs `message`), so it
+ * holds the environment's lifetime from then: a tab opened before a removal never sends with the
+ * session of the same environment added again.
+ */
 export function messageTab(project, id, prompt, unavailable, pause) {
-  return ["sh", "-c", 'printf "%s " "$0"; if IFS= read -r message; then pause=$1; shift; printf "%s" "$message" | "$@" 2>/dev/null; printf "\\n%s " "$pause"; IFS= read -r _; fi',
+  return ["sh", "-c", 'printf "%s " "$0"; pause=$1; shift; "$@" 2>/dev/null; printf "\\n%s " "$pause"; IFS= read -r _',
     prompt, pause, ...serviceArgs(project, "message", [id, "", unavailable])];
 }
 
@@ -172,10 +191,13 @@ export async function processLogs(project, name, limit = 400) {
     // process-compose's socket is on the remote machine: read it there.
     if (!/^[\w.@-]+$/.test(name)) return undefined;
     const count = Math.max(1, Math.min(2000, Number(limit) || 200));
-    const result = await hostExec(project, "curl", ["-fsS", "--max-time", "5", "--unix-socket", project.socket,
-      `http://localhost/process/logs/${encodeURIComponent(name)}/0/${count}`], { timeout: 15000 }).catch(() => null);
-    const data = result?.code === 0 ? json(result.stdout) : null;
-    return data ? { lines: (data.logs ?? []).map((line) => redactText(line)) } : undefined;
+    // Read and redacted there (REMOTE_PROCESS_LOG): the project's secret values never leave the machine.
+    const result = await hostExec(project, "mise", ["exec", "--", "node", "-e", REMOTE_PROCESS_LOG, name, String(count), project.socket],
+      { cwd: project.folder, timeout: 20000 }).catch(() => null);
+    const data = result?.code === 0 ? json(result.stdout.split("\n").filter(Boolean).at(-1)) : null;
+    // Filtered here again with the same REDACTOR rules, on the whole text (a value may span lines).
+    const text = data ? redactText((data.lines ?? []).map(String).join("\n")) : null;
+    return typeof text === "string" ? { lines: text.split("\n") } : undefined;
   }
   return service(project, "proc-logs", name, String(limit), project.socket);
 }

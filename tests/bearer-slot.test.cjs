@@ -47,7 +47,9 @@ async function gateway(withExtension,fn) {
     }
     await fn({port,seen});
   } finally {
-    child.kill();for (const s of [login,ext,app]) s.close();fs.rmSync(root,{recursive:true,force:true});
+    // Caddy writes into root until it exits: wait for the exit before removing the directory.
+    const exited=child.exitCode!==null||child.signalCode!==null?Promise.resolve():new Promise(r=>child.once('exit',r));
+    child.kill();await exited;for (const s of [login,ext,app]) s.close();fs.rmSync(root,{recursive:true,force:true});
   }
 }
 const host='echo.t.localhost';
