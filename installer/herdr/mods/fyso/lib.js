@@ -842,11 +842,17 @@ export function followParent(record, parent) {
   return true;
 }
 
-/** The children the view shows now for `parent` (removed ones drop out; another parent's memory is ignored). */
+/**
+ * The children the view shows now for `parent` (removed ones drop out; another parent's memory is ignored).
+ * Each child shown for the record's own parent is registered as seen, so a child that finishes and leaves
+ * `terminals()` before the next read round is still asked about (`hc get`) and keeps its final card.
+ */
 export function shownSubagents(record, terminals, parent) {
   const own = record.parent === parent;
-  return subagentsOf(terminals, parent, own ? record.gone : new Map())
+  const shown = subagentsOf(terminals, parent, own ? record.gone : new Map())
     .filter((c) => !(own && record.gone.get(c.address)?.state === "removed"));
+  if (own) for (const child of shown) if (!record.seen.has(child.address)) record.seen.set(child.address, child);
+  return shown;
 }
 
 /** Up to `max` of `items`, least recently served first (never served before all), Herdr's order on ties; marks them served. */
@@ -860,7 +866,8 @@ function leastServed(record, items, max, key = (x) => x) {
 /**
  * One read round for `parent` with Herdr's `hc(args)` (main.js gives each call a short timeout, so a stalled
  * machine answers "unreadable" instead of holding the round): children that left `terminals()` are asked
- * about (`hc get`: finished stays, removed goes), live ones are read (`hc read --json`, the screen only,
+ * about (`hc get`: finished stays, removed goes; a finished card keeps being asked about, within the same
+ * bound, so an `hc rm` after its last read removes it), live ones are read (`hc read --json`, the screen only,
  * which sends no input), a finished one once more for its last screen. Calls use the machine-qualified
  * address, run in parallel and are bounded to `max` per kind, least recently served first, so every child
  * gets its turn. A failed read keeps the last good screen; a finished child is then read again later.
@@ -871,7 +878,7 @@ export async function readRound(record, parent, generation, listed, hcCall, max 
   const stale = () => record.generation !== generation || record.parent !== parent;
   record.round += 1;
   const current = new Set((listed ?? []).filter((t) => t?.parent === parent).map((t) => t.address));
-  const missing = leastServed(record, [...record.seen].filter(([address]) => !current.has(address) && !record.gone.has(address)),
+  const missing = leastServed(record, [...record.seen].filter(([address]) => !current.has(address) && record.gone.get(address)?.state !== "removed"),
     max, ([address]) => `get\n${address}`);
   const answers = await Promise.all(missing.map(([address, child]) =>
     hcCall(["get", address, "--json"]).then((result) => [address, child, goneState(result)], () => [address, child, goneState(null)])));

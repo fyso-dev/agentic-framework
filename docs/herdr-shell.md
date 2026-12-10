@@ -653,7 +653,8 @@ stays as the core reported it and matches nothing.
 ### Verification and limits
 
 - **Unit tests:** `tests/herdr-subagents.test.cjs` covers no sub-agents, several, another parent's,
-  pane-less, remote, finished while listed, finished after leaving the list, removed, unreadable,
+  pane-less, remote, finished while listed, finished after leaving the list (also before the first read round), removed
+  (also by `hc rm` after the final read), unreadable,
   the stale answer after a parent switch, more than 8 children rotating over three rounds, bounded
   rotating missing-child checks, a failed remote read keeping the last screen, the `hc` exec timeout,
   the layout block, show/hide requests, strings and the read-only rule. Herdr's `terminals()` and `hc` are fixtures shaped like the isolated runtime's answers.
@@ -666,8 +667,11 @@ stays as the core reported it and matches nothing.
   focus it, and `focused().terminal` for a remote terminal having the same machine-qualified form as
   `parent`, and the `hc` timeout against a real stalled machine. These need a person in the secondary
   window; real Herdr window browsing was off for this work, so none of it was tried there.
-- `hc(args)` has no timeout in the mod API: a read to an unreachable machine holds that round.
-  The list and states still follow focus, because they come from `terminals()` at render time.
+- `hc(args)` has no timeout in the mod API, so `main.js` runs each sub-agent call as
+  `exec("hc", …, { timeout: 2000 })`: an unreachable machine delays a read round by at most two
+  seconds per call (calls run in parallel), its card keeps the last good screen, and it is asked
+  again next round. The list and states follow focus regardless, because they come from
+  `terminals()` at render time.
 - Finished children that Herdr stops listing stay only while the focus stays on their parent.
 
 ## Remote environments over SSH (D113, testable beta)

@@ -164,7 +164,50 @@ test("a child that leaves Herdr's list: finished stays, removed goes, unknown is
   assert.equal(record.gone.has("t5"), false);
   answers.calls.length = 0;
   await readRound(record, "t1", record.generation, later, answers.hc);
-  assert.deepEqual(answers.calls, ["get t5 --json"]);
+  // t5 is asked again; the finished t2 keeps being checked so an hc rm removes its card; t3 is done.
+  assert.deepEqual(answers.calls, ["get t2 --json", "get t5 --json"]);
+});
+
+test("a child that finishes and leaves the list before the first round keeps its final card", async () => {
+  const { subagentRecord, followParent, readRound, shownSubagents, subagentState } = await load();
+  const record = subagentRecord();
+  followParent(record, "t1");
+  // The view shows t2 (status bar or render) before any read round ran.
+  assert.ok(shownSubagents(record, terminals(), "t1").some((k) => k.address === "t2"));
+  const later = terminals().filter((t) => t.address !== "t2");
+  const fake = fakeHc({
+    "get t2 --json": ok({ address: "t2", state: "finished", exit_code: 2 }),
+    "read t2 --json": ok({ text: "failed" }),
+    "read t3 --json": ok({ text: "$ " }),
+    "read t5 --json": ok({ text: "built" }),
+  });
+  await readRound(record, "t1", record.generation, later, fake.hc);
+  assert.ok(fake.calls.includes("get t2 --json"));
+  const t2 = shownSubagents(record, later, "t1").find((k) => k.address === "t2");
+  assert.deepEqual([t2.state, t2.exitCode, subagentState(t2)], ["finished", 2, "failed"]);
+  assert.deepEqual(record.reads.get("t1\nt2"), { lines: ["failed"], final: true });
+});
+
+test("a finished card goes once hc rm removes it after its last read", async () => {
+  const { subagentRecord, followParent, readRound, shownSubagents } = await load();
+  const record = subagentRecord();
+  followParent(record, "t1");
+  await readRound(record, "t1", record.generation, terminals(), fakeHc({ "read t2 --json": ok({ text: "x" }) }).hc);
+  const later = terminals().filter((t) => t.address !== "t2");
+  await readRound(record, "t1", record.generation, later,
+    fakeHc({ "get t2 --json": ok({ address: "t2", state: "finished", exit_code: 0 }), "read t2 --json": ok({ text: "last" }) }).hc);
+  assert.ok(shownSubagents(record, later, "t1").some((k) => k.address === "t2"));
+  // An unreachable answer keeps the card; not_found removes it.
+  await readRound(record, "t1", record.generation, later, fakeHc({ "get t2 --json": { code: 1, stdout: "", stderr: "timeout" } }).hc);
+  assert.ok(shownSubagents(record, later, "t1").some((k) => k.address === "t2"));
+  const gone = fakeHc({});
+  await readRound(record, "t1", record.generation, later, gone.hc);
+  assert.ok(gone.calls.includes("get t2 --json"));
+  assert.equal(shownSubagents(record, later, "t1").some((k) => k.address === "t2"), false);
+  // Removed is final: it is not asked about again.
+  const after = fakeHc({});
+  await readRound(record, "t1", record.generation, later, after.hc);
+  assert.equal(after.calls.includes("get t2 --json"), false);
 });
 
 test("a listed child the core no longer knows is shown as removed no more", async () => {
