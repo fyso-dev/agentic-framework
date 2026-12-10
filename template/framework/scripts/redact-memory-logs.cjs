@@ -14,7 +14,9 @@ const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 const {PATTERN} = require('./check-paths.cjs');
 
-const isMemoryLogFile = file => file.startsWith('state/') && file.includes('/memory/log/') && file.endsWith('.md');
+// Only the .md files directly under a bot's memory/log/ (state/memory/<bot>/memory/log/*.md):
+// anything nested deeper (an archive/ subfolder) is outside the glob and keeps failing the gate.
+const isMemoryLogFile = file => /^state\/memory\/[^/]+\/memory\/log\/[^/]+\.md$/.test(file);
 
 const REDACTED = '[redacted: absolute path removed]';
 // Characters that continue a path token once PATTERN has matched its root.
@@ -32,19 +34,25 @@ const VAR_FOLDERS = '/var/' + 'folders/';
 // so a second root embedded further along (a tmp path that contains a home path) is
 // redacted too. Placeholder-looking roots (dots or dashes in the user slot) are still
 // matched by check-paths.cjs, so they are redacted like any other rather than left in.
+// The remainder passed to `keep` always starts with its separator, so a root that begins
+// right after the stripped prefix (`home/<user>/`, `Users/<user>`) is still seen and
+// redacted; the joined result is checked once more as a last guard.
 function fixToken(token, env) {
   const home = os.homedir();
-  const keep = (prefix, rest) => prefix + redactLine(rest, env).result;
+  const keep = (prefix, rest) => {
+    const joined = prefix + redactLine(rest, env).result;
+    return new RegExp(PATTERN).test(joined) ? REDACTED : joined;
+  };
   if (isPrefixMatch(token, env.FYSO_ROOT)) return keep('${FYSO_ROOT}', token.slice(env.FYSO_ROOT.length));
   if (isPrefixMatch(token, home)) return keep('${HOME}', token.slice(home.length));
   // Unlike /Users/<name>, these roots aren't parameterized by a user-chosen name: the
   // bare root alone is what check-paths.cjs flags, so replace it with the variable.
-  if (token.startsWith(PRIVATE_TMP)) return keep('${TMPDIR}/', token.slice(PRIVATE_TMP.length));
-  if (token.startsWith(VAR_FOLDERS)) return keep('${TMPDIR}/', token.slice(VAR_FOLDERS.length));
+  if (token.startsWith(PRIVATE_TMP)) return keep('${TMPDIR}', token.slice(PRIVATE_TMP.length - 1));
+  if (token.startsWith(VAR_FOLDERS)) return keep('${TMPDIR}', token.slice(VAR_FOLDERS.length - 1));
   const linuxHome = token.match(/^\/home\/[A-Za-z0-9._-]+\//);
-  if (linuxHome) return keep('${HOME}/', token.slice(linuxHome[0].length));
+  if (linuxHome) return keep('${HOME}', token.slice(linuxHome[0].length - 1));
   const winHome = token.match(/^C:\\Users\\[A-Za-z0-9._-]+\\/);
-  if (winHome) return keep('${HOME}\\', token.slice(winHome[0].length));
+  if (winHome) return keep('${HOME}', token.slice(winHome[0].length - 1));
   // Any other matched root (another account's /Users/<name>, a certain Homebrew
   // install prefix) has no safe variable to stand in for it.
   return REDACTED;

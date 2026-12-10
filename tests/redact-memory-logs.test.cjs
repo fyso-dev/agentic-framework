@@ -126,3 +126,37 @@ test('snapshot commit reports no changes when redaction brings a log back to HEA
     });
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('redacts a home root that starts right after a stripped tmp root, so the joined token passes the gate',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const tmpRoot='/private/'+'tmp/', varFolders='/var/'+'folders/';
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      writeLog(root,file,[
+        `linux: ${tmpRoot}home/someone/project`,
+        `mac: ${tmpRoot}Users/someone/project and ${varFolders}Users/someone`,
+        `nested: ${'/'+'home/'}someone/home/other/x`,
+      ].join('\n')+'\n');
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      assert.equal(checkPaths([file]),0);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('leaves a log nested below memory/log/ intact, so the gate still fails it',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const file='state/memory/TestBot/memory/log/archive/notes.md';
+      const original=`ran it from ${os.homedir()}/project\n`;
+      writeLog(root,file,original);
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      assert.ok(!isMemoryLogFile(file));
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[]);
+      assert.equal(fs.readFileSync(path.join(root,file),'utf8'),original);
+      assert.equal(checkPaths([file]),1);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
