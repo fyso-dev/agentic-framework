@@ -877,9 +877,9 @@ export default class Fyso extends View {
         botWebChatsOpening.add(key);
         try {
           const pane = botWebPane(project, bot.id);
-          // An open space of the environment is reused; a new one needs `framework:shell` (projectSpace).
-          const open = this.projectSpaces(project);
-          const space = pane && (open.find((item) => item.active) ?? open[0] ?? await this.projectSpace(cx, project));
+          // An open space of the environment is reused; else paneSpace creates one, with no shell
+          // when the policy has no `framework:shell`, so the original client always gets its pane.
+          const space = pane && await this.paneSpace(cx, project);
           if (pane && space) {
             run("web.open", { ...pane, cookieJar: sessionJar(project), key: pane.key + ":conversation-v2", space: space.id, name: `${this.t("message")} · ${bot.name}` });
             if (this.overlay) closeOverlay(this.overlay);

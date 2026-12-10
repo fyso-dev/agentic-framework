@@ -132,10 +132,13 @@ test("native page renders downloaded columns/cards and a card click opens its na
   assert.ok(cards.length > 0);
   cards[0].events.on_click({}, cx);
   assert.ok(context.page.modal(view, theme, project, { state }));
-  // Use the real dedicated view with its real formatter in a runtime without Intl.
-  const { formatNumber } = await load("lib.js");
+  // Use the real dedicated view with its real formatter, both evaluated inside a runtime without Intl:
+  // a formatter that reaches for Intl throws here instead of silently using Node's.
   Object.assign(context, { View: class {}, checking: () => true, props: () => ({ lang: "es", project }),
-    theme: () => theme, settings: () => ({}), formatNumber, Intl: undefined });
+    theme: () => theme, settings: () => ({}), Intl: undefined });
+  const lib = (await fs.readFile(path.join(modDir, "lib.js"), "utf8")).replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+  vm.runInContext(`${lib}\nglobalThis.formatNumber = formatNumber;`, context);
+  assert.equal(vm.runInContext("typeof Intl", context), "undefined");
   const wrapper = (await fs.readFile(path.join(modDir, "../fyso-github-project/main.js"), "utf8"))
     .replace(/^import .*;$/gm, "").replace("export default class GithubProject", "globalThis.DedicatedView = class GithubProject");
   vm.runInContext(wrapper, context);
@@ -143,6 +146,9 @@ test("native page renders downloaded columns/cards and a card click opens its na
   dedicated.init({}, cx);
   dedicated.state = state; dedicated.strings = words;
   assert.ok(dedicated.render());
+  dedicated.lang = "es";
+  assert.equal(dedicated.n(12345), "12.345");
+  assert.equal(dedicated.n(1234.5), "1234,5");
 
 });
 

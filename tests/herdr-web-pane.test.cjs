@@ -103,7 +103,7 @@ test("Conversar without web.open keeps the authenticated fallback: herdr-chat wi
   assert.equal(notices.length, 0);
 });
 
-test("Conversar with web.open and no space or shell falls back to the message helper with the session", async () => {
+test("Conversar with web.open and no space or shell opens the original client in a pane and reuses it", async () => {
   const calls = [], notices = [];
   const spaces = [];
   const Fyso = loadMod({
@@ -111,25 +111,34 @@ test("Conversar with web.open and no space or shell falls back to the message he
     readTextFile: async () => null,
     run: (name, args) => {
       calls.push({ name, args });
-      if (name === "space.new") spaces.push({ id: "viewer", name: args.name, folder: args.folder, machine: args.machine, tabs: [{ id: "t0", name: "x" }] });
+      if (name === "space.new") spaces.push({ id: "holder", name: args.name, folder: args.folder, machine: args.machine, tabs: [{ id: "t0", name: "x" }] });
     },
     notify: (notice) => notices.push(notice),
   });
   const { view, cx, settle } = fixtureView(Fyso);
   const project = { id: "fixture", name: "Fixture", folder: "/fixture", panelUrl: "http://panel.fixture.localhost:8430" };
   view.projects = [project];
-  // Chat allowed, no `framework:shell`: no space can be created for the native pane.
+  // Chat allowed, no `framework:shell`: the pane's space holds no interactive shell.
   view.accessOf = () => ({ state: "signed-in", policy: true, capabilities: ["app:omb", "app:panel"] });
   view.openBotChat(cx, project, { id: "bot-a", name: "Builder" });
   await settle();
-  assert.equal(calls.some(({ name }) => name === "web.open"), false);
   assert.equal(notices.some(({ title }) => title.startsWith("spaceFailed")), false);
   const space = calls.find(({ name }) => name === "space.new");
-  assert.ok(space, "the message helper opens in a viewer space");
-  const argv = space.args.argv.join(" ");
-  assert.match(argv, /services\.mjs message bot-a/);
-  assert.match(argv, /FYSO_HERDR_ENV=fixture/);
-  assert.match(argv, /FYSO_HERDR_PANEL=http:\/\/panel\.fixture\.localhost:8430/);
+  assert.ok(space, "a space without a shell holds the pane");
+  assert.doesNotMatch(space.args.argv.join(" "), /services\.mjs message/, "never the message helper");
+  const first = calls.filter(({ name }) => name === "web.open");
+  assert.equal(first.length, 1);
+  assert.equal(first[0].args.space, "holder");
+  assert.equal(first[0].args.url, "http://omb.fixture.localhost:8430");
+  assert.equal(first[0].args.cookieJar, "/app/data/fyso/sessions/fixture.cookies");
+  // Opening the same bot again reuses the space and the pane key: no second space, same pane.
+  view.openBotChat(cx, project, { id: "bot-a", name: "Builder" });
+  await settle();
+  assert.equal(calls.filter(({ name }) => name === "space.new").length, 1);
+  const opens = calls.filter(({ name }) => name === "web.open");
+  assert.equal(opens.length, 2);
+  assert.equal(opens[1].args.space, "holder");
+  assert.equal(opens[1].args.key, opens[0].args.key);
 });
 
 test("Conversar with web.open and no shell reuses an open space of the environment", async () => {
