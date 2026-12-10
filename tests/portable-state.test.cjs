@@ -44,6 +44,9 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'copied C:\\Users\\Sam and opened /api/status',
     'copied C:\\Users\\Sam and opened \\\\srv\\share',
     'copied C:\\Users\\Sam and edited docs/PLAN.md',
+    '(C:\\Users\\Sam and edited docs/PLAN.md)',
+    '[C:\\Users\\Sam and edited docs\\PLAN.md]',
+    '(C:\\Users\\otro\\Fyso)',
   ].join('\n');
   const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
   assert.doesNotMatch(out, new RegExp(PATTERN));
@@ -68,6 +71,10 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'copied ${HOME} and opened /api/status',
     'copied ${HOME} and opened \\\\srv\\share',
     'copied ${HOME} and edited docs/PLAN.md',
+    // Brackets around prose: the name stops at the first space and the prose survives.
+    '(${HOME} and edited docs/PLAN.md)',
+    '[${HOME} and edited docs\\PLAN.md]',
+    '(${HOME}\\Fyso)',
   ].join('\n'));
 });
 
