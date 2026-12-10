@@ -47,6 +47,10 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     '(C:\\Users\\Sam and edited docs/PLAN.md)',
     '[C:\\Users\\Sam and edited docs\\PLAN.md]',
     '(C:\\Users\\otro\\Fyso)',
+    '"C:\\Users\\Sam and edited docs/PLAN.md"',
+    '(C:\\Users\\Sam was removed after migration.)',
+    '"C:\\Users\\Sam was removed after migration."',
+    '"C:\\Users\\Jane Doe"',
   ].join('\n');
   const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
   assert.doesNotMatch(out, new RegExp(PATTERN));
@@ -58,14 +62,15 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'brew ${HOMEBREW_PREFIX}/bin/node',
     'win ${HOME}\\Fyso\\demo',
     'mixed ${HOME}/Fyso/demo/run.log',
-    'spaced "${HOME}/Fyso/demo/run.log"',
+    // A `/` suffix after a spaced name is ambiguous with prose: the name stops at the first space.
+    'spaced "${HOME} Doe/Fyso/demo/run.log"',
     "spaced-win '${HOME}\\Fyso\\demo'",
     // Undelimited, the name stops at the first space: the rest of the text is kept as is.
     'free ${HOME} Doe/Fyso/demo/run.log',
     'bare ${HOME} done',
-    // Delimited, a spaced name ends at the closing delimiter: a later path is never joined to it.
+    // Quoted, a spaced name ends at the closing delimiter: a later path is never joined to it.
     'md `${HOME}` then `/api/status`',
-    'link [p](${HOME}) and (/api/status)',
+    'link [p](${HOME} Doe) and (/api/status)',
     'nested ${HOME}${HOME}/data',
     // Prose before a later path is never taken as a spaced profile name.
     'copied ${HOME} and opened /api/status',
@@ -75,6 +80,11 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     '(${HOME} and edited docs/PLAN.md)',
     '[${HOME} and edited docs\\PLAN.md]',
     '(${HOME}\\Fyso)',
+    // A `/` suffix or a sentence inside quotes or brackets is ambiguous: the prose survives.
+    '"${HOME} and edited docs/PLAN.md"',
+    '(${HOME} was removed after migration.)',
+    '"${HOME} was removed after migration."',
+    '"${HOME}"',
   ].join('\n'));
 });
 
