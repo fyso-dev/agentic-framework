@@ -132,12 +132,24 @@ function applyPricing(records, pricing) {
   return records;
 }
 
-function makeAlerts(settings, usage, runs, traces, now, subscription = []) {
+// `pool` (optional, account pool): {capOf(instanceId, window) -> percent|null, apiBudgets:[{account,value,limit}],
+// allOverCap:[engine]}. An account's own window cap wins over settings.subscriptionPercent; no pool = today's behavior.
+function makeAlerts(settings, usage, runs, traces, now, subscription = [], pool = null) {
   const alerts = [];
+  const own = w => pool && pool.capOf ? numeric(pool.capOf(w.instanceId, w.window)) : null;
+  for (const w of subscription) {
+    const cap = own(w);
+    if (cap !== null && numeric(w.usedPercent) !== null && w.usedPercent >= cap)
+      alerts.push({kind:'subscription',value:w.usedPercent,limit:cap,engine:w.engine || w.instanceId,window:w.window,account:pool.accountOf(w.instanceId)});
+  }
   // D88: optional advisory on the account's subscription window; warning only, never a stop.
   if (numeric(settings.subscriptionPercent) !== null && settings.subscriptionPercent <= 100)
-    for (const w of subscription) if (numeric(w.usedPercent) !== null && w.usedPercent >= settings.subscriptionPercent)
+    for (const w of subscription) if (own(w) === null && numeric(w.usedPercent) !== null && w.usedPercent >= settings.subscriptionPercent)
       alerts.push({kind:'subscription',value:w.usedPercent,limit:settings.subscriptionPercent,engine:w.engine || w.instanceId,window:w.window});
+  if (pool) {
+    for (const b of pool.apiBudgets || []) alerts.push({kind:'accountApiBudget',account:b.account,value:b.value,limit:b.limit});
+    for (const engine of pool.allOverCap || []) alerts.push({kind:'accountsAllOverCap',engine});
+  }
   if (numeric(settings.monthlyApiUsd) !== null && usage.apiReportedUsd !== null && usage.apiReportedUsd >= settings.monthlyApiUsd)
     alerts.push({kind:'budget',value:usage.apiReportedUsd,limit:settings.monthlyApiUsd});
   const failures = runs.filter(r=>['failed','aborted','rejected','partially_succeeded'].includes(r.statusLabel)).length;
@@ -152,6 +164,51 @@ function makeAlerts(settings, usage, runs, traces, now, subscription = []) {
   return alerts;
 }
 
+// Account pool view (docs/account-pool-design.md, Monitoring). The collector runs in a workflow, so it never decrypts
+// secrets: the list is project/accounts.yaml (local + default accounts, secrets provider without names) plus Biz
+// accounts discovered only from ids that state.json mentions and the file does not; those are origin 'biz' with
+// unknown kind/priority/cap. Only ids, engines, kinds, priorities, caps, percents and resets are read or emitted.
+const STATE_WINDOWS = ['fiveHour','weekly'];
+function readPoolState(data) {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(data,'accounts','state.json'),'utf8'));
+    return s && typeof s === 'object' && s.usage && typeof s.usage === 'object' ? s : null;
+  } catch { return null; }
+}
+function poolAccounts(root, state) {
+  let declared = [];
+  try { declared = require('./accounts.cjs').load({root}).accounts; } catch {}
+  if (!declared.length) return [];
+  const list = declared.map(a => ({id:a.id,engine:a.engine,kind:a.kind,origin:a.origin,priority:a.priority,cap:a.cap || {}}));
+  const known = new Set(list.map(a => a.id));
+  const orderOf = id => ['claude','codex'].find(e => Array.isArray(state?.order?.[e]) && state.order[e].includes(id)) || null;
+  const mentioned = [...Object.keys(state?.usage || {}), ...['claude','codex'].flatMap(e => Array.isArray(state?.order?.[e]) ? state.order[e] : [])];
+  for (const id of mentioned) if (typeof id === 'string' && !known.has(id)) {
+    known.add(id); list.push({id,engine:orderOf(id),kind:null,origin:'biz',priority:null,cap:{}});
+  }
+  return list;
+}
+function windowView(w) {
+  const used = w && numeric(w.usedPercent) !== null && w.usedPercent <= 100 ? w.usedPercent : null;
+  return used === null ? null : {usedPercent:used,resetsAt:typeof w.resetsAt === 'string' && Number.isFinite(Date.parse(w.resetsAt)) ? new Date(w.resetsAt).toISOString() : null};
+}
+function accountView(a, state) {
+  const u = state?.usage?.[a.id] || null;
+  const fiveHour = windowView(u?.fiveHour), weekly = windowView(u?.weekly);
+  const alerts = Array.isArray(state?.alerts) ? state.alerts.filter(x => x && x.account === a.id) : [];
+  const order = a.engine && Array.isArray(state?.order?.[a.engine]) ? state.order[a.engine] : [];
+  let status = 'unknown';
+  if (state) {
+    if (u?.signedIn === false || alerts.some(x => x.kind === 'signedOut')) status = 'signedOut';
+    else if (alerts.some(x => x.kind === 'overCap') || u?.held === true) status = 'overCap';
+    else if (order[0] === a.id) status = 'active';
+    else if (order.includes(a.id)) status = 'backup';
+  }
+  const resets = [fiveHour,weekly].map(w => w && w.resetsAt ? Date.parse(w.resetsAt) : null).filter(t => t !== null);
+  return {id:a.id,engine:a.engine,kind:a.kind,origin:a.origin,priority:a.priority,status,fiveHour,weekly,
+    monthUsd:numeric(u?.monthUsd),cap:a.cap,resetsAt:resets.length ? new Date(Math.min(...resets)).toISOString() : null};
+}
+
 async function collect(env = process.env, now = new Date()) {
   const root = env.FYSO_ROOT, data = env.FYSO_DATA;
   if (!root || !data || !env.FYSO_DAGU_PORT || !env.FYSO_OMB_PORT) throw new Error('missing project environment');
@@ -161,6 +218,9 @@ async function collect(env = process.env, now = new Date()) {
   let settings = {monthlyApiUsd:null,longRunSeconds:600,maxRecentFailures:1,subscriptionPercent:null,billingKinds:{}};
   try {settings={...settings,...JSON.parse(fs.readFileSync(settingsPath,'utf8'))};} catch (e) {if (e.code !== 'ENOENT') warnings.push('invalidSettings');}
   const billing = {...kinds,...settings.billingKinds};
+  const poolState = readPoolState(data), accounts = poolAccounts(root, poolState), pooled = accounts.length > 0;
+  const accountById = new Map(accounts.map(a => [a.id, a]));
+  const map = require('./accounts.cjs').instanceMap(data);
   const records = [], ledger = path.join(data,'omb/usage',`${month}.jsonl`);
   let invalidRows=0;
   try {
@@ -170,7 +230,7 @@ async function collect(env = process.env, now = new Date()) {
         if (!r.botId || !r.threadId || !r.at || !r.model || numeric(r.input) === null || numeric(r.output) === null) throw new Error('invalid row');
         if (r.at.slice(0,7) !== month || Date.parse(r.at) > now.getTime()) continue;
         records.push({id:`omb:${r.at}|${r.threadId}|${r.botId}`,source:'omb',day:r.at.slice(0,10),engine:typeof r.instanceId === 'string' ? r.instanceId : 'unknown',reasoning:numeric(r.reasoning),threadId:r.threadId,turnId:r.turnId,parent:r.parent,bot:r.botName || r.botId,model:r.model,
-          billingKind:['api','subscription'].includes(billing[r.instanceId]) ? billing[r.instanceId] : 'unknown',
+          billingKind:['api','subscription'].includes(billing[r.instanceId]) ? billing[r.instanceId] : 'unknown',account:pooled ? map.accountOf(r.instanceId) : null,
           input:(r.usageStatus==='unavailable'||(!r.usageStatus&&!r.input&&!r.output))?null:numeric(r.input),output:(r.usageStatus==='unavailable'||(!r.usageStatus&&!r.input&&!r.output))?null:numeric(r.output),cachedInput:numeric(r.cachedInput),costUsd:numeric(r.costUsd),costSource:r.costSource || 'reported'});
       } catch {invalidRows++;}
     }
@@ -229,6 +289,20 @@ async function collect(env = process.env, now = new Date()) {
   } catch {sources.runs='unavailable';}
   let artifactFailures=0,invalidUsageRows=0;
   const artifacts=path.join(data,'dagu/data/artifacts');
+  // accounts/<step>.json (Task 5): {v:1,step,account,engine}. Unknown ids and malformed files map to null.
+  const accountKind = id => id && accountById.get(id)?.kind === 'api' ? 'api' : null;
+  function readAccountArtifacts(dir) {
+    const byStep = new Map();
+    try {
+      for (const f of fs.readdirSync(path.join(dir,'accounts')).filter(f => f.endsWith('.json'))) {
+        try {
+          const a = JSON.parse(fs.readFileSync(path.join(dir,'accounts',f),'utf8'));
+          if (a && a.v === 1 && typeof a.account === 'string' && accountById.has(a.account)) byStep.set(typeof a.step === 'string' && a.step ? a.step : f.slice(0,-5), a.account);
+        } catch {}
+      }
+    } catch {}
+    return step => byStep.get(step) ?? (step === 'agent' && byStep.size === 1 ? [...byStep.values()][0] : null);
+  }
   const engineKind = provider => ['api','subscription'].includes(billing[provider]) ? billing[provider] : 'unknown';
   try {
     const attempts=[],identities=new Set();
@@ -248,7 +322,7 @@ async function collect(env = process.env, now = new Date()) {
         }
         // Workflows outside dev-task count only when they publish usage; dev-task keeps an explicit unknown attempt.
         if (!usage.present && provider==='unknown' && !isDevTask(meta.name)) continue;
-        attempts.push({id,meta,usage,text,provider});
+        attempts.push({id,meta,usage,text,provider,accountOf:pooled ? readAccountArtifacts(dir) : null});
       } catch {artifactFailures++;}
     }
     // Runs with usage stay listed even when the bounded recent list no longer contains them.
@@ -262,15 +336,19 @@ async function collect(env = process.env, now = new Date()) {
         const run=runShape(detail.dagRunDetails); if (isDevTask(run.dag)) await origin(run); runs.push(run);
       } catch {warnings.push('runDetailsUnavailable');}
     }
-    for (const {id,meta,usage,text,provider} of attempts) {
+    for (const {id,meta,usage,text,provider,accountOf} of attempts) {
       const bot=isDevTask(meta.name) ? 'Builder' : meta.name;
       const day=new Date(meta.startedAt).toISOString().slice(0,10);
       if (usage.present) {
-        for (const r of usage.rows) records.push({id:`${id}/${r.file}:${r.line}`,source:'harness',day,engine:r.provider,reasoning:null,bot,model:r.model ?? r.provider,billingKind:engineKind(r.provider),
+        for (const r of usage.rows) {
+          const account = accountOf ? accountOf(r.file.replace(/\.jsonl$/,'')) : null;
+          records.push({id:`${id}/${r.file}:${r.line}`,source:'harness',day,engine:r.provider,reasoning:null,bot,model:r.model ?? r.provider,billingKind:accountKind(account) ?? engineKind(r.provider),account,
           input:r.input,output:r.output,cachedInput:r.cachedInput,costUsd:r.costUsd,costSource:'reported',runId:meta.dagRunId});
+        }
         continue;
       }
-      records.push({id,source:'harness',day,engine:provider,reasoning:null,bot,model:runs.find(r=>r.id===meta.dagRunId && r.dag===meta.name)?.model || provider,billingKind:provider === 'unknown' ? 'unknown' : 'subscription',...normalizeHarness(text,provider),costSource:'reported',runId:meta.dagRunId});
+      const account = accountOf ? accountOf('agent') : null;
+      records.push({id,source:'harness',day,engine:provider,reasoning:null,bot,model:runs.find(r=>r.id===meta.dagRunId && r.dag===meta.name)?.model || provider,billingKind:provider === 'unknown' ? 'unknown' : accountKind(account) ?? 'subscription',account,...normalizeHarness(text,provider),costSource:'reported',runId:meta.dagRunId});
     }
     sources.harness='ok';
   } catch {sources.harness='unavailable';}
@@ -305,9 +383,19 @@ async function collect(env = process.env, now = new Date()) {
   }
   runs.sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt));
   const usage=aggregate(records);
+  let poolOut=null;
+  if (pooled) {
+    usage.byAccount=Object.fromEntries(accounts.map(a=>[a.id,aggregate(records.filter(r=>r.account===a.id)).totals]));
+    const views=accounts.map(a=>accountView(a,poolState));
+    const budgets=views.filter(v=>v.kind==='api' && numeric(v.cap.monthlyUsd)!==null && v.monthUsd!==null && v.monthUsd>=v.cap.monthlyUsd).map(v=>({account:v.id,value:v.monthUsd,limit:v.cap.monthlyUsd}));
+    const allOverCap=[...new Set((Array.isArray(poolState?.alerts)?poolState.alerts:[]).filter(x=>x && x.kind==='allOverCap').map(x=>accountById.get(x.account)?.engine).filter(Boolean))];
+    poolOut={views,pool:{budgets,allOverCap,apiBudgets:budgets,
+      accountOf:id=>map.accountOf(id),
+      capOf:(instanceId,window)=>{const a=accountById.get(map.accountOf(instanceId)); return a && a.kind!=='api' ? numeric(a.cap[window]) : null;}}};
+  }
   const daily=aggregate(records,['day','bot','model','engine']).groups;
   return {version:2,collectedAt:now.toISOString(),from,to:now.toISOString().slice(0,10),sources,warnings:[...new Set(warnings)],invalidRows,
-    coverage:{tracesTruncated,runsTruncated},usage,daily,subscription,pricing:pricing.info,traces,runs,alerts:makeAlerts(settings,usage.totals,runs,traces,now.getTime(),subscription)};
+    coverage:{tracesTruncated,runsTruncated},usage,daily,subscription,pricing:pricing.info,traces,runs,alerts:makeAlerts(settings,usage.totals,runs,traces,now.getTime(),subscription,poolOut?.pool),...(poolOut?{accounts:poolOut.views}:{})};
 }
 
 if (require.main === module) {

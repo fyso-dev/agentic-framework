@@ -156,3 +156,21 @@ A disposable stack verifies native APIs, structured harness execution and linkag
 manual refresh, unavailable/empty states, persistence after restart, read-only
 Caddy access, localization and browser rendering. Record real vs fixture evidence
 separately. Validate through `mise run doctor` before calling the phase done.
+
+## Account pool (additive, version stays 2)
+
+Only when `project/accounts.yaml` exists; otherwise none of the fields below appear.
+The collector never decrypts secrets: the account list is the file's local and default
+accounts plus Biz accounts that `${FYSO_DATA}/accounts/state.json` mentions (origin
+`biz`, kind, priority and cap unknown). No credential is read or exported.
+
+- `accounts`: `[{id, engine, kind, origin, priority, status, fiveHour, weekly, monthUsd, cap, resetsAt}]`.
+  `status` is `active` (first of `order[engine]`), `backup` (rest of the order), `overCap`,
+  `signedOut` or `unknown` (no state). `fiveHour`/`weekly` are `{usedPercent, resetsAt}` or `null`.
+- `usage.byAccount`: `{[accountId]: totals}` with the `usage.totals` shape. OMB rows map through
+  `instances.json`; harness rows through the artifact `accounts/<step>.json` next to `usage/<step>.jsonl`
+  (the legacy `agent.txt` uses step `agent`). Rows without an account are not counted there.
+- A harness row whose account is `api` is billed as `api` (list-price estimate when no amount is reported).
+- Alerts: `subscription` uses the account's own `cap.fiveHour`/`cap.weekly` for a mapped window (and
+  carries `account`), else `subscriptionPercent`; `accountApiBudget` `{account, value, limit}` when an api
+  account's `monthUsd` reaches `cap.monthlyUsd`; `accountsAllOverCap` `{engine}` from the state's `allOverCap`.

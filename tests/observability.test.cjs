@@ -256,3 +256,103 @@ test('legacy dev-task agent.txt still counts as Builder; usage files take preced
     assert.equal(result.warnings.length,0);
   } finally {global.fetch=original;fx.cleanup();}
 });
+
+// ---- account pool monitoring ----
+function poolFixture(prefix, accountsYaml, state) {
+  const fs=require('node:fs'),path=require('node:path');
+  const fx=harnessFixture(prefix);
+  fs.mkdirSync(path.join(fx.root,'project'),{recursive:true});
+  fs.mkdirSync(path.join(fx.data,'omb/usage'),{recursive:true});
+  if (accountsYaml) fs.writeFileSync(path.join(fx.root,'project/accounts.yaml'),accountsYaml);
+  if (state) {fs.mkdirSync(path.join(fx.data,'accounts'),{recursive:true});fs.writeFileSync(path.join(fx.data,'accounts/state.json'),JSON.stringify(state));}
+  fx.instances=map=>{fs.mkdirSync(path.join(fx.data,'accounts'),{recursive:true});fs.writeFileSync(path.join(fx.data,'accounts/instances.json'),JSON.stringify(map));};
+  fx.ledger=rows=>fs.writeFileSync(path.join(fx.data,'omb/usage/2026-11.jsonl'),rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+  return fx;
+}
+const poolYaml=`accounts:
+  - {id: work-claude, engine: claude, kind: subscription, priority: 1, credential: login, cap: {fiveHour: 80}}
+  - {id: api-codex, engine: codex, kind: api, priority: 2, credential: {secret: OPENAI_KEY}, cap: {monthlyUsd: 10}}
+`;
+const poolFetch=(plan=null)=>async url=>{
+  url=String(url);
+  if (url.includes('/api/plan-usage')) {if (!plan) throw new Error('down'); return {ok:true,json:async()=>plan};}
+  if (url.includes('usage/traces')) return {ok:true,json:async()=>({roots:[]})};
+  if (url.endsWith('/outputs')) return {ok:true,json:async()=>({outputs:{}})};
+  return {ok:true,json:async()=>({dagRuns:[{dagRunId:'dev-1',name:'fyso-dev-task',statusLabel:'succeeded',startedAt:'2026-11-06T00:30:00Z'}]})};
+};
+
+test('accounts: per-account totals mix OMB rows and harness rows; an api-account artifact is priced as api',async()=>{
+  const {collect}=require('../template/framework/scripts/observability.cjs');
+  const fx=poolFixture('fyso-observation-pool-',poolYaml,{checkedAt:'2026-11-06T00:55:00.000Z',usage:{'work-claude':{fiveHour:{usedPercent:30,resetsAt:'2026-11-06T05:00:00Z'},signedIn:true,held:false,monthUsd:null},'api-codex':{monthUsd:2.5}},order:{claude:['work-claude','biz-extra'],codex:['api-codex']},alerts:[]});
+  fx.instances({'work-claude':'claude-abc'});
+  require('node:fs').writeFileSync(require('node:path').join(fx.root,'project/pricing.json'),JSON.stringify({models:{'gpt-5':{input:1.25,cachedInput:0.125,output:10}}}));
+  fx.ledger([{at:'2026-11-06T00:10:00Z',botId:'b',botName:'A',threadId:'t',turnId:'1',model:'claude-sonnet',instanceId:'claude-abc',input:100,output:10,costUsd:0.1,costSource:'reported'},
+    {at:'2026-11-06T00:11:00Z',botId:'b',botName:'A',threadId:'t',turnId:'2',model:'x',instanceId:'grok',input:5,output:1,costUsd:null}]);
+  fx.attempt('fyso-dev-task','dev-1',{'usage/agent.jsonl':JSON.stringify({v:1,step:'agent',provider:'codex',model:'gpt-5',input:1000000,output:0,cachedInput:0,costUsd:null})+'\n','accounts/agent.json':JSON.stringify({v:1,step:'agent',account:'api-codex',engine:'codex'})});
+  const original=global.fetch; global.fetch=poolFetch();
+  try {
+    const r=await collect(fx.env,new Date('2026-11-06T01:00:00Z'));
+    assert.equal(r.version,2);
+    assert.equal(r.usage.byAccount['work-claude'].turns,1); assert.equal(r.usage.byAccount['work-claude'].input,100);
+    assert.equal(r.usage.byAccount['api-codex'].turns,1); assert.equal(r.usage.byAccount['api-codex'].estimatedApiUsd,1.25);
+    assert.equal(r.usage.byAccount['codex-default'].turns,0);
+    const h=r.usage.groups.find(g=>g.source==='harness'); assert.equal(h.billingKind,'api');
+    const byId=Object.fromEntries(r.accounts.map(a=>[a.id,a]));
+    assert.equal(byId['work-claude'].status,'active'); assert.equal(byId['work-claude'].fiveHour.usedPercent,30);
+    assert.equal(byId['work-claude'].resetsAt,'2026-11-06T05:00:00.000Z'); assert.deepEqual(byId['work-claude'].cap,{fiveHour:80});
+    assert.equal(byId['api-codex'].monthUsd,2.5); assert.equal(byId['api-codex'].status,'active');
+    assert.equal(byId['claude-default'].status,'unknown'); assert.equal(byId['claude-default'].origin,'default');
+    assert.deepEqual([byId['biz-extra'].origin,byId['biz-extra'].status,byId['biz-extra'].kind,byId['biz-extra'].engine],['biz','backup',null,'claude']);
+    assert.equal(JSON.stringify(r).includes('OPENAI_KEY'),false);
+  } finally {global.fetch=original;fx.cleanup();}
+});
+
+test('accounts: no state file gives unknown status; no accounts.yaml leaves output without accounts',async()=>{
+  const {collect}=require('../template/framework/scripts/observability.cjs');
+  const withFile=poolFixture('fyso-observation-pool-nostate-',poolYaml,null), without=poolFixture('fyso-observation-pool-none-',null,{checkedAt:'2026-11-06T00:55:00.000Z',usage:{x:{}},order:{claude:['x'],codex:[]},alerts:[]});
+  without.ledger([{at:'2026-11-06T00:10:00Z',botId:'b',threadId:'t',turnId:'1',model:'m',instanceId:'claude',input:1,output:1}]);
+  const original=global.fetch; global.fetch=poolFetch();
+  try {
+    const a=await collect(withFile.env,new Date('2026-11-06T01:00:00Z'));
+    assert.ok(a.accounts.every(x=>x.status==='unknown'));
+    const b=await collect(without.env,new Date('2026-11-06T01:00:00Z'));
+    assert.equal('accounts' in b,false); assert.equal('byAccount' in b.usage,false);
+    assert.equal(b.alerts.some(x=>/^account/.test(x.kind)),false);
+  } finally {global.fetch=original;withFile.cleanup();without.cleanup();}
+});
+
+test('accounts: subscription alert uses the account cap over the global one; other instances keep the global',async()=>{
+  const windows=[{instanceId:'claude-abc',engine:'claude',window:'fiveHour',usedPercent:85},{instanceId:'codex',engine:'codex',window:'weekly',usedPercent:96}];
+  const pool={accountOf:i=>i==='claude-abc'?'work-claude':null,capOf:(i,w)=>i==='claude-abc'&&w==='fiveHour'?80:null};
+  const alerts=makeAlerts({subscriptionPercent:95},{},[],[],0,windows,pool);
+  assert.deepEqual(alerts,[{kind:'subscription',value:85,limit:80,engine:'claude',window:'fiveHour',account:'work-claude'},{kind:'subscription',value:96,limit:95,engine:'codex',window:'weekly'}]);
+  assert.equal(makeAlerts({subscriptionPercent:95},{},[],[],0,[windows[0]]).length,0);
+});
+
+test('accounts: accountApiBudget fires at monthUsd >= cap and accountsAllOverCap passes through per engine',async()=>{
+  const {collect}=require('../template/framework/scripts/observability.cjs');
+  const state={checkedAt:'2026-11-06T00:55:00.000Z',usage:{'api-codex':{monthUsd:10},'work-claude':{signedIn:true}},order:{claude:[],codex:[]},
+    alerts:[{kind:'overCap',account:'api-codex',window:'monthlyUsd'},{kind:'allOverCap',account:'api-codex'},{kind:'signedOut',account:'work-claude'},{kind:'allOverCap',account:'claude-default'}]};
+  const fx=poolFixture('fyso-observation-pool-budget-',poolYaml,state);
+  const original=global.fetch; global.fetch=poolFetch();
+  try {
+    const r=await collect(fx.env,new Date('2026-11-06T01:00:00Z'));
+    assert.deepEqual(r.alerts.filter(a=>a.kind==='accountApiBudget'),[{kind:'accountApiBudget',account:'api-codex',value:10,limit:10}]);
+    assert.deepEqual(r.alerts.filter(a=>a.kind==='accountsAllOverCap').map(a=>a.engine).sort(),['claude','codex']);
+    const byId=Object.fromEntries(r.accounts.map(a=>[a.id,a]));
+    assert.equal(byId['api-codex'].status,'overCap');
+  } finally {global.fetch=original;fx.cleanup();}
+});
+
+test('accounts: the collector fires the account cap for a mapped instance window',async()=>{
+  const {collect}=require('../template/framework/scripts/observability.cjs');
+  const fx=poolFixture('fyso-observation-pool-cap-',poolYaml,{checkedAt:'2026-11-06T00:55:00.000Z',usage:{},order:{claude:['work-claude'],codex:[]},alerts:[]});
+  fx.instances({'work-claude':'claude-abc'});
+  const plan={fetchedAt:'2026-11-06T00:59:00.000Z',providers:[{id:'claude-abc',driver:'claude',ok:true,fiveHour:{available:true,usedPercent:85,resetsAt:'2026-11-06T05:00:00Z'}}]};
+  const original=global.fetch; global.fetch=poolFetch(plan);
+  try {
+    const r=await collect(fx.env,new Date('2026-11-06T01:00:00Z'));
+    const sub=r.alerts.filter(a=>a.kind==='subscription');
+    assert.equal(sub.length,1); assert.equal(sub[0].limit,80); assert.equal(sub[0].account,'work-claude');
+  } finally {global.fetch=original;fx.cleanup();}
+});
