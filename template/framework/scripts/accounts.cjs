@@ -323,7 +323,11 @@ async function readState({env = {}, accounts = [], now = new Date(), get, dataDi
   for (const id of ids) usage[id] = {signedIn: true, held: false, monthUsd: costs[id] ?? null};
   let stale = false;
   try {
-    const report = await (get || (p => defaultGet(env, p)))('/api/plan-usage');
+    // Test only (tests/test_accounts_e2e.py), like FYSO_MODELS_JSON in team-models.cjs: OpenMausBot's
+    // /api/plan-usage asks the real providers, so the end-to-end test answers it from a fixture file
+    // (a missing file is unknown usage). Never set it in a project.
+    const fixture = process.env.FYSO_ACCOUNTS_PLAN_USAGE_FILE;
+    const report = fixture ? JSON.parse(fs.readFileSync(fixture, 'utf8')) : await (get || (p => defaultGet(env, p)))('/api/plan-usage');
     const rows = require('./observability.cjs').normalizePlanUsage(report);
     for (const p of report.providers) {
       const id = p && map.accountOf(p.id);

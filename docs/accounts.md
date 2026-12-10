@@ -266,3 +266,23 @@ Biz server has an accounts screen, each one is published as a managed-setup secr
   listed but cannot be decrypted (sops failure) fails the step instead of trying the next
   account.
 - Account instances are not hidden from OMB's manual model pickers.
+
+## Testing
+
+Unit suites (run in CI): `node --test tests/accounts.test.cjs tests/accounts-sync.test.cjs tests/account-exec.test.cjs`.
+
+End to end, locally only (CI has no OpenMausBot, sops or age):
+
+```sh
+python3 -m unittest tests.test_accounts_e2e -v
+```
+
+It generates a project with the pinned Copier, starts a disposable OpenMausBot on a free
+port block with fake `claude` and `codex` CLIs first on PATH, encrypts a token and a Biz
+shared account with a throwaway age key, and runs the `accounts:*` tasks and the watcher,
+`account-exec.cjs` and the bot export through the project's mise environment: no file,
+enabling, cap crossing, stale usage, a workflow step on the selected account, a portable
+snapshot and removal. No real provider is called: plan usage comes from fixture files
+through `FYSO_ACCOUNTS_PLAN_USAGE_FILE`, a test-only seam in `accounts.cjs` (never set it in
+a project). It needs `uvx`, `mise`, `openmausbot`, `sops`, `age-keygen` and the project's
+tools already installed (`MISE_AUTO_INSTALL=0`), and skips when one of them is missing.

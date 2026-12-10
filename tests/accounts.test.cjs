@@ -346,6 +346,28 @@ test('a stale state is never reused: get is called again within 5 minutes', asyn
   assert.equal(s.usage['claude-main'].fiveHour.usedPercent, 40);
 });
 
+test('test seam: FYSO_ACCOUNTS_PLAN_USAGE_FILE answers plan usage from a file; a missing file is stale', async () => {
+  const dir = dataDir(), fixture = path.join(dir, 'plan-usage.json'), saved = process.env.FYSO_ACCOUNTS_PLAN_USAGE_FILE;
+  fs.writeFileSync(fixture, JSON.stringify(REPORT));
+  let calls = 0;
+  const get = async () => { calls++; throw new Error('the seam must not call OpenMausBot'); };
+  try {
+    process.env.FYSO_ACCOUNTS_PLAN_USAGE_FILE = fixture;
+    const s = await readState(base(dir, {get}));
+    assert.equal(calls, 0);
+    assert.equal(s.stale, undefined);
+    assert.equal(s.usage['claude-main'].weekly.usedPercent, 70);
+    assert.equal(s.usage['claude-team'].signedIn, false);
+    process.env.FYSO_ACCOUNTS_PLAN_USAGE_FILE = path.join(dir, 'missing.json');
+    const gone = await readState(base(dir, {get, maxAgeMs: 0}));
+    assert.equal(calls, 0);
+    assert.equal(gone.stale, true);
+    assert.equal(gone.usage['claude-main'].weekly, undefined);
+  } finally {
+    if (saved === undefined) delete process.env.FYSO_ACCOUNTS_PLAN_USAGE_FILE; else process.env.FYSO_ACCOUNTS_PLAN_USAGE_FILE = saved;
+  }
+});
+
 test('instanceMap: instances.json first, then engine defaults; missing or invalid file maps only defaults', () => {
   const d = dataDir(), m = instanceMap(d);
   assert.equal(m.accountOf('claude-u1'), 'claude-main');
