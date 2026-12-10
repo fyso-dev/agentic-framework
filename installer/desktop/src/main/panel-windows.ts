@@ -164,9 +164,19 @@ export class PanelWindows {
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
     const stale = () => view.webContents.isDestroyed() || this.#target !== target || this.#view !== view;
     if (stale()) return result;
-    // "Reload" pressed while it was opening: this environment's address again, without the HTTP
-    // cache, and with the session it just got. Pressed during this load, it replaces the load at
-    // once (reload() → #loadFresh), so a load that stalls cannot hold it back.
+    const loaded = await this.#loadOpening(view, target, reload, stale);
+    if (loaded === "stale") return result;
+    this.#show();
+    return loaded === "loaded" ? result : "shown";
+  }
+
+  /**
+   * The opening environment's load once signed in. "Reload" pressed while it was opening: this
+   * environment's address again, without the HTTP cache, and with the session it just got. Pressed
+   * during this load, it replaces the load at once (reload() → #loadFresh), so a load that stalls
+   * cannot hold it back. "stale" when another switch started or the window closed meanwhile.
+   */
+  async #loadOpening(view: WebContentsView, target: PanelTarget, reload: boolean, stale: () => boolean): Promise<"loaded" | "kept" | "stale"> {
     const load: PanelLoad = { target, promise: null, fresh: false };
     this.#load = load;
     try {
@@ -175,14 +185,13 @@ export class PanelWindows {
       while (load.promise) {
         const current = load.promise;
         await current;
-        if (stale()) return result;
+        if (stale()) return "stale";
         if (load.promise === current) load.promise = null;
       }
     } finally {
       if (this.#load === load) this.#load = null;
     }
-    this.#show();
-    return reload || load.fresh ? result : "shown";
+    return reload || load.fresh ? "loaded" : "kept";
   }
 
   /** Load the opening environment's address without the HTTP cache now, replacing its load. */

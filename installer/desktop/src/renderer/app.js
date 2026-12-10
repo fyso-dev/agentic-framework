@@ -29,8 +29,8 @@ const t = i18next.t.bind(i18next);
 document.documentElement.lang = texts.lng;
 document.title = t("app.title");
 for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(/** @type {string} */ (el.getAttribute("data-i18n")));
-for (const el of document.querySelectorAll("[data-i18n-title]")) el.setAttribute("title", t(/** @type {string} */ (el.getAttribute("data-i18n-title"))));
-for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(/** @type {string} */ (el.getAttribute("data-i18n-label"))));
+for (const el of document.querySelectorAll("[data-i18n-title]")) el.setAttribute("title", t(/** @type {string} */ (/** @type {HTMLElement} */ (el).dataset.i18nTitle)));
+for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(/** @type {string} */ (/** @type {HTMLElement} */ (el).dataset.i18nLabel)));
 
 const list = /** @type {HTMLElement} */ (document.getElementById("list"));
 const notice = /** @type {HTMLElement} */ (document.getElementById("notice"));
