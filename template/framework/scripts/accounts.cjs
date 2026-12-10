@@ -30,17 +30,18 @@ function checkCap(cap, id) {
 }
 
 /** Common checks for one declared account; returns {account} (credential still unset) or {error}. */
-function checkCommon(raw, origin) {
+function checkCommon(raw, origin, defaultPriority) {
   if (!isObj(raw)) return {error: 'each account must be a mapping'};
   const id = raw.id;
   if (typeof id !== 'string' || !ID.test(id)) return {error: `invalid account id ${typeof id === 'string' ? id : '(missing)'}: use ${ID}`};
   if (!ENGINES.includes(raw.engine)) return {error: `account ${id} engine must be claude or codex`};
   if (!KINDS.includes(raw.kind)) return {error: `account ${id} kind must be subscription or api`};
-  if (!num(raw.priority)) return {error: `account ${id} needs a numeric priority`};
+  const priority = raw.priority === undefined && defaultPriority !== undefined ? defaultPriority : raw.priority;
+  if (!num(priority)) return {error: `account ${id} needs a numeric priority`};
   const {cap, error} = checkCap(raw.cap, id);
   if (error) return {error};
   if (raw.kind === 'api' && cap.monthlyUsd == null) return {error: `api account ${id} needs cap.monthlyUsd`};
-  return {account: {id, engine: raw.engine, kind: raw.kind, origin, priority: raw.priority, cap}};
+  return {account: {id, engine: raw.engine, kind: raw.kind, origin, priority, cap}};
 }
 
 function localAccount(raw) {
@@ -59,10 +60,11 @@ function localAccount(raw) {
 function bizAccount(name, rawValue) {
   let raw;
   try { raw = JSON.parse(rawValue); } catch { return {error: `shared account secret ${name} is not valid JSON`}; }
-  const r = checkCommon(raw, 'biz');
+  const r = checkCommon(raw, 'biz', 0);
   if (r.error) return {error: `shared account secret ${name}: ${r.error}`};
   if (typeof raw.credential !== 'string' || !raw.credential) return {error: `shared account secret ${name} needs a credential string`};
-  if (!Number.isInteger(raw.priority) || raw.priority < 0 || raw.priority > 999) return {error: `shared account secret ${name} priority must be an integer from 0 to 999`};
+  const own = r.account.priority;
+  if (!Number.isInteger(own) || own < 0 || own > 999) return {error: `shared account secret ${name} priority must be an integer from 0 to 999`};
   if (raw.engine === 'codex' && raw.kind === 'subscription') return {error: 'shared codex accounts must be API keys'};
   r.account.credential = {type: 'secret', name};
   return r;
@@ -127,4 +129,72 @@ function load({root, secrets} = {}) {
   return {accounts: accounts.map((a, i) => [a, i]).sort((x, y) => x[0].priority - y[0].priority || x[1] - y[1]).map(x => x[0]), errors};
 }
 
-module.exports = {load, ID};
+const WINDOWS = ['fiveHour', 'weekly'];
+const isoMs = t => { const n = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(n) ? null : n; };
+
+/** Eligibility of one account: {skip: false} or {skip: true, alert?: Alert}. */
+function check(a, u) {
+  if (u.signedIn === false) return {skip: true, alert: {kind: 'signedOut', account: a.id}};
+  if (u.held === true) return {skip: true};
+  if (a.kind === 'api') {
+    const cap = a.cap.monthlyUsd;
+    if (cap !== undefined && (u.monthUsd ?? 0) < cap) return {skip: false};
+    return {skip: true, alert: {kind: 'overCap', account: a.id, window: 'monthlyUsd'}};
+  }
+  for (const w of WINDOWS) {
+    const cap = a.cap[w] ?? 100, used = u[w] && u[w].usedPercent;
+    if (typeof used === 'number' && used >= cap) return {skip: true, alert: {kind: 'overCap', account: a.id, window: w}};
+  }
+  return {skip: false};
+}
+
+/** Earliest known reset (ms) across an account's windows, or null. */
+function earliestReset(u) {
+  const ts = WINDOWS.map(w => u[w] && isoMs(u[w].resetsAt)).filter(t => typeof t === 'number');
+  return ts.length ? Math.min(...ts) : null;
+}
+
+/**
+ * Order one engine's accounts for selection. Pure.
+ *
+ * @param {Account[]} accounts  result of load(), already sorted by priority
+ * @param {'claude'|'codex'} engine
+ * @param {{usage: Object<string, {fiveHour?: {usedPercent: number|null, resetsAt: string|null},
+ *   weekly?: object, monthUsd?: number|null, signedIn?: boolean, held?: boolean}>}} state
+ *   A missing usage entry means every value unknown, signed in, not held.
+ * @returns {{ordered: Account[], eligible: Account[], alerts: Alert[], fallback: Account|null}}
+ *   Alert = {kind: 'overCap'|'allOverCap'|'signedOut', account: string, window?: string}.
+ *   `fallback` is who to use when `eligible` is empty: the signed-in account with the earliest
+ *   reset (else the first by priority); `allOverCap` is then added to `alerts`.
+ */
+function order(accounts, engine, state) {
+  const usage = (state && state.usage) || {};
+  const ordered = accounts.filter(a => a.engine === engine);
+  const eligible = [], alerts = [];
+  for (const a of ordered) {
+    const r = check(a, usage[a.id] || {});
+    if (r.alert) alerts.push(r.alert);
+    if (!r.skip) eligible.push(a);
+  }
+  let fallback = null;
+  if (!eligible.length && ordered.length) {
+    const signed = ordered.filter(a => (usage[a.id] || {}).signedIn !== false);
+    const pool = signed.length ? signed : ordered;
+    let best = null;
+    for (const a of pool) {
+      const t = earliestReset(usage[a.id] || {});
+      if (t !== null && (best === null || t < best.t)) best = {a, t};
+    }
+    fallback = best ? best.a : pool[0];
+    alerts.push({kind: 'allOverCap', account: fallback.id});
+  }
+  return {ordered, eligible, alerts, fallback};
+}
+
+/** The account to use for an engine: first eligible, else the fallback; null only without accounts. */
+function pick(accounts, engine, state) {
+  const r = order(accounts, engine, state);
+  return r.eligible[0] ?? r.fallback;
+}
+
+module.exports = {load, order, pick, ID};

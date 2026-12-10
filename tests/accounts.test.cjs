@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const {load} = require('../template/framework/scripts/accounts.cjs');
+const {load, order, pick} = require('../template/framework/scripts/accounts.cjs');
 
 const SAMPLE = `version: 1
 accounts:
@@ -154,4 +154,92 @@ test('a biz account own priority must be an integer from 0 to 999', () => {
     const s = store(shared('ACCOUNT_SHARED_P', {id: 'org-p', engine: 'claude', kind: 'subscription', priority: p, credential: 't'}));
     assert.deepEqual(load({root: project(SAMPLE), secrets: s}).errors, []);
   }
+});
+
+test('a biz account without a priority field defaults its own priority to 0', () => {
+  const s = store(shared('ACCOUNT_SHARED_N', {id: 'org-n', engine: 'claude', kind: 'subscription', credential: 't'}));
+  const r = load({root: project(SAMPLE), secrets: s});
+  assert.deepEqual(r.errors, []);
+  assert.equal(byId(r)['org-n'].priority, 100);
+});
+
+// --- selection ---
+const acct = (id, engine, priority, extra = {}) => ({id, engine, kind: 'subscription', origin: 'local', priority, cap: {}, credential: {type: 'login'}, ...extra});
+const win = (usedPercent, resetsAt = null) => ({usedPercent, resetsAt});
+const ids = l => l.map(a => a.id);
+
+test('order keeps priority order and filters by engine', () => {
+  const accts = [acct('a', 'claude', 1), acct('b', 'claude', 2), acct('x', 'codex', 0), acct('c', 'claude', 2)];
+  const r = order(accts, 'claude', {usage: {}});
+  assert.deepEqual(ids(r.ordered), ['a', 'b', 'c']);
+  assert.deepEqual(ids(r.eligible), ['a', 'b', 'c']);
+  assert.deepEqual(r.alerts, []);
+  assert.equal(pick(accts, 'claude', {usage: {}}).id, 'a');
+});
+
+test('fiveHour 91 with cap 90 is skipped with an overCap alert', () => {
+  const accts = [acct('a', 'claude', 1, {cap: {fiveHour: 90}}), acct('b', 'claude', 2)];
+  const st = {usage: {a: {fiveHour: win(91)}}};
+  const r = order(accts, 'claude', st);
+  assert.deepEqual(ids(r.eligible), ['b']);
+  assert.deepEqual(r.alerts, [{kind: 'overCap', account: 'a', window: 'fiveHour'}]);
+  assert.equal(pick(accts, 'claude', st).id, 'b');
+});
+
+test('unknown percent is eligible; omitted cap means 100', () => {
+  const accts = [acct('a', 'claude', 1, {cap: {weekly: 50}}), acct('b', 'claude', 2)];
+  assert.equal(pick(accts, 'claude', {usage: {a: {weekly: win(null)}}}).id, 'a');
+  assert.equal(pick(accts, 'claude', {usage: {}}).id, 'a');
+  const r = order([acct('b', 'claude', 2), acct('c', 'claude', 3)], 'claude', {usage: {b: {fiveHour: win(100)}}});
+  assert.deepEqual(ids(r.eligible), ['c']);
+  assert.deepEqual(r.alerts, [{kind: 'overCap', account: 'b', window: 'fiveHour'}]);
+});
+
+test('api account: monthUsd at cap is skipped; no cap or unknown spend', () => {
+  const api = (id, p, cap) => acct(id, 'codex', p, {kind: 'api', cap});
+  const accts = [api('k1', 1, {monthlyUsd: 50}), api('k2', 2, {monthlyUsd: 50}), api('k3', 3, {})];
+  const r = order(accts, 'codex', {usage: {k1: {monthUsd: 50}, k2: {monthUsd: null}}});
+  assert.deepEqual(ids(r.eligible), ['k2']);
+  assert.deepEqual(r.alerts, [{kind: 'overCap', account: 'k1', window: 'monthlyUsd'}, {kind: 'overCap', account: 'k3', window: 'monthlyUsd'}]);
+});
+
+test('held and signed out accounts are skipped; signedOut alerts', () => {
+  const accts = [acct('a', 'claude', 1), acct('b', 'claude', 2), acct('c', 'claude', 3)];
+  const r = order(accts, 'claude', {usage: {a: {held: true}, b: {signedIn: false}}});
+  assert.deepEqual(ids(r.eligible), ['c']);
+  assert.deepEqual(r.alerts, [{kind: 'signedOut', account: 'b'}]);
+});
+
+test('all over cap: pick returns earliest resetsAt and an allOverCap alert', () => {
+  const accts = [acct('a', 'claude', 1, {cap: {fiveHour: 90}}), acct('b', 'claude', 2, {cap: {fiveHour: 90, weekly: 90}}), acct('d', 'claude', 3)];
+  const st = {usage: {
+    a: {fiveHour: win(95, '2026-12-10T18:00:00Z')},
+    b: {fiveHour: win(99, '2026-12-10T17:00:00Z'), weekly: win(99, '2026-12-12T00:00:00Z')},
+    d: {signedIn: false, fiveHour: win(0, '2026-12-10T01:00:00Z')},
+  }};
+  const r = order(accts, 'claude', st);
+  assert.deepEqual(r.eligible, []);
+  assert.deepEqual(r.alerts.filter(a => a.kind === 'allOverCap'), [{kind: 'allOverCap', account: 'b'}]);
+  assert.equal(pick(accts, 'claude', st).id, 'b');
+});
+
+test('all over cap with no reset known falls back to first by priority; null only for no accounts', () => {
+  const accts = [acct('a', 'claude', 1, {cap: {fiveHour: 10}}), acct('b', 'claude', 2, {cap: {fiveHour: 10}})];
+  const st = {usage: {a: {fiveHour: win(50)}, b: {fiveHour: win(60)}}};
+  assert.equal(pick(accts, 'claude', st).id, 'a');
+  assert.equal(pick(accts, 'codex', st), null);
+  assert.equal(pick([], 'claude', {usage: {}}), null);
+});
+
+test('fallback considers only signed-in accounts', () => {
+  const accts = [acct('a', 'claude', 1, {cap: {fiveHour: 10}}), acct('b', 'claude', 2)];
+  const st = {usage: {a: {fiveHour: win(50, '2026-12-10T10:00:00Z')}, b: {signedIn: false}}};
+  assert.equal(pick(accts, 'claude', st).id, 'a');
+});
+
+test('biz accounts sort after local at biz.priority', () => {
+  const s = store(shared('ACCOUNT_SHARED_Z', {id: 'org-z', engine: 'claude', kind: 'subscription', priority: 1, credential: 't'}));
+  const loaded = load({root: project(SAMPLE), secrets: s});
+  const r = order(loaded.accounts, 'claude', {usage: {}});
+  assert.deepEqual(ids(r.ordered), ['claude-default', 'claude-main', 'claude-team', 'org-z']);
 });
