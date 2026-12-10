@@ -24,9 +24,15 @@ const REDACTED = '[redacted: absolute path removed]';
 // Characters that continue a path token once PATTERN has matched its root. Sticky, so it
 // is matched in place at lastIndex instead of on a fresh slice of the rest of the line.
 const CONTINUATION = /[A-Za-z0-9._\-/]+/y;
+// A Windows root (`C:\Users\`) opens with a letter the continuation would swallow, which
+// would hide the root from the next scan: stop right before such a letter instead.
+const ROOT_AT = new RegExp(PATTERN, 'y');
 const continuationEnd = (text, from) => {
   CONTINUATION.lastIndex = from;
-  return CONTINUATION.test(text) ? CONTINUATION.lastIndex : from;
+  if (!CONTINUATION.test(text)) return from;
+  const end = CONTINUATION.lastIndex;
+  ROOT_AT.lastIndex = end - 1;
+  return ROOT_AT.test(text) ? end - 1 : end;
 };
 // startsWith alone would also match an unrelated sibling path that merely shares this
 // prefix (e.g. FYSO_ROOT=/a/skalo wrongly matching /a/skalo-backup/x): require the
@@ -166,16 +172,19 @@ function replaceFile(file, content, mode) {
   }
 }
 
-// Rewrites matches in place in already-staged memory-log files, re-stages each one it
-// touches, and returns the list of files it changed. Everything else staged is left
-// exactly as-is for the gate that runs right after this.
+// Rewrites matches in place in the memory-log files in the index, re-stages each one it
+// touches, and returns the list of files it changed. Every indexed log is a candidate, not
+// only the ones that changed: check-paths.cjs scans the whole index under the snapshot
+// paths, so a log committed before this redactor existed would otherwise block every
+// snapshot. Untracked files are never in the index, so they are never touched. Everything
+// else staged is left exactly as-is for the gate that runs right after this.
 // `maxBatchChars` only exists so tests can force several index batches with few files.
 function redactStagedMemoryLogs(env = process.env, {maxBatchChars} = {}) {
   // -z: without it Git quotes and escapes non-ASCII paths (a bot named with an accent),
-  // which then never match the memory-log filter. T (type change) covers a log that was a
-  // symlink and is now a regular file; the index mode check below still skips the reverse.
-  const staged = git(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRT']);
-  const candidates = staged.split('\0').filter(Boolean).filter(isMemoryLogFile);
+  // which then never match the memory-log filter. The index mode check below skips a log
+  // indexed as a symlink or gitlink; a Set drops the repeated entries of a conflicted path.
+  const indexed = git(['--literal-pathspecs', 'ls-files', '-z', '--', 'state/memory']);
+  const candidates = [...new Set(indexed.split('\0').filter(Boolean).filter(isMemoryLogFile))];
   const regular = stagedRegularFiles(candidates, maxBatchChars);
   const touched = [];
   for (const file of candidates) {

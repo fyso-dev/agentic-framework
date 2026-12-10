@@ -275,7 +275,7 @@ test('throws when Git cannot be queried instead of skipping every log',()=>{
     withCwd(root,()=>{
       const prior=process.env.GIT_CEILING_DIRECTORIES;
       process.env.GIT_CEILING_DIRECTORIES=path.dirname(root);
-      try{assert.throws(()=>redactStagedMemoryLogs(process.env),/git diff failed/);}
+      try{assert.throws(()=>redactStagedMemoryLogs(process.env),/git ls-files failed/);}
       finally{if(prior===undefined)delete process.env.GIT_CEILING_DIRECTORIES;else process.env.GIT_CEILING_DIRECTORIES=prior;}
     });
   }finally{fs.rmSync(root,{recursive:true,force:true});}
@@ -297,6 +297,65 @@ test('the real scanner rejects a snapshot whose redaction would strip a credenti
       assert.equal(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}),head);
       assert.equal(execFileSync('git',['diff','--cached','--name-only'],{cwd:root,encoding:'utf8'}),'');
       assert.equal(fs.readFileSync(path.join(root,file),'utf8'),original);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('redacts a regular log committed before the redactor and unchanged since, but never an untracked one',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      writeLog(root,file,`ran it from ${HOME}/project\n`);
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      execFileSync('git',['commit','-qm','legacy log'],{cwd:root,stdio:'pipe',env:gitEnv});
+      const untracked='state/memory/TestBot/memory/log/2026-12-09.md';
+      const original=`not staged: ${HOME}/project\n`;
+      writeLog(root,untracked,original);
+      assert.equal(execFileSync('git',['diff','--cached','--name-only'],{cwd:root,encoding:'utf8'}),'');
+      assert.equal(checkPaths([file]),1);
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      assert.ok(fs.readFileSync(path.join(root,file),'utf8').includes('${HOME}/project'));
+      assert.equal(checkPaths([file]),0);
+      assert.equal(fs.readFileSync(path.join(root,untracked),'utf8'),original);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('still skips a log committed as a symlink and unchanged since',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const target=path.join(root,'live-memory.md');
+      const original=`kept as-is: ${HOME}/project\n`;
+      fs.writeFileSync(target,original);
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
+      fs.symlinkSync(target,path.join(root,file));
+      execFileSync('git',['add','--',file],{cwd:root,stdio:'pipe'});
+      execFileSync('git',['commit','-qm','symlink log'],{cwd:root,stdio:'pipe',env:gitEnv});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[]);
+      assert.equal(fs.readFileSync(target,'utf8'),original);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('redacts a Windows root that starts right after a Unix path, so the gate passes',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const users='/'+'Users/', win='C:'+'\\Users\\';
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      writeLog(root,file,[
+        `known: ${HOME}/x${win}bob\\project`,
+        `unknown: ${users}someone/x${win}bob\\project`,
+        `bare: ${HOME}/${win}bob`,
+      ].join('\n')+'\n');
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      // The known home before it is kept; the other account's Windows root is redacted.
+      assert.ok(fs.readFileSync(path.join(root,file),'utf8').startsWith('known: ${HOME}/x[redacted: absolute path removed]\\project'));
+      assert.equal(checkPaths([file]),0);
     });
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
