@@ -1,10 +1,19 @@
-// The window's toolbar over a panel (panel-windows.ts): force reload, open in the browser and the
-// environment selector, next to "Back to panel" when an embedded app took the view. Kept free of
+// What the floating "Reload" and "Open in browser" buttons over a panel act on (panel-windows.ts,
+// panel-overlay.ts), and the switch logic the panel's own switcher shares with them. Kept free of
 // Electron so the tests run on Node alone; panel-windows.ts and main.ts pass in what they act on.
-import type { EnvironmentView, Snapshot } from "../shared/api.ts";
+import type { Snapshot } from "../shared/api.ts";
 
-/** The toolbar's height in pixels; the renderer's `.panel-open .topbar` (style.css) has the same. */
-export const TOOLBAR_HEIGHT = 56;
+/**
+ * `visible` while a panel is shown or still signing in; `current` is the environment it shows;
+ * `pending` the environment a switch under way is opening, wherever it started (the panel's own
+ * switcher): reload and the browser act on it.
+ */
+export type PanelToolbar = {
+  readonly visible: boolean;
+  readonly current: string | null;
+  readonly pending: string | null;
+  readonly opening: boolean;
+};
 
 /** What a force reload needs of the panel's web contents (Electron's WebContents has it). */
 export type ReloadContents = {
@@ -89,11 +98,6 @@ export function browserUrl(panelUrl: string | null | undefined): string | null {
   if (!panelUrl || !URL.canParse(panelUrl)) return null;
   const url = new URL(panelUrl);
   return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
-}
-
-/** Whether the selector may open this environment (the panel's switcher uses the same rule). */
-export function selectable(environment: Pick<EnvironmentView, "state">): boolean {
-  return environment.state === "running" || environment.state === "stopped" || environment.state === "failed";
 }
 
 export type OpenEnvironment = {
