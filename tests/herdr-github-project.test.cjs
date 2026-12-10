@@ -43,6 +43,24 @@ test("project pagination retains stable item/content/field IDs and rejects a stu
   assert.equal(result.items[0].content.id, "content-one");
   assert.equal(result.items[0].fieldValues.nodes[0].field.id, "status-field");
   await assert.rejects(() => collectProject(projectConfig(config), async () => response([item("one", "plan")], "stuck")), { code: "pagination" });
+  const missing = response([item("one", "plan")]);
+  missing.organization.projectV2.items.pageInfo = { hasNextPage: true, endCursor: null };
+  await assert.rejects(() => collectProject(projectConfig(config), async () => missing), { code: "pagination" });
+});
+
+test("project pagination follows every cursor past 100 pages (5,001 items)", async () => {
+  const { collectProject, projectConfig } = await load("github-project.mjs");
+  const total = 5001, size = 50;
+  let requests = 0;
+  const result = await collectProject(projectConfig(config), async (_query, { after }) => {
+    requests += 1;
+    const start = after ? Number(after.slice(1)) : 0, end = Math.min(start + size, total);
+    const nodes = Array.from({ length: end - start }, (_, i) => item(`i${start + i}`, "plan"));
+    return response(nodes, end < total ? `c${end}` : null);
+  });
+  assert.equal(requests, Math.ceil(total / size));
+  assert.equal(result.items.length, total);
+  assert.equal(result.items.at(-1).id, `i${total - 1}`);
 });
 
 test("failed second-page download preserves a private last-good snapshot instead of caching partial data", async () => {
