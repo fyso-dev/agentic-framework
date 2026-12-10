@@ -140,7 +140,12 @@ as today.
 **Switching account.** Signing out ends the extension's session (`/api/session/logout`); the
 next person signs in anew. The panel reloads whenever `providerId:username` changes, so no
 identity or permission state of the previous person is reused. The Herdr shell deletes its
-cookie jar on sign-out.
+cookie jar on sign-out. A client never treats a Biz session as valid just because its cookie is
+there: when `/api/panel-access` answers `reauthorizeRequired` (consent expired), or when the person
+signs in again from a denied, revoked or expired state (Herdr's sign-in, the Desktop window's Biz
+sign-in form), the client first revokes the previous Biz session (`POST
+/api/ext/biz/profile/logout`) and then runs a new browser hand-off. The new account brings its own
+identity and permissions; the callback never sees the previous subject.
 
 **The project agent.** The project's agents keep their own credentials (the extension's agent
 grant, project tokens), independent of any person's session; a person signing in or out does not
@@ -160,7 +165,10 @@ subject, and require a new sign-in to switch account. Both clients also sign in 
 grant, through the browser hand-off and the extension's callback (`finishBizCallback` in
 `panel-biz-session.ts`, which `panel-windows.ts` and the Herdr cookie jar share): an existing Admin
 cookie is refused, and the person's Biz sign-in opens `/api/session` and OpenMausBot as the same
-subject, then switches account. The same holds from the apps' own entry points: the Desktop
+subject, then switches account. The Herdr flow also renews an expired consent in the browser and
+switches from a denied account to an authorized one. `check-web-auth.cjs` (doctor and the Windows
+start) passes against a healthy gateway in both modes; a managed one answers a signed-out page with
+`303` to the extension's sign-in. The same holds from the apps' own entry points: the Desktop
 panel window (`PanelWindows` in Electron, `tests/auth-mode-desktop-window.test.cjs`, which needs
 Electron installed in `installer/desktop`) and the Herdr mod's flow (`project.js` running
 `session.mjs` and `services.mjs`, `tests/auth-mode-herdr-flow.test.cjs`) open a local environment

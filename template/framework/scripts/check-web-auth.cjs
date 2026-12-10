@@ -27,8 +27,8 @@ async function mode() {
   const expected = require('./web-origin.cjs').authMode(env);
   const actual = await mode();
   if (actual !== expected) throw Error(`The gateway runs in ${actual} mode, the environment says ${expected}: restart the project`);
-  // Managed: a signed-out page goes to the extension's sign-in (302), or is refused by it (401).
-  const page = expected === 'managed' ? [302, 401] : 302;
+  // Managed: a signed-out page goes to the extension's sign-in (302 or 303, see other), or is refused by it (401).
+  const page = expected === 'managed' ? [302, 303, 401] : 302;
   for (const host of ['panel','dagu','omb']) {
     await check(host, '/', page, {'User-Agent':'Mozilla/5.0 Chrome/130.0.0.0'});
     await check(host, '/api/denied-probe', 401, {'User-Agent':'Mozilla/5.0 Chrome/130.0.0.0'});

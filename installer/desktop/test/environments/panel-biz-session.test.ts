@@ -54,7 +54,22 @@ const signsIn = (state: string, code = "c1") => async (page: string, redirect: s
 test("a window that already has the Biz session opens the panel without the browser", async () => {
   const w = world({ status: { status: 200, body: '{"connected":true}' } }, async () => assert.fail("no browser"));
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "already");
-  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status"]);
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "GET /api/panel-access"]);
+});
+
+test("a session whose Biz consent expired is renewed in the browser, never kept as it is", async () => {
+  const w = world({ status: { status: 200, body: '{"connected":true}' }, handoff: handoff(), callback: { status: 200 } }, signsIn("s1"));
+  const request = w.deps.request;
+  const deps: BizSessionDeps = {
+    ...w.deps,
+    request: async (url, method) => new URL(url).pathname === "/api/panel-access"
+      ? { status: 200, body: '{"capabilities":[],"reauthorizeRequired":true}' }
+      : request(url, method),
+  };
+  assert.equal(await bizPanelSession(PANEL, BIZ, deps), "signed-in");
+  assert.ok(w.calls.indexOf("POST /api/ext/biz/profile/logout") < w.calls.indexOf("POST /api/ext/biz/profile/handoff"),
+    "the stale session is revoked before the new authorization");
+  assert.ok(!w.calls.includes("POST /api/ext/biz/profile/handoff/claim"));
 });
 
 test("the panel's explicit sign-in opens the browser even with an existing local session", async () => {
@@ -62,6 +77,8 @@ test("the panel's explicit sign-in opens the browser even with an existing local
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps, { reauthorize: true }), "signed-in");
   assert.ok(w.calls.includes("POST /api/ext/biz/profile/handoff"));
   assert.ok(!w.calls.includes("POST /api/ext/biz/profile/handoff/claim"));
+  // Another account never inherits the previous one: its session is revoked before the browser opens.
+  assert.ok(w.calls.indexOf("POST /api/ext/biz/profile/logout") < w.calls.indexOf("POST /api/ext/biz/profile/handoff"));
 });
 
 test("a panel without Biz-managed access, or with an extension older than the handoff, is left as it is", async () => {

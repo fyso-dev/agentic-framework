@@ -100,3 +100,33 @@ test('Herdr flow, managed environment: the Admin cookie is rejected, the Biz sig
     assert.deepEqual(seen.login,[],'the web login is never asked');
   } finally {fs.rmSync(app.dir,{recursive:true,force:true});}
 }));
+
+test('Herdr flow, managed environment: expired Biz consent shows expired, and signing in again renews it in the browser',{skip},()=>gateway({mode:'managed',extension:true,browser:'ana'},async({port,state})=>{
+  const app=await herdrApp(port);
+  try {
+    assert.equal((await app.mod.session(app.project,'sign-in')).state,'signed-in');
+    state.reauthorize.add('ana');
+    assert.equal((await app.mod.session(app.project,'status')).state,'expired');
+    // The recovery click: never "already" on the stale cookie, a new authorization in the browser.
+    const out=await app.mod.session(app.project,'sign-in');
+    assert.equal(out.result,'signed-in',JSON.stringify(out));assert.equal(out.state,'signed-in');
+    assert.equal(app.opened().length,2,'the browser opens again to renew the consent');
+    assert.equal((await app.who()).sessionUser,'biz|sub-ana');
+    assert.equal(app.passwordRead(),false);
+  } finally {fs.rmSync(app.dir,{recursive:true,force:true});}
+}));
+
+test('Herdr flow, managed environment: a denied account can switch to an authorized one, which gets its own identity and permissions',{skip},()=>gateway({mode:'managed',extension:true,browser:'bruno'},async({port,state})=>{
+  const app=await herdrApp(port);
+  try {
+    state.denied.add('bruno');
+    assert.equal((await app.mod.session(app.project,'sign-in')).state,'no-access');
+    state.browser='ana';
+    const out=await app.mod.session(app.project,'sign-in');
+    assert.equal(out.result,'signed-in',JSON.stringify(out));assert.equal(out.state,'signed-in');
+    assert.deepEqual(out.capabilities,['app:panel'],'the new account brings its own permissions');
+    const ana=await app.who();
+    assert.equal(ana.sessionUser,'biz|sub-ana');assert.equal(ana.ombUser,'biz|sub-ana');
+    assert.equal(app.passwordRead(),false);
+  } finally {fs.rmSync(app.dir,{recursive:true,force:true});}
+}));

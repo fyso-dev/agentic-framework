@@ -20,6 +20,14 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
   before signing in. In a managed environment they never read or post the project password, not
   even silently when a session expires; they go straight to the Biz sign-in.
 - The panel's account menu shows the email when the authority provides one.
+- A Biz session whose consent expired, or a denied account, is never reused: signing in again
+  from Desktop or Herdr revokes the previous Biz session and opens a new browser sign-in, so the
+  person can renew consent or switch to another account in the same environment.
+
+### Fixed
+
+- The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
+  sign-in; before, a healthy managed gateway timed out the Windows start.
 
 ### Added
 

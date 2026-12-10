@@ -47,7 +47,7 @@ test('managed mode: an existing Admin cookie opens neither the panel nor OpenMau
   const mode=await request(port,panel,{path:'/.well-known/fyso-auth'});
   assert.deepEqual(JSON.parse(mode.body),{version:1,mode:'managed'});
   const page=await request(port,panel,{headers:{Cookie:ADMIN}});
-  assert.equal(page.status,302);assert.equal(page.headers.location,'/extensions/biz/sign-in','a navigation goes to the extension sign-in, never the local login');
+  assert.equal(page.status,303);assert.equal(page.headers.location,'/extensions/biz/sign-in','a navigation goes to the extension sign-in, never the local login');
   assert.equal((await request(port,panel,{path:'/api/session',headers:{Cookie:ADMIN}})).status,401);
   assert.equal((await request(port,panel,{path:'/api/dagu/dags',headers:{Cookie:ADMIN}})).status,401);
   assert.equal((await request(port,panel,{path:'/api/panel-access',headers:{Cookie:ADMIN}})).status,401);
@@ -107,4 +107,24 @@ test('managed mode without its extension fails closed',{skip:!available},()=>gat
   }
   assert.equal((await request(port,panel,{method:'POST',path:'/api/session/logout'})).status,401);
   assert.deepEqual(seen.login,[]);
+}));
+
+// The readiness check doctor and the Windows start run (up-windows.ps1) against the running gateway:
+// in managed mode the extension sends a signed-out page to its sign-in with 303 See Other.
+function checkWebAuth(port,mode) {
+  const script=require('node:path').join(__dirname,'../template/framework/scripts/check-web-auth.cjs');
+  const env={...process.env,FYSO_HTTP_PORT:String(port),FYSO_WEB_DOMAIN:'t.localhost',FYSO_ADMIN_USER:'admin',FYSO_ADMIN_PASSWORD:'not-the-password',FYSO_AUTH_MODE:mode};
+  return new Promise(resolve=>require('node:child_process').execFile(process.execPath,[script],{env},(error,stdout,stderr)=>resolve({code:error?error.code:0,stdout,stderr})));
+}
+
+test('the readiness check passes against a healthy managed gateway (303 to the Biz sign-in)',{skip:!available},()=>gateway({mode:'managed',extension:true},async({port})=>{
+  const out=await checkWebAuth(port,'managed');
+  assert.equal(out.code,0,out.stderr);assert.match(out.stdout,/Managed access/);
+}));
+
+test('the readiness check passes against a healthy local gateway and refuses a mode mismatch',{skip:!available},()=>gateway({mode:'local',extension:false},async({port})=>{
+  const out=await checkWebAuth(port,'local');
+  assert.equal(out.code,0,out.stderr);
+  const wrong=await checkWebAuth(port,'managed');
+  assert.notEqual(wrong.code,0);assert.match(wrong.stderr,/runs in local mode/);
 }));

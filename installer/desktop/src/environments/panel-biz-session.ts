@@ -152,8 +152,15 @@ export async function bizPanelSession(
   if (!status || status.status === 0) return "unreachable";
   // 404: no Biz-managed access here (the extension answers the status route only with it).
   if (!ok(status.status)) return status.status === 404 ? "unsupported" : "failed";
-  if (!reauthorize) {
-    if (connected(status)) return "already";
+  if (connected(status)) {
+    // A session whose consent Biz asks to renew is not a session: it needs a new authorization.
+    const access = await deps.request(`${origin}/api/panel-access`, "GET").catch(() => null);
+    const renew = !!access && ok(access.status) && json(access.body)?.reauthorizeRequired === true;
+    if (!reauthorize && !renew) return "already";
+    // A new sign-in never keeps the previous identity: the callback refuses another subject while
+    // the old session is there, and a denied account must not outlive the switch (D115).
+    await deps.request(`${origin}/api/ext/biz/profile/logout`, "POST").catch(() => null);
+  } else if (!reauthorize) {
     // The grant the person gave in the create's browser tab, left for the extension: no browser now.
     const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);
     if (claimed?.status === 204 && connected(await readStatus())) return "claimed";

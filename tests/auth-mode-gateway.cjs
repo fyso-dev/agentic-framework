@@ -36,7 +36,8 @@ async function gateway({mode,extension,claim=null,browser=null},fn) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-auth-mode-'));
   const put=(file,text)=>{const p=path.join(root,file);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,text);};
   const seen={login:[],ext:[]};
-  const state={claim,browser};
+  // `reauthorize`: people whose consent Biz asks to renew (until a new callback); `denied`: people without access.
+  const state={claim,browser,reauthorize:new Set(),denied:new Set()};
   const handoffs=new Map();
   const port=await freePort(), admin=await freePort();
   const login=await listen((req,res)=>{
@@ -73,7 +74,8 @@ async function gateway({mode,extension,claim=null,browser=null},fn) {
       else if (/^\/api\/ext\/biz\/profile\/(status|handoff)/.test(uri)||uri.startsWith('/extensions/biz/')) res.writeHead(200,{'X-Fyso-Session-Public':'biz'});
       else if (uri==='/api/claims-other') res.writeHead(200,{'X-Fyso-Session-Public':'other'});
       else if (uri.startsWith('/api/')) return json(401,{state:'sign-in'});
-      else res.writeHead(302,{Location:'/extensions/biz/sign-in'});
+      // The real extension answers a page with 303 See Other to its sign-in.
+      else res.writeHead(303,{Location:'/extensions/biz/sign-in'});
       return res.end();
     }
     if (req.url.split('?')[0]==='/native/check') {
@@ -97,10 +99,16 @@ async function gateway({mode,extension,claim=null,browser=null},fn) {
     if (req.url.startsWith('/profile/callback?')) {
       const q=new URL(req.url,'http://ext').searchParams;
       if (!handoffs.has(q.get('state'))||q.get('code')!==`code-${q.get('state')}`||!PEOPLE[state.browser]) {res.writeHead(400);return res.end();}
-      handoffs.delete(q.get('state'));
+      // Like the extension: while another subject's session is there, the callback refuses the new one.
+      if (PEOPLE[who]&&who!==state.browser) {res.writeHead(403);return res.end();}
+      handoffs.delete(q.get('state'));state.reauthorize.delete(state.browser);
       res.writeHead(302,{Location:'/','Set-Cookie':`fyso_biz_profile=${state.browser}; Domain=t.localhost; Path=/; HttpOnly`});return res.end();
     }
-    if (req.url==='/profile/access') return PEOPLE[who]?json(200,{capabilities:['app:panel']}):json(401,{state:'sign-in'});
+    if (req.url==='/profile/access') {
+      if (!PEOPLE[who]) return json(401,{state:'sign-in'});
+      if (state.reauthorize.has(who)) return json(200,{capabilities:[],reauthorizeRequired:true});
+      return json(200,{capabilities:state.denied.has(who)?[]:['app:panel']});
+    }
     if (req.url==='/profile/sign-in') {res.writeHead(200,{'content-type':'text/html'});return res.end('biz sign-in');}
     json(200,{ext:true,url:req.url,user:req.headers['remote-user']||null});
   });

@@ -189,7 +189,8 @@ async function establishRemote() {
 }
 
 async function establish() {
-  client.writeState({ ...client.readState(), signedOut: false });
+  const saved = client.readState();
+  client.writeState({ ...saved, signedOut: false });
   if (remote) return establishRemote();
   // Managed (D115): straight to the Biz session; the local password is never read.
   const web = await webLogin();
@@ -207,7 +208,9 @@ async function establish() {
     }),
     loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
     openBrowser,
-  });
+  // Signing in again from a denied, revoked or expired session is a new login (another account, or
+  // renewed consent): the previous Biz session is revoked first and never reused.
+  }, { reauthorize: ["no-access", "revoked", "expired"].includes(saved.state) });
   return { result: biz };
 }
 
