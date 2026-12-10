@@ -154,8 +154,9 @@ const WRITE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_TRUNC | (fs.constants
 // `maxBatchChars` only exists so tests can force several index batches with few files.
 function redactStagedMemoryLogs(env = process.env, {maxBatchChars} = {}) {
   // -z: without it Git quotes and escapes non-ASCII paths (a bot named with an accent),
-  // which then never match the memory-log filter.
-  const staged = git(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR']);
+  // which then never match the memory-log filter. T (type change) covers a log that was a
+  // symlink and is now a regular file; the index mode check below still skips the reverse.
+  const staged = git(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRT']);
   const candidates = staged.split('\0').filter(Boolean).filter(isMemoryLogFile);
   const regular = stagedRegularFiles(candidates, maxBatchChars);
   const touched = [];

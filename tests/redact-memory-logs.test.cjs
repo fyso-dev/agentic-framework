@@ -74,6 +74,26 @@ test('never follows a memory log staged as a symlink, leaving its target intact'
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('redacts a log that was committed as a symlink and is now staged as a regular file',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
+      fs.symlinkSync('elsewhere.md',path.join(root,file));
+      execFileSync('git',['add','--',file],{cwd:root,stdio:'pipe'});
+      execFileSync('git',['commit','-qm','symlink log'],{cwd:root,stdio:'pipe',env:gitEnv});
+      fs.unlinkSync(path.join(root,file));
+      fs.writeFileSync(path.join(root,file),`ran it from ${os.homedir()}/project\n`);
+      execFileSync('git',['add','--',file],{cwd:root,stdio:'pipe'});
+      assert.equal(execFileSync('git',['diff','--cached','--name-status'],{cwd:root,encoding:'utf8'}).trim(),`T\t${file}`);
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      assert.ok(fs.readFileSync(path.join(root,file),'utf8').includes('${HOME}/project'));
+      assert.equal(checkPaths([file]),0);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('redacts the log of a bot whose name Git would quote without -z',()=>{
   const root=fixture();
   try{
