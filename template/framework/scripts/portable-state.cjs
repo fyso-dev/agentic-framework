@@ -1,7 +1,8 @@
 // Normalize known host paths only in the VERSIONED copy, never in live OMB data.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-// Host paths that are neither FYSO_ROOT nor a known home (another account, temp dirs, Homebrew)
-// still get a stable marker, so nothing check-paths.cjs PATTERN rejects reaches the snapshot.
+// Memory logs only (`residual`): host paths that are neither FYSO_ROOT nor a known home (another
+// account, temp dirs, Homebrew) still get a stable marker, so nothing check-paths.cjs PATTERN rejects
+// reaches the snapshot. Never for team.yaml/skills: those values are applied back on restore.
 const RESIDUAL=[
   [/(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/[A-Z]\//g,'${TMPDIR}/'],
   [/(?:\/private)?\/var\/folders\//g,'${TMPDIR}/'],
@@ -12,19 +13,23 @@ const RESIDUAL=[
   [/C:\\Users\\[^\\\s"'<>|]*/g,'${HOME}'],
 ];
 // Confined processes run with HOME inside the project, so also normalize the account's real home.
-function portable(text,root,home) {
+function portable(text,root,home,{residual=false}={}) {
   if(root)text=text.replaceAll(root,'${FYSO_ROOT}');
   const homes=[...new Set([home,os.userInfo().homedir].filter(h=>h&&h!=='/'))].sort((a,b)=>b.length-a.length);
   for(const h of homes)text=text.replaceAll(h,'${HOME}');
-  for(const [pattern,marker] of RESIDUAL)text=text.replace(pattern,marker);
+  // Repeat until stable: replacing an outer home can leave a nested one (a home under a home) behind.
+  for(let before=null;residual&&before!==text;) {
+    before=text;
+    for(const [pattern,marker] of RESIDUAL)text=text.replace(pattern,marker);
+  }
   return text;
 }
 if(require.main===module) {
-  const base=process.argv[2];
+  const [base,flag]=process.argv.slice(2),residual=flag==='--residual';
   for(const file of fs.globSync('**/*',{cwd:base})) {
     if(!/\.(md|ya?ml|json)$/.test(file))continue;
     const name=path.join(base,file);
-    if(fs.lstatSync(name).isFile())fs.writeFileSync(name,portable(fs.readFileSync(name,'utf8'),process.env.FYSO_ROOT,process.env.HOME));
+    if(fs.lstatSync(name).isFile())fs.writeFileSync(name,portable(fs.readFileSync(name,'utf8'),process.env.FYSO_ROOT,process.env.HOME,{residual}));
   }
 }
 module.exports={portable};

@@ -33,8 +33,9 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     `cache ${V}/ab/cd1234_xyz/T/fyso/run.log`,
     `brew ${'/' + 'opt/homebrew'}/bin/node`,
     `win C:\\Users\\otro\\Fyso\\demo`,
+    `nested ${H}/build${H}/app/data`,
   ].join('\n');
-  const out = portable(log, '/nowhere/root', '/nowhere/home');
+  const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
   assert.doesNotMatch(out, new RegExp(PATTERN));
   assert.equal(out, [
     'opened ${HOME}/Fyso/demo/state/x.md',
@@ -43,10 +44,16 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'cache ${TMPDIR}/fyso/run.log',
     'brew ${HOMEBREW_PREFIX}/bin/node',
     'win ${HOME}\\Fyso\\demo',
+    'nested ${HOME}${HOME}/data',
   ].join('\n'));
+});
+
+test('residual markers stay off unless requested (team.yaml values are applied on restore)', () => {
+  const brew = '/' + 'opt/homebrew/var/bot-project';
+  assert.equal(portable(`cwd: ${brew}`, '/nowhere/root', '/nowhere/home'), `cwd: ${brew}`);
 });
 
 test('known root and home still win over the residual markers', () => {
   const root = '/' + 'Users/otro/Fyso/demo';
-  assert.equal(portable(`${root}/state ${'/' + 'Users/otro'}/notes`, root, '/' + 'Users/otro'), '${FYSO_ROOT}/state ${HOME}/notes');
+  assert.equal(portable(`${root}/state ${'/' + 'Users/otro'}/notes`, root, '/' + 'Users/otro', { residual: true }), '${FYSO_ROOT}/state ${HOME}/notes');
 });

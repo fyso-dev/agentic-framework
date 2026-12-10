@@ -90,7 +90,8 @@ skill.write_text('Root: '+os.environ['FYSO_ROOT']+'\\nHome: '+os.environ['HOME']
             library.mkdir(parents=True)
             (library / "index.js").write_text("module.exports={parse:()=>({})};\n")
             # Split so this file passes check-paths itself.
-            foreign = ["/" + "Users/otro/x", "/" + "home/otro/x", "/" + "private/tmp/x", "/" + "var/folders/ab/cd/T/x"]
+            foreign = ["/" + "Users/otro/x", "/" + "home/otro/x", "/" + "private/tmp/x", "/" + "var/folders/ab/cd/T/x",
+                       "/" + "home/build" + "/" + "home/app/data"]
             log = root / ".data/omb/workspaces/bot-1/memory/log/2026-12-09.md"
             log.parent.mkdir(parents=True)
             log.write_text("\n".join(foreign) + "\n")
