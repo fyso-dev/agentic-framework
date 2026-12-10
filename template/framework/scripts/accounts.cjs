@@ -202,11 +202,28 @@ function pick(accounts, engine, state) {
 const STATE_TTL_MS = 5 * 60 * 1000;
 const GET_TIMEOUT_MS = 10000;
 
-/** OMB instance id -> account id: `acct-<id>` -> `<id>`, `claude`/`codex` -> `<engine>-default`. */
-function instanceToAccount(instanceId) {
-  if (typeof instanceId !== 'string') return null;
-  if (instanceId.startsWith('acct-')) return instanceId.slice(5);
-  return ENGINES.includes(instanceId) ? `${instanceId}-default` : null;
+/**
+ * Instance mapping for a project's data dir. OMB generates instance ids (`claude-<uuid>`), so
+ * `${dataDir}/accounts/instances.json` ({"<accountId>": "<instanceId>"}, written by sync) is
+ * looked up in reverse first; then `claude` -> `claude-default`, `codex` -> `codex-default`.
+ * Anything else, or a missing/invalid file, maps to null.
+ *
+ * @param {string} dataDir
+ * @returns {{accountOf: (instanceId: string) => string|null}}
+ */
+function instanceMap(dataDir) {
+  const byInstance = new Map();
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(dataDir, 'accounts', 'instances.json'), 'utf8'));
+    if (isObj(m)) for (const [acct, inst] of Object.entries(m)) if (typeof inst === 'string') byInstance.set(inst, acct);
+  } catch { /* missing or invalid: defaults only */ }
+  return {
+    accountOf(instanceId) {
+      if (typeof instanceId !== 'string') return null;
+      if (byInstance.has(instanceId)) return byInstance.get(instanceId);
+      return ENGINES.includes(instanceId) ? `${instanceId}-default` : null;
+    },
+  };
 }
 
 function statePath(dataDir) { return path.join(dataDir, 'accounts', 'state.json'); }
@@ -219,7 +236,7 @@ function readPrevious(dataDir) {
 }
 
 /** Sum of this month's OMB ledger cost per account id (reported, else estimated); unknown stays absent. */
-function monthlyCosts(dataDir, root, now) {
+function monthlyCosts(dataDir, root, now, map) {
   const obs = require('./observability.cjs');
   const month = now.toISOString().slice(0, 7), rows = [];
   let text = '';
@@ -227,7 +244,7 @@ function monthlyCosts(dataDir, root, now) {
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     try {
-      const r = JSON.parse(line), id = instanceToAccount(r.instanceId);
+      const r = JSON.parse(line), id = map.accountOf(r.instanceId);
       if (!id || typeof r.at !== 'string' || r.at.slice(0, 7) !== month || Date.parse(r.at) > now.getTime()) continue;
       const n = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
       rows.push({id, model: r.model, input: n(r.input), output: n(r.output), cachedInput: n(r.cachedInput), costUsd: n(r.costUsd)});
@@ -267,14 +284,13 @@ async function defaultGet(env, p) {
 async function readState({env = {}, accounts = [], now = new Date(), get, dataDir, root = dataDir} = {}) {
   const at = new Date(now), prev = readPrevious(dataDir);
   const ids = accounts.map(a => a.id);
-  if (prev && at - Date.parse(prev.checkedAt) < STATE_TTL_MS && at - Date.parse(prev.checkedAt) >= 0) {
+  if (prev && !prev.stale && at - Date.parse(prev.checkedAt) < STATE_TTL_MS && at - Date.parse(prev.checkedAt) >= 0) {
     const usage = {};
     for (const id of ids) usage[id] = prev.usage[id] || {signedIn: true, held: false, monthUsd: null};
     const out = {checkedAt: prev.checkedAt, usage, ...derive(accounts, usage)};
-    if (prev.stale) out.stale = true;
     return out;
   }
-  const costs = monthlyCosts(dataDir, root, at);
+  const map = instanceMap(dataDir), costs = monthlyCosts(dataDir, root, at, map);
   const usage = {};
   for (const id of ids) usage[id] = {signedIn: true, held: false, monthUsd: costs[id] ?? null};
   let stale = false;
@@ -282,14 +298,14 @@ async function readState({env = {}, accounts = [], now = new Date(), get, dataDi
     const report = await (get || (p => defaultGet(env, p)))('/api/plan-usage');
     const rows = require('./observability.cjs').normalizePlanUsage(report);
     for (const p of report.providers) {
-      const id = p && instanceToAccount(p.id);
+      const id = p && map.accountOf(p.id);
       if (!id || !usage[id]) continue;
       const limited = p.ok === false && typeof p.error === 'string' && /limit/i.test(p.error);
       usage[id].signedIn = p.ok !== false || limited;
       if (limited) usage[id].held = true;
     }
     for (const r of rows) {
-      const id = instanceToAccount(r.instanceId);
+      const id = map.accountOf(r.instanceId);
       if (!id || !usage[id] || r.usedPercent === null) continue;
       usage[id][r.window] = {usedPercent: r.usedPercent, resetsAt: r.resetsAt};
       if (r.usedPercent >= 100) usage[id].held = true;
@@ -310,4 +326,4 @@ function writeState(dataDir, state) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = {load, order, pick, ID, readState, writeState};
+module.exports = {load, order, pick, ID, readState, writeState, instanceMap};
