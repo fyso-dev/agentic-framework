@@ -32,7 +32,9 @@ function saveMemory(env) {
     }
     console.log(`memory saved: ${bot.name}`);
   }
-  node(['framework/scripts/portable-state.cjs', 'state/memory']);
+  // Scan the copied memory before path normalization can conceal a credential label.
+  run('gitleaks', ['dir', '--no-banner', '--redact', 'state/memory'], {out: 2});
+  node(['framework/scripts/portable-state.cjs', 'state/memory', '--residual']);
 }
 
 function commitSnapshot(env) {
