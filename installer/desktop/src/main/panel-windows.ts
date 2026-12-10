@@ -62,6 +62,7 @@ export class PanelWindows {
   readonly #preload: string;
   readonly #background: () => string;
   readonly #loopbackPage: (ok: boolean) => string;
+  readonly #retryBizSignIn: () => Promise<boolean>;
   readonly #resize = () => this.#fit();
 
   constructor(options: {
@@ -71,12 +72,15 @@ export class PanelWindows {
     preload: string;
     background: () => string;
     loopbackPage: (ok: boolean) => string;
+    /** The previous Fyso Business session could not be ended, so no sign-in started: whether to try again. */
+    retryBizSignIn: () => Promise<boolean>;
   }) {
     this.#window = options.window;
     this.#appTitle = options.appTitle;
     this.#preload = options.preload;
     this.#background = options.background;
     this.#loopbackPage = options.loopbackPage;
+    this.#retryBizSignIn = options.retryBizSignIn;
   }
 
   /** The environment the window shows now, or null while it shows the list. */
@@ -190,6 +194,7 @@ export class PanelWindows {
       return;
     }
     console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);
+    if (result === "logout-failed" && await this.#retryBizSignIn()) await this.#resumeBizSignIn(view, target);
   }
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */

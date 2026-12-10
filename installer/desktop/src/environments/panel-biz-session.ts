@@ -24,7 +24,9 @@ export type BizPanelSession =
   /** The extension answered something unexpected, or the callback refused the code. */
   | "failed"
   /** The panel did not answer. */
-  | "unreachable";
+  | "unreachable"
+  /** A new sign-in needed the previous session ended, and the extension did not confirm it: nothing started. */
+  | "logout-failed";
 
 export type LoopbackListener = {
   readonly redirectUri: string;
@@ -158,8 +160,10 @@ export async function bizPanelSession(
     const renew = !!access && ok(access.status) && json(access.body)?.reauthorizeRequired === true;
     if (!reauthorize && !renew) return "already";
     // A new sign-in never keeps the previous identity: the callback refuses another subject while
-    // the old session is there, and a denied account must not outlive the switch (D115).
-    await deps.request(`${origin}/api/ext/biz/profile/logout`, "POST").catch(() => null);
+    // the old session is there, and a denied account must not outlive the switch (D115). Only a
+    // confirmed logout lets the new sign-in start: otherwise no browser opens and the person retries.
+    const logout = await deps.request(`${origin}/api/ext/biz/profile/logout`, "POST").catch(() => null);
+    if (!logout || !ok(logout.status) || connected(await readStatus())) return "logout-failed";
   } else if (!reauthorize) {
     // The grant the person gave in the create's browser tab, left for the extension: no browser now.
     const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);

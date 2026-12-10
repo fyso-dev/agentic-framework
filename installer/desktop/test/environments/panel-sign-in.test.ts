@@ -88,7 +88,7 @@ test("the mode comes from the gateway; an older gateway is local; anything unexp
   assert.equal(at[0], `${PANEL}/.well-known/fyso-auth`);
   assert.equal(await authMode(PANEL, reply(200, '{"version":1,"mode":"local"}')), "local");
   assert.equal(await authMode(PANEL, reply(404)), "local", "pre-D115 gateways only have the local login");
-  for (const answer of [reply(200, '{"mode":"admin"}'), reply(200, "<html>"), reply(500), reply(302), reply(0)]) {
+  for (const answer of [reply(200, '{"mode":"admin"}'), reply(200, "not json"), reply(200, "<div>"), reply(500), reply(401), reply(302), reply(0)]) {
     assert.equal(await authMode(PANEL, answer), null);
   }
   assert.equal(await authMode(PANEL, async () => Promise.reject(new Error("down"))), null);
@@ -96,6 +96,35 @@ test("the mode comes from the gateway; an older gateway is local; anything unexp
   assert.equal(await signInToPanel(PANEL, "admin", d), "unreachable");
   assert.deepEqual(d.logins, []);
   assert.equal(d.reads, 0);
+});
+
+test("a pre-D115 gateway behind the web login is local: signed out (redirected to the login) or signed in (the panel's HTML)", async () => {
+  const LOGIN = "http://auth.demo-8500.localhost:8500/login?redirect_uri=x";
+  const landing = (status: number, url: string) => async () => ({ status, url });
+  // Signed out: Tinyauth redirects the unknown route to the web login (some clients see the redirect as status 0).
+  for (const status of [302, 303, 307, 0]) {
+    assert.equal(await authMode(PANEL, async () => ({ status, body: "" }), landing(200, LOGIN)), "local", String(status));
+  }
+  const signedOut = deps({ read: async () => ({ status: 302, body: "" }), check: landing(200, LOGIN) });
+  assert.equal(await signInToPanel(PANEL, "admin", signedOut), "signed-in");
+  assert.equal(signedOut.logins.length, 1);
+  // Signed in: the panel's SPA answers the route with its HTML; the session is used as it is.
+  for (const body of ["<!doctype html><html><head>", "\n<!DOCTYPE HTML>\n<html lang=\"es\">", "<html lang=\"es\">"]) {
+    assert.equal(await authMode(PANEL, async () => ({ status: 200, body })), "local", body);
+  }
+  const signedIn = deps({ read: async () => ({ status: 200, body: "<!doctype html><html></html>" }), check: landing(200, `${PANEL}/`) });
+  assert.equal(await signInToPanel(PANEL, "admin", signedIn), "already");
+  assert.equal(signedIn.reads, 0);
+  // Anything else is still not a mode: a redirect elsewhere, a failed landing, a client that cannot follow, no answer.
+  for (const check of [landing(200, "https://evil.example/login"), landing(200, `${PANEL}/login`), landing(200, "http://auth.demo-8500.localhost:8500/"),
+    landing(500, LOGIN), landing(0, LOGIN), async () => Promise.reject(new Error("down"))]) {
+    assert.equal(await authMode(PANEL, async () => ({ status: 302, body: "" }), check), null);
+  }
+  assert.equal(await authMode(PANEL, async () => ({ status: 302, body: "" })), null, "no way to follow");
+  assert.equal(await authMode("http://127.0.0.1:8500", async () => ({ status: 302, body: "" }), landing(200, LOGIN)), null, "no web login next to it");
+  const down = deps({ read: async () => ({ status: 0, body: "" }), check: async () => Promise.reject(new Error("down")) });
+  assert.equal(await signInToPanel(PANEL, "admin", down), "unreachable");
+  assert.equal(down.reads, 0);
 });
 
 test("a local gateway that reports its mode still signs in with the stored password (regression)", async () => {

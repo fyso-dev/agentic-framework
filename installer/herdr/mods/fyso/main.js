@@ -561,7 +561,7 @@ export default class Fyso extends View {
       entry.signingIn = false;
       entry.until = 0;
       if (!["already", "claimed", "signed-in", "unsupported"].includes(answer.result)) {
-        entry.failed = { refused: "signin.refused", "no-password": "signin.noPassword", "ssh-unavailable": "signin.sshUnavailable" }[answer.result] ?? "signin.failed";
+        entry.failed = { refused: "signin.refused", "no-password": "signin.noPassword", "ssh-unavailable": "signin.sshUnavailable", "logout-failed": "signin.logoutFailed" }[answer.result] ?? "signin.failed";
       }
       entry.value = answer.state ? answer : { state: "signed-out" };
       if (answer.state) entry.until = Date.now() + ACCESS_MS;
@@ -1826,6 +1826,8 @@ export default class Fyso extends View {
         .child(h_flex().gap(8)
           .child(button(t, "access-retry", { label: this.t("access.retry"), variant: "secondary", onClick: (_e, cx) => { if (entry) entry.until = 0; cx.notify(); } }))
           .child(button(t, "access-switch", { label: this.t("account.switch"), variant: "ghost", onClick: (_e, cx) => this.signOut(cx, project, (cx) => this.signIn(cx, project)) })));
+      // A new sign-in that could not end the previous session started nothing: say so; "Switch account" retries it.
+      if (entry?.failed === "signin.logoutFailed") panel.child(div().text_size(12).text_color(t.blocked).child(this.t(entry.failed)));
     } else {
       panel.child(div().text_size(18).font_semibold().text_color(t.foreground).child(this.t("signin.title", { name: project.name })))
         .child(div().text_size(13).text_color(t.muted).child(this.t("signin.body")));

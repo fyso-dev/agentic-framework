@@ -123,7 +123,12 @@ signing in (`installer/desktop/src/environments/panel-sign-in.ts`, shared by bot
 local password is never read and no local login is posted, not even silently on expiry; the
 client goes straight to the Biz session (claim of the creation grant, or the browser hand-off),
 and the panel window shows the extension's sign-in page when there is none. A gateway older than
-D115 answers 404 and is treated as local. Any other answer signs nobody in.
+D115 has no route there, so the path falls through to the web login: 404, a redirect that ends on
+`auth.<domain>/login` (signed out) or the panel's own HTML (signed in). Those are treated as
+local. Any other answer signs nobody in. Signing in again with another account (or renewed
+consent) first ends the previous Biz session; only a confirmed logout (2xx, and the status no
+longer connected) lets the browser hand-off start. Otherwise nothing opens and the client offers
+to retry.
 
 **The extension's session.** Its cookie must cover every host of the environment
 (`Domain=<web_domain>`, as the web login's), so OpenMausBot, Dagu and extension apps get the same

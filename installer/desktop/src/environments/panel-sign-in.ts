@@ -37,11 +37,18 @@ export type SignInDeps = {
   readonly read: (url: string) => Promise<{ readonly status: number; readonly body: string }>;
 };
 
+/** A page, not the gateway's JSON: the panel's own HTML. */
+const htmlPage = (body: string) => /^\s*(<!doctype html|<html[\s>])/i.test(body);
+
 /**
- * The environment's authority, as its gateway reports it (D115). A gateway older than D115 answers
- * 404 and has only the local login. Anything else unexpected is not a mode: null, and nothing signs in.
+ * The environment's authority, as its gateway reports it (D115). A gateway older than D115 has only
+ * the local login and no route of its own here, so the path falls through to the web login: 404,
+ * a redirect that ends on the web login's page (signed out; `check` follows it), or the panel's own
+ * HTML (signed in). Anything else unexpected is not a mode: null, and nothing signs in.
  */
-export async function authMode(panelUrl: string, read: SignInDeps["read"]): Promise<AuthMode | null> {
+export async function authMode(
+  panelUrl: string, read: SignInDeps["read"], check?: SignInDeps["check"],
+): Promise<AuthMode | null> {
   let url: string;
   try {
     url = new URL("/.well-known/fyso-auth", panelUrl).href;
@@ -49,9 +56,22 @@ export async function authMode(panelUrl: string, read: SignInDeps["read"]): Prom
     return null;
   }
   const answer = await read(url).catch(() => null);
-  if (!answer || answer.status === 0) return null;
+  if (!answer) return null;
   if (answer.status === 404) return "local";
+  // A redirect (or the opaque answer a client gives for one): local only if it lands on the web login.
+  if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) {
+    const auth = authOrigin(panelUrl);
+    const landed = auth && check ? await check(url).catch(() => null) : null;
+    if (!landed || !ok(landed.status)) return null;
+    try {
+      const at = new URL(landed.url);
+      return at.origin === auth && at.pathname === "/login" ? "local" : null;
+    } catch {
+      return null;
+    }
+  }
   if (answer.status !== 200) return null;
+  if (htmlPage(answer.body)) return "local";
   try {
     const mode: unknown = (JSON.parse(answer.body) as { mode?: unknown }).mode;
     return mode === "local" || mode === "managed" ? mode : null;
@@ -110,7 +130,7 @@ function sameHost(a: string, b: string): boolean {
 
 export async function signInToPanel(panelUrl: string, user: string, deps: SignInDeps): Promise<PanelSignIn> {
   // The mode comes first: a managed environment must never be entered with the local password.
-  const mode = await authMode(panelUrl, deps.read);
+  const mode = await authMode(panelUrl, deps.read, deps.check);
   if (!mode) return "unreachable";
   if (mode === "managed") return "managed";
   const before = await deps.check(panelUrl).catch(() => null);
