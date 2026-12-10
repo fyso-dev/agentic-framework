@@ -26,13 +26,17 @@ node framework/scripts/render-team.cjs "$source_file" > "$rendered"
 omb() { openmausbot "$@" --port "$FYSO_OMB_PORT"; }
 case "$mode" in
   plan)  omb team apply "$rendered" --dry-run ;;
-  apply) omb team apply "$rendered" ;;
+  apply) omb team apply "$rendered"
+    # The team file names engines (claude/…); put the bots back on their accounts (no-op without project/accounts.yaml).
+    node framework/scripts/accounts-sync.cjs apply --quiet || true ;;
   check) omb team apply "$rendered" --check || { code=$?; [ $code -eq 6 ] && fail "bots differ from project/bots/team.yaml (run 'mise run bots:plan')"; exit $code; } ;;
   repair)  # used by up.sh on every start: never replays the whole declaration
     out="$FYSO_DATA/team-repair"
-    node framework/scripts/team-models.cjs runtime "$rendered" "$out" >&2 || exit 0
-    for f in "$out/models.yaml"; do
-      [ ! -f "$f" ] || omb team apply "$f"
-    done ;;
+    if node framework/scripts/team-models.cjs runtime "$rendered" "$out" >&2; then
+      for f in "$out/models.yaml"; do
+        [ ! -f "$f" ] || omb team apply "$f"
+      done
+    fi
+    node framework/scripts/accounts-sync.cjs apply --quiet >&2 || true ;;
   *) fail "usage: bots.sh <plan|apply|check|repair>" ;;
 esac

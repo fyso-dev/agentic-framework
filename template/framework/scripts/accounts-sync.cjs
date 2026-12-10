@@ -1,0 +1,433 @@
+// Apply the account pool (project/accounts.yaml) to this project's OpenMausBot: one instance per
+// account, named `acct-<id>`, and for every bot on a pooled engine its primary instance (first
+// eligible account) and `fallback` (the rest of the pool, then entries a person set by hand).
+// `<engine>-default` is OpenMausBot's own `claude`/`codex` instance: never created or removed here.
+//
+//   node accounts-sync.cjs plan            show what would change (writes nothing)
+//   node accounts-sync.cjs apply [--quiet] apply it; a busy bot is left for the next run
+//   node accounts-sync.cjs status          the order and usage of every account (never a secret)
+//   node accounts-sync.cjs login <id>      sign in a login account with the engine's own CLI
+// Without project/accounts.yaml every command is a no-op.
+'use strict';
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const {execFileSync, spawnSync} = require('node:child_process');
+const pool_ = require('./accounts.cjs');
+const {materialize, forget, accountDir, findCli, isDefault} = require('./account-env.cjs');
+
+const ENGINES = ['claude', 'codex'];
+const DRIVER_ENGINE = {claudeAgent: 'claude', codex: 'codex'};
+const OWN_NAME = /^acct-([a-z][a-z0-9-]{1,30})$/;
+const MAX_FALLBACK = 5;   // OpenMausBot refuses a longer fallback list
+const LOCK_STALE_MS = 10 * 60 * 1000;
+
+const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+
+/** Why an account cannot back an OpenMausBot instance in 0.1.141, or null. */
+function unsupported(a) {
+  // OpenMausBot's only added Codex account is a ChatGPT plan it signs in itself; there is no
+  // instance that runs Codex with an API key, so those accounts serve workflow steps only.
+  if (a.engine === 'codex' && a.credential.type === 'secret') return 'Codex API keys cannot back an OpenMausBot bot (workflow steps only)';
+  return null;
+}
+
+/**
+ * Match accounts to OpenMausBot instances. Pure.
+ *
+ * @param {Account[]} accounts  load() result
+ * @param {Object<string, string>} map  `${FYSO_DATA}/accounts/instances.json` {accountId: instanceId}
+ * @param {{instanceId: string, displayName?: string, driverKind?: string}[]} instances  GET /api/instances
+ * @returns {{map: Object<string,string>, pool: Pool, create: Account[], skip: {account: Account, reason: string}[],
+ *   withdrawn: {id: string, instanceId: string}[]}}
+ *   Pool = {instanceOf: {accountId: instanceId}, accountOf: {instanceId: accountId}, engineOf: {instanceId: engine}}:
+ *   every instance the pool owns (withdrawn ones included, so routing moves bots off them).
+ *   Map entries whose instance is gone are dropped; a lost map is rebuilt from `acct-<id>` names.
+ */
+function reconcile(accounts, map, instances) {
+  const byId = new Map(instances.map(i => [i.instanceId, i]));
+  const engineOfInstance = id => DRIVER_ENGINE[byId.get(id)?.driverKind];
+  const next = {};
+  for (const [id, inst] of Object.entries(isObj(map) ? map : {})) if (typeof inst === 'string' && engineOfInstance(inst)) next[id] = inst;
+  const taken = new Set(Object.values(next));
+  for (const i of instances) {
+    const m = OWN_NAME.exec(i.displayName || '');
+    if (!m || !DRIVER_ENGINE[i.driverKind] || taken.has(i.instanceId) || next[m[1]]) continue;
+    next[m[1]] = i.instanceId;
+    taken.add(i.instanceId);
+  }
+  const pool = {instanceOf: {}, accountOf: {}, engineOf: {}};
+  for (const e of ENGINES) { pool.engineOf[e] = e; pool.accountOf[e] = `${e}-default`; }
+  const known = new Set(accounts.map(a => a.id)), create = [], skip = [], withdrawn = [];
+  for (const [id, inst] of Object.entries(next)) {
+    const a = accounts.find(x => x.id === id);
+    if (a && engineOfInstance(inst) !== a.engine) { delete next[id]; continue; }   // a name reused by another engine
+    pool.engineOf[inst] = engineOfInstance(inst);
+    pool.accountOf[inst] = id;
+    if (!known.has(id)) withdrawn.push({id, instanceId: inst});
+  }
+  for (const a of accounts) {
+    if (isDefault(a)) { pool.instanceOf[a.id] = a.engine; continue; }
+    const reason = unsupported(a);
+    if (reason) skip.push({account: a, reason});
+    else if (next[a.id]) pool.instanceOf[a.id] = next[a.id];
+    else create.push(a);
+  }
+  return {map: next, pool, create, skip, withdrawn};
+}
+
+const entry = f => ({instanceId: f.instanceId, model: f.model});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Where each bot on a pooled engine should run. Pure.
+ *
+ * @param {{id: string, name: string, modelSelection: {instanceId: string, model: string, effort?: string, variant?: string},
+ *   fallback?: {instanceId: string, model: string}[]}[]} bots  GET /api/bots
+ * @param {Account[]} accounts
+ * @param {{usage: object}} state  readState() result
+ * @param {Pool} [pool]  reconcile().pool; default: only the engines' own instances
+ * @returns {{changes: {bot: string, id: string, from: string, primary: {instanceId, model},
+ *   fallback: {instanceId, model}[], dropped: {instanceId, model}[], body: object}[]}}
+ *   `body` is the PATCH /api/bots/:id body: only `modelSelection` and/or `fallback`, whichever changed.
+ *   Pool entries come first in `fallback`; entries the pool does not own follow; past 5, `dropped`.
+ */
+function routing(bots, accounts, state, pool) {
+  pool = pool || {instanceOf: Object.fromEntries(ENGINES.map(e => [`${e}-default`, e])), accountOf: {}, engineOf: Object.fromEntries(ENGINES.map(e => [e, e]))};
+  const chain = {};
+  for (const engine of ENGINES) {
+    const r = pool_.order(accounts, engine, state);
+    let ids = r.eligible.map(a => pool.instanceOf[a.id]).filter(Boolean);
+    if (!r.eligible.length && r.fallback && pool.instanceOf[r.fallback.id]) ids = [pool.instanceOf[r.fallback.id]];
+    chain[engine] = ids;
+  }
+  const changes = [];
+  for (const b of bots || []) {
+    const sel = b.modelSelection;
+    if (!sel || !sel.model || !pool.engineOf[sel.instanceId]) continue;
+    const engine = pool.engineOf[sel.instanceId], ids = chain[engine];
+    if (!ids || !ids.length) continue;
+    // Owned: any acct instance, and this engine's own instance; another engine's own instance was set by hand.
+    const owned = id => pool.engineOf[id] && (!ENGINES.includes(id) || id === engine);
+    const pooled = ids.map(instanceId => ({instanceId, model: sel.model}));
+    const all = [...pooled.slice(1), ...(b.fallback || []).filter(f => !owned(f.instanceId)).map(entry)];
+    const fallback = all.slice(0, MAX_FALLBACK), dropped = all.slice(MAX_FALLBACK);
+    const primary = pooled[0], body = {};
+    if (sel.instanceId !== primary.instanceId) {
+      body.modelSelection = {instanceId: primary.instanceId, model: sel.model};
+      if (sel.effort !== undefined) body.modelSelection.effort = sel.effort;
+      if (sel.variant !== undefined) body.modelSelection.variant = sel.variant;
+    }
+    if (!same((b.fallback || []).map(entry), fallback)) body.fallback = fallback;
+    if (!Object.keys(body).length) continue;
+    changes.push({bot: b.name, id: b.id, from: sel.instanceId, primary, fallback, dropped, body});
+  }
+  return {changes};
+}
+
+/** One line per bot change and per dropped fallback entry. */
+function planLines({changes = []}, pool = {accountOf: {}}) {
+  const label = id => (pool.accountOf && pool.accountOf[id]) || (ENGINES.includes(id) ? `${id}-default` : id);
+  const fb = (f, c) => (pool.engineOf && pool.engineOf[f.instanceId]) || f.instanceId === c.primary.instanceId ? label(f.instanceId) : `${f.instanceId}/${f.model}`;
+  const lines = [];
+  for (const c of changes) {
+    const head = c.from === c.primary.instanceId ? `stays on ${label(c.from)}` : `${label(c.from)} -> ${label(c.primary.instanceId)}`;
+    lines.push(`bot "${c.bot}": ${head} (${c.primary.model}); fallback: ${c.fallback.map(f => fb(f, c)).join(', ') || 'none'}`);
+    for (const d of c.dropped) lines.push(`bot "${c.bot}": drops fallback ${d.instanceId}/${d.model} (OpenMausBot keeps at most ${MAX_FALLBACK})`);
+  }
+  return lines;
+}
+
+// ---- runtime ----
+
+function readJson(file) { try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return isObj(v) ? v : {}; } catch { return {}; } }
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), {recursive: true, mode: 0o700});
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', {mode: 0o600});
+  fs.renameSync(tmp, file);
+}
+const mapFile = dataDir => path.join(dataDir, 'accounts', 'instances.json');
+const cliFile = dataDir => path.join(dataDir, 'accounts', 'cli.json');   // {instanceId: wrapper set by us}
+
+/** Secrets of secrets.enc.yaml, decrypted on demand with sops like lib.sh `project_secret`. */
+function sopsSecrets(root, env = process.env) {
+  const file = path.join(root, 'secrets.enc.yaml'), cache = new Map();
+  let names = null;
+  // A missing file holds no secrets; an unreadable one throws, so Biz accounts never look withdrawn by mistake.
+  const list = () => {
+    if (names) return names;
+    if (!fs.existsSync(file)) return (names = []);
+    const doc = require('./which.cjs').yaml().parse(fs.readFileSync(file, 'utf8')) || {};
+    return (names = Object.keys(doc).filter(k => k !== 'sops'));
+  };
+  return {
+    names: list,
+    get(name) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !list().includes(name)) return undefined;
+      if (!cache.has(name)) {
+        const key = env.MISE_SOPS_AGE_KEY_FILE || env.SOPS_AGE_KEY_FILE || path.join(os.homedir(), '.config', 'mise', 'age.txt');
+        // stderr is dropped: the value never reaches a log through an error.
+        cache.set(name, execFileSync('sops', ['decrypt', '--extract', `["${name}"]`, file],
+          {cwd: root, env: {...env, SOPS_AGE_KEY_FILE: key}, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000}));
+      }
+      return cache.get(name);
+    },
+  };
+}
+
+function client(port) {
+  const call = async (method, p, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}${p}`, {
+      method, headers: body === undefined ? {} : {'content-type': 'application/json'},
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000),
+    });
+    let data = null;
+    try { data = await res.json(); } catch { /* empty */ }
+    return {status: res.status, ok: res.ok, data};
+  };
+  return {
+    call,
+    async get(p) {
+      const r = await call('GET', p);
+      if (!r.ok) throw new Error(`OpenMausBot ${p.split('?')[0]}: HTTP ${r.status}`);
+      return r.data;
+    },
+  };
+}
+const why = r => `HTTP ${r.status}${r.data && typeof r.data.error === 'string' ? `: ${r.data.error.slice(0, 200)}` : ''}`;
+
+/**
+ * Plan usage does not report every instance (an added ChatGPT account is missing until it is used):
+ * an instance OpenMausBot itself reports as not signed in makes its account signed out. Updates
+ * `state.usage`, `state.order` and `state.alerts` in place.
+ */
+function signedOutInstances(state, accounts, pool, instances) {
+  const byId = new Map(instances.map(i => [i.instanceId, i]));
+  let changed = false;
+  for (const a of accounts) {
+    const i = byId.get(pool.instanceOf[a.id]), u = state.usage[a.id];
+    if (!i || !u || !i.snapshot || i.snapshot.authenticated !== false || u.signedIn === false) continue;
+    u.signedIn = false;
+    changed = true;
+  }
+  if (!changed) return;
+  state.alerts = [];
+  for (const engine of ENGINES) {
+    const r = pool_.order(accounts, engine, state);
+    state.order[engine] = r.eligible.map(a => a.id);
+    state.alerts.push(...r.alerts);
+  }
+}
+
+/**
+ * Plan or apply the pool against OpenMausBot.
+ *
+ * @param {{mode: 'plan'|'apply', root: string, dataDir: string, port: number|string,
+ *   secrets?: {get, names}, cli?: {claude?: string, codex?: string}, now?: Date}} o
+ * @returns {Promise<{lines: string[], notes: string[], errors: string[], pending: string[], noop?: true}>}
+ *   `lines`: what changed (or would); `notes`: accounts the pool cannot use for bots. Lines, notes
+ *   and errors carry ids, names and HTTP statuses only, never a credential.
+ */
+async function sync(o) {
+  if (!fs.existsSync(path.join(o.root, 'project', 'accounts.yaml'))) return {noop: true, lines: ['no project/accounts.yaml: nothing to sync'], notes: [], errors: [], pending: []};
+  if (o.mode !== 'apply') return syncOnce(o);
+  // One apply at a time (bots:apply, up and the watcher may overlap): two would create an instance twice.
+  const lock = path.join(o.dataDir, 'accounts', 'sync.lock');
+  fs.mkdirSync(path.dirname(lock), {recursive: true, mode: 0o700});
+  try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, {force: true}); } catch { /* no lock */ }
+  try { fs.writeFileSync(lock, String(process.pid), {flag: 'wx', mode: 0o600}); }
+  catch { return {lines: ['accounts: another sync is running; skipped'], notes: [], errors: [], pending: []}; }
+  try { return await syncOnce(o); } finally { fs.rmSync(lock, {force: true}); }
+}
+
+async function syncOnce({mode = 'plan', root, dataDir, port, secrets, cli = {}, now = new Date()}) {
+  const apply = mode === 'apply', omb = client(port), lines = [], errors = [], pending = [];
+  const {accounts, errors: loadErrors} = pool_.load({root, secrets});
+  errors.push(...loadErrors);
+  const instances = (await omb.get('/api/instances')).instances || [];
+  const r = reconcile(accounts, readJson(mapFile(dataDir)), instances), {pool} = r;
+  const map = r.map, cliSet = readJson(cliFile(dataDir));
+  const saveMap = () => writeJson(mapFile(dataDir), map);
+  if (apply && !same(map, readJson(mapFile(dataDir)))) saveMap();
+  const own = (id, inst, engine) => { pool.instanceOf[id] = inst; pool.accountOf[inst] = id; pool.engineOf[inst] = engine; };
+
+  const notes = r.skip.map(s => `skip ${s.account.id}: ${s.reason}`);
+  for (const a of r.create) {
+    const kind = a.credential.type === 'secret' ? 'secret' : 'login';
+    if (!apply) { own(a.id, `acct-${a.id}`, a.engine); lines.push(`create instance acct-${a.id} (${a.engine}, ${kind})`); continue; }
+    try {
+      materialize(a, {dataDir, secrets});
+      const res = a.engine === 'claude'
+        ? await omb.call('POST', '/api/instances/claude-accounts', {displayName: `acct-${a.id}`, configDir: accountDir(dataDir, a.id)})
+        : await omb.call('POST', '/api/instances/chatgpt-accounts', {displayName: `acct-${a.id}`});
+      if (res.status === 409) { pending.push(a.id); lines.push(`create instance acct-${a.id}: pending (busy), retried next run`); continue; }
+      if (!res.ok || !res.data || typeof res.data.instanceId !== 'string') { errors.push(`create instance acct-${a.id}: ${why(res)}`); continue; }
+      map[a.id] = res.data.instanceId;
+      saveMap();
+      own(a.id, res.data.instanceId, a.engine);
+      lines.push(`created instance acct-${a.id} (${a.engine}, ${kind})`);
+    } catch (e) { errors.push(e.message); }
+  }
+
+  // Secret Claude accounts run through their wrapper (OpenMausBot has no API for an instance's environment).
+  for (const a of accounts) {
+    const inst = pool.instanceOf[a.id];
+    if (isDefault(a) || !inst || (apply && !map[a.id])) continue;
+    const wrapped = a.engine === 'claude' && a.credential.type === 'secret';
+    if (!apply) { if (wrapped && !cliSet[inst]) lines.push(`set acct-${a.id} to run through its credential wrapper`); continue; }
+    try {
+      const real = wrapped ? cli.claude : undefined;
+      if (wrapped && !real) throw new Error(`account ${a.id}: the claude CLI was not found on PATH`);
+      const {bin} = materialize(a, {dataDir, secrets, cli: real});
+      if (!wrapped || cliSet[inst] === bin) continue;
+      const res = await omb.call('PATCH', `/api/instances/${encodeURIComponent(inst)}`, {cli: bin});
+      if (res.status === 409) { pending.push(a.id); delete pool.instanceOf[a.id]; lines.push(`acct-${a.id}: credential wrapper pending (busy), retried next run`); continue; }
+      if (!res.ok) { delete pool.instanceOf[a.id]; errors.push(`acct-${a.id}: setting its credential wrapper failed (${why(res)})`); continue; }
+      cliSet[inst] = bin;
+      writeJson(cliFile(dataDir), cliSet);
+      lines.push(`acct-${a.id} runs through its credential wrapper`);
+    } catch (e) {
+      // Not runnable now (secret unreadable, no CLI): keep bots off it this run.
+      if (!cliSet[inst]) delete pool.instanceOf[a.id];
+      errors.push(e.message);
+    }
+  }
+
+  const state = await pool_.readState({env: {FYSO_OMB_PORT: port}, accounts, now, get: p => omb.get(p), dataDir, root});
+  const fresh = apply && r.create.length ? (await omb.get('/api/instances')).instances || [] : instances;
+  signedOutInstances(state, accounts, pool, fresh);
+  if (apply) pool_.writeState(dataDir, state);
+  const bots = (await omb.get('/api/bots?messages=0')).bots || [];
+  const {changes} = routing(bots, accounts, state, pool);
+  const described = planLines({changes}, pool);
+  if (!apply) lines.push(...described);
+  else {
+    for (const c of changes) {
+      const res = await omb.call('PATCH', `/api/bots/${encodeURIComponent(c.id)}`, c.body);
+      const text = planLines({changes: [c]}, pool);
+      if (res.status === 409) { pending.push(c.bot); lines.push(`bot "${c.bot}": pending (busy), retried next run`); }
+      else if (!res.ok) errors.push(`bot "${c.bot}": routing failed (${why(res)})`);
+      else lines.push(...text);
+    }
+  }
+
+  // A withdrawn account (removed, or frozen in Biz): bots were moved above; its instance goes once
+  // nothing uses it, and a secret account's directory with it. Skipped when loading had errors, so an
+  // unreadable secret never removes a working account.
+  for (const w of r.withdrawn) {
+    if (!apply) { lines.push(`remove instance acct-${w.id} (account withdrawn)`); continue; }
+    if (loadErrors.length) continue;
+    const res = await omb.call('DELETE', `/api/instances/${encodeURIComponent(w.instanceId)}`);
+    if (res.status === 409) { lines.push(`acct-${w.id}: withdrawn, still in use; removed on a later run`); continue; }
+    if (!res.ok && res.status !== 404) { errors.push(`remove instance acct-${w.id}: ${why(res)}`); continue; }
+    delete map[w.id];
+    saveMap();
+    if (cliSet[w.instanceId]) { delete cliSet[w.instanceId]; writeJson(cliFile(dataDir), cliSet); }
+    forget(dataDir, w.id);
+    lines.push(`removed instance acct-${w.id} (account withdrawn)`);
+  }
+  if (!lines.length) lines.push('accounts: no changes');
+  return {lines, notes, errors, pending};
+}
+
+// ---- status and login ----
+
+const pct = (u, w, cap) => {
+  const v = u && u[w] && typeof u[w].usedPercent === 'number' ? `${u[w].usedPercent}%` : '?';
+  return `${v}${cap !== undefined ? `/${cap}%` : ''}`;
+};
+
+async function status({root, dataDir, port, secrets}) {
+  if (!fs.existsSync(path.join(root, 'project', 'accounts.yaml'))) return ['no project/accounts.yaml: each engine uses its current login'];
+  const {accounts, errors} = pool_.load({root, secrets});
+  const omb = client(port);
+  const state = await pool_.readState({env: {FYSO_OMB_PORT: port}, accounts, dataDir, root, get: p => omb.get(p)});
+  const map = readJson(mapFile(dataDir)), lines = [];
+  for (const engine of ENGINES) {
+    const r = pool_.order(accounts, engine, state), first = r.eligible[0] || r.fallback;
+    lines.push(`${engine}: ${r.eligible.map(a => a.id).join(' > ') || 'no account under its cap'}`);
+    for (const a of r.ordered) {
+      const u = state.usage[a.id] || {};
+      const st = u.signedIn === false ? 'signed out' : first && first.id === a.id ? 'active' : r.eligible.includes(a) ? 'backup' : 'over cap';
+      const usage = a.kind === 'api'
+        ? `month $${typeof u.monthUsd === 'number' ? u.monthUsd.toFixed(2) : '?'}/$${a.cap.monthlyUsd}`
+        : `5h ${pct(u, 'fiveHour', a.cap.fiveHour)}  week ${pct(u, 'weekly', a.cap.weekly)}`;
+      const inst = isDefault(a) ? engine : map[a.id] ? `acct-${a.id}` : unsupported(a) ? 'workflows only' : 'no instance yet';
+      lines.push(`  ${a.id}  ${a.origin} ${a.kind}  priority ${a.priority}  ${st}  ${usage}  [${inst}]`);
+    }
+  }
+  for (const a of state.alerts) lines.push(`alert: ${a.kind} ${a.account}${a.window ? ` (${a.window})` : ''}`);
+  if (state.stale) lines.push('usage unknown: OpenMausBot plan usage was not available');
+  for (const e of errors) lines.push(`error: ${e}`);
+  return lines;
+}
+
+const CLAUDE_ENV = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_REFRESH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CONFIG_DIR'];
+
+async function login(id, {root, dataDir, port}) {
+  const {accounts} = pool_.load({root});
+  const a = accounts.find(x => x.id === id);
+  if (!a) throw new Error(`unknown account ${id || '(none)'}: use one declared in project/accounts.yaml`);
+  if (isDefault(a)) throw new Error(`${id} is the engine's current login: use 'mise run auth'`);
+  if (a.credential.type !== 'login') throw new Error(`${id} uses the secret ${a.credential.name}: set it with 'mise run secrets'`);
+  const cli = findCli(a.engine);
+  if (!cli) throw new Error(`the ${a.engine} CLI was not found on PATH`);
+  const {dir} = materialize(a, {dataDir});
+  const env = {...process.env};
+  if (a.engine === 'claude') {
+    for (const k of CLAUDE_ENV) delete env[k];
+    env.CLAUDE_CONFIG_DIR = dir;
+    const r = spawnSync(cli, ['auth', 'login'], {stdio: 'inherit', env});
+    if (r.status !== 0) throw new Error('claude sign-in did not finish');
+    console.log(`${id}: signed in. Run 'mise run accounts:sync' to route bots to it.`);
+    return;
+  }
+  delete env.OPENAI_API_KEY;
+  env.CODEX_HOME = dir;
+  const r = spawnSync(cli, ['login', '--device-auth'], {stdio: 'inherit', env});
+  if (r.status !== 0) throw new Error('codex sign-in did not finish');
+  console.log(`${id}: signed in for workflow steps.`);
+  // OpenMausBot keeps a ChatGPT account's sign-in itself: the bots need their own consent.
+  const inst = readJson(mapFile(dataDir))[id];
+  if (!inst) { console.log(`Run 'mise run accounts:sync', then 'mise run accounts:login ${id}' again so bots can use it.`); return; }
+  const omb = client(port);
+  const start = await omb.call('POST', `/api/instances/${encodeURIComponent(inst)}/auth/start`, {});
+  const flow = start.data && start.data.auth;
+  if (!start.ok || !flow) throw new Error(`OpenMausBot sign-in for acct-${id} could not start (${why(start)})`);
+  if (flow.phase === 'succeeded') { console.log(`acct-${id}: bots can use it.`); return; }
+  console.log(`To let the bots use ${id}, open this link on this computer and continue with ChatGPT:\n${flow.authorizationUrl || flow.verificationUri || ''}`);
+  for (let i = 0; i < 300; i++) {
+    await new Promise(res => setTimeout(res, 2000));
+    const s = await omb.call('GET', `/api/instances/${encodeURIComponent(inst)}/auth/status?flowId=${encodeURIComponent(flow.flowId || '')}`);
+    const phase = s.data && s.data.auth && s.data.auth.phase;
+    if (phase && phase !== 'waiting') {
+      if (phase !== 'succeeded') throw new Error(`OpenMausBot sign-in for acct-${id}: ${phase}`);
+      console.log(`acct-${id}: bots can use it.`);
+      return;
+    }
+  }
+  throw new Error(`OpenMausBot sign-in for acct-${id} timed out`);
+}
+
+async function main(argv) {
+  const [cmd, ...rest] = argv, quiet = rest.includes('--quiet');
+  const env = process.env, root = env.FYSO_ROOT || process.cwd(), dataDir = env.FYSO_DATA, port = env.FYSO_OMB_PORT;
+  if (!dataDir || !port) throw new Error('FYSO_DATA and FYSO_OMB_PORT must be set (run through mise)');
+  const secrets = sopsSecrets(root, env);
+  if (cmd === 'plan' || cmd === 'apply') {
+    const out = await sync({mode: cmd, root, dataDir, port, secrets, cli: {claude: findCli('claude', env), codex: findCli('codex', env)}});
+    if (!quiet) for (const l of out.notes) console.log(l);
+    for (const l of out.lines) if (!quiet || !(out.noop || l === 'accounts: no changes')) console.log(l);
+    for (const e of out.errors) console.error(`accounts: ${e}`);
+    return out.errors.length ? 1 : 0;
+  }
+  if (cmd === 'status') { for (const l of await status({root, dataDir, port, secrets})) console.log(l); return 0; }
+  if (cmd === 'login') { await login(rest.find(a => !a.startsWith('--')), {root, dataDir, port}); return 0; }
+  throw new Error('usage: accounts-sync.cjs plan|apply [--quiet]|status|login <id>');
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then(code => { process.exitCode = code; })
+    .catch(e => { console.error(`accounts: ${e.message}`); process.exitCode = 1; });
+}
+
+module.exports = {routing, reconcile, planLines, sync, status, sopsSecrets};
