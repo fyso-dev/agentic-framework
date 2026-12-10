@@ -42,7 +42,7 @@
   "tray.environment_lost": "{{name}} · {{state}} · Sin acceso",
   "tray.show": "Abrir {{app}}",
   "tray.quit": "Salir de {{app}}",
-  "update.script": "Para actualizar esta versión preliminar, cerrá {{app}} y volvé a ejecutar el script de instalación.",
+  "update.script": "Para actualizar, cerrá {{app}} y volvé a ejecutar el script de instalación.",
   "update.available": "Hay una versión nueva de {{app}} ({{version}}).",
   "update.download": "Descargar",
   "update.downloading": "Descargando la versión nueva de {{app}} ({{version}})… {{percent}} %",

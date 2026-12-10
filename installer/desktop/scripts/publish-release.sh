@@ -7,6 +7,8 @@
 # and changes nothing. With --canary it replaces the rolling `desktop-canary` prerelease instead
 # (D114: the canary app's packages and feeds, never marked latest) and keeps no permanent copy
 # and no migration mirror.
+# The stable release also carries the Windows script install (install.ps1, `irm <url> | iex`): the
+# script, the unpacked Windows ZIPs it installs and a SHA256SUMS over the three that it checks.
 #   publish-release.sh [--dry-run] [--canary] <dist> <commit>
 # Needs gh with GH_TOKEN and GH_REPO set, and Node 24 (the feed merge).
 set -euo pipefail
@@ -35,14 +37,28 @@ for pattern in '*.AppImage' '*.deb' '*-arm64.dmg' '*-x64.dmg' '*-mac-arm64.zip' 
   matches=("$dist"/$pattern)
   [ "${#matches[@]}" -eq 1 ] || { echo "expected one $pattern in $dist, found ${#matches[@]}" >&2; exit 1; }
 done
+script=()
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+if [ "$canary" = 0 ]; then
+  # What install.ps1 downloads (scripts/package.ts --dir on each Windows architecture).
+  for zip in Fyso-windows-x64.zip Fyso-windows-arm64.zip; do
+    [ -f "$dist/$zip" ] || { echo "expected $zip in $dist (the Windows script install)" >&2; exit 1; }
+  done
+  cp "$here/../install.ps1" "$stage/install.ps1"
+  cp "$dist/Fyso-windows-x64.zip" "$dist/Fyso-windows-arm64.zip" "$stage/"
+  if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+  (cd "$stage" && "${sum[@]}" install.ps1 Fyso-windows-x64.zip Fyso-windows-arm64.zip > SHA256SUMS && rm Fyso-windows-*.zip)
+  script=("$stage/install.ps1" "$stage/SHA256SUMS")
+fi
 # macOS' two architectures were built apart: one latest-mac.yml lists both.
 node "$here/merge-mac-feed.ts" "$dist/latest-mac.yml" "$dist/latest-mac-arm64.yml" "$dist/latest-mac-x64.yml"
 files=("$dist"/*.AppImage "$dist"/*.deb "$dist"/*.dmg "$dist"/*.zip "$dist"/*.exe "$dist"/*.blockmap \
-  "$dist"/latest.yml "$dist"/latest-linux.yml "$dist"/latest-mac.yml)
+  "$dist"/latest.yml "$dist"/latest-linux.yml "$dist"/latest-mac.yml ${script[@]+"${script[@]}"})
 
 date=$(date -u +%Y-%m-%d)
 notes=$(mktemp)
-trap 'rm -f "$notes" "$notes.pinned" "$notes.legacy"' EXIT
+trap 'rm -rf "$stage"; rm -f "$notes" "$notes.pinned" "$notes.legacy"' EXIT
 sed -e "s/@COMMIT@/${commit:0:12}/g" -e "s/@DATE@/$date/g" "$here/../$notes_file" > "$notes"
 if grep -q '@[A-Z]*@' "$notes"; then echo "$notes_file has an unfilled placeholder" >&2; exit 1; fi
 title="Fyso desktop$title_kind ($date, ${commit:0:12})"
@@ -55,7 +71,9 @@ packages=("$dist"/*.AppImage "$dist"/*.deb "$dist"/*.dmg "$dist"/*.zip "$dist"/*
 echo "release $tag${legacy:+ (and mirror $legacy)}: $title"
 for f in "${files[@]}"; do echo "  $(basename "$f") $(wc -c < "$f") bytes"; done
 if [ "$dry" = 1 ]; then
-  echo "--- notes ---"; cat "$notes"; echo "--- current release ---"
+  echo "--- notes ---"; cat "$notes"
+  [ "$canary" = 1 ] || { echo "--- SHA256SUMS ---"; cat "$stage/SHA256SUMS"; }
+  echo "--- current release ---"
   for t in "$tag" ${legacy:+"$legacy"}; do
     gh release view "$t" --json tagName,isPrerelease,publishedAt,assets --jq '{tagName,isPrerelease,publishedAt,assets:[.assets[].name]}' || echo "($t: none yet)"
   done

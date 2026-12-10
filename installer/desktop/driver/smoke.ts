@@ -5,6 +5,8 @@
 //   FYSO_LIVE_APP      the packaged executable (/opt/Fyso/fyso, Fyso.app/Contents/MacOS/Fyso, fyso.exe)
 //   FYSO_SMOKE_DIR     an empty folder for this run's data folders and its evidence
 //   FYSO_SMOKE_TRAY    "on" or "off": whether this desktop is expected to show a tray icon
+//   FYSO_SMOKE_SCRIPT  "1" for the stable app installed by install.ps1: it is a script install that
+//                      reads the stable runtime (no preview tag) and the window says "Preview" nowhere
 //
 // Evidence: <FYSO_SMOKE_DIR>/evidence/smoke.json and first-run.png (no machine paths in them).
 import assert from "node:assert/strict";
@@ -21,6 +23,7 @@ function required(name: string): string {
 const executablePath = required("FYSO_LIVE_APP");
 const dir = required("FYSO_SMOKE_DIR");
 const expectTray = required("FYSO_SMOKE_TRAY");
+const scriptInstall = process.env.FYSO_SMOKE_SCRIPT === "1";
 assert.ok(expectTray === "on" || expectTray === "off", "FYSO_SMOKE_TRAY is on or off");
 const evidence = join(dir, "evidence");
 await mkdir(evidence, { recursive: true });
@@ -63,6 +66,18 @@ try {
     [...document.images].map((img) => ({ src: new URL(img.src).pathname, complete: img.complete, width: img.naturalWidth })),
   );
   result.title = await page.title();
+  if (scriptInstall) {
+    // The update notice a script install shows instead of updating itself (src/main/main.ts).
+    await page.waitForFunction(() => Boolean(document.getElementById("update-text")?.textContent), undefined, { timeout: 15_000 });
+    result.updateText = await page.evaluate(() => document.getElementById("update-text")?.textContent ?? "");
+    result.windowText = await page.evaluate(() => document.body.innerText);
+    // The packaged metadata decides the runtime of the first environment (src/main/main.ts).
+    result.packaging = await app.evaluate(({ app }) => {
+      const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
+      const pkg = JSON.parse(fs.readFileSync(`${app.getAppPath()}/package.json`, "utf8")) as Record<string, unknown>;
+      return { scriptInstall: pkg.scriptInstall ?? null, previewTag: pkg.previewTag ?? null, previewRevision: pkg.previewRevision ?? null, version: pkg.version };
+    });
+  }
   await page.screenshot({ path: join(evidence, "first-run.png") });
 
   // The main process says it is ready once the tray (or its absence) is settled and the window opened.
@@ -82,6 +97,14 @@ try {
   assert.ok(images.length > 0, "the page shows the Fyso mark");
   assert.deepEqual(images.filter((i) => !i.complete || i.width === 0), [], "an image did not load");
   assert.deepEqual(consoleErrors, [], "the window logged errors");
+  if (scriptInstall) {
+    assert.equal(result.updateText, "To update, close Fyso and rerun the installation script.");
+    assert.doesNotMatch(`${String(result.title)}\n${String(result.windowText)}`, /preview/i, "the window says Preview");
+    const packaging = result.packaging as { scriptInstall: unknown; previewTag: unknown; previewRevision: unknown };
+    assert.equal(packaging.scriptInstall, true, "the app is not marked as a script install");
+    assert.equal(packaging.previewTag, null, "the app reads a preview runtime");
+    assert.equal(packaging.previewRevision, null, "the app pins a preview revision");
+  }
 } finally {
   result.consoleErrors = consoleErrors;
   // Quit the way the tray's Quit does, then expect the process to end on its own with 0.

@@ -2,32 +2,35 @@
 
 One window and one tray icon over the person's Fyso environments ([ADR 0005](../../docs/adr/0005-desktop-app-electron.md), [plan](../../docs/desktop-app-plan.md)). It creates an environment with `installer/qt/runtime/install.py` (the same Dagu workflow the Qt wizard and the macOS installer run), starts and stops it with the project's own `mise run up|down`, and reads its state from the project's process-compose socket.
 
-## Try the desktop preview (Windows)
+## Install with a command (Windows)
 
 **Windows 11 (x64 or Arm).** Open a terminal (Command Prompt, Windows PowerShell or PowerShell 7) and paste:
 
 ```
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/fyso-dev/agentic-framework/releases/download/desktop-latest/install.ps1 | iex"
 ```
 
-Start the command with `powershell` as shown: it then works from any terminal and runs in Windows PowerShell with the right settings, whatever the terminal is. No administrator rights are needed. The script picks the build for the PC (x64 or Arm), shows an ASCII progress bar, verifies the download's SHA-256 and installs the app in `%LOCALAPPDATA%\Programs\Fyso`. Then open **Fyso Preview** from Start or the Desktop.
+Start the command with `powershell` as shown: it then works from any terminal and runs in Windows PowerShell with the right settings, whatever the terminal is. No administrator rights are needed. The script downloads from the stable release **desktop-latest** ([Download](#download)): it picks the build for the PC (`Fyso-windows-x64.zip` or `Fyso-windows-arm64.zip`; on Arm it falls back to the x64 build, which Windows runs under emulation, if a release has no Arm build), shows an ASCII progress bar, refuses a download whose SHA-256 does not match the release's `SHA256SUMS`, and installs the app in `%LOCALAPPDATA%\Programs\Fyso`. Then open **Fyso** from Start or the Desktop.
 
-**Mac:** use the `.dmg` from [Download](#download). The preview also publishes `install.sh` and a macOS ZIP, but that app does not carry the installer files, so it cannot create an environment yet.
+**Mac:** use the `.dmg` from [Download](#download).
 
-**Update.** Quit Fyso (tray icon, then Quit) and run the same command again.
+**Update.** Quit Fyso (tray icon, then Quit) and run the same command again. An app installed with the earlier preview command updates the same way: the command replaces it in place, removes its "Fyso Preview" shortcuts and leaves one **Fyso** shortcut in Start and one on the Desktop.
 
 **Uninstall**, keeping environments and their data:
 
 ```
-powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1))) -Uninstall"
+powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/fyso-dev/agentic-framework/releases/download/desktop-latest/install.ps1))) -Uninstall"
 ```
+
+It removes the app folder and the Fyso shortcuts (also the earlier "Fyso Preview" ones); the environments and the app's data in `%APPDATA%\Fyso` stay.
 
 **Good to know**
 
-- Creating the first environment downloads the runtime for the PC from the same preview, about 360–390 MB, once.
+- Creating the first environment downloads the stable runtime for the PC, about 360–390 MB, once.
 - If the command still runs a previous version of the installer right after an update, add `?v=2` (any number) to the end of the URL to skip a cached copy.
-- An existing installation in `%LOCALAPPDATA%\Programs\Fyso` made by another installer must be removed first.
-- For another `preview-*` tag, replace `preview-desktop` in the URL and add `-Tag <tag>`.
+- An existing installation in `%LOCALAPPDATA%\Programs\Fyso` made by another installer (the `Fyso-Setup-*.exe` one) must be removed first.
+- To test a `preview-*` prerelease (`.github/workflows/preview-build.yml`), use its tag instead of `desktop-latest` in the URL and add `-Tag <tag>`. Those prereleases also publish `install.sh` and a macOS ZIP, which cannot create an environment yet.
+- `-Source <folder>` installs from a local copy of the release files (`install.ps1`, the ZIP, `SHA256SUMS`); CI uses it to check a build before it is published (`driver/install-script.ps1`, the `windows-script` job of `.github/workflows/desktop.yml`).
 
 ## Download
 
@@ -39,6 +42,7 @@ Every change to this folder on `main` replaces the release **desktop-latest** on
 | macOS Apple silicon | `Fyso-*-arm64.dmg` (`.zip` too) | natively, confined with Seatbelt |
 | macOS Intel | `Fyso-*-x64.dmg` (`.zip` too) | natively, confined with Seatbelt |
 | Windows x64 | `Fyso-Setup-*-x64.exe` | natively on Windows 11 |
+| Windows x64 or Arm, by command | `install.ps1` with `Fyso-windows-x64.zip`, `Fyso-windows-arm64.zip` and `SHA256SUMS` ([Install with a command](#install-with-a-command-windows)) | natively on Windows 11 |
 
 The macOS app and disk image are signed with a Developer ID certificate and notarized by Apple (see [Signing](#signing)); the Windows installer and the Linux packages are not signed.
 

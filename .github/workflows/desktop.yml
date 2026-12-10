@@ -375,3 +375,85 @@ jobs:
             installer/desktop/.data/dist/latest*.yml
           if-no-files-found: error
           retention-days: 14
+  # The Windows script install of the stable app (install.ps1, `irm <url> | iex`, from
+  # desktop-latest): the unpacked ZIP install.ps1 downloads, built on each Windows architecture;
+  # install.ps1 itself on the runner (driver/install-script.ps1: a fresh install, an upgrade over
+  # what the preview script left, a ZIP that does not match SHA256SUMS, -Uninstall); then a smoke
+  # run of the installed app. desktop-release.yml publishes the ZIPs next to install.ps1 and a
+  # SHA256SUMS over them (scripts/publish-release.sh). The canary app has no script install.
+  windows-script:
+    if: inputs.channel != 'canary'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, name: windows-x64}
+          - {os: windows-11-arm, name: windows-arm64}
+    name: script install ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: installer/desktop
+    env:
+      ELECTRON_CACHE: ${{ github.workspace }}/.desktop-cache/electron
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.desktop-cache/electron-builder
+    steps:
+      - name: Keep line endings as committed
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
+          cache: npm
+          cache-dependency-path: installer/desktop/package-lock.json
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: .desktop-cache
+          key: electron-script-${{ matrix.name }}-${{ hashFiles('installer/desktop/package-lock.json', 'installer/desktop/electron-builder.yml') }}
+      - name: Build the unpacked Windows ZIP
+        env:
+          FYSO_DESKTOP_VERSION: ${{ inputs.version }}
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
+          [ -n "$FYSO_DESKTOP_VERSION" ] || unset FYSO_DESKTOP_VERSION
+          node scripts/package.ts --dir
+          ls -la .data/preview
+      - name: Install, upgrade and uninstall with install.ps1
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File driver/install-script.ps1 `
+            -Zip .data/preview/Fyso-${{ matrix.name }}.zip -Evidence "$env:RUNNER_TEMP/install-script"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke-run the installed app
+        timeout-minutes: 10
+        env:
+          FYSO_SMOKE_TRAY: "on"
+          FYSO_SMOKE_SCRIPT: "1"
+        run: |
+          FYSO_LIVE_APP=$(cygpath -w "$(cygpath -u "$LOCALAPPDATA")/Programs/Fyso/Fyso.exe")
+          export FYSO_LIVE_APP FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
+          mkdir -p "$FYSO_SMOKE_DIR"
+          node driver/smoke.ts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: script-install-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/install-script/install-script.log
+            ${{ runner.temp }}/smoke/evidence
+          if-no-files-found: warn
+          retention-days: 14
+      # Published by desktop-release.yml (its download takes every fyso-desktop-* artifact).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fyso-desktop-script-${{ matrix.name }}
+          path: installer/desktop/.data/preview/Fyso-${{ matrix.name }}.zip
+          if-no-files-found: error
+          retention-days: 14

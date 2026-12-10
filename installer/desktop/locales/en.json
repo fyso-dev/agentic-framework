@@ -42,7 +42,7 @@
   "tray.environment_lost": "{{name}} · {{state}} · No access",
   "tray.show": "Open {{app}}",
   "tray.quit": "Quit {{app}}",
-  "update.script": "To update this preview, close {{app}} and rerun the installation script.",
+  "update.script": "To update, close {{app}} and rerun the installation script.",
   "update.available": "A new version of {{app}} is available ({{version}}).",
   "update.download": "Download",
   "update.downloading": "Downloading the new version of {{app}} ({{version}})… {{percent}} %",

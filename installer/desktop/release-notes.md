@@ -20,6 +20,8 @@ Needs macOS 13 (Ventura) or later, as Electron 45 does, and Apple's Command Line
 1. Run the installer. If Windows SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. It installs for your account only, without administrator rights.
 2. Your browser may warn about an uncommon download first: choose to keep the file.
 
+Or, without the installer (x64 or Arm), paste this in any terminal: `powershell -ExecutionPolicy Bypass -c "irm https://github.com/fyso-dev/agentic-framework/releases/download/desktop-latest/install.ps1 | iex"`. It installs `Fyso-windows-x64.zip` or `Fyso-windows-arm64.zip` after checking it against `SHA256SUMS`; to update, quit Fyso and run it again.
+
 New environments run natively on Windows 11 or later (x64). The first environment downloads the pinned tools and builds the web login. Dagu and OpenMausBot run without OS-level process sandboxing. Existing registered WSL2 environments continue to use their distribution. Environments brought from Fyso Business work on Windows too, with no window of the environment on screen.
 
 ### Linux (`Fyso-*.AppImage` or `fyso_*_amd64.deb`, x64)

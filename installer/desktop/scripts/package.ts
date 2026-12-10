@@ -36,7 +36,7 @@ if (version) {
 }
 const channel = parseChannel(process.env.FYSO_CHANNEL);
 if (channel !== "stable") {
-  if (unpacked) throw new Error("The unpacked preview ZIP is stable only");
+  if (unpacked) throw new Error("The unpacked Windows and macOS ZIP is stable only");
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
   const templateRef = head.stdout.trim();
   const extensionRef = process.env.FYSO_CANARY_EXTENSION_REF || CANARY_EXTENSION_REF;

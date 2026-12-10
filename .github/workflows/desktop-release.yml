@@ -7,6 +7,8 @@ name: Desktop app release
 # 0.1.<this workflow's run number>: the installed apps update to it (D105). The same packages
 # also stay in a permanent release desktop-v<version>, the address winget's manifests point to
 # (D106). The script also mirrors `desktop-preview` for installs older than D110.
+# desktop-latest also carries the Windows script install: install.ps1, the Windows ZIPs
+# desktop.yml's windows-script job built and tested, and a SHA256SUMS over them.
 on:
   push:
     branches: [main]
