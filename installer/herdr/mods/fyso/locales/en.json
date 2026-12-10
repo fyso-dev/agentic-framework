@@ -243,5 +243,20 @@
   "palette.removeRemote": "Fyso: Remove remote environment",
   "palette.mode.remote": "Remove remote environment",
   "remote.removed": "{name} removed from the remote list.",
-  "remote.removeFailed": "{name} could not be removed completely. Try again."
+  "remote.removeFailed": "{name} could not be removed completely. Try again.",
+  "subagents.title": "Sub-agents",
+  "subagents.of": "of {name}",
+  "subagents.readOnly": "Read-only",
+  "subagents.reading": "Reading…",
+  "subagents.unreadable": "Its output cannot be read right now.",
+  "subagents.noOutput": "No output yet.",
+  "subagents.state.working": "Working",
+  "subagents.state.blocked": "Needs you",
+  "subagents.state.done": "Done",
+  "subagents.state.idle": "Idle",
+  "subagents.state.error": "Error",
+  "subagents.state.running": "Running",
+  "subagents.state.finished": "Finished",
+  "subagents.state.failed": "Ended with code {code}",
+  "subagents.state.removed": "Removed"
 }
