@@ -22,7 +22,7 @@ test("FYSO_CHANNEL: absent is stable, canary is canary, anything else is refused
 test("stable's traits are today's values exactly", () => {
   assert.deepEqual(channelTraits("stable"), {
     appId: "dev.fyso.desktop", productName: "Fyso", executableName: "fyso", packageName: "fyso-desktop",
-    dataFolder: "Fyso", stateFolder: "fyso", updateRelease: "desktop-preview", runtimeChannel: "fyso-runtime-current",
+    dataFolder: "Fyso", stateFolder: "fyso", updateRelease: "desktop-latest", runtimeChannel: "fyso-runtime-current",
     portRange: [8400, 9900], artifactPrefix: "Fyso", icon: "build/icon.png", iconResource: "icon.png",
   });
 });
@@ -78,7 +78,7 @@ test("canary reconciles only its own install.py registry", () => {
 });
 
 test("the update download page and the AppImage launcher entry follow the channel", () => {
-  assert.equal(downloadPage("desktop-preview"), "https://github.com/fyso-dev/agentic-framework/releases/tag/desktop-preview");
+  assert.equal(downloadPage("desktop-latest"), "https://github.com/fyso-dev/agentic-framework/releases/tag/desktop-latest");
   assert.equal(downloadPage("desktop-canary"), "https://github.com/fyso-dev/agentic-framework/releases/tag/desktop-canary");
   const entry = desktopEntry({ appImage: "/a/Fyso-Canary.AppImage", icon: "/i.png", comment: "c", app: { name: "Fyso Canary", id: "fyso-canary" } });
   assert.match(entry, /\nName=Fyso Canary\n/);
@@ -108,5 +108,5 @@ test("stable packages from electron-builder.yml alone; canary extends it with a 
   const yml = await readFile(join(root, "electron-builder.yml"), "utf8");
   assert.match(yml, /^appId: dev\.fyso\.desktop$/m);
   assert.match(yml, /^productName: Fyso$/m);
-  assert.match(yml, /releases\/download\/desktop-preview$/m);
+  assert.match(yml, /releases\/download\/desktop-latest$/m);
 });

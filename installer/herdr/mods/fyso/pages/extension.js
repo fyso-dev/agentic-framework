@@ -249,7 +249,7 @@ function render(view, t, project, ctx) {
     page.child(section(view, t, view.t("extd.apps"), null, list(t, s.apps.map((app) => rowBox(t, `extd-app-${app.id}`)
       .child(v_flex().flex_1().min_w(0).gap(1).child(div().text_size(13).font_semibold().text_color(t.foreground).child(localized(view.lang, app.name, app.name_i18n)))
         .child(div().text_size(11).text_color(t.muted).child(localized(view.lang, app.description, app.description_i18n))))
-      .child(button(t, `extd-app-open-${app.id}`, { label: view.t("ext.open"), icon: "external-link", variant: "secondary", size: "xs", onClick: () => view.openUrl(app.url) }))))));
+      .child(button(t, `extd-app-open-${app.id}`, { label: view.t("ext.open"), icon: "external-link", variant: "secondary", size: "xs", onClick: (_e, cx) => view.openEmbeddedPage(cx, project, { url: app.url, name: localized(view.lang, app.name, app.name_i18n) || app.id, key: `app:${ext.id}:${app.id}` }) }))))));
   }
   if (ext.teams.length) {
     page.child(section(view, t, view.t("extd.teams"), view.t("extd.teamsHint"), list(t, ext.teams.map((slug) => rowBox(t, `extd-team-${slug}`)

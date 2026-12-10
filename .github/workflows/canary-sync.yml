@@ -4,10 +4,12 @@ name: Canary sync
 # main only through each change's own pull request. This file is the same on main and on canary:
 # GitHub runs schedules, and lists dispatchable workflows, only from the default branch.
 #
-# Everything else lives on canary: the merge (scripts/canary-sync.sh, --no-ff; a conflict only in
-# the built panel bundle is rebuilt from the merged sources), the issue helper
-# (scripts/canary-issue.sh) and the workflows it dispatches. A conflict pushes nothing and opens
-# or updates the issue "canary: conflict merging main"; it closes on the next clean run. After a
+# The merge is scripts/canary-sync.sh of the main commit being merged (--no-ff; a conflict only in
+# the built panel bundle is rebuilt from the merged sources, and a failed rebuild counts as a
+# conflict), run in the canary checkout: canary's copy is older until this merge lands. The issue
+# helper (scripts/canary-issue.sh) and the workflows it dispatches are canary's. A conflict pushes
+# nothing and opens or updates the issue "canary: conflict merging main"; it closes on the next
+# clean run. After a
 # push, or on a scheduled or manual run, the sync dispatches desktop-canary.yml on canary, which
 # runs canary's own framework checks, builds, creates an environment and publishes Fyso Canary,
 # and reports failures in "canary: tests failing". A push by GITHUB_TOKEN starts no workflow, but
@@ -52,7 +54,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --no-tags origin main
-          bash scripts/canary-sync.sh origin/main
+          # main's script, not the one canary had before this merge.
+          git show origin/main:scripts/canary-sync.sh > "$RUNNER_TEMP/canary-sync.sh"
+          bash "$RUNNER_TEMP/canary-sync.sh" origin/main
       - name: Push canary
         if: steps.sync.outputs.status == 'merged'
         run: git push origin HEAD:canary

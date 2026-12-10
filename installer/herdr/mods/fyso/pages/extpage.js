@@ -1,7 +1,4 @@
-// A page an extension declares without a Herdr view (slot B, docs/extensions-contract.md §9): the
-// page body is web, and Herdr has no web view, so this says so plainly and hands it to the browser.
-// Once Herdr has web tabs this entry can open the page in place with no contract change.
-// Route arg: `<ext>/<page>`.
+// Extension web page fallback and explicit entry point. Supported Herdr builds open a native web pane.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { badge, button, card, icon, mono, pageHeader } from "../ui.js";
@@ -31,7 +28,7 @@ function render(view, t, project, ctx) {
       .when(counter?.count > 0, (el) => el.child(h_flex().gap(8).items_center()
         .child(badge(t, view.t("extp.pending", { count: counter.count }), counter.warn ? "warning" : "info"))))
       .child(h_flex().gap(8).items_center()
-        .child(button(t, "extp-open", { label: view.t("extp.open"), icon: "external-link", variant: "violet", size: "md", disabled: !allowed, onClick: () => view.openUrl(url) }))
+        .child(button(t, "extp-open", { label: view.t("extp.open"), icon: "external-link", variant: "violet", size: "md", disabled: !allowed, onClick: (_e, cx) => view.openEmbeddedPage(cx, project, { url, name, key: `page:${ext}/${pageId}` }) }))
         .child(button(t, "extp-copy", { label: view.t("extp.copy"), variant: "secondary", size: "md", onClick: () => { view.copy(url); } })))
       .child(mono(div()).text_size(11).text_color(t.dim).child(`#/extensions/${ext}/${pageId}`))
       .child(div().text_size(12).text_color(t.muted).child(view.t("extp.future")))));

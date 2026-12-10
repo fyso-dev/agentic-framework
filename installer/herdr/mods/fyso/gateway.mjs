@@ -12,8 +12,8 @@ import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { accessToken, grantFiles, readGrant, refresh } from "./native-auth.mjs";
-import { ensureTunnel } from "./tunnel.mjs";
+import { accessToken, grantFiles, readGrant, refresh, withGrantLock } from "./native-auth.mjs";
+import { ensureTunnel, stopTunnel } from "./tunnel.mjs";
 
 // Files curl and this helper create are private to the person.
 process.umask(0o077);
@@ -25,7 +25,8 @@ const MARK = "\n<<fyso-gateway>>";
 export function sessionFiles(home, id) {
   if (typeof home !== "string" || !home.startsWith("/") || !ID.test(id ?? "")) throw new Error("session");
   const dir = join(home, "data", "fyso", "sessions");
-  return { dir, jar: join(dir, `${id}.cookies`), state: join(dir, `${id}.state.json`) };
+  // `removed`: the environment was removed (session.mjs `forget`) and not added again since.
+  return { dir, jar: join(dir, `${id}.cookies`), state: join(dir, `${id}.state.json`), removed: join(dir, `${id}.removed`) };
 }
 
 function ensureDir(dir) {
@@ -102,6 +103,36 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
   // once lose each other's cookies. So ordinary requests only read the jar, and the few that
   // establish or end a session write it inside `writing()`, one process at a time.
   let persist = false;
+  const lifeOf = () => { try { return JSON.parse(readFileSync(files.state, "utf8")).life; } catch { return undefined; } };
+  /**
+   * The environment's lifetime when this client was made (`life` in its state file, see
+   * `writeState`): kept across sign-ins and sign-outs, gone when `forget` deletes the state, new
+   * when the environment is added again. An operation that started before a removal is refused
+   * even after the environment was added back.
+   */
+  const born = lifeOf();
+  /**
+   * Whether this client may still open the tunnel or write the jar: the environment was not
+   * removed (`<id>.removed`, written by session.mjs `forget` before it revokes anything) and is the
+   * same one it was when the client was made.
+   */
+  const admitted = () => !existsSync(files.removed) && (born === undefined || lifeOf() === born);
+  /**
+   * The shared way to this environment's tunnel (sessions and services alike). A removed (or
+   * re-added) environment opens none; only `forget`'s own revocation (`revoking`) may use the
+   * tunnel after the removed mark is written. Checked again once the tunnel is up: `forget` writes
+   * its mark before it stops the tunnel, so a tunnel started after that stop is seen here and, once
+   * the state is gone (past the revocation), stopped.
+   */
+  async function openTunnel({ revoking = false } = {}) {
+    if (!revoking && !admitted()) throw new Error("removed");
+    const port = await tunnel({ home, id, target: remote.target, remotePort: remote.port });
+    if (!revoking && !admitted()) {
+      if (!existsSync(files.state)) stopTunnel({ home, id });
+      throw new Error("removed");
+    }
+    return port;
+  }
 
   function run(method, url, options = {}) {
     if (remote) return viaTunnel(method, url, options);
@@ -141,10 +172,18 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
    * the person's browser would use stays in the URL and the Host header; only the connection goes to
    * the tunnel's loopback end. A bearer grant (native sign-in) replaces the cookie session.
    */
-  async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false } = {}) {
-    let local;
-    try { local = await tunnel({ home, id, target: remote.target, remotePort: remote.port }); } catch { return { status: 0, body: "", url }; }
-    const send = (target, state) => new Promise((resolve) => {
+  async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false, revoking = false } = {}) {
+    // Every request (the first, a retry after a 401, one after a renewal) is checked right before it
+    // leaves: a removal that starts meanwhile sends nothing more. Only `forget`'s revocation passes.
+    // The tunnel's port is asked for again each time too: after a reconnect the supervisor publishes
+    // a new one, and the old one may by then belong to another process that must not get a credential.
+    const send = async (target, state) => {
+      let local;
+      try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "" }; }
+      return deliver(target, state, local);
+    };
+    const deliver = (target, state, local) => new Promise((resolve) => {
+      if (!revoking && !admitted()) return resolve({ status: 0, body: "" });
       const address = new URL(target);
       const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
         headers: { Host: address.host, Accept: "application/json", ...headers }, timeout: timeout * 1000 };
@@ -164,15 +203,21 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
       const request = httpRequest(out, (answer) => {
         const chunks = [];
         answer.on("data", (chunk) => chunks.push(chunk));
-        answer.on("end", () => {
+        answer.on("end", async () => {
+          const result = { status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), location: answer.headers.location };
           if (persist && !state.token && !plain && answer.headers["set-cookie"]) {
-            ensureDir(files.dir);
-            let text = "";
-            try { text = readFileSync(files.jar, "utf8"); } catch {}
-            writeFileSync(files.jar, recordCookies(text, address.hostname, answer.headers["set-cookie"]), { mode: 0o600 });
-            try { chmodSync(files.jar, 0o600); } catch {}
+            // Under the grant lock, checked like the tunnel: `forget` deletes the state under the
+            // same lock and the jar after it, so a cookie answered after a removal is never kept.
+            await withGrantLock(grantFiles(home, id), async () => {
+              if (!admitted()) return;
+              ensureDir(files.dir);
+              let text = "";
+              try { text = readFileSync(files.jar, "utf8"); } catch {}
+              writeFileSync(files.jar, recordCookies(text, address.hostname, answer.headers["set-cookie"]), { mode: 0o600 });
+              try { chmodSync(files.jar, 0o600); } catch {}
+            }).catch(() => null);
           }
-          resolve({ status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), location: answer.headers.location });
+          resolve(result);
         });
         answer.on("error", () => resolve({ status: 0, body: "" }));
       });
@@ -187,7 +232,7 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     for (let hops = 0; ; hops += 1) {
       let answer = await send(target, state);
       if (grant && answer.status === 401 && state.token) {
-        const renewed = await refresh({ transport: raw, files: grant });
+        const renewed = await refresh({ transport: raw, files: grant, rejected: state.token });
         if (renewed) { state.token = renewed.access_token; answer = await send(target, state); }
       }
       if (follow && answer.location && answer.status >= 300 && answer.status < 400 && hops < 5) {
@@ -203,14 +248,26 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     return viaTunnel(method, origin + path, { body, headers, plain: true });
   }
 
+  /** `raw` for session.mjs `forget` only: its revocation still reaches the extension after the removed mark. */
+  function revoker(method, path, { body, headers } = {}) {
+    return viaTunnel(method, origin + path, { body, headers, plain: true, revoking: true });
+  }
+
   return {
     files,
     origin,
     remote: remote !== null,
     raw,
+    revoker,
+    admitted,
+    /**
+     * Whether this is still the environment of an established lifetime, the one the client was made
+     * for: a client made before any state existed (or after a removal) has none to hold, so it refuses.
+     */
+    current: () => born !== undefined && admitted(),
     grant: () => grantFiles(home, id),
     async bearer() { const token = await accessToken({ transport: raw, files: grantFiles(home, id) }); return token; },
-    tunnelPort: () => tunnel({ home, id, target: remote.target, remotePort: remote.port }),
+    tunnelPort: () => openTunnel(),
     /** `path` on the panel host, or on `host` (omb, dagu) of the same gateway. */
     request(method, path, options = {}) {
       const base = options.host ? hostUrl(panel, options.host) : origin;
@@ -252,6 +309,15 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
         try { rmdirSync(lock); } catch {}
       }
     },
+    profileCookie() {
+      const panel = new URL(origin);
+      const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+      try {
+        return readFileSync(files.jar, "utf8").split("\n").map((line) => line.split("\t"))
+          .find(([host, subdomains, path, , , key]) => host.replace(/^#HttpOnly_/, "") === panel.hostname
+            && subdomains === "FALSE" && path === "/" && key === name)?.[6];
+      } catch { return undefined; }
+    },
     hasCookie(name) {
       try { return readFileSync(files.jar, "utf8").split("\n").some((line) => line.split("\t")[5] === name); } catch { return false; }
     },
@@ -261,9 +327,11 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     readState() {
       try { return JSON.parse(readFileSync(files.state, "utf8")); } catch { return {}; }
     },
+    /** Keeps the environment's `life` (see `born`); a state written where none exists starts a new one. */
     writeState(state) {
       ensureDir(files.dir);
-      writeFileSync(files.state, JSON.stringify(state) + "\n", { mode: 0o600 });
+      const life = lifeOf() ?? randomBytes(12).toString("hex");
+      writeFileSync(files.state, JSON.stringify({ ...state, life }) + "\n", { mode: 0o600 });
     },
   };
 }
@@ -292,9 +360,12 @@ export function cookieHeader(jarText, url, now = Date.now()) {
  * A loopback forwarder to one gateway host, for programs that only speak Bearer (the
  * `openmausbot` CLI): it accepts only `Authorization: Bearer <token>` (a fresh random one),
  * drops it and any cookie, adds the session's cookies read from the jar on each request and
- * streams the answer back without Set-Cookie. Listens on 127.0.0.1 only.
+ * streams the answer back without Set-Cookie. Listens on 127.0.0.1 only. `admit`, asked before
+ * each request, refuses every request once it answers false. `connect.port` (a remote
+ * environment's tunnel) is a function asked before each request: a reconnected tunnel listens on
+ * a new port, and the old one may belong to another process by then.
  */
-export function forward({ target, jar, connect = null, bearer = null }) {
+export function forward({ target, jar, connect = null, bearer = null, admit = () => true }) {
   const upstream = new URL(target);
   const token = randomBytes(24).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
@@ -308,18 +379,36 @@ export function forward({ target, jar, connect = null, bearer = null }) {
       res.writeHead(401, { "Content-Type": "application/json" }).end('{"error":"unauthorized"}');
       return;
     }
+    // Checked on every request: the environment removed (or added again) meanwhile sends nothing.
+    if (!admit()) {
+      res.writeHead(410, { "Content-Type": "application/json" }).end('{"error":"removed"}');
+      return;
+    }
     const headers = { ...req.headers };
     for (const key of ["authorization", "cookie", "host", "origin", "connection"]) delete headers[key];
     headers.host = upstream.host;
     let text = "";
     try { text = readFileSync(jar, "utf8"); } catch {}
     const token = bearer ? await bearer().catch(() => null) : null;
+    // Asked again after the token wait: a removal that started meanwhile sends nothing either.
+    if (!admit()) {
+      res.writeHead(410, { "Content-Type": "application/json" }).end('{"error":"removed"}');
+      return;
+    }
     if (token) headers.authorization = `Bearer ${token}`;
     else {
       const cookies = cookieHeader(text, `${connect ? "https:" : upstream.protocol}//${upstream.host}${req.url ?? "/"}`);
       if (cookies) headers.cookie = cookies;
     }
-    const out = send({ host: address, port: connect ? connect.port : upstream.port || (upstream.protocol === "https:" ? 443 : 80),
+    let port = null;
+    if (connect) {
+      try { port = await connect.port(); } catch {}
+      if (!Number.isInteger(port) || !admit()) {
+        res.writeHead(502, { "Content-Type": "application/json" }).end('{"error":"tunnel"}');
+        return;
+      }
+    }
+    const out = send({ host: address, port: connect ? port : upstream.port || (upstream.protocol === "https:" ? 443 : 80),
       servername: upstream.hostname, method: req.method, path: req.url, headers }, (answer) => {
       const back = { ...answer.headers };
       delete back["set-cookie"];
@@ -339,12 +428,12 @@ export function forward({ target, jar, connect = null, bearer = null }) {
 }
 
 /** The client a helper process uses: this environment's gateway, over its SSH tunnel when FYSO_HERDR_REMOTE says so. */
-export function clientFromEnv(env = process.env) {
+export function clientFromEnv(env = process.env, { tunnel = ensureTunnel } = {}) {
   let remote = null;
   if (env.FYSO_HERDR_REMOTE) {
     const value = JSON.parse(env.FYSO_HERDR_REMOTE);
     if (typeof value?.target !== "string" || !Number.isInteger(value.port)) throw new Error("remote");
     remote = { machine: typeof value.machine === "string" ? value.machine : null, target: value.target, port: value.port };
   }
-  return gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL, remote });
+  return gateway({ home: env.FYSO_HERDR_HOME, id: env.FYSO_HERDR_ENV, panel: env.FYSO_HERDR_PANEL, remote, tunnel });
 }
