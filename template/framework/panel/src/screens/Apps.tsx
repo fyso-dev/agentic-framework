@@ -5,9 +5,10 @@
 // Each installed extension asks for its declared secrets (guided setup, D50) and runs its
 // workflows. Uninstalling runs fyso-ext-remove after an in-page confirmation. The framework itself is updated
 // through fyso-update. Details live in tooltips; the page keeps text short.
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DAGS, type App, type ExtInstallResult, type UpdateResult, type Extension, type Health, type Marketplace as Catalog, type MarketplaceEntry } from "../api/types";
+import { pendingServices, restartServices, ServicesError } from "../api/frameworkServices";
 import { ActionButton, ActionError, ActionStatus } from "../components/Action";
 import {
   AppIcon, IconApps, IconArrowUpRight, IconCheck, IconDownload, IconExternal, IconFlow, IconInfo, IconLayers,
@@ -437,9 +438,52 @@ function FrameworkCard() {
               : t("update.current", { to: result.to })}</output>
           )}
           <ActionError action={update as Action<unknown>} />
+          <RestartPending refresh={update.phase} />
         </div>
       </div>
     </section>
+  );
+}
+
+const RESTART_ERRORS = ["busy", "restartFailed", "unavailable", "invalidInput"];
+
+/** Framework processes an update left on older code (Dagu, OMB…): restarted here, outside Dagu. */
+function RestartPending({ refresh }: { refresh: string }) {
+  const { t } = useTranslation();
+  const { mock } = useStore();
+  const [processes, setProcesses] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async (attempts = 1) => {
+    for (let i = 0; i < attempts; i++) {
+      try { setProcesses((await pendingServices(mock)).processes); return; }
+      // The service itself may be restarting: try again shortly, then keep the last state.
+      catch { if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 2000)); }
+    }
+  }, [mock]);
+  // After a panel update the connector service may be restarting itself: retry for a while.
+  useEffect(() => { void load(refresh === "ok" ? 10 : 1); }, [load, refresh]);
+  if (!processes.length) return null;
+  const restart = async () => {
+    setBusy(true); setError(null);
+    try {
+      await restartServices(mock, processes);
+      await load(10);
+    } catch (e) {
+      const code = e instanceof ServicesError && RESTART_ERRORS.includes(e.code) ? e.code : "failed";
+      setError(code);
+      // A reply lost while services restart (network error, gateway 502): show the real state, not the old list.
+      if (code === "failed") await load(10);
+    } finally { setBusy(false); }
+  };
+  return (
+    <div role="status" className="banner banner-down" style={{ marginTop: 12 }}>
+      <span className="grow">{t("update.restartPending", { processes: processes.join(", ") })}</span>
+      <button type="button" className="btn btn-sm btn-pri" disabled={busy} onClick={() => void restart()}>
+        {t(busy ? "update.restarting" : "update.restart")}
+      </button>
+      {error && <p role="alert" className="action-error"><strong>{t(`update.restartError.${error}`)}</strong></p>}
+    </div>
   );
 }
 

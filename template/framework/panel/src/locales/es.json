@@ -1074,7 +1074,17 @@
     "srcPlaceholder": "Ruta de un clon local, si este host no puede leer el repositorio",
     "srcTip": "Repositorio del template",
     "versionTip": "Commit del template instalado",
-    "done": "Actualizado {{from}} → {{to}} (commit {{commit}}). Si cambiaron los servicios del proyecto, reinícialo.",
-    "current": "Ya estaba al día ({{to}})."
+    "done": "Actualizado {{from}} → {{to}} (commit {{commit}}).",
+    "current": "Ya estaba al día ({{to}}).",
+    "restartPending": "Estos servicios siguen con la versión anterior del framework: {{processes}}.",
+    "restart": "Reiniciar servicios",
+    "restarting": "Reiniciando…",
+    "restartError": {
+      "busy": "Ya hay una actualización o un reinicio en curso. Prueba de nuevo en un momento.",
+      "restartFailed": "Un servicio no se reinició. Revisa su log o ejecuta 'mise run down && mise run up'.",
+      "unavailable": "Este equipo no puede reiniciar servicios desde el panel. Ejecuta 'mise run down && mise run up'.",
+      "invalidInput": "No se aceptó la lista de servicios. Recarga la página.",
+      "failed": "No se pudieron reiniciar los servicios. Prueba de nuevo o ejecuta 'mise run down && mise run up'."
+    }
   }
 }

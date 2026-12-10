@@ -103,7 +103,8 @@ export type Marketplace = {
 };
 
 /** Output `result` of `fyso-ext-install`. */
-export type UpdateResult = { from: string | null; to: string | null; commit: string | null; changed: boolean };
+/** `restarted`: processes the update restarted; `pending`: those left for the panel's restart action. */
+export type UpdateResult = { from: string | null; to: string | null; commit: string | null; changed: boolean; restarted?: string[]; pending?: string[] };
 
 /** Output `result` of `fyso-ext-install` and `fyso-ext-remove` (`mode: "remove"`, `version` = the removed one). */
 /** `changed: false` (an update that found nothing newer): no commit was made and `commit` is null. */

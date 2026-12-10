@@ -58,7 +58,8 @@ let updating=false;
 function runUpdate(ref,env=process.env,command=require('node:child_process').execFile) {
   return new Promise((resolve,reject)=>{
     command('mise',['exec','--','framework/scripts/update.sh'],{cwd:env.FYSO_ROOT,encoding:'utf8',maxBuffer:16*1024*1024,timeout:20*60*1000,
-      env:{...env,REF:ref,SRC:''}},(error,stdout,stderr)=>{
+      // This service is restarted after it has answered, never by update.sh while it waits.
+      env:{...env,REF:ref,SRC:'',FYSO_UPDATE_SELF:'connector-setup'}},(error,stdout,stderr)=>{
       const last=String(stdout||'').trim().split('\n').pop()||'';
       if(error){
         const detail=String(stderr||error.message).slice(-4000);
@@ -84,7 +85,43 @@ function runExtension({mode,id},env=process.env) {
     });
   });
 }
-function createServer(env=process.env,save=configure,manage=require('./managed-mcp.cjs').operate,saveExtension=(...args)=>require('./extension-secrets.cjs').configure(...args),describeRemote=(...args)=>require('./agent-remote.cjs').describe(...args),update=runUpdate,applyExtension=runExtension) {
+// Framework processes still running older code after an update (service-state.cjs): Dagu and
+// OMB are never restarted by the update workflow itself, so the panel restarts them here,
+// outside Dagu. Only names of a fixed allowlist reach process-compose.
+const RESTART_ORDER=['web-auth','mcp-remote','dagu','omb','caddy','connector-setup'];
+function pcRestart(name,env,options,callback) {
+  const {spawn,execFile}=require('node:child_process'),args=['exec','--','framework/scripts/pc.sh','process','restart',name];
+  return callback?execFile('mise',args,{cwd:env.FYSO_ROOT,env,...options},callback):spawn('mise',args,{cwd:env.FYSO_ROOT,env,...options});
+}
+const services={
+  status:env=>require('./service-state.cjs').status(env.FYSO_ROOT,env),
+  // Resolves once the restarted process has recorded the current code (its run script did start).
+  restart:(name,env)=>new Promise((resolve,reject)=>{
+    if(process.platform==='win32')return reject(new SetupError('unavailable',503));
+    pcRestart(name,env,{encoding:'utf8',timeout:120000},error=>error?reject(new SetupError('restartFailed',500)):resolve());
+  }).then(()=>name==='caddy'?undefined:new Promise((resolve,reject)=>{
+    const state=require('./service-state.cjs'),deadline=Date.now()+60000;
+    const check=()=>{
+      if(!state.stale(env.FYSO_ROOT,env).includes(name))return resolve();
+      if(Date.now()>deadline)return reject(new SetupError('restartFailed',500));
+      setTimeout(check,500);
+    };
+    check();
+  })),
+  // For a process that carries this very request: Caddy proxies it, and restarting this service
+  // stops this process. A detached child asks process-compose once the reply is out.
+  restartLater:(name,env)=>{const child=pcRestart(name,env,{detached:true,stdio:'ignore'});child.on('error',()=>{});child.unref();},
+};
+// Restart this process only after the caller has read the whole response and closed the
+// connection (update.sh's client exits right after), or a few seconds after it was sent.
+function afterReply(res,fn,grace=5000){
+  res.once('finish',()=>{
+    let done=false;const once=()=>{if(!done){done=true;clearTimeout(timer);fn();}};
+    const timer=setTimeout(once,grace);timer.unref?.();
+    if(res.socket&&!res.socket.destroyed)res.socket.once('close',once);else setImmediate(once);
+  });
+}
+function createServer(env=process.env,save=configure,manage=require('./managed-mcp.cjs').operate,saveExtension=(...args)=>require('./extension-secrets.cjs').configure(...args),describeRemote=(...args)=>require('./agent-remote.cjs').describe(...args),update=runUpdate,applyExtension=runExtension,service=services) {
   const expected=Buffer.from('Basic '+Buffer.from(`${env.FYSO_ADMIN_USER}:${env.FYSO_ADMIN_PASSWORD}`).toString('base64'));
   const origin=require('./web-origin.cjs').origin('panel',env,env.FYSO_WEB_DOMAIN||'localhost');
   return http.createServer(async(req,res)=>{
@@ -109,7 +146,11 @@ function createServer(env=process.env,save=configure,manage=require('./managed-m
       }else if(keys.some(k=>k!=='ref')||!UPDATE_REF.test(ref))return reply(400,{error:'invalidInput'});
       if(updating)return reply(409,{error:'busy'});
       updating=true;
-      try{return reply(200,await (extensionApply?applyExtension(input,env):update(ref,env)));}
+      try{
+        const result=await (extensionApply?applyExtension(input,env):update(ref,env));
+        if(!extensionApply&&Array.isArray(result?.pending)&&result.pending.includes('connector-setup'))afterReply(res,()=>service.restartLater('connector-setup',env));
+        return reply(200,result);
+      }
       catch(error){if(error.detail)console.error(error.detail);return reply(error.status||500,{error:error.code||'updateFailed',...error.conflict,...(error.detail&&{detail:error.detail})});}
       finally{updating=false;}
     }
@@ -117,7 +158,8 @@ function createServer(env=process.env,save=configure,manage=require('./managed-m
     const extension=/^\/api\/extensions\/([a-z][a-z0-9-]{1,30})\/secrets$/.exec(req.url||'');
     // Remote MCP connection commands, token included (D65): read on request, never through Dagu.
     const remote=req.url==='/api/agent/remote';
-    if(req.url!=='/api/composio/setup'&&!mcp&&!extension&&!remote)return reply(404,{error:'notFound'});
+    const framework=/^\/api\/framework\/(services|restart)$/.exec(req.url||'');
+    if(req.url!=='/api/composio/setup'&&!mcp&&!extension&&!remote&&!framework)return reply(404,{error:'notFound'});
     const allowed=mcp?(mcp[1]?['PATCH','DELETE']:['POST']):['POST'];
     if(!allowed.includes(req.method))return reply(405,{error:'methodNotAllowed'});
     if(req.headers.origin!==origin||req.headers['sec-fetch-site']==='cross-site')return reply(403,{error:'origin'});
@@ -127,13 +169,34 @@ function createServer(env=process.env,save=configure,manage=require('./managed-m
       let input;try{input=body?JSON.parse(body):{};}catch{throw new SetupError('invalidInput');}
       if(mcp){const op=req.method==='POST'?'create':req.method==='PATCH'?'enable':'remove';const result=await manage(op,mcp[1]||input.name,input,env);return reply(200,result);}
       if(extension)return reply(200,await saveExtension(extension[1],input,env));
+      if(framework)return await frameworkServices(framework[1],input,env,service,res,reply);
       if(remote){
         const agent=require('./agent-remote.cjs');
         try{return reply(200,describeRemote(env));}catch(error){if(error instanceof agent.RemoteError)return reply(error.status,{error:error.code});throw error;}
       }
       const result=await save(input,env);reply(result.active?200:202,result);
-    }catch(error){const known=error instanceof SetupError||error instanceof require('./managed-mcp.cjs').McpError||error instanceof require('./extension-secrets.cjs').SecretsError;reply(known?error.status:500,{error:known?error.code:'saveFailed'});}
+    }catch(error){if(res.headersSent)return;const known=error instanceof SetupError||error instanceof require('./managed-mcp.cjs').McpError||error instanceof require('./extension-secrets.cjs').SecretsError;reply(known?error.status:500,{error:known?error.code:'saveFailed'});}
   });
+}
+async function frameworkServices(operation,input,env,service,res,reply) {
+  if(operation==='services'){
+    if(Object.keys(input).length)throw new SetupError('invalidInput');
+    return reply(200,service.status(env));
+  }
+  const names=input.processes,{RESTARTABLE}=require('./service-state.cjs');
+  if(Object.keys(input).length!==1||!Array.isArray(names)||!names.length||names.length>RESTARTABLE.length||
+    names.some(name=>typeof name!=='string'||!RESTARTABLE.includes(name))||new Set(names).size!==names.length)throw new SetupError('invalidInput');
+  // The gateway holds a session minted from OMB at its start: restart it after OMB.
+  const wanted=new Set(names.includes('omb')?[...names,'caddy']:names);
+  const order=RESTART_ORDER.filter(name=>wanted.has(name));
+  if(updating)throw new SetupError('busy',409);
+  updating=true;
+  // The panel's request goes through Caddy to this service: both restart after the reply.
+  const later=order.filter(name=>name==='caddy'||name==='connector-setup');
+  try{for(const name of order)if(!later.includes(name))await service.restart(name,env);}
+  finally{updating=false;}
+  if(later.length)afterReply(res,()=>later.forEach(name=>service.restartLater(name,env)));
+  return reply(200,{restarted:order});
 }
 async function listenSocket(server,socket) {
   if(fs.existsSync(socket)) {

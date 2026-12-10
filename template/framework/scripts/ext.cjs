@@ -385,6 +385,8 @@ function follow([ref] = []) {
   }
 }
 
+const OUTDATED_CONNECTOR = "the connector service is running an older version of the framework; restart connector-setup (mise exec -- framework/scripts/pc.sh process restart connector-setup) or run 'mise run down && mise run up'";
+
 async function applyThroughConnector([mode = process.env.MODE, id = process.env.ID, ...rest]) {
   if (rest.length) fail('Options for extension installation require a terminal');
   const port = process.env.FYSO_HTTP_PORT;
@@ -399,6 +401,8 @@ async function applyThroughConnector([mode = process.env.MODE, id = process.env.
         let body='';
         for await (const chunk of response) body+=chunk;
         const result=JSON.parse(body);
+        // A connector service started before this endpoint existed answers every unknown path with 404.
+        if(response.statusCode===404&&result.error==='notFound')fail(OUTDATED_CONNECTOR);
         if(response.statusCode!==200)fail(result.error || 'Extension operation failed');
         console.log(JSON.stringify(result));
         resolve();
