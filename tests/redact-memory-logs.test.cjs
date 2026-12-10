@@ -53,3 +53,76 @@ test('leaves a violation outside the memory-log glob alone, so the gate still fa
     });
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+const writeLog=(root,file,content)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),content);};
+
+test('never follows a memory log staged as a symlink, leaving its target intact',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const target=path.join(root,'live-memory.md');
+      const original=`kept as-is: ${os.homedir()}/project\n`;
+      fs.writeFileSync(target,original);
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
+      fs.symlinkSync(target,path.join(root,file));
+      execFileSync('git',['add','--',file],{cwd:root,stdio:'pipe'});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[]);
+      assert.equal(fs.readFileSync(target,'utf8'),original);
+      assert.ok(fs.lstatSync(path.join(root,file)).isSymbolicLink());
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('redacts the log of a bot whose name Git would quote without -z',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      execFileSync('git',['config','core.quotePath','true'],{cwd:root,stdio:'pipe'});
+      const file='state/memory/Señora Bot/memory/log/2026-12-08.md';
+      writeLog(root,file,`ran it from ${os.homedir()}/project\n`);
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      assert.equal(checkPaths(['state']),0);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('redacts every root in a token, placeholder-looking ones included, so the gate passes',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const tmpRoot='/private/'+'tmp/', users='/'+'Users/', homeRoot='/'+'home/';
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      writeLog(root,file,[
+        `nested: ${tmpRoot}run${users}someone/project and ${os.homedir()}/x${tmpRoot}y`,
+        `placeholders: ${homeRoot}.../notes and ${users}... and ${users}-/z`,
+      ].join('\n')+'\n');
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      assert.deepEqual(redactStagedMemoryLogs(process.env),[file]);
+      assert.equal(checkPaths([file]),0);
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('snapshot commit reports no changes when redaction brings a log back to HEAD',()=>{
+  const root=fixture();
+  try{
+    withCwd(root,()=>{
+      const {snapshot}=require('../template/framework/scripts/snapshot.cjs');
+      writeLog(root,'framework/scripts/bot-versioning.cjs','');
+      for(const dir of ['project/workflows','project/wiki'])writeLog(root,`${dir}/.keep`,'');
+      const file='state/memory/TestBot/memory/log/2026-12-08.md';
+      writeLog(root,file,'ran it from ${HOME}/project\n');
+      execFileSync('git',['add','-A'],{cwd:root,stdio:'pipe'});
+      execFileSync('git',['commit','-qm','seed'],{cwd:root,stdio:'pipe',env:gitEnv});
+      const head=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});
+      writeLog(root,file,`ran it from ${os.homedir()}/project\n`);
+      const logs=[],log=console.log;console.log=(...a)=>logs.push(a.join(' '));
+      try{snapshot('commit',{...gitEnv,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_OMB_PORT:'1'});}finally{console.log=log;}
+      assert.ok(logs.includes('no changes'));
+      assert.equal(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}),head);
+      assert.equal(execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}),'');
+    });
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

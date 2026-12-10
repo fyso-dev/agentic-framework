@@ -41,18 +41,21 @@ function snapshot(step, env = process.env) {
     }
     node(['framework/scripts/portable-state.cjs', 'state/memory']);
   } else if (step === 'commit') {
-    run('git', ['add', '-A', '--', ...PATHS]);
-    if (run('git', ['diff', '--cached', '--quiet', '--', ...PATHS], {check: false}) === 0) {
+    const noChanges = () => run('git', ['diff', '--cached', '--quiet', '--', ...PATHS], {check: false}) === 0;
+    const finishUnchanged = () => {
       node(['framework/scripts/bot-versioning.cjs']);
       console.log('no changes');
-      return;
-    }
+    };
+    run('git', ['add', '-A', '--', ...PATHS]);
+    if (noChanges()) return finishUnchanged();
     // A bot's memory log mirrors its own chat verbatim, so a machine-specific path quoted
     // there as prose (an error message, a relayed shell command) is not a leak the way the
     // same text in source would be. Redact it here, after staging and before the gate below,
     // since the `memory` step above just re-synced these files from live bot memory and would
     // undo a fix made any other way on the very next run.
     for (const file of redactStagedMemoryLogs(env)) console.log(`redacted machine-specific path in ${file}`);
+    // Redaction can bring a re-synced log back to exactly what HEAD has.
+    if (noChanges()) return finishUnchanged();
     const scanned = run('gitleaks', ['git', '--staged', '--no-banner', '--redact', '.'], {check: false, out: 2}) === 0 &&
       node(['framework/scripts/check-paths.cjs', ...PATHS], {check: false, out: 2}) === 0;
     if (!scanned) {
