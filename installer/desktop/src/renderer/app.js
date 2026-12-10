@@ -428,6 +428,8 @@ function errorText(error) {
     case "biz-expired":
       return [t("create.biz_expired")];
     case "failed":
+      // A full disk (#239) says which drive to free; any other failure keeps the generic text.
+      if (error.cause?.kind === "no-space") return [t("create.no_space", { folder: error.cause.folder }), t("create.log", { log: error.log })];
       return [t("create.failed"), ...(error.message ? [error.message] : []), t("create.log", { log: error.log })];
   }
 }
