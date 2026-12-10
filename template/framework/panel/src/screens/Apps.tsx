@@ -194,6 +194,12 @@ function OpenTab() {
           <button type="button" className="btn btn-sm btn-soft" onClick={s.reload}>{t("common.retry")}</button>
         </div>
       )}
+      {pins.loadError !== undefined && (
+        <div role="alert" className="banner banner-down">
+          <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("apps.pin.loadFailed")}</strong> {pins.loadError}</p>
+          <button type="button" className="btn btn-sm btn-soft" onClick={pins.retry}>{t("common.retry")}</button>
+        </div>
+      )}
       {pins.canEdit && pins.error !== undefined && (
         <div role="alert" className="banner banner-down">
           <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("apps.pin.failed")}</strong> {pins.error}</p>

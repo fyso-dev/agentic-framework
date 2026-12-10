@@ -319,7 +319,12 @@ main.page { flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column
 .bottomnav-pins > button { flex: 1 1 auto; min-width: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
 .bottomnav a[aria-current="page"], .bottomnav-pins > button[aria-current="page"] { color: var(--fy-accent-text); font-weight: 700; }
 /* The pinned apps open above the Apps tab, never as extra tabs. */
-.bottomnav .bottomnav-menu { position: absolute; top: auto; bottom: calc(100% + 8px); right: 0; gap: 2px; padding: 10px; border-top: 1px solid var(--fy-line); }
+.bottomnav .bottomnav-menu {
+  position: absolute; top: auto; bottom: calc(100% + 8px); right: 0; gap: 2px; padding: 10px; border-top: 1px solid var(--fy-line);
+  /* Never taller than the space above the bottom bar: the list scrolls instead. */
+  max-height: calc(100dvh - 96px - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain;
+}
+.bottomnav .bottomnav-menu > * { flex: none; }
 .bottomnav .menu-app { flex-direction: row; font-size: 14px; font-weight: 400; color: var(--fy-text); padding: 0 8px; }
 .bottomnav .menu-app[aria-current="page"] { color: var(--fy-accent-text); font-weight: 700; }
 .badge-wrap { position: relative; display: inline-flex; }

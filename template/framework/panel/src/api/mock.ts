@@ -476,6 +476,11 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
         }
         case DAGS.appPins: {
           const next = JSON.parse(fromBase64Utf8(params?.PINS_B64 ?? "")) as string[];
+          const base = JSON.parse(fromBase64Utf8(params?.BASE_B64 ?? "null")) as string[] | null;
+          if (!base || base.join("\n") !== pins.join("\n")) {
+            add({ dag, id, createdAt, duration: 300, outcome: "failed", error: "the pinned apps changed since they were loaded; reload and try again", outputs: () => ({}) });
+            break;
+          }
           add({ dag, id, createdAt, duration: 300, outcome: "succeeded", outputs: () => ({ RESULT: JSON.stringify({ pins: next, versioned: true }) }), onDone: () => { pins = next; } });
           break;
         }

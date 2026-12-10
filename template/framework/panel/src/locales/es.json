@@ -358,7 +358,8 @@
       "down": "Bajar {{name}} en el menú",
       "upShort": "Subir",
       "downShort": "Bajar",
-      "failed": "No se pudieron guardar las apps del menú."
+      "failed": "No se pudieron guardar las apps del menú.",
+      "loadFailed": "No se pudieron leer las apps del menú, así que todavía no se pueden cambiar."
     },
     "title": "Apps",
     "subtitle": "Todo lo que corre en el proyecto. Las del framework se abren acá; las demás, en una pestaña nueva.",

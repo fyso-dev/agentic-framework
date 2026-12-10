@@ -34,7 +34,11 @@ function parseFile(text) {
   return validate(data.pins);
 }
 
-function operate(op,input,env=process.env) {
+/** True when two pin lists hold the same ids in the same order. */
+const same=(a,b)=>a.length===b.length && a.every((id,i)=>id===b[i]);
+
+/** `base` is the stored list the save started from; a save based on an older list is refused. */
+function operate(op,input,env=process.env,base) {
   if(!env.FYSO_ROOT)throw Error('explicit project environment required');
   const root=env.FYSO_ROOT,file=path.join(root,FILE),versioned=fs.existsSync(file);
   if(op==='read') {
@@ -45,8 +49,11 @@ function operate(op,input,env=process.env) {
   }
   if(op!=='save')throw Error('OP must be read or save');
   const pins=validate(input,installedApps(root));
+  if(!Array.isArray(base) || !base.every(id=>typeof id==='string'))throw Error('the pinned apps the save started from are required');
   const status=execFileSync('git',['status','--porcelain','--',FILE],{cwd:root,encoding:'utf8'});
   if(status.trim())throw Error('commit existing pinned apps edits before changing them in the panel');
+  const stored=versioned?parseFile(fs.readFileSync(file,'utf8')):[];
+  if(!same(stored,base))throw Error('the pinned apps changed since they were loaded; reload and try again');
   fs.writeFileSync(file,JSON.stringify({version:VERSION,pins},null,2)+'\n');
   execFileSync('git',['add','--',FILE],{cwd:root});
   try{execFileSync('git',['diff','--cached','--quiet','--',FILE],{cwd:root});}
@@ -56,10 +63,11 @@ function operate(op,input,env=process.env) {
 
 module.exports={validate,parseFile,installedApps,operate,FILE};
 if(require.main===module) {
-  let input;
-  try{input=process.env.PINS_B64?JSON.parse(Buffer.from(process.env.PINS_B64,'base64').toString('utf8')):undefined;}
+  const decode=value=>value?JSON.parse(Buffer.from(value,'base64').toString('utf8')):undefined;
+  let input,base;
+  try{input=decode(process.env.PINS_B64);base=decode(process.env.BASE_B64);}
   catch{console.error('invalid pinned apps payload');process.exit(1);}
   // The workflow only saves; people read the list through the read-only /config/panel-menu.json route.
-  try{console.log(JSON.stringify(operate(process.argv[2]||'save',input)));}
+  try{console.log(JSON.stringify(operate(process.argv[2]||'save',input,process.env,base)));}
   catch(error){console.error(error.message);process.exitCode=1;}
 }

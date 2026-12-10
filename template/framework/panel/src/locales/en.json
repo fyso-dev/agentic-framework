@@ -358,7 +358,8 @@
       "down": "Move {{name}} down in the menu",
       "upShort": "Move up",
       "downShort": "Move down",
-      "failed": "The menu apps could not be saved."
+      "failed": "The menu apps could not be saved.",
+      "loadFailed": "The menu apps could not be read, so they cannot be changed yet."
     },
     "title": "Apps",
     "subtitle": "Everything that runs in the project. Framework apps open here; the rest, in a new tab.",
