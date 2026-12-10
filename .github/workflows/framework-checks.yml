@@ -64,7 +64,7 @@ jobs:
         run: bash scripts/test-distribution.sh tests.test_framework_update tests.test_web_password_prompt
       - name: Check extension updates with the running supervisor
         run: mise exec aqua:F1bonacc1/process-compose@1.124.0 aqua:astral-sh/uv@0.5.1 npm:yaml@2.8.1 node@24.15.0 -- python3 -m unittest tests.test_extension_hook_lifecycle
-      - name: Verify the smoke scanner still blocks credentials
+      - name: Run the real-scanner checks (smoke credentials, memory-log snapshots)
         env:
           FYSO_TEST_GITLEAKS: '1'
         run: mise exec aqua:gitleaks/gitleaks@8.30.1 node@24.15.0 -- node --test --test-name-pattern='real scanner' tests/dev-smoke-publication.test.cjs tests/redact-memory-logs.test.cjs

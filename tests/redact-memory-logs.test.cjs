@@ -150,7 +150,7 @@ test('redacts every root in a token, placeholder-looking ones included, so the g
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('snapshot commit reports no changes when redaction brings a log back to HEAD',()=>{
+test('the real scanner lets snapshot commit report no changes when redaction brings a log back to HEAD',{skip:!process.env.FYSO_TEST_GITLEAKS},()=>{
   const root=fixture();
   try{
     withCwd(root,()=>{
@@ -190,7 +190,7 @@ test('redacts a home root that starts right after a stripped tmp root, so the jo
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('redacts a 28 KB line of nested roots without exhausting the stack, and snapshot still completes',()=>{
+test('redacts a 28 KB line of nested roots without exhausting the stack, and snapshot with the real scanner still completes',{skip:!process.env.FYSO_TEST_GITLEAKS},()=>{
   const root=fixture();
   try{
     withCwd(root,()=>{
