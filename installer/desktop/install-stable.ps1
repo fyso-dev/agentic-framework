@@ -10,9 +10,11 @@
 
     $mutex = New-Object System.Threading.Mutex($false, 'Local\FysoStableInstall')
     $stage = $null
-    $backup = $null
     $locked = $false
-    $target = Join-Path $env:LOCALAPPDATA 'Programs/Fyso'
+    # electron-builder's per-user NSIS installs under package.json's name, not productName.
+    $installed = Join-Path $env:LOCALAPPDATA 'Programs/fyso-desktop'
+    # The Preview script unpacked its ZIP here and left a marker file.
+    $preview = Join-Path $env:LOCALAPPDATA 'Programs/Fyso'
     $protocol = [Net.ServicePointManager]::SecurityProtocol
     try {
         $locked = $mutex.WaitOne(0)
@@ -37,37 +39,27 @@
         $stage = (New-Item -Path (Join-Path ([IO.Path]::GetTempPath()) ('fyso-install-' + [Guid]::NewGuid().ToString('N'))) -ItemType Directory).FullName
         $installer = Join-Path $stage $asset
         Write-Host "Downloading $asset..."
+        # Windows PowerShell 5.1 redraws download progress so often that it slows large files.
+        $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri "https://github.com/$repo/releases/download/$tag/$asset" -UseBasicParsing -OutFile $installer
         if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) {
             throw "SHA-256 mismatch for $asset. Run the command again if the release just changed."
         }
 
-        # Preview unpacked its ZIP into the same folder. Keep a rollback copy until NSIS succeeds.
-        if (Test-Path -LiteralPath (Join-Path $target '.fyso-script-install') -PathType Leaf) {
-            $backup = "$target.backup-$([Guid]::NewGuid().ToString('N'))"
-            [IO.Directory]::Move($target, $backup)
+        # Setup installs beside the Preview ZIP (Programs\Fyso), so Preview stays untouched until Setup succeeds.
+        $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Fyso Setup exited with code $($process.ExitCode)." }
+        if (!(Test-Path -LiteralPath (Join-Path $installed 'fyso.exe') -PathType Leaf)) {
+            throw "Fyso Setup finished but $installed\fyso.exe is missing."
         }
-        try {
-            $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
-            if ($process.ExitCode -ne 0) { throw "Fyso Setup exited with code $($process.ExitCode)." }
-            if ($backup -and !(Test-Path -LiteralPath (Join-Path $target 'Fyso.exe') -PathType Leaf)) {
-                throw 'Fyso Setup did not replace the previous installation.'
-            }
-        } catch {
-            if ($backup) {
-                if (Test-Path -LiteralPath $target) { [IO.Directory]::Move($target, "$backup.failed") }
-                [IO.Directory]::Move($backup, $target)
-            }
-            throw
-        }
-        if ($backup) {
+        if (Test-Path -LiteralPath (Join-Path $preview '.fyso-script-install') -PathType Leaf) {
             foreach ($folder in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('DesktopDirectory'))) {
                 if ($folder) {
                     $link = Join-Path $folder 'Fyso Preview.lnk'
                     if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force }
                 }
             }
-            Remove-Item -LiteralPath $backup -Recurse -Force
+            Remove-Item -LiteralPath $preview -Recurse -Force
         }
         Write-Host 'Fyso is installed. Open Fyso from Start.'
     } finally {

@@ -1,4 +1,4 @@
-# Executable fixture for asset selection, integrity checks, and migration rollback.
+# Executable fixture for asset selection, integrity checks, and Preview migration.
 $ErrorActionPreference = 'Stop'
 $installerScript = Join-Path $PSScriptRoot '../../install-stable.ps1'
 $fixture = (New-Item -Path (Join-Path ([IO.Path]::GetTempPath()) ('fyso-install-test-' + [Guid]::NewGuid().ToString('N'))) -ItemType Directory).FullName
@@ -6,9 +6,12 @@ $env:OS = 'Windows_NT'
 $env:PROCESSOR_ARCHITECTURE = 'ARM64'
 $env:PROCESSOR_ARCHITEW6432 = ''
 $env:LOCALAPPDATA = $fixture
-$target = Join-Path $fixture 'Programs/Fyso'
-$marker = Join-Path $target '.fyso-script-install'
-$exe = Join-Path $target 'Fyso.exe'
+$preview = Join-Path $fixture 'Programs/Fyso'
+$marker = Join-Path $preview '.fyso-script-install'
+$previewExe = Join-Path $preview 'Fyso.exe'
+# electron-builder's per-user NSIS target: package.json's name, not productName.
+$installed = Join-Path $fixture 'Programs/fyso-desktop'
+$exe = Join-Path $installed 'fyso.exe'
 $global:FysoInstallFixture = @{ exitCode = 0; starts = 0; payload = 'verified setup payload' }
 $bytes = [Text.Encoding]::UTF8.GetBytes($global:FysoInstallFixture.payload)
 $sha = [Security.Cryptography.SHA256]::Create()
@@ -36,8 +39,10 @@ function Start-Process {
     param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru)
     if ($ArgumentList -ne '/S' -or !$Wait -or !$PassThru) { throw 'Expected per-user silent Setup and a waited exit status.' }
     $global:FysoInstallFixture.starts++
-    $null = New-Item -Path $target -ItemType Directory -Force
-    [IO.File]::WriteAllText($exe, 'stable')
+    if ($global:FysoInstallFixture.exitCode -eq 0) {
+        $null = New-Item -Path $installed -ItemType Directory -Force
+        [IO.File]::WriteAllText($exe, 'stable')
+    }
     @{ ExitCode = $global:FysoInstallFixture.exitCode }
 }
 function Assert-Throws {
@@ -49,13 +54,13 @@ function Assert-Throws {
     throw "Expected an error containing: $Message"
 }
 try {
-    $null = New-Item -Path $target -ItemType Directory -Force
+    $null = New-Item -Path $preview -ItemType Directory -Force
     [IO.File]::WriteAllText($marker, 'installed from ZIP')
-    [IO.File]::WriteAllText($exe, 'legacy')
+    [IO.File]::WriteAllText($previewExe, 'legacy')
     $global:FysoInstallFixture.exitCode = 5
     Assert-Throws { & $installerScript } 'exited with code 5'
-    if (![IO.File]::Exists($marker) -or [IO.File]::ReadAllText($exe) -ne 'legacy') {
-        throw 'Setup failure did not restore the previous ZIP installation.'
+    if (![IO.File]::Exists($marker) -or [IO.File]::ReadAllText($previewExe) -ne 'legacy') {
+        throw 'Setup failure touched the previous ZIP installation.'
     }
 
     $global:FysoInstallFixture.payload = 'damaged download'
@@ -68,10 +73,18 @@ try {
     $global:FysoInstallFixture.asset.name = 'Fyso-Setup-0.1.26-arm64.exe'
     $global:FysoInstallFixture.exitCode = 0
     & $installerScript
-    if ($global:FysoInstallFixture.starts -ne 2 -or [IO.File]::Exists($marker) -or [IO.File]::ReadAllText($exe) -ne 'stable') {
+    if ($global:FysoInstallFixture.starts -ne 2 -or [IO.Directory]::Exists($preview) -or [IO.File]::ReadAllText($exe) -ne 'stable') {
         throw 'Stable setup did not replace the preview installation.'
     }
-    Write-Host 'PASS: stable ARM64 selection, x64 fallback, checksum rejection and migration rollback'
+
+    # Setup exiting 0 without the expected install keeps Preview, so the person still has an app.
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $installed -Recurse -Force
+    $null = New-Item -Path $preview -ItemType Directory -Force
+    [IO.File]::WriteAllText($marker, 'installed from ZIP')
+    function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) @{ ExitCode = 0 } }
+    Assert-Throws { & $installerScript } 'fyso.exe is missing'
+    if (![IO.File]::Exists($marker)) { throw 'A missing stable installation removed Preview.' }
+    Write-Host 'PASS: stable ARM64 selection, x64 fallback, checksum rejection and Preview migration'
 } finally {
     Remove-Variable FysoInstallFixture -Scope Global
     Remove-Item -LiteralPath $fixture -Recurse -Force

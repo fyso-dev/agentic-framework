@@ -13,7 +13,7 @@ irm https://github.com/fyso-dev/agentic-framework/releases/download/desktop-late
 
 The script checks the installer against GitHub's SHA-256 digest and runs Fyso Setup for your user. On Windows on Arm, it uses the native installer when one is published, or the x64 installer under emulation. Open **Fyso** from Start. Like the macOS app, it checks the stable release feed for subsequent updates.
 
-Quit Fyso from the tray before using the script to upgrade an existing installation. The script replaces a previous ZIP installation while keeping its environment data. To uninstall Fyso, use **Settings → Apps → Installed apps**.
+Quit Fyso from the tray before using the script to upgrade an existing installation. Fyso Setup installs to `%LOCALAPPDATA%\Programs\fyso-desktop`. When it succeeds, the script removes a previous ZIP installation (`%LOCALAPPDATA%\Programs\Fyso`) and its **Fyso Preview** shortcuts, leaving a single **Fyso** shortcut; if Setup fails, the ZIP installation stays as it was. Both use the same data folder, so environments are kept. To uninstall Fyso, use **Settings → Apps → Installed apps**.
 
 ## Download
 
