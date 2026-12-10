@@ -1,0 +1,156 @@
+{
+  "id": "fyso",
+  "title": "Fyso",
+  "type": "column",
+  "theme": {
+    "light": "fyso-light",
+    "dark": "fyso-dark"
+  },
+  "ui_font": "Geist",
+  "font": "Geist Mono",
+  "font_size": 13,
+  "terminal_padding": [
+    10,
+    8
+  ],
+  "titlebar": "none",
+  "traffic_lights": [
+    16,
+    15
+  ],
+  "toast": "fyso-toast",
+  "options": {
+    "density": {
+      "kind": "choice",
+      "label": "Density",
+      "description": "Row height of the lists in the sidebar and the home.",
+      "default": "comfortable",
+      "choices": [
+        {
+          "value": "comfortable",
+          "label": "Comfortable"
+        },
+        {
+          "value": "compact",
+          "label": "Compact"
+        }
+      ]
+    }
+  },
+  "children": [
+    {
+      "id": "fyso-body",
+      "type": "row",
+      "children": [
+        {
+          "id": "sidebar",
+          "type": "column",
+          "size": {
+            "px": 240
+          },
+          "min": 205,
+          "max": 420,
+          "background": "chrome",
+          "divider": {
+            "width": 0,
+            "color": "#00000000"
+          },
+          "children": [
+            {
+              "id": "sidebar-head",
+              "type": "block",
+              "size": {
+                "px": 44
+              },
+              "window_drag": true,
+              "content": {
+                "mod": "fyso",
+                "props": {
+                  "part": "sidebar-head"
+                }
+              }
+            },
+            {
+              "id": "sidebar-body",
+              "type": "block",
+              "content": {
+                "mod": "fyso",
+                "props": {
+                  "part": "sidebar"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "work",
+          "type": "column",
+          "min": 300,
+          "children": [
+            {
+              "id": "tabs",
+              "type": "block",
+              "size": {
+                "px": 44
+              },
+              "window_drag": true,
+              "content": {
+                "mod": "fyso",
+                "props": {
+                  "part": "tabs"
+                }
+              }
+            },
+            {
+              "id": "main",
+              "type": "block",
+              "background": "canvas",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 12,
+                  "radius": 10,
+                  "background": "background",
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "accent"
+                  },
+                  "veil": 0.35,
+                  "header": {
+                    "content": {
+                      "mod": "pane"
+                    },
+                    "height": 28,
+                    "position": "top",
+                    "reveal": "hover"
+                  }
+                }
+              },
+              "padding": [
+                0,
+                12
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fyso-status",
+      "type": "block",
+      "size": {
+        "px": 28
+      },
+      "content": {
+        "mod": "fyso",
+        "props": {
+          "part": "status"
+        }
+      }
+    }
+  ]
+}

@@ -163,7 +163,7 @@ jobs:
             printf 'powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm %s/install.ps1))) -Tag %s"\n' "$base" "$TAG"
             echo '```'
             echo
-            echo 'macOS: use the .dmg from the desktop-preview release. The macOS ZIP here cannot create an environment yet.'
+            echo 'macOS: use the .dmg from the desktop-latest release. The macOS ZIP here cannot create an environment yet.'
             echo
             echo "Tinyauth binary, corresponding source and build recipe: https://github.com/$GH_REPO/releases/tag/tinyauth-v5.2.0"
           } > ../notes.md

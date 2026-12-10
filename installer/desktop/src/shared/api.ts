@@ -71,7 +71,8 @@ export type Snapshot = {
   readonly error: string | null;
 };
 
-export type Texts = { readonly lng: string; readonly resources: Resource };
+/** The window's texts; `defaults` holds the values every text may use, such as {{app}} (i18n.ts). */
+export type Texts = { readonly lng: string; readonly resources: Resource; readonly defaults: { readonly app: string } };
 
 export type View = "list" | "new";
 

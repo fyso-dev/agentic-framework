@@ -3,6 +3,8 @@
 // - macOS, installer/macos/app/Fyso.swift: <app data>/projects.tsv, `port<TAB>folder` lines,
 //   and <app data>/current, one folder.
 // - Linux/WSL, installer/qt/runtime/install.py: $XDG_STATE_HOME/fyso/projects.txt, one folder per line.
+//   A canary app's install.py keeps its own state folder ($XDG_STATE_HOME/fyso-canary, D114), so
+//   neither app imports the other's environments.
 import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -26,11 +28,12 @@ export type LegacySources = {
   readonly linuxRegistry: string;
 };
 
-export function legacySources(dataDir: string, env: NodeJS.ProcessEnv = process.env, home = homedir()): LegacySources {
+/** `stateFolder` is the channel's install.py state folder (src/shared/channel.ts). */
+export function legacySources(dataDir: string, env: NodeJS.ProcessEnv = process.env, home = homedir(), stateFolder = "fyso"): LegacySources {
   return {
     macRegistry: join(dataDir, "projects.tsv"),
     macCurrent: join(dataDir, "current"),
-    linuxRegistry: join(env.XDG_STATE_HOME || join(home, ".local", "state"), "fyso", "projects.txt"),
+    linuxRegistry: join(env.XDG_STATE_HOME || join(home, ".local", "state"), stateFolder, "projects.txt"),
   };
 }
 

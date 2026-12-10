@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {releaseStaleOmbLease} = require('../template/framework/scripts/windows-stack.cjs');
+const yaml = require('yaml');
+const {releaseStaleOmbLease, writeStack} = require('../template/framework/scripts/windows-stack.cjs');
 
 test('a Windows start removes the OpenMausBot leases a stopped server left and logs them', t => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-windows-stack-'));
@@ -27,4 +28,46 @@ test('a Windows start without leftover leases changes nothing', t => {
   t.after(() => fs.rmSync(data, {recursive: true, force: true}));
   assert.equal(releaseStaleOmbLease(data), 0);
   assert.equal(fs.existsSync(path.join(data, 'logs')), false);
+});
+
+/** Render the Windows stack as `up` does, with `mise.exe where` and the yaml lookup stubbed (this runs off Windows too). */
+async function renderStack(t, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-windows-render-'));
+  const cwd = process.cwd(), pathValue = process.env.PATH;
+  t.after(() => {
+    process.chdir(cwd);
+    process.env.PATH = pathValue;
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+  const shim = path.join(dir, 'bin');
+  fs.mkdirSync(shim);
+  fs.writeFileSync(path.join(shim, 'mise.exe'), `#!/bin/sh\necho ${dir}/tool\n`, {mode: 0o755});
+  process.env.PATH = shim + path.delimiter + pathValue;
+  require.cache[require.resolve('../template/framework/scripts/which.cjs')] = {
+    id: 'which', filename: 'which', loaded: true, exports: {...require('../template/framework/scripts/which.cjs'), yaml: () => yaml},
+  };
+  const data = path.join(dir, 'data'), root = path.join(dir, 'project');
+  fs.mkdirSync(path.join(data, 'windows-supervisor'), {recursive: true});
+  fs.mkdirSync(root);
+  process.chdir(root);
+  const ports = ['HTTP', 'DAGU', 'DAGU_SCHEDULER', 'DAGU_WORKER_HEALTH', 'OMB', 'OMB_WEBHOOK', 'DAGU_COORDINATOR',
+    'DAGU_COORDINATOR_HEALTH', 'CADDY_ADMIN', 'AUTH'];
+  const env = {FYSO_ROOT: root, FYSO_DATA: data, FYSO_ADMIN_USER: 'admin', FYSO_ADMIN_PASSWORD: 'secret', ...extra,
+    ...Object.fromEntries(ports.map((name, index) => [`FYSO_${name}_PORT`, String(38000 + index)]))};
+  await writeStack(env);
+  return yaml.parse(fs.readFileSync(path.join(data, 'windows-supervisor', 'stack.yaml'), 'utf8')).processes;
+}
+
+test('every core service and the gateway of the Windows stack restarts as it does on Linux and macOS', async t => {
+  const unix = yaml.parse(fs.readFileSync(path.join(__dirname, '..', 'template', 'process-compose.yaml'), 'utf8')).processes;
+  const windows = await renderStack(t);
+  const core = ['web-auth', 'dagu', 'omb', 'connector-setup', 'mcp-remote', 'caddy'];
+  for (const name of core) {
+    assert.ok(unix[name].availability, `${name} has a restart policy in template/process-compose.yaml`);
+    assert.deepEqual(windows[name].availability, unix[name].availability, `${name} on Windows`);
+  }
+  // OpenMausBot crashed once right after start on a Windows runner and was never retried, so the gateway never came up.
+  assert.equal(windows.omb.availability.restart, 'always');
+  // One-shot steps must not restart: prepare-caddy runs to completion and caddy waits on that.
+  assert.equal(windows['prepare-caddy'].availability, undefined);
 });

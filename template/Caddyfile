@@ -71,7 +71,12 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 (fyso_login) {
 	route {
 		import fyso_browser_guard
-		request_header -Authorization
+		# A bearer request is decided by a managed-access extension (D113), never by the
+		# web login. Matched before the headers are stripped.
+		@bearer header_regexp fysoBearer Authorization "^Bearer [A-Za-z0-9._~+/=-]+$"
+		@webLogin {
+			not header_regexp fysoWeb Authorization "^Bearer [A-Za-z0-9._~+/=-]+$"
+		}
 		request_header -Remote-*
 		request_header -X-Auth-Request-*
 		request_header -X-Original-*
@@ -82,7 +87,19 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 		}
 		header -WWW-Authenticate
 		header Cache-Control no-store
-		forward_auth {$FYSO_AUTH_UPSTREAM} {
+		# The slot forwards to the extension and copies the identity headers on 2xx.
+		# No extension, or a refusal, leaves no identity: fail closed.
+		route @bearer {
+			import "{$FYSO_ROOT}/extensions/*/bearer.caddy"
+		}
+		@bearerRefused {
+			header_regexp fysoRefused Authorization "^Bearer [A-Za-z0-9._~+/=-]+$"
+			expression `{http.request.header.Remote-User} == ""`
+		}
+		respond @bearerRefused 401
+		# The web login never sees an Authorization header; the upstream never sees a bearer.
+		request_header @webLogin -Authorization
+		forward_auth @webLogin {$FYSO_AUTH_UPSTREAM} {
 			uri /api/auth/caddy
 			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
 			header_up User-Agent {fyso_auth_ua}
@@ -99,6 +116,12 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 		request_header @upstream Cookie "(^|;[ \t]*)tinyauth-session-[^=;]+=[^;]*" ""
 		# Extension authorization runs on the authenticated request before any app handler.
 		import "{$FYSO_ROOT}/extensions/*/authorize.caddy"
+		# The extension's checks (authorize.caddy, panel-access.caddy) see the bearer; no app does.
+		@stripBearer {
+			header_regexp fysoStrip Authorization "^Bearer [A-Za-z0-9._~+/=-]+$"
+			not path /api/panel-access
+		}
+		request_header @stripBearer -Authorization
 	}
 }
 
@@ -161,6 +184,13 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		reverse_proxy {$FYSO_MCP_NETWORK:unix}/{$FYSO_MCP_SOCKET} {
 			header_up X-Fyso-Private-Mcp "{$FYSO_MCP_PROXY_TOKEN:}"
 		}
+	}
+	# Native sign-in (D113): the managed-access extension answers its discovery, token and logout
+	# paths here, outside the web login, with its own `route` blocks. Without one, discovery is 404.
+	import "{$FYSO_ROOT}/extensions/*/native-sign-in.caddy"
+	@nativeDiscovery path /.well-known/fyso-native-sign-in
+	route @nativeDiscovery {
+		respond 404
 	}
 	import fyso_brand
 	import fyso_login

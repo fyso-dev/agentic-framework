@@ -11,7 +11,13 @@ import type { RuntimeProgress } from "../shared/api.ts";
 
 const repository = "fyso-dev/agentic-framework";
 const downloadBase = `https://github.com/${repository}/releases/download`;
-const channel = "fyso-runtime-current";
+/**
+ * The release whose runtime-manifest.json names the runtime bundle. Stable reads
+ * fyso-runtime-current. With `revision` (canary, D114) the versioned release of that framework
+ * commit is read directly and its manifest must name the full SHA, with no fallback to another one.
+ */
+export type RuntimeChannel = { readonly tag: string; readonly revision?: string };
+export const STABLE_RUNTIME: RuntimeChannel = { tag: "fyso-runtime-current" };
 // Keep the first verified bundle reachable while the channel manifest is being replaced.
 const bootstrapTag = "fyso-runtime-ff890e684136";
 const tagPattern = /^fyso-runtime-[a-f0-9]{12}$/;
@@ -21,10 +27,11 @@ type Asset = { platform: string; architecture: string; url: string; sha256: stri
 export type RuntimePreview = { tag: string; revision: string };
 type Manifest = { schemaVersion: number; version: string; frameworkRevision: string; assets: Asset[] };
 
-async function cachedBundle(directory: string, suffix: string): Promise<string | null> {
+/** The newest bundle already here; with `version`, only that one. */
+async function cachedBundle(directory: string, suffix: string, version?: string): Promise<string | null> {
   const entries = await readdir(directory, { withFileTypes: true });
   const candidates = await Promise.all(entries.filter(entry => entry.isDirectory() && entry.name.endsWith(suffix)
-    && tagPattern.test(entry.name.slice(0, -suffix.length))).map(async entry => {
+    && tagPattern.test(entry.name.slice(0, -suffix.length)) && (!version || entry.name === version + suffix)).map(async entry => {
     const folder = join(directory, entry.name);
     try {
       return { folder, time: (await stat(join(folder, "runtime.json"))).mtimeMs };
@@ -35,12 +42,18 @@ async function cachedBundle(directory: string, suffix: string): Promise<string |
   return candidates.filter(candidate => candidate !== null).sort((a, b) => b.time - a.time)[0]?.folder ?? null;
 }
 
-async function readManifest(tag: string, signal: AbortSignal, revision?: string): Promise<Manifest> {
+/**
+ * `rolling`: a channel's manifest, which names a versioned release; otherwise the manifest of
+ * that release itself. `revision`: the framework commit it must be built from. `preview`: a
+ * pull request's release, whose version is its own tag.
+ */
+async function readManifest(tag: string, signal: AbortSignal, expect: { revision?: string; rolling?: boolean; preview?: boolean } = {}): Promise<Manifest> {
   const metadata = await fetch(`${downloadBase}/${tag}/runtime-manifest.json`, { signal });
   if (!metadata.ok) throw new Error(`Runtime manifest HTTP ${metadata.status}`);
   const manifest = await metadata.json() as Manifest;
-  if (manifest.schemaVersion !== 1 || (revision ? manifest.frameworkRevision !== revision : !tagPattern.test(manifest.version)) ||
-    (tag !== channel && manifest.version !== tag) ||
+  if (manifest.schemaVersion !== 1 || (expect.revision !== undefined && manifest.frameworkRevision !== expect.revision) ||
+    (!expect.preview && !tagPattern.test(manifest.version)) ||
+    (!expect.rolling && manifest.version !== tag) ||
     !/^[a-f0-9]{40}$/.test(manifest.frameworkRevision) || !Array.isArray(manifest.assets)) {
     throw new Error("Unsupported Fyso runtime manifest");
   }
@@ -49,6 +62,7 @@ async function readManifest(tag: string, signal: AbortSignal, revision?: string)
 
 export async function prepareRuntime(
   dataDir: string, helper: string, signal: AbortSignal, progress: (event: RuntimeProgress) => void, preview?: RuntimePreview,
+  channel: RuntimeChannel = STABLE_RUNTIME,
 ): Promise<string | null> {
   const platform = ({ darwin: "macos", linux: "linux", win32: "windows" } as Record<string, string>)[process.platform];
   const native = process.env.PROCESSOR_ARCHITEW6432 ?? machine();
@@ -61,21 +75,29 @@ export async function prepareRuntime(
   const directory = join(dataDir, "runtimes");
   const suffix = `-${platform}-${arch}`;
   await mkdir(directory, { recursive: true });
-  const cached = preview ? null : await cachedBundle(directory, suffix);
+  if (channel.revision !== undefined && !/^[a-f0-9]{40}$/.test(channel.revision)) throw new Error("Invalid runtime channel revision");
+  const pinned = channel.revision === undefined ? undefined : `fyso-runtime-${channel.revision.slice(0, 12)}`;
+  const cached = preview ? null : await cachedBundle(directory, suffix, pinned);
   progress({ kind: "checking" });
   let manifest: Manifest | null = null;
   if (preview) {
     if (!/^preview-[a-z0-9][a-z0-9-]{0,62}$/.test(preview.tag) || !/^[a-f0-9]{40}$/.test(preview.revision)) {
       throw new Error("Invalid packaged preview metadata");
     }
-    manifest = await readManifest(preview.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), preview.revision);
+    manifest = await readManifest(preview.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { revision: preview.revision, preview: true });
   } else try {
-    manifest = await readManifest(channel, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+    // A pinned channel reads the versioned release of its own commit, not the moving channel
+    // manifest, so a later canary publication never strands this build (D114).
+    manifest = pinned
+      ? await readManifest(pinned, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { revision: channel.revision! })
+      : await readManifest(channel.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { rolling: true });
   } catch (error) {
     signal.throwIfAborted();
+    // A pinned channel never falls back to a bundle of another framework revision.
+    if (pinned && !cached) throw error;
     console.warn("Fyso runtime discovery:", error);
   }
-  if (!manifest && !cached) manifest = await readManifest(bootstrapTag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+  if (!manifest && !cached && !pinned) manifest = await readManifest(bootstrapTag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
   if (!manifest) {
     if (cached) progress({ kind: "cached" });
     return cached;
