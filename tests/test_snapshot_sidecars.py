@@ -95,17 +95,25 @@ skill.write_text('Root: '+os.environ['FYSO_ROOT']+'\\nHome: '+os.environ['HOME']
             log = root / ".data/omb/workspaces/bot-1/memory/log/2026-12-09.md"
             log.parent.mkdir(parents=True)
             log.write_text("\n".join(foreign) + "\n")
+            # Dotfiles and dot-dirs are copied by the snapshot and tracked by git, so they are sanitized too.
+            hidden = ["log/.hidden.md", "log/.archive/older.md"]
+            for name in hidden:
+                (log.parent.parent / name).parent.mkdir(parents=True, exist_ok=True)
+                (log.parent.parent / name).write_text("\n".join(foreign) + "\n")
             env = dict(os.environ, FYSO_ROOT=str(root), FYSO_DATA=str(root / ".data"), FYSO_OMB_PORT="19244",
                        HOME=str(root / ".data/confine/home"), PATH=str(tools) + os.pathsep + os.environ["PATH"])
             script = str(root / "framework/scripts/snapshot.cjs")
             subprocess.run(["node", script, "memory"], cwd=root, env=env, check=True, capture_output=True)
             copy = (root / "state/memory/A/memory/log/2026-12-09.md").read_text()
-            for path in foreign:
-                self.assertNotIn(path, copy)
+            for copied in [copy] + [(root / "state/memory/A/memory" / name).read_text() for name in hidden]:
+                for path in foreign:
+                    self.assertNotIn(path, copied)
             self.assertIn(foreign[0], log.read_text())  # live OMB data stays untouched
             commit = subprocess.run(["node", script, "commit"], cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(commit.returncode, 0, commit.stderr)
-            self.assertIn("state/memory/A/memory/log/2026-12-09.md", git("show", "--name-only", "--format=", "HEAD").stdout)
+            committed = git("show", "--name-only", "--format=", "HEAD").stdout
+            for name in ["log/2026-12-09.md"] + hidden:
+                self.assertIn("state/memory/A/memory/" + name, committed)
             check = subprocess.run(["node", str(root / "framework/scripts/check-paths.cjs"), "state"], cwd=root, capture_output=True)
             self.assertEqual(check.returncode, 0)
 

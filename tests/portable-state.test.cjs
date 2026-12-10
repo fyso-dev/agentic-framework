@@ -37,6 +37,8 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     `spaced C:\\Users\\Jane Doe/Fyso/demo/run.log`,
     `spaced-win C:\\Users\\Jane Doe\\Fyso\\demo`,
     `bare C:\\Users\\otro done`,
+    'md `C:\\Users\\Jane Doe` then `/api/status`',
+    'link [p](C:\\Users\\Jane Doe) and (/api/status)',
     `nested ${H}/build${H}/app/data`,
   ].join('\n');
   const out = portable(log, '/nowhere/root', '/nowhere/home', { residual: true });
@@ -52,6 +54,9 @@ test('residual host paths of other accounts and temp dirs get stable markers', (
     'spaced ${HOME}/Fyso/demo/run.log',
     'spaced-win ${HOME}\\Fyso\\demo',
     'bare ${HOME} done',
+    // Without a separator the name stops at the space: no log text is ever dropped.
+    'md `${HOME} Doe` then `/api/status`',
+    'link [p](${HOME} Doe) and (/api/status)',
     'nested ${HOME}${HOME}/data',
   ].join('\n'));
 });

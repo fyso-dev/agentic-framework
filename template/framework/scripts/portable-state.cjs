@@ -12,8 +12,9 @@ const RESIDUAL=[
   [/\/opt\/homebrew\//g,'${HOMEBREW_PREFIX}/'],
   // Only the profile segment: Windows paths may mix `\` and `/`, and the suffix must survive.
   // A profile name may contain spaces, so take it whole up to the next separator; without one,
-  // stop at whitespace so surrounding log text is not swallowed.
-  [/C:\\Users\\(?:[^\\/\r\n"'<>|:*?]+(?=[\\/])|[^\\/\s"'<>|]*)/g,'${HOME}'],
+  // stop at whitespace so surrounding log text is not swallowed. Markdown delimiters (code spans,
+  // link brackets) also end the name, so a later path in the same line is never joined to it.
+  [/C:\\Users\\(?:[^\\/\r\n"'<>|:*?`()[\]]+(?=[\\/])|[^\\/\s"'<>|`()[\]]*)/g,'${HOME}'],
 ];
 // Confined processes run with HOME inside the project, so also normalize the account's real home.
 function portable(text,root,home,{residual=false}={}) {
@@ -29,7 +30,8 @@ function portable(text,root,home,{residual=false}={}) {
 }
 if(require.main===module) {
   const [base,flag]=process.argv.slice(2),residual=flag==='--residual';
-  for(const file of fs.globSync('**/*',{cwd:base})) {
+  // readdirSync, not globSync: glob skips dotfiles and dot-dirs, which the snapshot copies and git tracks.
+  for(const file of fs.readdirSync(base,{recursive:true})) {
     if(!/\.(md|ya?ml|json)$/.test(file))continue;
     const name=path.join(base,file);
     if(fs.lstatSync(name).isFile())fs.writeFileSync(name,portable(fs.readFileSync(name,'utf8'),process.env.FYSO_ROOT,process.env.HOME,{residual}));
