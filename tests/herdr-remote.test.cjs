@@ -344,6 +344,35 @@ test("remote gateway: password login cookie lands in a 0600 jar and is sent back
   }
 });
 
+test("remote gateway: redirects are followed only within the gateway's site; nothing leaves for another host", async () => {
+  const { gateway } = await load("gateway.mjs");
+  const dir = home();
+  const seen = [];
+  const server = await listen((req, res) => {
+    seen.push(`${req.headers.host}${req.url}`);
+    if (req.url === "/start") return res.writeHead(302, { Location: "https://auth.skalo.example/login?next=1" }).end();
+    if (req.url === "/away") return res.writeHead(302, { Location: "https://outside.example/steal" }).end();
+    if (req.url === "/sneaky") return res.writeHead(302, { Location: "//skalo.example.evil.test/x" }).end();
+    res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+  });
+  try {
+    const client = gateway({ home: dir, id: "env-r", panel: "https://panel.skalo.example", remote: { machine: "m", target: "u@h", port: 8500 },
+      tunnel: async () => server.address().port });
+    const followed = await client.request("GET", "/start", { follow: true });
+    assert.deepEqual([followed.status, followed.url], [200, "https://auth.skalo.example/login?next=1"]);
+    const away = await client.request("GET", "/away", { follow: true });
+    assert.deepEqual([away.status, away.url], [302, "https://panel.skalo.example/away"]);
+    const sneaky = await client.request("GET", "/sneaky", { follow: true });
+    assert.deepEqual([sneaky.status, sneaky.url], [302, "https://panel.skalo.example/sneaky"]);
+    const foreign = await client.url("GET", "https://outside.example/x");
+    assert.equal(foreign.status, 0);
+    assert.deepEqual(seen, ["panel.skalo.example/start", "auth.skalo.example/login?next=1", "panel.skalo.example/away", "panel.skalo.example/sneaky"]);
+  } finally {
+    server.close();
+    finish(dir);
+  }
+});
+
 test("remote gateway: a bearer grant replaces cookies, refreshes on 401 and keeps files private", async () => {
   const { gateway } = await load("gateway.mjs");
   const { grantFiles, writeGrant, readGrant } = await load("native-auth.mjs");

@@ -785,6 +785,53 @@ test("forwarder: same-origin redirects stay on the relay and other origins are r
   }
 });
 
+test("forwarder: redirect and request-path validation keep every destination on the configured upstream", async () => {
+  const { relayRedirect, relayTarget, gatewaySite } = await gatewayModule();
+  const upstream = new URL("http://omb.fixture.localhost:8500");
+  assert.equal(relayRedirect("http://omb.fixture.localhost:8500/a?b=1#c", upstream), "/a?b=1#c");
+  assert.equal(relayRedirect("/a/b", upstream), "/a/b");
+  assert.equal(relayRedirect("next?x=1", upstream), "next?x=1");
+  for (const bad of ["https://outside.example/", "//outside.example/x", "/\\outside.example", "http://u:p@omb.fixture.localhost:8500/",
+    "http://omb.fixture.localhost:9999/", "javascript:alert(1)", "/a\r\nSet-Cookie: x=1", "", undefined, ["/a"]]) {
+    assert.equal(relayRedirect(bad, upstream), null, String(bad));
+  }
+  assert.equal(relayTarget("/api/bots?x=1", upstream).href, "http://omb.fixture.localhost:8500/api/bots?x=1");
+  for (const bad of ["api", "//outside.example/x", "/\\outside.example", "http://outside.example/", "/a\nb"]) {
+    assert.equal(relayTarget(bad, upstream), null, bad);
+  }
+  const panel = "https://panel.skalo.example";
+  assert.equal(gatewaySite("https://auth.skalo.example/login", panel).hostname, "auth.skalo.example");
+  assert.equal(gatewaySite("/next", panel, new URL("https://panel.skalo.example/a")).href, "https://panel.skalo.example/next");
+  for (const bad of ["https://skalo.example.evil.test/", "https://evilskalo.example/", "ftp://panel.skalo.example/",
+    "https://u:p@panel.skalo.example/", "//outside.example/", "https://panel.skalo.example\\@evil.test/"]) {
+    assert.equal(gatewaySite(bad, panel, new URL(panel)), null, bad);
+  }
+});
+
+test("forwarder: relative redirects pass through and protocol-relative ones are refused", async () => {
+  const { forward } = await gatewayModule();
+  const http = require("node:http");
+  const server = http.createServer((req, res) => {
+    const location = req.url === "/a/relative" ? "next?step=2" : "//outside.example/next";
+    res.writeHead(302, { Location: location, "Set-Cookie": "leak=1" }).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const relay = await forward({ target: `http://omb.fixture.localhost:${server.address().port}`, jar: "" });
+  const options = { headers: { authorization: `Bearer ${relay.token}` }, redirect: "manual" };
+  try {
+    const relative = await fetch(`${relay.url}/a/relative`, options);
+    assert.equal(relative.status, 302);
+    assert.equal(relative.headers.get("location"), "next?step=2");
+    assert.equal(relative.headers.get("set-cookie"), null);
+    const outside = await fetch(`${relay.url}/protocol-relative`, options);
+    assert.equal(outside.status, 502);
+    assert.equal(outside.headers.has("location"), false);
+  } finally {
+    relay.close();
+    server.close();
+  }
+});
+
 test("forwarder: a removal that starts while the token renews sends nothing and answers 410", async () => {
   const { forward } = await gatewayModule();
   const http = require("node:http");

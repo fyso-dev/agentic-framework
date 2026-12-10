@@ -92,6 +92,20 @@ export function recordCookies(jarText, host, setCookies, now = Date.now()) {
 }
 
 /**
+ * `url` (resolved against `base`) as a URL of the gateway whose panel is `panelOrigin`: http(s), no
+ * credentials, and `<domain>` or one of its hosts (`panel.`, `auth.`, `omb.`…). Anything else: null.
+ */
+export function gatewaySite(url, panelOrigin, base = undefined) {
+  if (typeof url !== "string" || /[\\\u0000-\u001f\u007f]/.test(url)) return null;
+  let address;
+  try { address = new URL(url, base); } catch { return null; }
+  const domain = new URL(panelOrigin).hostname.slice("panel.".length).toLowerCase();
+  const host = address.hostname.toLowerCase();
+  if (!["http:", "https:"].includes(address.protocol) || address.username || address.password) return null;
+  return domain && (host === domain || host.endsWith(`.${domain}`)) ? address : null;
+}
+
+/**
  * A client of one environment's gateway. `request(method, path, options)` answers
  * `{status, body, url}`; status 0 when the gateway did not answer. No Origin header is sent:
  * the browser guard refuses only a foreign Origin or a cross-site fetch.
@@ -202,58 +216,70 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     }).catch(() => null);
   }
 
+  /** The tunnel request for `address`: loopback connection, the public address in the Host header. */
+  function tunnelOptions(method, address, state, local, { timeout, headers, plain }) {
+    const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
+      headers: { Host: address.host, Accept: "application/json", ...headers }, timeout: timeout * 1000 };
+    if (state.token) out.headers.Authorization = `Bearer ${state.token}`;
+    else if (!plain) {
+      let text = "";
+      try { text = readFileSync(files.jar, "utf8"); } catch {}
+      // The gateway is plain HTTP behind the tunnel; the browser's address is the public one.
+      const cookies = cookieHeader(text, `https://${address.host}${address.pathname}`);
+      if (cookies) out.headers.Cookie = cookies;
+    }
+    if (state.payload !== undefined) {
+      out.headers["Content-Type"] ??= "application/json";
+      out.headers["Content-Length"] = Buffer.byteLength(state.payload);
+    }
+    return out;
+  }
+
+  /**
+   * One request over the tunnel. Every request (the first, a retry after a 401, one after a renewal)
+   * is checked right before it leaves: a removal that starts meanwhile sends nothing more. Only
+   * `forget`'s revocation passes. The tunnel's port is asked for again each time too: after a
+   * reconnect the supervisor publishes a new one, and the old one may by then belong to another
+   * process that must not get a credential.
+   */
+  async function tunnelOnce(method, address, state, options) {
+    let local;
+    try { local = await openTunnel({ revoking: options.revoking }); } catch { return { status: 0, body: "" }; }
+    if (!options.revoking && !admitted()) return { status: 0, body: "" };
+    const saveCookies = (setCookie) =>
+      persist && !state.token && !options.plain && setCookie ? persistTunnelCookies(address.hostname, setCookie) : null;
+    return sendTunnelRequest(tunnelOptions(method, address, state, local, options), state.payload, saveCookies);
+  }
+
+  /** `tunnelOnce`, sent again once with a renewed token when the bearer grant's token is refused. */
+  async function tunnelAuthorized(method, address, state, grant, options) {
+    const answer = await tunnelOnce(method, address, state, options);
+    if (!grant || answer.status !== 401 || !state.token) return answer;
+    const renewed = await refresh({ transport: raw, files: grant, rejected: state.token });
+    if (!renewed) return answer;
+    state.token = renewed.access_token;
+    return tunnelOnce(method, address, state, options);
+  }
+
   /**
    * A remote environment (D113): the same request over this environment's SSH tunnel. The address
    * the person's browser would use stays in the URL and the Host header; only the connection goes to
-   * the tunnel's loopback end. A bearer grant (native sign-in) replaces the cookie session.
+   * the tunnel's loopback end. A bearer grant (native sign-in) replaces the cookie session. Only this
+   * gateway's site is ever addressed: a URL or a redirect to another site is neither sent nor followed.
    */
   async function viaTunnel(method, url, { body, follow = false, timeout = 15, headers = {}, plain = false, revoking = false } = {}) {
-    // Every request (the first, a retry after a 401, one after a renewal) is checked right before it
-    // leaves: a removal that starts meanwhile sends nothing more. Only `forget`'s revocation passes.
-    // The tunnel's port is asked for again each time too: after a reconnect the supervisor publishes
-    // a new one, and the old one may by then belong to another process that must not get a credential.
-    const send = async (target, state) => {
-      let local;
-      try { local = await openTunnel({ revoking }); } catch { return { status: 0, body: "" }; }
-      return deliver(target, state, local);
-    };
-    const deliver = (target, state, local) => {
-      if (!revoking && !admitted()) return { status: 0, body: "" };
-      const address = new URL(target);
-      const out = { host: "127.0.0.1", port: local, method, path: address.pathname + address.search,
-        headers: { Host: address.host, Accept: "application/json", ...headers }, timeout: timeout * 1000 };
-      if (state.token) out.headers.Authorization = `Bearer ${state.token}`;
-      else if (!plain) {
-        let text = "";
-        try { text = readFileSync(files.jar, "utf8"); } catch {}
-        // The gateway is plain HTTP behind the tunnel; the browser's address is the public one.
-        const cookies = cookieHeader(text, `https://${address.host}${address.pathname}`);
-        if (cookies) out.headers.Cookie = cookies;
-      }
-      const payload = state.payload;
-      if (payload !== undefined) {
-        out.headers["Content-Type"] ??= "application/json";
-        out.headers["Content-Length"] = Buffer.byteLength(payload);
-      }
-      const saveCookies = (setCookie) =>
-        persist && !state.token && !plain && setCookie ? persistTunnelCookies(address.hostname, setCookie) : null;
-      return sendTunnelRequest(out, payload, saveCookies);
-    };
+    let address = gatewaySite(url, origin);
+    if (!address) return { status: 0, body: "", url };
+    const options = { timeout, headers, plain, revoking };
     const payload = body === undefined ? (method === "POST" ? "" : undefined) : typeof body === "string" ? body : JSON.stringify(body);
     const grant = !plain && readGrant(grantFiles(home, id)) ? grantFiles(home, id) : null;
     const state = { payload, token: grant ? await accessToken({ transport: raw, files: grant }) : null };
-    let target = url;
     for (let hops = 0; ; hops += 1) {
-      let answer = await send(target, state);
-      if (grant && answer.status === 401 && state.token) {
-        const renewed = await refresh({ transport: raw, files: grant, rejected: state.token });
-        if (renewed) { state.token = renewed.access_token; answer = await send(target, state); }
-      }
-      if (follow && answer.location && answer.status >= 300 && answer.status < 400 && hops < 5) {
-        target = new URL(answer.location, target).href;
-        continue;
-      }
-      return { status: answer.status, body: answer.body, url: target };
+      const answer = await tunnelAuthorized(method, address, state, grant, options);
+      const redirect = follow && hops < 5 && answer.status >= 300 && answer.status < 400;
+      const next = redirect ? gatewaySite(answer.location, origin, address) : null;
+      if (!next) return { status: answer.status, body: answer.body, url: address.href };
+      address = next;
     }
   }
 
@@ -389,28 +415,52 @@ function relayFailure(response, status, error) {
   response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify({ error }));
 }
 
-function relayResponse(answer, response, requestUrl, upstream) {
-  const { location, "set-cookie": _cookies, ...headers } = answer.headers;
-  if (location !== undefined) {
-    const allowed = relayRedirect(location, requestUrl, upstream);
+/** The upstream answer's headers without Set-Cookie and Location (Location is validated apart). */
+function relayedHeaders(source) {
+  const headers = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (name !== "set-cookie" && name !== "location") headers[name] = value;
+  }
+  return headers;
+}
+
+function relayResponse(answer, response, upstream) {
+  const headers = relayedHeaders(answer.headers);
+  if (answer.headers.location !== undefined) {
+    const allowed = relayRedirect(answer.headers.location, upstream);
     if (!allowed) {
       answer.resume();
       relayFailure(response, 502, "upstream_redirect");
       return;
     }
-    response.setHeader("Location", allowed);
+    headers.location = allowed;
   }
   response.writeHead(answer.statusCode ?? 502, headers);
   answer.pipe(response);
 }
 
-function relayRedirect(location, requestUrl, upstream) {
-  if (typeof location !== "string") return null;
+/**
+ * The Location the relay may hand back for an upstream redirect: only within the upstream's origin,
+ * as a path on the relay. A relative reference ("next", "?page=2") is kept as is: the client resolves
+ * it against the relay address it asked, whose path is the upstream's. Anything else: null.
+ */
+export function relayRedirect(location, upstream) {
+  if (typeof location !== "string" || location === "" || /[\\\u0000-\u001f\u007f]/.test(location)) return null;
   let redirect;
-  try { redirect = new URL(location, requestUrl); } catch { return null; }
+  try { redirect = new URL(location, upstream); } catch { return null; }
   if (redirect.origin !== upstream.origin || redirect.username || redirect.password ||
     redirect.pathname.startsWith("//")) return null;
-  return redirect.pathname + redirect.search + redirect.hash;
+  const absolute = /^[A-Za-z][A-Za-z0-9+.-]*:|^\//.test(location);
+  return absolute ? redirect.pathname + redirect.search + redirect.hash : location;
+}
+
+/** The upstream URL a relay request path names: a path of the upstream's own origin, or null. */
+export function relayTarget(requestPath, upstream) {
+  if (typeof requestPath !== "string" || !requestPath.startsWith("/") || requestPath.startsWith("//") ||
+    /[\\\u0000-\u001f\u007f]/.test(requestPath)) return null;
+  let address;
+  try { address = new URL(requestPath, upstream); } catch { return null; }
+  return address.origin === upstream.origin ? address : null;
 }
 
 /**
@@ -442,12 +492,13 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
       res.writeHead(410, { "Content-Type": "application/json" }).end('{"error":"removed"}');
       return;
     }
-    const requestPath = req.url ?? "/";
-    if (!requestPath.startsWith("/") || requestPath.startsWith("//") || requestPath.includes("\\")) {
+    // Only a path of the configured upstream leaves; host and port below are the configured ones.
+    const requestUrl = relayTarget(req.url ?? "/", upstream);
+    if (!requestUrl) {
       res.writeHead(400, { "Content-Type": "application/json" }).end('{"error":"invalid_path"}');
       return;
     }
-    const requestUrl = new URL(requestPath, upstream);
+    const requestPath = requestUrl.pathname + requestUrl.search;
     const token = bearer ? await bearer().catch(() => null) : null;
     // Asked again after the token wait: a removal that started meanwhile sends nothing either.
     if (!admit()) {
@@ -468,7 +519,7 @@ export function forward({ target, jar, connect = null, bearer = null, admit = ()
     const out = send({
       host: address, port: destinationPort, servername: upstream.hostname,
       method: req.method, path: requestPath, headers,
-    }, (answer) => relayResponse(answer, res, requestUrl, upstream));
+    }, (answer) => relayResponse(answer, res, upstream));
     out.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); });
     req.pipe(out);
   });
