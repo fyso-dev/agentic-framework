@@ -7,19 +7,27 @@ const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const source=path.resolve(__dirname,'../template');
 
-// Copier stand-in: renders biz's slots (copy or recopy); FAKE_LOCK=hold leaves Git's index locked
-// as another Git process would, FAKE_LOCK=transient releases it a second later.
+// Copier stand-in: renders Biz's slots on copy or recopy.
 const UVX=`#!/bin/sh
 for arg in "$@"; do case "$arg" in copy|recopy) echo "$arg" >> .data/copier.log;; esac; done
 mkdir -p .config/mise/conf.d extensions/biz
 printf '_commit: v1.2.0\\n_src_path: gh:example/fyso-ext-biz\\n' > .copier-answers.ext-biz.yml
 printf '[env]\\n' > .config/mise/conf.d/ext-biz.toml
 printf 'Biz\\n' > extensions/biz/README.md
-case "$FAKE_LOCK" in
-  hold) printf 'held by another git\\n' > .git/index.lock;;
-  transient) printf 'held by another git\\n' > .git/index.lock; (sleep 1; rm -f .git/index.lock) >/dev/null 2>&1 &;;
-esac
 exit 0
+`;
+// Use real Git and acquire the fixture lock at the first extension commit attempt.
+// In the transient case the holder releases it after Git has encountered it.
+const GIT=`#!/bin/sh
+if [ "$1" = commit ] && [ -n "$FAKE_LOCK" ] && [ ! -e .data/lock-injected ]; then
+  touch .data/lock-injected
+  printf 'held by another git\\n' > .git/index.lock
+  "$REAL_GIT" "$@"
+  status=$?
+  if [ "$FAKE_LOCK" = transient ]; then rm .git/index.lock; fi
+  exit "$status"
+fi
+exec "$REAL_GIT" "$@"
 `;
 const MISE=`#!/bin/sh
 mkdir -p .data; echo "$*" >> .data/mise.log
@@ -35,11 +43,12 @@ function fixture(fn) {
   fs.cpSync(path.join(source,'framework/mcp.json'),path.join(root,'framework/mcp.json'));
   fs.mkdirSync(path.join(root,'bin'));
   fs.symlinkSync(path.join(source,'framework/panel/node_modules/yaml/bin.mjs'),path.join(root,'bin/yaml'));
-  put('bin/mise',MISE,0o755);put('bin/uvx',UVX,0o755);
+  put('bin/git',GIT,0o755);put('bin/mise',MISE,0o755);put('bin/uvx',UVX,0o755);
   put('framework/scripts/marketplace.cjs',MARKETPLACE);
   put('.gitignore','.data/\n.mcp.json\nbin/\n');
   const ambient=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('FYSO_')&&!key.startsWith('GIT_')));
-  const env={...ambient,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_HTTP_PORT:'19400',
+  const realGit=spawnSync('sh',['-c','command -v git'],{encoding:'utf8'}).stdout.trim();
+  const env={...ambient,REAL_GIT:realGit,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_HTTP_PORT:'19400',
     GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@example.test',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@example.test',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(root,'.data','gitconfig')};
   const git=(...args)=>{const r=spawnSync('git',args,{cwd:root,env,encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout;};
   const run=(args,extra={})=>spawnSync(args[0]==='node'?process.execPath:args[0],args.slice(1),{cwd:root,env:{...env,...extra},encoding:'utf8'});
