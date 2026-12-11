@@ -118,6 +118,12 @@ class ExtensionsE2E(unittest.TestCase):
             self.assertEqual((same['version'], same['from'], same['changed'], same['commit']), ('v3', 'v3', False, None))
             self.assertEqual(run('git', 'rev-parse', '--short', 'HEAD', cwd=project).strip(), head)
             self.assertEqual((project / 'extensions/sample/public/index.html').read_text(), 'sample v3\n')
+            # Same version, local edit: the checkout still gets the downloaded copy back.
+            (project / 'extensions/sample/public/index.html').write_text('edited\n')
+            again = json.loads(run(*apply, cwd=project))
+            self.assertEqual((again['changed'], again['commit']), (False, None))
+            self.assertEqual((project / 'extensions/sample/public/index.html').read_text(), 'sample v3\n')
+            shutil.rmtree(project / '.data/extension-edits')
             # The extension's own files are the downloaded version's: a committed local edit, an
             # uncommitted one and a stray file there are all replaced; other work stays.
             page.write_text('sample v4\n')
@@ -129,10 +135,16 @@ class ExtensionsE2E(unittest.TestCase):
             (project / 'extensions/sample/public/stray.txt').write_text('stray\n')
             # Staged too: a staged addition there must not block the fast-forward.
             run('git', 'add', 'extensions/sample/public/stray.txt', cwd=project)
+            # A staged deletion of one of its workflows, which v4 also changes.
+            (ext / 'project/workflows/ext-sample-check.yaml').write_text((ext / 'project/workflows/ext-sample-check.yaml').read_text() + '# v4\n')
+            run('git', 'commit', '-qam', 'v4 workflow', cwd=ext)
+            run('git', 'tag', '-f', 'v4', cwd=ext)
+            run('git', 'rm', '-q', 'project/workflows/ext-sample-check.yaml', cwd=project)
             replaced = json.loads(run(*apply, cwd=project))
             self.assertEqual((replaced['version'], replaced['changed']), ('v4', True))
             self.assertEqual((project / 'extensions/sample/public/index.html').read_text(), 'sample v4\n')
             self.assertFalse((project / 'extensions/sample/public/stray.txt').exists())
+            self.assertTrue((project / 'project/workflows/ext-sample-check.yaml').read_text().endswith('# v4\n'))
             [kept] = list((project / '.data/extension-edits/sample').iterdir())
             self.assertIn('+local edit', (kept / 'edits.patch').read_text())
             self.assertEqual((kept / 'untracked/extensions/sample/public/stray.txt').read_text(), 'stray\n')

@@ -363,7 +363,9 @@ function apply(argv, env = process.env) {
     // The extension's own files are the downloaded version's, file for file: local edits to them are
     // discarded, never merged (a merge could stop on a conflict, or commit its markers). Its answers
     // stay, so Copier renders the new version from scratch with the person's choices.
-    const own = inside(wt, () => slots(id)).filter(slot => slot !== answers);
+    // As committed: a file deleted in the checkout (a staged workflow deletion) is still one of its own.
+    const committedSlots = inside(wt, () => slots(id));
+    const own = committedSlots.filter(slot => slot !== answers);
     for (const slot of own) fs.rmSync(path.join(wt, slot), {recursive: true, force: true});
     copier(['recopy', '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
     version = readVersion(path.join(wt, answers));
@@ -378,7 +380,8 @@ function apply(argv, env = process.env) {
     }
     const head = git(['-C', wt, 'rev-parse', 'HEAD'], {capture: true}).trim();
     // Uncommitted edits to those files in the project are discarded too, so the update always lands.
-    if (changed) discard(id, slots(id));
+    // Even when the version is unchanged: the checkout's copy must still be the downloaded one.
+    discard(id, [...new Set([...committedSlots, ...slots(id)])]);
     // The project may have committed meanwhile (a scheduled snapshot): then the update's one commit
     // is applied on top of it, which fails only where the extension's own files changed locally.
     if (git(['merge', '-q', '--ff-only', head], {out: 2, check: false}) !== 0 && changed &&
