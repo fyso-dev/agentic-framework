@@ -51,6 +51,38 @@ class FrameworkReplace(unittest.TestCase):
             self.assertEqual((dst / 'framework/docs/readme.md').read_text(), 'readme v2\n')
             self.assertEqual((dst / 'project/docs/readme.md').read_text(), 'project readme\n')
 
+    def test_stale_files_go_before_a_target_link_is_installed(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            rendered, dst = Path(tmp, 'rendered'), Path(tmp, 'project')
+            (rendered / 'framework').mkdir(parents=True)
+            (rendered / 'framework/docs').symlink_to('../project/docs')
+            (dst / 'framework/docs').mkdir(parents=True)
+            (dst / 'framework/docs/readme.md').write_text('old framework readme\n')
+            (dst / 'project/docs').mkdir(parents=True)
+            (dst / 'project/docs/readme.md').write_text('project readme\n')
+            subprocess.run(['git', 'init', '-q'], cwd=dst, check=True)
+            subprocess.run(['git', 'add', '-A'], cwd=dst, check=True)
+            framework_replace.replace(rendered, dst)
+            self.assertTrue((dst / 'framework/docs').is_symlink())
+            self.assertEqual((dst / 'project/docs/readme.md').read_text(), 'project readme\n')
+
+    def test_an_untracked_file_where_the_target_has_a_folder_is_kept_and_removed(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            checkout = Path(tmp, 'project')
+            (checkout / 'framework').mkdir(parents=True)
+            (checkout / 'framework/keep.md').write_text('keep\n')
+            env = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
+            subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
+            subprocess.run(['git', 'add', '-A'], cwd=checkout, check=True)
+            subprocess.run(['git', *env, 'commit', '-qm', 'base'], cwd=checkout, check=True)
+            worktree = Path(tmp, 'worktree')
+            subprocess.run(['git', 'worktree', 'add', '-q', '--detach', str(worktree)], cwd=checkout, check=True)
+            (checkout / 'framework/docs').write_text('a local file\n')
+            framework_replace.discard_in_checkout(worktree, {'framework/docs/readme.md', 'framework/keep.md'})
+            self.assertFalse((checkout / 'framework/docs').exists())
+            [kept] = list((checkout / '.data/framework-edits').iterdir())
+            self.assertEqual((kept / 'untracked/framework/docs').read_text(), 'a local file\n')
+
 
 if __name__ == '__main__':
     unittest.main()

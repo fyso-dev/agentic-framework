@@ -52,6 +52,14 @@ def replace(rendered, dst):
     owned = files(rendered)
     for rej in (dst / "framework").rglob("*.rej"):
         rej.unlink()
+    # First a tracked file the target does not render: before anything of the target's is
+    # installed, so no path is reached through a link the target adds.
+    for name in git("ls-files", "-z", "--", "framework", cwd=dst).split("\0"):
+        if name and name not in owned:
+            git("rm", "-q", "--cached", "--ignore-unmatch", "--", name, cwd=dst)
+            through_link = any((dst / ancestor).is_symlink() for ancestor in Path(name).parents[:-1])
+            if not through_link and ((dst / name).is_symlink() or (dst / name).is_file()):
+                (dst / name).unlink()
     for name in sorted(owned):
         target = dst / name
         # First a local file or link where the target has a folder, outermost first: nothing below
@@ -65,13 +73,6 @@ def replace(rendered, dst):
             shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(rendered / name, target, follow_symlinks=False)
-    # A tracked file the target does not render goes too.
-    for name in git("ls-files", "-z", "--", "framework", cwd=dst).split("\0"):
-        if name and name not in owned:
-            git("rm", "-q", "--cached", "--ignore-unmatch", "--", name, cwd=dst)
-            # Already gone, or now a folder of the target's.
-            if (dst / name).is_symlink() or (dst / name).is_file():
-                (dst / name).unlink()
     # Copier records a conflict as unmerged index entries; framework/ is resolved now.
     git("add", "-A", "--", "framework", cwd=dst)
     return owned
@@ -87,6 +88,8 @@ def discard_in_checkout(dst, owned):
     checkout = common.parent
     status = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", "framework",
                  cwd=checkout)
+    # A local file or link where the target has a folder blocks the fast-forward as well.
+    folders = {parent.as_posix() for name in owned for parent in Path(name).parents[:-1]}
     tracked, untracked = [], []
     for entry in status.split("\0"):
         if not entry:
@@ -94,7 +97,7 @@ def discard_in_checkout(dst, owned):
         name = entry[3:]
         if subprocess.run(["git", "cat-file", "-e", f"HEAD:{name}"], cwd=checkout, capture_output=True).returncode == 0:
             tracked.append(name)
-        elif name in owned:
+        elif name in owned or name in folders:
             untracked.append(name)
     if not tracked and not untracked:
         return
