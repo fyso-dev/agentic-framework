@@ -106,11 +106,12 @@ test('extension sockets accept only valid ids and numeric ports',()=>fixture(({r
   const result=run(['node','-e',script]);assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{ok:'/tmp/fyso-ext-biz-34700.sock',bad:[]});
 }));
-test('run-ext waits, without failing, for missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
+test('run-ext waits, idle and without failing, for missing required secrets before executing a command',()=>fixture(({root,put,env})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
-  // A clean exit: the supervisor's on_failure policy must not restart it in a loop.
-  const result=run(['bash','framework/scripts/run-ext.sh','sample','--','touch','executed'],{SAMPLE_TOKEN:''});
-  assert.equal(result.status,0,result.stderr);assert.match(result.stderr,/sample.*waiting.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+  // It stays up (no restart policy loops it) and a stop ends it cleanly.
+  const result=spawnSync('bash',['framework/scripts/run-ext.sh','sample','--','touch','executed'],{cwd:root,env:{...env,SAMPLE_TOKEN:''},encoding:'utf8',timeout:3000,killSignal:'SIGTERM'});
+  assert.equal(result.error?.code,'ETIMEDOUT','still waiting when stopped');assert.equal(result.status,0,result.stderr);
+  assert.match(result.stderr,/sample.*waiting.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
 }));
 test('panel inventory uses names and presence only; substitution is restricted to FYSO',()=>fixture(({root,put,run})=>{
   put('.copier-answers.ext-sample.yml','_src_path: fixture\n_commit: v1\n');

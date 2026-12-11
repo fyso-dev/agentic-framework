@@ -152,9 +152,14 @@ const WINDOWS_BASICS = ['SystemRoot','SystemDrive','ComSpec','PATHEXT','TEMP','T
 function run(id, command) {
   if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> -- <cmd…>');
   const absent = missing(id);
-  // Not configured yet: end cleanly so the supervisor does not restart it in a loop.
-  // Saving the secret restarts the process (ext.cjs configured).
-  if (absent.length) {console.error(`${id}: waiting for required secret(s): ${absent.join(', ')}`); return;}
+  // Not configured yet: stay up and idle, so no restart policy (on_failure or always) loops it
+  // and the stack reads as running. Saving the secret restarts the process (ext.cjs configured).
+  if (absent.length) {
+    console.error(`${id}: waiting for required secret(s): ${absent.join(', ')}`);
+    const idle = setInterval(() => {}, 2 ** 31 - 1);
+    for (const signal of ['SIGTERM','SIGINT','SIGHUP']) process.on(signal,() => {clearInterval(idle); process.exit(0);});
+    return;
+  }
   const windows = process.platform === 'win32';
   const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE',...secrets(id).map(s => s.name),
     // What any program needs to start on Windows (variable names are case-insensitive there).
