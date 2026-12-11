@@ -21,8 +21,8 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 
 | Topic | Where |
 |---|---|
-| Decisions log (D1–D114; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
-| Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) |
+| Decisions log (D1–D115; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
+| Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) · [ADR 0009](adr/0009-panel-harness-terminal.md): panel agents menu and the open terminal decisions T1–T4 (D115, proposed) |
 | Windows test preview by PowerShell (D108) | [Try the Windows preview](../installer/desktop/README.md#try-the-windows-preview) |
 | "Que lo arregle {engine}": the AI engine fixes a failed environment creation (desktop) or a failed Setup step (panel) inside the project and writes a redacted report, published only on click (D109) | [Desktop](../installer/desktop/README.md#let-the-engine-fix-it) · [panel spec](panel-spec.md#2-puesta-a-punto-home-setup-checklist) · [panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109) |
 | Desktop canary channel: "Fyso Canary" next to the stable app, built from any ref (default `canary`) with `FYSO_CHANNEL=canary`, its own name everywhere, data, feed, runtime, template commit and port range; its environments' extensions follow `canary` (`ext:follow`); `canary-sync.yml`, on `main` too (identical, next to a `desktop-canary.yml` placeholder), merges `main` into `canary` daily and dispatches `canary`'s own tests and publication; conflicts and failures become issues (D114) | [Canary channel](../installer/desktop/README.md#canary-channel) · [following a ref](extensions-contract.md#catalogs) |
@@ -75,6 +75,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Auth (subscription and API keys) and health checks | [PLAN §8](PLAN.md#8-auth-and-health-checks) |
 | Panel: customization layer over OMB, rules and i18n | [PLAN §9](PLAN.md#9-panel-customization-layer--launcher-the-only-real-custom-code) |
 | Panel design spec v2 (for Claude Design) | [panel-spec.md](panel-spec.md) |
+| Panel agents menu with live state and in-panel conversations; harness terminal pending decisions T1–T4 (D115, proposed) | [ADR 0009](adr/0009-panel-harness-terminal.md) · [panel spec](panel-spec.md#agents-in-the-menu-d115) |
 | User-facing glossary: business terms instead of tool names in UI copy (es/en) | [ui-glossary.md](ui-glossary.md) |
 | Conversational Bot Architect: native CRUD, snapshots and target protection | [bot-architect.md](bot-architect.md) |
 | Panel connectors and per-bot selection | [connectors.md](connectors.md) |

@@ -1076,5 +1076,22 @@
     "versionTip": "Commit del template instalado",
     "done": "Actualizado {{from}} → {{to}} (commit {{commit}}). Si cambiaron los servicios del proyecto, reinícialo.",
     "current": "Ya estaba al día ({{to}})."
+  },
+  "agents": {
+    "section": "Agentes",
+    "all": "Ver todos",
+    "allCount_one": "Ver todos ({{count}})",
+    "allCount_other": "Ver todos ({{count}})",
+    "state": {
+      "blocked": "Te espera",
+      "working": "Trabajando",
+      "waiting": "Esperando al equipo",
+      "idle": "Disponible"
+    },
+    "missing": "Este agente ya no está en el proyecto o no tienes acceso a él.",
+    "settings": "Configuración",
+    "pickHint": "Se abrió el chat de agentes del proyecto. Elige a {{name}} en su lista para seguir la conversación.",
+    "frameTitle": "Conversación con {{name}}",
+    "noEmbed": "El chat de agentes de este proyecto no se puede abrir dentro del panel."
   }
 }
