@@ -231,8 +231,9 @@ function inside(dir, fn) {
   try { return fn(); } finally { process.chdir(previous); }
 }
 
-/** Discard uncommitted changes to these paths: tracked files back to HEAD, untracked ones removed (ignored ones stay). */
+/** Discard uncommitted changes to these paths: staged ones unstaged, tracked files back to HEAD, untracked ones removed (ignored ones stay). */
 function discard(paths) {
+  git(['reset', '-q', '--', ...paths], {out: 2});
   const tracked = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\n').filter(Boolean);
   if (tracked.length) git(['checkout', '-q', 'HEAD', '--', ...tracked], {out: 2});
   git(['clean', '-fdq', '--', ...paths], {out: 2});

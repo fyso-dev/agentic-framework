@@ -127,6 +127,8 @@ class ExtensionsE2E(unittest.TestCase):
             run('git', 'commit', '-qm', 'local edit', '--', 'extensions/sample/public/index.html', cwd=project)
             (project / 'extensions/sample/public/index.html').write_text('local edit\n')
             (project / 'extensions/sample/public/stray.txt').write_text('stray\n')
+            # Staged too: a staged addition there must not block the fast-forward.
+            run('git', 'add', 'extensions/sample/public/stray.txt', cwd=project)
             replaced = json.loads(run(*apply, cwd=project))
             self.assertEqual((replaced['version'], replaced['changed']), ('v4', True))
             self.assertEqual((project / 'extensions/sample/public/index.html').read_text(), 'sample v4\n')
