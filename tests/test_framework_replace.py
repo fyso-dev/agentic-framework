@@ -35,6 +35,22 @@ class FrameworkReplace(unittest.TestCase):
             staged = subprocess.run(['git', 'ls-files', 'framework'], cwd=dst, check=True, capture_output=True, text=True).stdout.split()
             self.assertEqual(sorted(staged), ['framework/a.md', 'framework/guides/readme.md'])
 
+    def test_a_linked_folder_is_replaced_without_touching_what_it_points_to(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            rendered, dst = Path(tmp, 'rendered'), Path(tmp, 'project')
+            (rendered / 'framework/docs').mkdir(parents=True)
+            (rendered / 'framework/docs/readme.md').write_text('readme v2\n')
+            (dst / 'project/docs').mkdir(parents=True)
+            (dst / 'project/docs/readme.md').write_text('project readme\n')
+            (dst / 'framework').mkdir()
+            (dst / 'framework/docs').symlink_to('../project/docs')
+            subprocess.run(['git', 'init', '-q'], cwd=dst, check=True)
+            subprocess.run(['git', 'add', '-A'], cwd=dst, check=True)
+            framework_replace.replace(rendered, dst)
+            self.assertFalse((dst / 'framework/docs').is_symlink())
+            self.assertEqual((dst / 'framework/docs/readme.md').read_text(), 'readme v2\n')
+            self.assertEqual((dst / 'project/docs/readme.md').read_text(), 'project readme\n')
+
 
 if __name__ == '__main__':
     unittest.main()

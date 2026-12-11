@@ -52,14 +52,15 @@ def replace(rendered, dst):
         rej.unlink()
     for name in sorted(owned):
         target = dst / name
+        # First a local file or link where the target has a folder, outermost first: nothing below
+        # is inspected through a link, which could point at project-owned content.
+        for ancestor in reversed(target.relative_to(dst).parents[:-1]):
+            if (dst / ancestor).is_symlink() or (dst / ancestor).is_file():
+                (dst / ancestor).unlink()
         if target.is_symlink() or target.is_file():
             target.unlink()
         elif target.is_dir():
             shutil.rmtree(target)
-        # A local file (or link) where the target has a folder gives way too.
-        for ancestor in reversed(target.relative_to(dst).parents[:-1]):
-            if (dst / ancestor).is_symlink() or (dst / ancestor).is_file():
-                (dst / ancestor).unlink()
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(rendered / name, target, follow_symlinks=False)
     # A tracked file the target does not render goes too.
