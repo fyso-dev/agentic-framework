@@ -214,10 +214,14 @@ function doctorScript(id, {root = '.', windows = process.platform === 'win32'} =
   if (!windows && fs.existsSync(path.join(root, `extensions/${id}/doctor.sh`))) return ['bash', `extensions/${id}/doctor.sh`];
   return null;
 }
-/** Run one extension's check through its launcher: 'ok', 'failed', or 'none' (it has none to run here). */
+/**
+ * Run one extension's check through its launcher: 'ok', 'failed', 'none' (it has none to run here)
+ * or 'pending' (a required secret is empty: the check cannot run yet, and that is not a failure).
+ */
 function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', spawn = require('node:child_process').spawnSync} = {}) {
   const script = doctorScript(id, {windows});
   if (!script) return 'none';
+  if (missing(id).length) return 'pending';
   const [command, args] = launcher(id, ...script, windows);
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
@@ -238,6 +242,8 @@ if (require.main === module) {
         const script = doctorScript(id);
         if (!script) continue;
         const state = doctor(id, {stdio: ['ignore', 2, 2]});
+        // Waiting for a secret: `pending` already reports it as a warning.
+        if (state === 'pending') continue;
         console.log(`${state} ${script[1]}`);
         if (state === 'failed') process.exitCode = 1;
       }

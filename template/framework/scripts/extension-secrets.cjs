@@ -63,6 +63,6 @@ async function configure(id,input,env=process.env,command=execFileSync,names=dec
   // Reload the extension with the new values: processes, connect hook, panel data, doctor.
   let report={};
   try{report=JSON.parse(run('mise',['exec','--','node','framework/scripts/ext.cjs','configured',id]).trim().split('\n').pop());}catch{}
-  return {saved:true,missing:Array.isArray(report.missing)?report.missing:[],check:['ok','failed','none'].includes(report.check)?report.check:'unknown'};
+  return {saved:true,missing:Array.isArray(report.missing)?report.missing:[],check:['ok','failed','none','pending'].includes(report.check)?report.check:'unknown'};
 }
 module.exports={declared,validate,configure,SecretsError};

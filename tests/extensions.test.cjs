@@ -112,6 +112,17 @@ test('run-ext refuses missing required secrets before executing a command',()=>f
   const result=run(['bash','framework/scripts/run-ext.sh','sample','--','touch','executed'],{SAMPLE_TOKEN:''});
   assert.equal(result.status,1);assert.match(result.stderr,/sample.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
 }));
+test('an extension waiting for a required secret is pending in doctor, never failed nor ok',()=>fixture(({root,put,run})=>{
+  put('.copier-answers.ext-sample.yml','_src_path: fixture\n');
+  put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  put('extensions/sample/doctor.cjs','require("fs").writeFileSync("ran","");process.exit(1);\n');
+  const script='console.log(require("./framework/scripts/extensions.cjs").doctor("sample"))';
+  let result=run(['node','-e',script],{SAMPLE_TOKEN:''});assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),'pending');
+  result=run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:''});
+  assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'');assert.ok(!fs.existsSync(path.join(root,'ran')));
+  result=run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:'set'});
+  assert.equal(result.status,1);assert.match(result.stdout,/^failed /);
+}));
 test('processes of an extension waiting for a required secret load disabled',()=>fixture(({root,put,run})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
   put('extensions/sample/process.yaml','version: "0.5"\nprocesses:\n  ext-sample: {command: "true"}\n  ext-sample-worker: {command: "true"}\n');
