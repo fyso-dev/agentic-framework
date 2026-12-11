@@ -9,7 +9,8 @@ Usage (Copier's own Python): framework-replace.py <template clone> <commit>
 In the update's worktree it renders the target into a temporary folder, replaces framework/ with
 it (removing tracked files the target dropped and any *.rej), and, when the update runs in a
 linked worktree, discards the main checkout's uncommitted edits to those files so the update's
-fast-forward is not blocked. An update script that already does this sets
+fast-forward is not blocked; they are kept in .data/framework-edits/<time>/ (a patch, and the
+untracked files) in case the update still stops later. An update script that already does this sets
 FYSO_UPDATE_REPLACES_FRAMEWORK=1, and an archive install (framework-pin.json) has no framework/.
 """
 import os
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ANSWERS = ".copier-answers.yml"
@@ -76,16 +78,27 @@ def discard_in_checkout(dst, owned):
     checkout = common.parent
     status = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", "framework",
                  cwd=checkout)
+    tracked, untracked = [], []
     for entry in status.split("\0"):
         if not entry:
             continue
         name = entry[3:]
-        tracked = subprocess.run(["git", "cat-file", "-e", f"HEAD:{name}"], cwd=checkout,
-                                 capture_output=True).returncode == 0
-        if tracked:
-            git("checkout", "-q", "HEAD", "--", name, cwd=checkout)
+        if subprocess.run(["git", "cat-file", "-e", f"HEAD:{name}"], cwd=checkout, capture_output=True).returncode == 0:
+            tracked.append(name)
         elif name in owned:
-            (checkout / name).unlink(missing_ok=True)
+            untracked.append(name)
+    if not tracked and not untracked:
+        return
+    # Discarded, but never lost: the update may still stop later (a conflict outside framework/).
+    keep = checkout / ".data" / "framework-edits" / time.strftime("%Y%m%dT%H%M%S")
+    keep.mkdir(parents=True, exist_ok=True)
+    if tracked:
+        (keep / "edits.patch").write_text(git("diff", "--binary", "HEAD", "--", *tracked, cwd=checkout), encoding="utf-8")
+        git("checkout", "-q", "HEAD", "--", *tracked, cwd=checkout)
+    for name in untracked:
+        (keep / "untracked" / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(checkout / name), keep / "untracked" / name)
+    print(f"framework/: local edits discarded; kept in {keep.relative_to(checkout).as_posix()}", file=sys.stderr)
 
 
 def main(src, commit):

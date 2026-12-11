@@ -567,6 +567,12 @@ esac
             self.assertEqual((project / name).read_bytes(), data, name)
         self.assertEqual(run(['git', 'status', '--porcelain']).stdout.splitlines(),
                          [' M state/memory.json', '?? scratch.txt'])
+        if legacy and dirty:
+            # The discarded edits are kept, never lost (.data/ is ignored).
+            [kept_dir] = list((project / '.data/framework-edits').iterdir())
+            self.assertIn('+a dirty', (kept_dir / 'edits.patch').read_text())
+            self.assertIn('+keep dirty', (kept_dir / 'edits.patch').read_text())
+            self.assertEqual((kept_dir / 'untracked/framework/docs/new.md').read_text(), 'new untracked\n')
 
 
 if __name__ == '__main__':
