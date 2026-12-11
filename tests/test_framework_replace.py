@@ -140,6 +140,21 @@ class FrameworkReplace(unittest.TestCase):
             self.assertFalse((dst / 'framework/docs/readme.md').is_symlink())
             self.assertEqual((dst / 'framework/docs/readme.md').read_text(), 'readme v2\n')
 
+    def test_an_ignored_folder_at_a_target_file_is_replaced(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            rendered, dst = Path(tmp, 'rendered'), Path(tmp, 'project')
+            (rendered / 'framework').mkdir(parents=True)
+            (rendered / 'framework/readme.md').write_text('readme v2\n')
+            (dst / 'project').mkdir(parents=True)
+            (dst / 'project/notes.md').write_text('project notes\n')
+            (dst / 'framework/readme.md').mkdir(parents=True)
+            (dst / 'framework/readme.md/readme.md').symlink_to('../../project/notes.md')
+            (dst / '.gitignore').write_text('framework/readme.md/\n')
+            subprocess.run(['git', 'init', '-q'], cwd=dst, check=True)
+            framework_replace.replace(rendered, dst)
+            self.assertEqual((dst / 'project/notes.md').read_text(), 'project notes\n')
+            self.assertEqual((dst / 'framework/readme.md').read_text(), 'readme v2\n')
+
     def checkout_with_worktree(self, tmp, files):
         checkout = Path(tmp, 'project')
         for name, text in files.items():

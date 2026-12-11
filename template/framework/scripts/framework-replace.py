@@ -74,6 +74,9 @@ def replace(rendered, dst):
         # What Git does not list (an ignored link) is never written through either.
         if target.is_symlink() or target.is_file():
             target.unlink()
+        elif target.is_dir():
+            # An ignored folder where the file goes: copying into it would write through its links.
+            shutil.rmtree(target)
         shutil.copy2(rendered / name, target, follow_symlinks=False)
     # Copier records a conflict as unmerged index entries; framework/ is resolved now.
     git("add", "-A", "--", "framework", cwd=dst)

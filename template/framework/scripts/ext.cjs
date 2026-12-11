@@ -255,7 +255,8 @@ function discard(id, paths) {
   git(['reset', '-q', '--', ...paths], {out: 2});
   // Untracked first (a folder where a file of its own goes), then its files as HEAD has them.
   git(['clean', '-fdq', '--', ...paths], {out: 2});
-  const tracked = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\n').filter(Boolean);
+  // NUL-separated: a name with accents or quotes is listed as it is, not quoted.
+  const tracked = git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\0').filter(Boolean);
   if (tracked.length) git(['checkout', '-q', 'HEAD', '--', ...tracked], {out: 2});
 }
 
