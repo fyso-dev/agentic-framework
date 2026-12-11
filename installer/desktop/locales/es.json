@@ -100,6 +100,7 @@
   "create.resources": "Faltan los archivos del instalador en esta copia de la app. Desde el código, ejecutá: mise run stage-installer",
   "create.failed": "No se pudo crear el entorno. No se creó ninguna carpeta.",
   "create.log": "Registro: {{log}}",
+  "create.no_space": "No hay espacio libre suficiente en el disco de {{folder}}. Liberá espacio en ese disco y volvé a intentarlo.",
   "create.running": "Creando {{name}}…",
   "create.elapsed": "{{seconds}} s",
   "create.target": "en {{folder}}",

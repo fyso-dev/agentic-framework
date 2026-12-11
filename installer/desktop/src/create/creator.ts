@@ -24,6 +24,7 @@ import { localFolder, runWsl, wslArgs, WSL_DISTRIBUTION, type Place } from "../e
 import { socketPath } from "../environments/project.ts";
 import type { CreateCommand, CreateError, CreateView, FixUnavailable, FixView, RuntimeProgress } from "../shared/api.ts";
 import { findOnPath, type EngineState } from "../engines/engines.ts";
+import { failureLine, isNoSpace, type CreateStep } from "./failure.ts";
 import { CONTEXT_FILE, REPORT_FILE, engineCommand, fixContext, runFix, shortPrompt } from "./fix.ts";
 import { ghStatus, newIssueUrl, publishIssue, redact, secretValues, splitReport, type Exec, type RedactFacts } from "./report.ts";
 import type { Bring } from "../biz/flow.ts";
@@ -153,6 +154,8 @@ type Running = {
   readonly engine: Engine;
   stage: Stage;
   phase: Phase;
+  /** The part of the run under way, named in the log when an error of the app ends it (#239). */
+  step: CreateStep;
   cancelling: boolean;
   target: Target | null;
   pending: PendingCreate | null;
@@ -599,6 +602,7 @@ export class Creator {
       engine: parsed.form.engine,
       stage: "preparing",
       phase: "prepare",
+      step: "runtime",
       cancelling: false,
       target: null,
       pending: null,
@@ -621,6 +625,7 @@ export class Creator {
         });
         if (running.cancelling) return await this.#finish(running, 130);
       }
+      running.step = "install";
       const frameworkDist = this.#deps.frameworkDist
         ?? (process.env.FYSO_FRAMEWORK_DIST === "archive" ? "archive" : "source");
       running.run = await runInstall({
@@ -638,16 +643,22 @@ export class Creator {
       });
       if (running.cancelling) running.run.cancel(); // cancelled while it was being spawned
       const code = await running.run.exited;
+      running.step = "follow";
       if (code === 0 && running.target && !running.cancelling) await this.#follow(this.#place(running.target.folder), log);
+      running.step = "connect";
       const connected = code === 0 && running.target && bring && !running.cancelling ? await this.#connect(running, running.target, bring) : code;
+      running.step = "claude";
       if (connected === 0 && running.target && claudeToken && !running.cancelling) await this.#giveClaude(running.target.folder, log, claudeToken);
+      running.step = "finish";
       await this.#finish(running, connected);
     } catch (error) {
       if (running.cancelling) await this.#finish(running, 130);
       else {
+        const writing = this.#writing(running);
+        const line = await failureLine(error, { step: running.step, stage: running.stage, phase: running.phase }, writing);
         await mkdir(dirname(log), { recursive: true, mode: 0o700 }).catch(() => {});
-        await appendFile(log, `${String(error)}\n`, { mode: 0o600 }).catch(() => {});
-        await this.#fail(running, error);
+        await appendFile(log, `[${new Date().toISOString()}] ${line}\n`, { mode: 0o600 }).catch(() => {});
+        await this.#fail(running, error, isNoSpace(error) ? writing.shown : null);
       }
     } finally {
       await bring?.release().catch(() => {}); // no-op once the grant was handed to the project
@@ -718,8 +729,25 @@ export class Creator {
     return s.cancelling && code !== 0 ? 130 : code;
   }
 
-  /** Something of ours broke (spawn, a file, the registry): never stay stuck in running. */
-  async #fail(s: Running, error: unknown): Promise<void> {
+  /**
+   * The folder the run was writing to at its current step, as the person sees it and as this
+   * app reaches it: the runtime cache, the project folder's parent, or the app's data folder.
+   */
+  #writing(s: Running): { shown: string; local: string } {
+    if (s.step === "runtime") {
+      const runtimes = join(this.#deps.dataDir, "runtimes");
+      return { shown: runtimes, local: runtimes };
+    }
+    if (s.step === "finish") return { shown: this.#deps.dataDir, local: this.#deps.dataDir };
+    const parent = s.target ? (this.#place(s.target.folder).distribution ? posix.dirname(s.target.folder) : dirname(s.target.folder)) : this.#folder;
+    return { shown: parent, local: this.#local(parent) };
+  }
+
+  /**
+   * Something of ours broke (spawn, a file, the registry): never stay stuck in running.
+   * `noSpace`: the folder whose disk was full, for the form's message.
+   */
+  async #fail(s: Running, error: unknown, noSpace: string | null = null): Promise<void> {
     console.error("create:", error);
     this.#failure = { engine: s.engine, failedStep: s.failedStep };
     s.run?.cancel();
@@ -729,7 +757,7 @@ export class Creator {
       return this.#set(await this.#partial(pending));
     }
     await clearPending(this.#deps.dataDir).catch(() => {});
-    this.#set({ kind: "form", error: { kind: "failed", message: null, log: s.log } });
+    this.#set({ kind: "form", error: { kind: "failed", message: null, log: s.log, ...(noSpace ? { cause: { kind: "no-space", folder: noSpace } } : {}) } });
   }
 
   #save(pending: PendingCreate): void {
