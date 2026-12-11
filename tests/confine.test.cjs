@@ -283,3 +283,16 @@ test('the repository tracks no path the sandbox forbids creating',()=>{
   const forbidden=/(^|\/)(\.mcp\.json|\.gitconfig|\.gitmodules|\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile|\.ripgreprc)$|(^|\/)\.(vscode|idea)\/|(^|\/)\.claude\/(commands|agents)\//;
   assert.deepEqual(files.filter(f=>forbidden.test(f)),[]);
 });
+
+test('pool account folders are readable and writable, also when the data folder is outside the project', () => fixture(home => {
+  const root = path.join(home, 'demo');
+  const inner = policy({ root, sharedKeys: [], allowRead: [], allowWrite: [] }, { PATH: '' }, home);
+  const accounts = path.join(root, '.data/accounts');
+  assert.ok(inner.allowRead.some(a => accounts.startsWith(a + path.sep)), 'inside the project folder');
+  assert.deepEqual(inner.allowWrite, [root, inner.scratch]);
+  const data = path.join(home, 'elsewhere/data');
+  const outer = policy({ root, data, sharedKeys: [], allowRead: [], allowWrite: [] }, { PATH: '' }, home);
+  assert.ok(outer.allowRead.includes(path.join(data, 'accounts')));
+  assert.ok(outer.allowWrite.includes(path.join(data, 'accounts')));
+  assert.ok(!outer.allowRead.includes(data), 'only the account folders, not the whole data folder');
+}));

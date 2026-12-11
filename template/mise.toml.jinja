@@ -135,6 +135,23 @@ run = "framework/scripts/bots.sh apply"
 description = "Fail if the running bots differ from project/bots/team.yaml"
 run = "framework/scripts/bots.sh check"
 
+[tasks."accounts:plan"]
+description = "Show how project/accounts.yaml would route the bots to accounts (dry run)"
+run = "node framework/scripts/accounts-sync.cjs plan"
+
+[tasks."accounts:sync"]
+description = "Create the account instances in OpenMausBot and route the bots to them (a person runs it once to enable the automatic runs)"
+run = "node framework/scripts/accounts-sync.cjs apply"
+
+[tasks."accounts:status"]
+description = "Show each account's order, usage and cap (never a secret)"
+run = "node framework/scripts/accounts-sync.cjs status"
+
+[tasks."accounts:login"]
+description = "Sign in a login account with its engine's CLI: mise run accounts:login <id>"
+raw = true   # the engine's sign-in is interactive
+run = "node framework/scripts/accounts-sync.cjs login"
+
 [tasks."engine:pi"]
 description = "Enable and install the project's Pi profile"
 run = "uv run --no-project --python 3.12.7 --with tomlkit==0.13.3 framework/scripts/enable-pi.py"

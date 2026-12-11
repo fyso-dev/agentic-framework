@@ -386,7 +386,7 @@
     "title": "Uso de IA",
     "subtitle": "Cuánto usan la IA los agentes del proyecto: tokens, costo y el uso de tu suscripción.",
     "refresh": "Actualizar datos",
-    "mock": "Esta vista requiere datos de la pila real; no presenta consumo ficticio.",
+    "mock": "Modo de demostración: el consumo y las cuentas que ves son datos de ejemplo.",
     "loadError": "No se pudo leer el resumen. Actualiza los datos; si falla, revisa el registro en Automatizaciones.",
     "unknown": "Sin dato",
     "window": "{{from}} → {{to}} · UTC",
@@ -446,7 +446,10 @@
       "failures": "{{value}} fallos en las ejecuciones recientes · umbral {{limit}}",
       "longRun": "Ejecución activa de {{value}} s · umbral {{limit}} s",
       "longConversation": "Conversación activa de {{value}} s · umbral {{limit}} s",
-      "subscription": "Uso de tu suscripción ({{engine}} · {{window}}): {{value}} % · umbral {{limit}} %"
+      "subscription": "Uso de tu suscripción ({{engine}} · {{window}}): {{value}} % · umbral {{limit}} %",
+      "subscriptionAccount": "Cuenta {{account}} ({{engine}} · {{window}}): {{value}} % · tope {{limit}} %",
+      "accountApiBudget": "Cuenta {{account}}: {{value}} este mes · presupuesto {{limit}}",
+      "accountsAllOverCap": "Todas las cuentas de {{engine}} superaron su tope; se usa la que se renueva antes."
     },
     "tokenNote": "Entrada nueva + entrada en caché = entrada total. El razonamiento está incluido en la salida.",
     "tokens": "Tokens",
@@ -478,6 +481,42 @@
       "checked": "Consultado {{when}}",
       "unknownNote": "\"Sin dato\" es normal: algunos planes no tienen una de las ventanas, o el proveedor no respondió.",
       "unknownAccounts": "Sin dato por ahora: {{engines}}."
+    },
+    "accounts": {
+      "title": "Cuentas",
+      "note": "En orden de uso: cada motor atiende con la primera cuenta disponible y pasa a la siguiente cuando una supera su tope o cierra sesión. Los porcentajes los informa el proveedor y son de la cuenta, no del proyecto; la marca vertical es el tope.",
+      "allOverCap": "Todas sobre el tope",
+      "allOverCapNote": "Todas las cuentas de {{engine}} superaron su tope; se sigue usando la que se renueva antes.",
+      "status": {
+        "active": "Activa",
+        "backup": "Respaldo",
+        "overCap": "Sobre el tope",
+        "signedOut": "Sesión cerrada",
+        "unknown": "Sin dato"
+      },
+      "origin": {
+        "local": "Local",
+        "biz": "Biz",
+        "default": "Sesión por defecto"
+      },
+      "kind": {
+        "subscription": "Suscripción",
+        "api": "Clave API"
+      },
+      "originLabel": "Origen",
+      "kindLabel": "Tipo",
+      "priority": "Prioridad {{value}}",
+      "noPriority": "Prioridad sin dato",
+      "cap": "tope {{value}}",
+      "noCap": "sin tope",
+      "capMark": "Tope {{value}}",
+      "budget": "Gasto del mes",
+      "budgetOf": "{{value}} de {{limit}}",
+      "noBudget": "Sin presupuesto mensual: no se le asignan agentes.",
+      "nextReset": "Próximo reinicio {{when}}",
+      "month": "Este mes: {{turns}} turnos · {{tokens}} tokens · {{usd}}",
+      "monthNone": "Este mes: sin consumo registrado",
+      "listLabel": "Cuentas de {{engine}}"
     },
     "pricing": "Los importes que el motor no reporta (por ejemplo, Codex) se estiman con la tabla de precios de lista del {{date}}: es un equivalente estimado, no tu factura ni una parte de tu suscripción. Un modelo que no está en la tabla queda como «{{unknown}}».",
     "pricingProject": "Incluye precios propios de project/pricing.json.",

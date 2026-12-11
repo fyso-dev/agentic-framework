@@ -194,7 +194,7 @@ windows (`subscription`, D84) are per engine account and never filtered.
 
 Optional native identifiers `SOURCE_THREAD`/`SOURCE_TURN` on `fyso-dev-task` are
 captured as the run's `ORIGIN` JSON output, independently of agent success.
-`harness.run` publishes Claude JSON or Codex JSONL as `agent.txt`; the exporter
+The agent step publishes Claude JSON or Codex JSONL as `agent.txt`; the exporter
 reads only whitelisted usage numbers and never serves that raw artifact. Legacy
 artifacts without structured data retain unknown consumption.
 Any workflow can also write `usage/<step>.jsonl` to its artifacts directory
