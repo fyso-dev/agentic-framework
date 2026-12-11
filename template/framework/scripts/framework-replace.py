@@ -49,6 +49,9 @@ def files(root):
 
 
 def replace(rendered, dst):
+    # framework/ itself as a link points at something else: never touched through it.
+    if (dst / "framework").is_symlink():
+        return set()
     owned = files(rendered)
     for rej in (dst / "framework").rglob("*.rej"):
         rej.unlink()
@@ -133,7 +136,7 @@ def main(src, commit):
     dst = Path.cwd()
     if os.environ.get("FYSO_UPDATE_REPLACES_FRAMEWORK") or (dst / "framework-pin.json").exists():
         return
-    if not (dst / "framework").is_dir() or not (dst / ANSWERS).is_file():
+    if (dst / "framework").is_symlink() or not (dst / "framework").is_dir() or not (dst / ANSWERS).is_file():
         return
     rendered = render(src, commit, dst / ANSWERS)
     try:

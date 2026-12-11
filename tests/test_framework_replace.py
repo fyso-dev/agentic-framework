@@ -110,6 +110,19 @@ class FrameworkReplace(unittest.TestCase):
             status = subprocess.run(['git', 'status', '--porcelain', '--', 'framework'], cwd=checkout, capture_output=True, text=True).stdout
             self.assertEqual(status, '')
 
+    def test_a_linked_framework_root_is_never_touched(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            rendered, dst = Path(tmp, 'rendered'), Path(tmp, 'project')
+            (rendered / 'framework').mkdir(parents=True)
+            (rendered / 'framework/a.md').write_text('a v2\n')
+            (dst / 'project/docs').mkdir(parents=True)
+            (dst / 'project/docs/important.rej').write_text('project content\n')
+            (dst / 'framework').symlink_to('project/docs')
+            subprocess.run(['git', 'init', '-q'], cwd=dst, check=True)
+            self.assertEqual(framework_replace.replace(rendered, dst), set())
+            self.assertEqual((dst / 'project/docs/important.rej').read_text(), 'project content\n')
+            self.assertFalse((dst / 'project/docs/a.md').exists())
+
 
 if __name__ == '__main__':
     unittest.main()
