@@ -9,8 +9,8 @@ Usage (Copier's own Python): framework-replace.py <template clone> <commit>
 In the update's worktree it renders the target into a temporary folder, replaces framework/ with
 it (removing tracked files the target dropped and any *.rej), and, when the update runs in a
 linked worktree, discards the main checkout's uncommitted edits to those files so the update's
-fast-forward is not blocked; they are kept in .data/framework-edits/<time>/ (a patch, and the
-untracked files) in case the update still stops later. An update script that already does this sets
+fast-forward is not blocked; they are kept first in .data/framework-edits/<time>/ (staged and
+unstaged patches, and every untracked file) in case the update still stops later. An update script that already does this sets
 FYSO_UPDATE_REPLACES_FRAMEWORK=1, and an archive install (framework-pin.json) has no framework/.
 """
 import json
@@ -86,36 +86,47 @@ def discard_in_checkout(dst, owned):
     if git_dir.resolve() == common.resolve() or common.name != ".git":
         return
     checkout = common.parent
-    status = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", "framework",
-                 cwd=checkout)
-    # A local file or link where the target has a folder blocks the fast-forward as well.
-    folders = {parent.as_posix() for name in owned for parent in Path(name).parents[:-1]}
-    tracked, untracked = [], []
-    for entry in status.split("\0"):
-        if not entry:
-            continue
-        name = entry[3:]
-        if subprocess.run(["git", "cat-file", "-e", f"HEAD:{name}"], cwd=checkout, capture_output=True).returncode == 0:
-            tracked.append(name)
-        elif name in owned or name in folders:
-            untracked.append(name)
-    if not tracked and not untracked:
+    # Everything first, before the index or a file is touched: staged and unstaged edits as two
+    # patches, and every untracked file (a local folder where a tracked file was included).
+    staged = git("diff", "--cached", "--binary", "--", "framework", cwd=checkout)
+    unstaged = git("diff", "--binary", "--", "framework", cwd=checkout)
+    others = [name for name in git("ls-files", "-z", "--others", "--exclude-standard", "--", "framework",
+                                   cwd=checkout).split("\0") if name]
+    if not staged and not unstaged and not others:
         return
-    # Discarded, but never lost: the update may still stop later (a conflict outside framework/).
     keep = checkout / ".data" / "framework-edits" / time.strftime("%Y%m%dT%H%M%S")
     keep.mkdir(parents=True, exist_ok=True)
-    # A staged new file left in the index would still block the fast-forward: unstage first.
-    git("reset", "-q", "--", *tracked, *untracked, cwd=checkout)
-    if tracked:
-        (keep / "edits.patch").write_text(git("diff", "--binary", "HEAD", "--", *tracked, cwd=checkout), encoding="utf-8")
-        git("checkout", "-q", "HEAD", "--", *tracked, cwd=checkout)
-    for name in untracked:
-        # Staged, then deleted from disk: unstaging was all it needed.
-        if not (checkout / name).is_symlink() and not (checkout / name).exists():
-            continue
+    if staged:
+        (keep / "staged.patch").write_text(staged, encoding="utf-8")
+    if unstaged:
+        (keep / "unstaged.patch").write_text(unstaged, encoding="utf-8")
+    for name in others:
         (keep / "untracked" / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(checkout / name), keep / "untracked" / name)
+        shutil.copy2(checkout / name, keep / "untracked" / name, follow_symlinks=False)
+    # Then discard: the index first (a staged new file would block the fast-forward), tracked files
+    # back to HEAD, and the untracked files the target ships or that stand where it has a folder.
+    git("reset", "-q", "--", "framework", cwd=checkout)
+    tracked = [name for name in git("ls-files", "-z", "--modified", "--deleted", "--", "framework",
+                                    cwd=checkout).split("\0") if name]
+    # Listed again: a staged new file is untracked once unstaged.
+    for name in git("ls-files", "-z", "--others", "--exclude-standard", "--", "framework", cwd=checkout).split("\0"):
+        if not name:
+            continue
+        path = checkout / name
+        if (name in owned or name in folders(owned)) and (path.is_symlink() or path.is_file()):
+            path.unlink()
+    for name in tracked:
+        # A local folder where the tracked file was (its files are kept above).
+        if (checkout / name).is_dir() and not (checkout / name).is_symlink():
+            shutil.rmtree(checkout / name)
+    if tracked:
+        git("checkout", "-q", "HEAD", "--", *sorted(set(tracked)), cwd=checkout)
     print(f"framework/: local edits discarded; kept in {keep.relative_to(checkout).as_posix()}", file=sys.stderr)
+
+
+def folders(owned):
+    """The folders the target's files need."""
+    return {parent.as_posix() for name in owned for parent in Path(name).parents[:-1]}
 
 
 def main(src, commit):

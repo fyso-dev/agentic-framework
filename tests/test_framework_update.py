@@ -578,10 +578,10 @@ esac
         if legacy and dirty:
             # The discarded edits are kept, never lost (.data/ is ignored).
             [kept_dir] = list((project / '.data/framework-edits').iterdir())
-            self.assertIn('+a dirty', (kept_dir / 'edits.patch').read_text())
-            self.assertIn('+keep dirty', (kept_dir / 'edits.patch').read_text())
+            self.assertIn('+a dirty', (kept_dir / 'unstaged.patch').read_text())
+            self.assertIn('+keep dirty', (kept_dir / 'unstaged.patch').read_text())
             self.assertEqual((kept_dir / 'untracked/framework/docs/new.md').read_text(), 'new untracked\n')
-            self.assertEqual((kept_dir / 'untracked/framework/docs/staged.md').read_text(), 'staged local\n')
+            self.assertIn('+staged local', (kept_dir / 'staged.patch').read_text())
 
 
 if __name__ == '__main__':

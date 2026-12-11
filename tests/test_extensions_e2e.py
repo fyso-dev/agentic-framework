@@ -146,8 +146,9 @@ class ExtensionsE2E(unittest.TestCase):
             self.assertFalse((project / 'extensions/sample/public/stray.txt').exists())
             self.assertTrue((project / 'project/workflows/ext-sample-check.yaml').read_text().endswith('# v4\n'))
             [kept] = list((project / '.data/extension-edits/sample').iterdir())
-            self.assertIn('+local edit', (kept / 'edits.patch').read_text())
-            self.assertEqual((kept / 'untracked/extensions/sample/public/stray.txt').read_text(), 'stray\n')
+            self.assertIn('+local edit', (kept / 'unstaged.patch').read_text())
+            # Staged before the update: kept from the index, as staged.
+            self.assertIn('+stray', (kept / 'staged.patch').read_text())
             self.assertEqual(run('git', 'status', '--porcelain', cwd=project).strip(), '?? state/unrelated.txt')
             (project / 'state/unrelated.txt').unlink()
             run('mise', 'run', 'ext:remove', 'sample', cwd=project)

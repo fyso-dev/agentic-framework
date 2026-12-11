@@ -233,23 +233,26 @@ function inside(dir, fn) {
 
 /**
  * Discard uncommitted changes to these paths: staged ones unstaged, tracked files back to HEAD,
- * untracked ones removed (ignored ones stay). Never lost: they are kept first in
- * .data/extension-edits/<id>/<time>/ (a patch, and the untracked files).
+ * untracked ones removed (ignored ones stay). Never lost: everything is kept first, before the
+ * index or a file is touched, in .data/extension-edits/<id>/<time>/ (staged and unstaged patches,
+ * and every untracked file).
  */
 function discard(id, paths) {
-  git(['reset', '-q', '--', ...paths], {out: 2});
-  const edits = git(['diff', '--binary', 'HEAD', '--', ...paths], {capture: true});
+  const staged = git(['diff', '--cached', '--binary', '--', ...paths], {capture: true});
+  const unstaged = git(['diff', '--binary', '--', ...paths], {capture: true});
   const untracked = git(['ls-files', '-z', '--others', '--exclude-standard', '--', ...paths], {capture: true}).split('\0').filter(Boolean);
-  if (edits || untracked.length) {
+  if (staged || unstaged || untracked.length) {
     const keep = path.join('.data', 'extension-edits', id, new Date().toISOString().replace(/[:.]/g, '-'));
     fs.mkdirSync(keep, {recursive: true});
-    if (edits) fs.writeFileSync(path.join(keep, 'edits.patch'), edits);
+    if (staged) fs.writeFileSync(path.join(keep, 'staged.patch'), staged);
+    if (unstaged) fs.writeFileSync(path.join(keep, 'unstaged.patch'), unstaged);
     for (const name of untracked) {
       fs.mkdirSync(path.dirname(path.join(keep, 'untracked', name)), {recursive: true});
       fs.cpSync(name, path.join(keep, 'untracked', name), {verbatimSymlinks: true});
     }
     console.error(`${id}: local edits to its files discarded; kept in ${keep.split(path.sep).join('/')}`);
   }
+  git(['reset', '-q', '--', ...paths], {out: 2});
   const tracked = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\n').filter(Boolean);
   if (tracked.length) git(['checkout', '-q', 'HEAD', '--', ...tracked], {out: 2});
   git(['clean', '-fdq', '--', ...paths], {out: 2});

@@ -83,6 +83,33 @@ class FrameworkReplace(unittest.TestCase):
             [kept] = list((checkout / '.data/framework-edits').iterdir())
             self.assertEqual((kept / 'untracked/framework/docs').read_text(), 'a local file\n')
 
+    def test_staged_edits_and_a_folder_over_a_tracked_file_are_kept(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            checkout = Path(tmp, 'project')
+            (checkout / 'framework').mkdir(parents=True)
+            (checkout / 'framework/a.md').write_text('a\n')
+            (checkout / 'framework/docs').write_text('a tracked file\n')
+            env = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
+            subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
+            subprocess.run(['git', 'add', '-A'], cwd=checkout, check=True)
+            subprocess.run(['git', *env, 'commit', '-qm', 'base'], cwd=checkout, check=True)
+            worktree = Path(tmp, 'worktree')
+            subprocess.run(['git', 'worktree', 'add', '-q', '--detach', str(worktree)], cwd=checkout, check=True)
+            # Staged content that the working tree no longer has, and a folder over a tracked file.
+            (checkout / 'framework/a.md').write_text('staged only\n')
+            subprocess.run(['git', 'add', 'framework/a.md'], cwd=checkout, check=True)
+            (checkout / 'framework/a.md').write_text('a\n')
+            (checkout / 'framework/docs').unlink()
+            (checkout / 'framework/docs').mkdir()
+            (checkout / 'framework/docs/readme.md').write_text('local readme\n')
+            framework_replace.discard_in_checkout(worktree, {'framework/a.md', 'framework/docs'})
+            [kept] = list((checkout / '.data/framework-edits').iterdir())
+            self.assertIn('+staged only', (kept / 'staged.patch').read_text())
+            self.assertEqual((kept / 'untracked/framework/docs/readme.md').read_text(), 'local readme\n')
+            self.assertEqual((checkout / 'framework/docs').read_text(), 'a tracked file\n')
+            status = subprocess.run(['git', 'status', '--porcelain', '--', 'framework'], cwd=checkout, capture_output=True, text=True).stdout
+            self.assertEqual(status, '')
+
 
 if __name__ == '__main__':
     unittest.main()
