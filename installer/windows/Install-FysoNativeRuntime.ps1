@@ -17,6 +17,7 @@ $git, $mise = & (Join-Path $PSScriptRoot 'Install-FysoNativeTools.ps1') -ToolsDi
 $oldPath = $env:Path
 $oldSopsRops = $env:MISE_SOPS_ROPS
 $oldAgeKey = $env:SOPS_AGE_KEY_FILE
+$oldMiseAgeKey = $env:MISE_SOPS_AGE_KEY_FILE
 $oldFrameworkPython = $env:FYSO_FRAMEWORK_PYTHON
 $oldInitialPassword = $env:FYSO_INITIAL_PASSWORD
 Push-Location $project
@@ -24,11 +25,7 @@ try {
     $env:Path = "$(Split-Path -Parent $git);$(Split-Path -Parent $mise);$oldPath"
     # Use the pinned SOPS executable, including in profiles without a discoverable home directory.
     $env:MISE_SOPS_ROPS = 'false'
-    if ($env:MISE_SOPS_AGE_KEY_FILE) {
-        $env:SOPS_AGE_KEY_FILE = $env:MISE_SOPS_AGE_KEY_FILE
-    } elseif (!$env:SOPS_AGE_KEY_FILE) {
-        $env:SOPS_AGE_KEY_FILE = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.config/mise/age.txt'
-    }
+    & (Join-Path $PSScriptRoot 'Set-FysoNativeMiseAgeKey.ps1') -ProjectDirectory $project
     & $mise trust
     if ($LASTEXITCODE -ne 0) { throw 'Could not trust the generated project.' }
     if ($env:FYSO_RUNTIME_BUNDLE) {
@@ -81,5 +78,6 @@ try {
     $env:FYSO_FRAMEWORK_PYTHON = $oldFrameworkPython
     $env:MISE_SOPS_ROPS = $oldSopsRops
     $env:SOPS_AGE_KEY_FILE = $oldAgeKey
+    $env:MISE_SOPS_AGE_KEY_FILE = $oldMiseAgeKey
     Pop-Location
 }
