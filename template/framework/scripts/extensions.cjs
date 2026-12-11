@@ -127,15 +127,19 @@ function check(env = process.env) {
     if (ports.has(port)) errors.push(`Port collision: ${name} and ${ports.get(port)}`);
     ports.set(port,name);
   }
-  for (const file of glob('extensions/*/secrets.yaml')) {
-    const id = file.split('/')[1];
-    for (const name of missing(id,env)) errors.push(`${id}: required secret ${name} is empty`);
-  }
   for (const id of installed()) {try {pages(id);} catch(error) {errors.push(error.message);}}
   const switchers = installed().filter(id => fs.existsSync(`extensions/${id}/switcher.yaml`));
   for (const id of switchers) {try {switcher(id);} catch(error) {errors.push(error.message);}}
   if (switchers.length > 1) errors.push(`Only one extension may declare a switcher: ${switchers.join(', ')}`);
   return errors;
+}
+/**
+ * Extensions waiting for a required secret. Never a start failure: the stack runs, the extension's
+ * processes stay idle, and saving the secret (ext.cjs configured) restarts them.
+ */
+function pending(env = process.env) {
+  return glob('extensions/*/secrets.yaml').map(file => file.split('/')[1])
+    .flatMap(id => missing(id,env).map(name => `${id}: required secret ${name} is empty; the extension stays stopped until it is set`));
 }
 /** Same short /tmp convention as the framework's other sockets (macOS caps paths at 104 bytes). */
 function extensionSocket(id, port = process.env.FYSO_HTTP_PORT) {
@@ -148,7 +152,9 @@ const WINDOWS_BASICS = ['SystemRoot','SystemDrive','ComSpec','PATHEXT','TEMP','T
 function run(id, command) {
   if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> -- <cmd…>');
   const absent = missing(id);
-  if (absent.length) throw Error(`${id}: required secret(s) empty: ${absent.join(', ')}`);
+  // Not configured yet: end cleanly so the supervisor does not restart it in a loop.
+  // Saving the secret restarts the process (ext.cjs configured).
+  if (absent.length) {console.error(`${id}: waiting for required secret(s): ${absent.join(', ')}`); return;}
   const windows = process.platform === 'win32';
   const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE',...secrets(id).map(s => s.name),
     // What any program needs to start on Windows (variable names are case-insensitive there).
@@ -200,12 +206,14 @@ function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', s
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
 }
-module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
+module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));
     else if (process.argv[2] === 'check') {
       const errors = check(); errors.forEach(e => console.error(e)); process.exitCode = errors.length ? 1 : 0;
+    } else if (process.argv[2] === 'pending') {
+      pending().forEach(line => console.log(line));
     } else if (process.argv[2] === 'doctors') {
       // `mise run doctor`: one line per check, `<ok|failed> <file>`; the checks' own output goes to stderr.
       for (const id of installed().filter(validId)) {

@@ -106,10 +106,11 @@ test('extension sockets accept only valid ids and numeric ports',()=>fixture(({r
   const result=run(['node','-e',script]);assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{ok:'/tmp/fyso-ext-biz-34700.sock',bad:[]});
 }));
-test('run-ext refuses missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
+test('run-ext waits, without failing, for missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  // A clean exit: the supervisor's on_failure policy must not restart it in a loop.
   const result=run(['bash','framework/scripts/run-ext.sh','sample','--','touch','executed'],{SAMPLE_TOKEN:''});
-  assert.equal(result.status,1);assert.match(result.stderr,/sample.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+  assert.equal(result.status,0,result.stderr);assert.match(result.stderr,/sample.*waiting.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
 }));
 test('panel inventory uses names and presence only; substitution is restricted to FYSO',()=>fixture(({root,put,run})=>{
   put('.copier-answers.ext-sample.yml','_src_path: fixture\n_commit: v1\n');
@@ -122,11 +123,15 @@ test('panel inventory uses names and presence only; substitution is restricted t
   const [extension]=JSON.parse(contents);assert.deepEqual(extension.apps,['sample']);assert.deepEqual(extension.workflows,['ext-sample-check']);assert.deepEqual(extension.skills,['help']);assert.deepEqual(extension.mcpServers,['sample']);assert.equal(extension.secrets[0].set,true);
   const [app]=JSON.parse(fs.readFileSync(path.join(root,'.data/panel/apps.json')));assert.equal(app.group,'extension');assert.equal(app.url,'http://sample.localhost:19400/${SAMPLE_TOKEN}');
 }));
-test('extension doctor rejects collisions, out-of-range ports and missing secrets',()=>fixture(({put,run})=>{
+test('extension doctor rejects collisions and out-of-range ports; missing secrets only wait',()=>fixture(({put,run})=>{
   put('extensions/sample/secrets.yaml','- name: REQUIRED_TOKEN\n  required: true\n');
   const result=run(['node','framework/scripts/extensions.cjs','check'],{FYSO_EXT_A_PORT:'19410',FYSO_EXT_B_PORT:'19410',FYSO_EXT_C_PORT:'19420',REQUIRED_TOKEN:''});
-  assert.equal(result.status,1);assert.match(result.stderr,/Port collision.*FYSO_EXT_B_PORT.*FYSO_EXT_A_PORT/);assert.match(result.stderr,/19410..19419/);assert.match(result.stderr,/REQUIRED_TOKEN/);
-  assert.equal(run(['node','framework/scripts/extensions.cjs','check'],{FYSO_EXT_A_PORT:'19419',REQUIRED_TOKEN:'set'}).status,0);
+  assert.equal(result.status,1);assert.match(result.stderr,/Port collision.*FYSO_EXT_B_PORT.*FYSO_EXT_A_PORT/);assert.match(result.stderr,/19410..19419/);assert.doesNotMatch(result.stderr,/REQUIRED_TOKEN/);
+  // A missing secret never stops the start: `check` passes and `pending` names it.
+  assert.equal(run(['node','framework/scripts/extensions.cjs','check'],{FYSO_EXT_A_PORT:'19419',REQUIRED_TOKEN:''}).status,0);
+  const pending=run(['node','framework/scripts/extensions.cjs','pending'],{REQUIRED_TOKEN:''});
+  assert.equal(pending.status,0,pending.stderr);assert.match(pending.stdout,/sample: required secret REQUIRED_TOKEN is empty/);
+  assert.equal(run(['node','framework/scripts/extensions.cjs','pending'],{REQUIRED_TOKEN:'set'}).stdout,'');
 }));
 test('remove deletes only named slots, retaining runtime data, secrets and other extensions',()=>fixture(({root,put,run})=>{
   for(const file of ['.copier-answers.ext-sample.yml','.config/mise/conf.d/ext-sample.toml','extensions/sample/app.yaml','project/workflows/ext-sample-check.yaml','.data/ext/sample/data','secrets.enc.yaml','extensions/other/app.yaml'])put(file,'retained');
