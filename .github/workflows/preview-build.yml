@@ -157,7 +157,7 @@ jobs:
             echo '<!-- fyso-windows-zip-preview -->'
             printf 'Desktop ZIP preview (Windows 11 x64 and arm64, macOS arm64) from revision %s.\n' "$GITHUB_SHA"
             echo
-            echo 'Windows 11 (x64 or Arm): paste this in any terminal (Command Prompt or PowerShell). Quit Fyso first when updating.'
+            echo 'Windows 10 22H2 x64, or Windows 11 x64/Arm: paste this in any terminal (Command Prompt or PowerShell). Quit Fyso first when updating.'
             echo
             echo '```'
             printf 'powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm %s/install.ps1))) -Tag %s"\n' "$base" "$TAG"

@@ -2,7 +2,7 @@
 
 The target is a generated Fyso project that runs on Windows, opens the authenticated panel in a Windows browser, and starts and stops its own processes from PowerShell. Each project has its own data, ports, credentials and supervisor. The Windows runtime runs Dagu and OpenMausBot without an OS sandbox. The current WSL installer is a separate delivery path.
 
-Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
+Windows 10 22H2 (x64) or Windows 11 or newer is required; ARM64 requires Windows 11. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
 
 The [desktop app](../installer/desktop/README.md) uses these PowerShell scripts to generate and prepare new Windows environments. The desktop preview workflow checks creation, the web login and the start and stop actions through the packaged app on Windows x64.
 
@@ -189,3 +189,4 @@ Native Windows tasks added a local web user, retrieved and rotated its generated
 2. Follow the local checkout installation with an empty tools directory. Confirm that the bootstrap downloads the requested tools and that setup installs the checksum-verified Tinyauth release binary for the host architecture.
 3. Run `mise run up` and `mise run doctor`. Open the printed URL and sign in through Tinyauth. Confirm that the panel loads and the Dagu and OpenMausBot interfaces open from the same session.
 4. Repeat with a second project on a different port block. Confirm that the first project's credentials fail on the second, then run `mise run down` in the first project and confirm the second still accepts its own login.
+5. Open: Windows 10 22H2 x64 (build 19045): end-to-end install and environment creation are not yet verified on a real Windows 10 host. The build gate was lowered from 22000 to 19045 for x64; ARM64 still requires Windows 11 (build 22000), because Windows 10 on ARM cannot emulate x64.

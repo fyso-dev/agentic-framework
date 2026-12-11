@@ -4,7 +4,7 @@ One window and one tray icon over the person's Fyso environments ([ADR 0005](../
 
 ## Try the desktop preview (Windows)
 
-**Windows 11 (x64 or Arm).** Open a terminal (Command Prompt, Windows PowerShell or PowerShell 7) and paste:
+**Windows 10 22H2 (x64) or Windows 11 (x64 or Arm).** Open a terminal (Command Prompt, Windows PowerShell or PowerShell 7) and paste:
 
 ```
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/fyso-dev/agentic-framework/releases/download/preview-desktop/install.ps1 | iex"
@@ -38,7 +38,7 @@ Every change to this folder on `main` replaces the prerelease **desktop-preview*
 | Linux x64 | `Fyso-*.AppImage`, `fyso_*_amd64.deb` | natively, confined with bubblewrap |
 | macOS Apple silicon | `Fyso-*-arm64.dmg` (`.zip` too) | natively, confined with Seatbelt |
 | macOS Intel | `Fyso-*-x64.dmg` (`.zip` too) | natively, confined with Seatbelt |
-| Windows x64 | `Fyso-Setup-*-x64.exe` | natively on Windows 11 |
+| Windows x64 | `Fyso-Setup-*-x64.exe` | natively on Windows 10 22H2 or Windows 11 |
 
 The builds are not signed with a certificate.
 
