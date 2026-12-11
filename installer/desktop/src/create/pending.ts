@@ -37,14 +37,15 @@ export type PendingCreate = Target & {
  * Resume is offered only once the install workflow finished (install.py then registers the
  * project and runs doctor), so `mise run up` and `doctor` in the folder are the rest of the
  * install. A workflow cut short leaves a folder nothing can complete: removing it is the way.
- * A Fyso Business environment is resumable only when its extension step ended on its own with
- * the extension installed (its connection hooks are then rerun). Before that the grant was
- * never handed over; a cancelled or interrupted step may have left the extension half applied
- * (Copier writes the answers before the extension is activated). Both are removed instead.
+ * A Fyso Business environment is resumable only when its extension step failed on its own, in
+ * the base environment install.py left: with the extension installed (its commit is in the
+ * project, `extensionInstalled`) its connection hooks are rerun; with its install incomplete
+ * (an answers file alone is not an install) `ext.cjs apply add` runs again there, when the app
+ * can run it (`extensionResumable`). Cancelled or interrupted steps are removed instead.
  */
-export function canResume(pending: PendingCreate, folderExists: boolean, extensionInstalled = false): boolean {
+export function canResume(pending: PendingCreate, folderExists: boolean, extensionInstalled = false, extensionResumable = false): boolean {
   if (!folderExists || pending.outcome === "running") return false;
-  if (pending.origin?.kind === "biz") return pending.phase === "extension" && pending.outcome === "failed" && extensionInstalled;
+  if (pending.origin?.kind === "biz") return pending.phase === "extension" && pending.outcome === "failed" && (extensionInstalled || extensionResumable);
   return pending.phase === "registered" || pending.phase === "doctor";
 }
 

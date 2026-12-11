@@ -15,7 +15,7 @@ import { execFile } from "node:child_process";
 import { access, appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { arch, homedir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
-import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type CanonicalFolder, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
+import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type BizOrigin, type CanonicalFolder, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
 import { canonicalFolder } from "../registry/legacy.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
 import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mise.ts";
@@ -83,8 +83,16 @@ export type CreatorDeps = {
   readonly onRegistered: (id: EnvironmentId) => Promise<void>;
   /** The Fyso Business environment the person chose, taken once the form is valid. */
   readonly takeBring?: () => Bring | null;
-  /** Whether a Biz partial install got its extension (then it can resume). */
-  readonly extensionInstalled?: (folder: string) => Promise<boolean>;
+  /**
+   * Whether a Biz partial install got its extension: its install is committed in the project
+   * (ext.cjs's own criterion), not merely rendered (an answers file alone is an incomplete install).
+   */
+  readonly extensionInstalled?: (place: Place) => Promise<boolean>;
+  /**
+   * Run the Biz extension's install again in the base environment a failed extension step left
+   * (`ext.cjs apply add` resumes an incomplete one); its exit code. Absent: such a step is not resumable.
+   */
+  readonly installExtension?: (place: Place, origin: BizOrigin, log: string) => Promise<number | null>;
   /** Revoke the grant a Biz partial install holds before its folder goes to the trash. */
   readonly forget?: (folder: string, origin: Origin) => Promise<void>;
   readonly onChange: (view: CreateView) => void;
@@ -258,7 +266,8 @@ export class Creator {
           message: p.message,
           checks: p.checks ?? [],
           log: p.log,
-          canResume: canResume(p, s.folderExists, s.extensionInstalled),
+          canResume: this.#canResume(s),
+          bizIncomplete: p.origin?.kind === "biz" && p.phase === "extension" && s.folderExists && !s.extensionInstalled,
           busy: s.busy,
           tail: this.#tail,
           ...this.#fixView(),
@@ -274,9 +283,13 @@ export class Creator {
     return { fix: { engine: f.engine, unavailable: f.unavailable, run, publish: f.publish, copied: f.copied } };
   }
 
+  #canResume(s: Extract<State, { kind: "partial" }>): boolean {
+    return canResume(s.pending, s.folderExists, s.extensionInstalled, this.#deps.installExtension !== undefined);
+  }
+
   async #partial(pending: PendingCreate, busy: "resuming" | "removing" | null = null): Promise<State> {
     const folderExists = await exists(this.#local(pending.folder));
-    const extensionInstalled = pending.origin?.kind === "biz" && folderExists && (await this.#deps.extensionInstalled?.(this.#local(pending.folder))) === true;
+    const extensionInstalled = pending.origin?.kind === "biz" && folderExists && (await this.#deps.extensionInstalled?.(this.#place(pending.folder)).catch(() => false)) === true;
     return { kind: "partial", pending, folderExists, extensionInstalled, busy };
   }
 
@@ -381,7 +394,7 @@ export class Creator {
         }
         return;
       case "resume":
-        if (s.kind === "partial" && !s.busy && canResume(s.pending, s.folderExists, s.extensionInstalled)) await this.#resume(s.pending);
+        if (s.kind === "partial" && !s.busy && this.#canResume(s)) await this.#resume(s.pending, s.extensionInstalled);
         return;
       case "remove":
         if (s.kind === "partial" && !s.busy) await this.#remove(s.pending);
@@ -827,9 +840,10 @@ export class Creator {
 
   /**
    * The rest of an install whose workflow finished: start the stack, then doctor. A Biz one
-   * whose extension is installed reruns the extensions' connection hooks in between.
+   * reruns the extensions' connection hooks in between, after installing its extension again in
+   * that same environment when its install is incomplete.
    */
-  async #resume(pending: PendingCreate): Promise<void> {
+  async #resume(pending: PendingCreate, extensionInstalled: boolean): Promise<void> {
     this.#tail = [];
     const origin: Origin = pending.origin ?? { kind: "local" };
     this.#set(await this.#partial(pending, "resuming"));
@@ -841,7 +855,10 @@ export class Creator {
       if (await this.#deps.writeClaudeToken?.(this.#local(pending.folder), claudeToken).catch(() => false)) this.#deps.claudeShared?.();
     }
     await this.#follow(place, pending.log);
-    const up = await mise(place, "up", pending.log).catch(() => -1);
+    const installed = origin.kind === "biz" && !extensionInstalled
+      ? await this.#deps.installExtension?.(place, origin, pending.log).catch(() => -1) ?? -1
+      : 0;
+    const up = installed === 0 ? await mise(place, "up", pending.log).catch(() => -1) : -1;
     const connected = up === 0 && origin.kind === "biz" ? await mise(place, "connect", pending.log).catch(() => -1) : up;
     const doctor = connected === 0 ? await mise(place, "doctor", pending.log).catch(() => -1) : -1;
     if (doctor === 0) {

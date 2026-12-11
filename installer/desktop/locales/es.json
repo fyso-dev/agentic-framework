@@ -114,6 +114,8 @@
   "create.partial_cancelled": "Cancelaste la creación de {{name}}.",
   "create.partial_interrupted": "La creación de {{name}} quedó a medias.",
   "create.partial_resumable": "El proyecto quedó en {{folder}}, detenido y fuera de tu lista. Podés reanudar la creación (inicia el entorno y lo verifica) o eliminar lo creado.",
+  "create.partial_biz_incomplete": "El entorno base quedó creado en {{folder}}, detenido y fuera de tu lista, pero la configuración de Fyso Business no terminó. Podés reanudarla en ese mismo entorno (sin crearlo de nuevo) o eliminar lo creado.",
+  "create.partial_biz_removable": "El entorno base quedó creado en {{folder}}, detenido y fuera de tu lista, pero la configuración de Fyso Business no terminó y no se puede reanudar: eliminalo y volvé a crear el entorno.",
   "create.partial_removable": "Quedó una carpeta a medio crear en {{folder}}, detenida y fuera de tu lista. No se puede completar: eliminala y volvé a crear el entorno.",
   "create.failed_step": "Paso con error: {{step}}.",
   "create.failed_checks": "La verificación (doctor) encontró estos problemas. Corregilos y luego reanudá:",

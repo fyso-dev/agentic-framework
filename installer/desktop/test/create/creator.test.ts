@@ -444,6 +444,60 @@ test("Biz: an extension step that failed with the extension installed resumes wi
   assert.deepEqual((await readRegistry(h.data)).environments[0]?.origin, BIZ_ORIGIN);
 });
 
+test("Biz: a failed extension step with an incomplete install resumes it in the same base environment", async () => {
+  const b = bring(3); // ext.cjs: incomplete install (Git's index was locked)
+  let installed = false;
+  const reinstalls: string[] = [];
+  let reinstallExit = 3;
+  const h = await harness("done", {
+    takeBring: () => b.value,
+    extensionInstalled: async () => installed,
+    installExtension: async (place, origin) => {
+      reinstalls.push(`${place.folder} ${origin.organization}`);
+      if (reinstallExit === 0) installed = true;
+      return reinstallExit;
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const failed = await h.waitFor("partial");
+  const folder = join(h.projects, "fake-project");
+  assert.ok(failed.kind === "partial");
+  assert.deepEqual([failed.reason, failed.phase, failed.bizIncomplete, failed.canResume, failed.folder], ["failed", "extension", true, true, folder]);
+  assert.equal((await readRegistry(h.data)).environments.length, 0, "not registered while Biz setup is incomplete");
+
+  // The lock is still held: the resume fails the same way, and the environment stays as it is.
+  await h.creator.command({ kind: "resume" });
+  const again = await h.waitFor("partial");
+  assert.ok(again.kind === "partial" && again.bizIncomplete && again.canResume && again.phase === "extension");
+  assert.deepEqual(reinstalls, [`${folder} acme`]);
+  assert.ok(!h.mise.includes(`up ${folder}`), "nothing starts on an incomplete install");
+  assert.deepEqual(h.trashed, []);
+
+  reinstallExit = 0;
+  await h.creator.init(); // as the next launch
+  await h.creator.command({ kind: "resume" });
+  await h.waitFor("done");
+  assert.deepEqual(reinstalls, [`${folder} acme`, `${folder} acme`], "the install ran again there, never a new environment");
+  assert.deepEqual(h.mise.slice(-3), [`up ${folder}`, `connect ${folder}`, `doctor ${folder}`]);
+  const environments = (await readRegistry(h.data)).environments;
+  assert.equal(environments.length, 1);
+  assert.deepEqual([environments[0]?.folder, environments[0]?.origin], [folder, BIZ_ORIGIN]);
+  assert.equal(await readPending(h.data), null);
+  assert.deepEqual(b.calls.filter((c) => c.startsWith("connect")), [`connect ${folder}`], "the grant was handed over once");
+});
+
+test("Biz: a committed extension is not installed again on resume", async () => {
+  const b = bring(1);
+  const reinstalls: string[] = [];
+  const h = await harness("done", { takeBring: () => b.value, extensionInstalled: async () => true, installExtension: async (place) => (reinstalls.push(place.folder), 0) });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const failed = await h.waitFor("partial");
+  assert.ok(failed.kind === "partial" && failed.canResume && !failed.bizIncomplete);
+  await h.creator.command({ kind: "resume" });
+  await h.waitFor("done");
+  assert.deepEqual(reinstalls, []);
+});
+
 test("D114: a canary environment follows its extension ref after install.py and before the Biz extension; stable runs nothing", async () => {
   const order: string[] = [];
   const b = bring(0);
