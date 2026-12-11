@@ -21,6 +21,14 @@ _exclude:
   - "node_modules"
   - "{{ 'framework' if framework_dist == 'archive' else 'framework-pin.json' }}"
 
+# framework/ belongs to the template: after every `copier update` it is the target revision's, file
+# for file, and local edits there are discarded (framework-replace.py). It runs from the target
+# template, so a project whose own update script still merges framework/ gets it too; it runs from
+# the template clone, never the project's copy, which a merge may have left with conflict markers.
+_migrations:
+  - command: ["{{ _copier_python }}", "{{ _copier_conf.src_path }}/template/framework/scripts/framework-replace.py", "{{ _copier_conf.src_path }}", "{{ _copier_conf.vcs_ref_hash }}"]
+    when: "{{ _stage == 'after' and (framework_dist | default('source')) != 'archive' }}"
+
 # Files owned by the project: created once, never overwritten by `copier update`.
 _skip_if_exists:
   - "project/**"

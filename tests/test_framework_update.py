@@ -444,7 +444,13 @@ esac
             with self.subTest(dirty=dirty), tempfile.TemporaryDirectory(prefix='update-overwrite-') as tmp:
                 self.check_overwrite(Path(tmp), dirty)
 
-    def check_overwrite(self, base, dirty):
+    def test_older_update_script_gets_the_target_framework(self):
+        """A project whose update.sh predates #226 merges framework/: the target's migration replaces it."""
+        for dirty in (False, True):
+            with self.subTest(dirty=dirty), tempfile.TemporaryDirectory(prefix='update-legacy-') as tmp:
+                self.check_overwrite(Path(tmp), dirty, legacy=True)
+
+    def check_overwrite(self, base, dirty, legacy=False):
         source, project, toolbin = [base / name for name in ['source', 'project', 'bin']]
         for d in (source, project, toolbin):
             d.mkdir()
@@ -468,9 +474,12 @@ esac
                 'console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").read(process.argv[1])))',
                 '.copier-answers.yml']).stdout)
 
+        # The real template's migration, as copier.yml declares it.
+        migration = (ROOT / 'copier.yml').read_text().split('\n_migrations:\n', 1)[1].split('\n\n')[0]
         (source / 'copier.yml').write_text(
             '_subdirectory: template\n'
             '_skip_if_exists: ["project/**", "state/**", ".sops.yaml", "secrets.enc.yaml"]\n'
+            + ('_migrations:\n' + migration + '\n' if legacy else '') +
             'project_name:\n  type: str\n  default: Fixture\n')
         template = source / 'template'
         (template / 'framework/docs').mkdir(parents=True)
@@ -487,12 +496,15 @@ esac
         run(COPIER + ['copy', '--trust', '--defaults', '-d', 'project_name=Mine', str(source), '.'])
         scripts = project / 'framework/scripts'
         scripts.mkdir(parents=True)
-        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs']:
+        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs', 'framework-replace.py']:
             shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
         for name in ['mcp-config.cjs', 'panel-data.cjs']:
             (scripts / name).write_text('')
         # framework/scripts is template-owned: the target revision ships it, as the real template does.
         shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
+        if legacy:
+            # The project still runs the update script it was created with, before #226.
+            shutil.copy2(ROOT / 'tests/fixtures/update-before-226.sh', scripts / 'update.sh')
         (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
         (toolbin / 'mise').chmod(0o755)
         (project / '.gitignore').write_text('.data/\n')
@@ -520,14 +532,21 @@ esac
             (project / 'framework/docs/keep.md').write_text('keep dirty\n')
             (project / 'framework/docs/gone.md').write_text('gone dirty\n')
             (project / 'framework/docs/new.md').write_text('new untracked\n')
+            # Staged new files the target also adds: one on disk, one deleted after `git add`.
+            (project / 'framework/docs/staged.md').write_text('staged local\n')
+            (project / 'framework/docs/staged-gone.md').write_text('staged gone\n')
+            run(['git', 'add', '--', 'framework/docs/staged.md', 'framework/docs/staged-gone.md'])
+            (project / 'framework/docs/staged-gone.md').unlink()
         kept = {name: (project / name).read_bytes()
-                for name in [*owned, *local, 'config.txt', 'framework/scripts/update.sh']}
+                for name in [*owned, *local, 'config.txt', *([] if legacy else ['framework/scripts/update.sh'])]}
         before = answers()
         base_head = run(['git', 'rev-parse', 'HEAD']).stdout.strip()
 
         (template / 'framework/docs/a.md').write_text('a v2\n')
         (template / 'framework/docs/gone.md').unlink()
         (template / 'framework/docs/new.md').write_text('new v2\n')
+        (template / 'framework/docs/staged.md').write_text('staged v2\n')
+        (template / 'framework/docs/staged-gone.md').write_text('staged gone v2\n')
         (template / 'project/notes.md').write_text('template notes v2\n')
         commit(source)
         run(['git', 'tag', 'v2.0.0'], source)
@@ -540,7 +559,8 @@ esac
         before.pop('_commit')
         self.assertEqual(after, before)
         target = {'framework/docs/a.md': 'a v2\n', 'framework/docs/keep.md': 'keep\n',
-                  'framework/docs/new.md': 'new v2\n'}
+                  'framework/docs/new.md': 'new v2\n', 'framework/docs/staged.md': 'staged v2\n',
+                  'framework/docs/staged-gone.md': 'staged gone v2\n'}
         for name, text in target.items():
             self.assertEqual((project / name).read_text(), text, name)
             self.assertEqual(run(['git', 'show', f'HEAD:{name}']).stdout, text, name)
@@ -555,6 +575,13 @@ esac
             self.assertEqual((project / name).read_bytes(), data, name)
         self.assertEqual(run(['git', 'status', '--porcelain']).stdout.splitlines(),
                          [' M state/memory.json', '?? scratch.txt'])
+        if legacy and dirty:
+            # The discarded edits are kept, never lost (.data/ is ignored).
+            [kept_dir] = list((project / '.data/framework-edits').iterdir())
+            self.assertIn('+a dirty', (kept_dir / 'unstaged.patch').read_text())
+            self.assertIn('+keep dirty', (kept_dir / 'unstaged.patch').read_text())
+            self.assertEqual((kept_dir / 'untracked/framework/docs/new.md').read_text(), 'new untracked\n')
+            self.assertIn('+staged local', (kept_dir / 'staged.patch').read_text())
 
 
 if __name__ == '__main__':
