@@ -13,13 +13,15 @@ const {execFileSync} = require('node:child_process');
  */
 function extensionProcess(id, name, spec, node, health) {
   const words = String(spec.command || '').trim().split(/\s+/);
+  // `--supervised` (the launcher's option for supervised processes) is always passed here.
+  if (words[2] === '--supervised') words.splice(2, 1);
   const [launcher, owner, separator, program, ...rest] = words;
   if (launcher !== 'framework/scripts/run-ext.sh' || owner !== id || separator !== '--' || program !== 'node' || !rest.length) {
     throw Error(`Extension ${id}: native Windows runs a process only as "framework/scripts/run-ext.sh ${id} -- node <script>" (${name}).`);
   }
   const keep = ['availability', 'depends_on', 'shutdown'];
   return {
-    entrypoint: [node, 'framework/scripts/extensions.cjs', 'run', id, '--', node, ...rest],
+    entrypoint: [node, 'framework/scripts/extensions.cjs', 'run', id, '--supervised', '--', node, ...rest],
     ...Object.fromEntries(keep.filter(key => spec[key] !== undefined).map(key => [key, spec[key]])),
     ...(spec.readiness_probe && {readiness_probe: {
       // Both forms of the private API answer GET /health with 204; process-compose wants 200 unless told.

@@ -13,18 +13,20 @@ const health = {host: '127.0.0.1', port: 51234, path: '/health'};
 
 test('an extension process runs through the launcher\'s Node entry, its probe on its private API', () => {
   const spec = {
-    command: 'framework/scripts/run-ext.sh biz -- node extensions/biz/gateway.cjs',
+    command: 'framework/scripts/run-ext.sh biz --supervised -- node extensions/biz/gateway.cjs',
     readiness_probe: {exec: {command: 'framework/scripts/run-ext.sh biz -- bash -c \'curl -fsS x\''}, timeout_seconds: 10},
     availability: {restart: 'always', backoff_seconds: 3},
     environment: ['IGNORED=1'],
   };
   assert.deepEqual(extensionProcess('biz', 'ext-biz-login', spec, 'C:/node/node.exe', health), {
-    entrypoint: ['C:/node/node.exe', 'framework/scripts/extensions.cjs', 'run', 'biz', '--', 'C:/node/node.exe', 'extensions/biz/gateway.cjs'],
+    entrypoint: ['C:/node/node.exe', 'framework/scripts/extensions.cjs', 'run', 'biz', '--supervised', '--', 'C:/node/node.exe', 'extensions/biz/gateway.cjs'],
     availability: {restart: 'always', backoff_seconds: 3},
     readiness_probe: {http_get: {...health, status_code: 204}, initial_delay_seconds: 2, period_seconds: 3, timeout_seconds: 10, failure_threshold: 40},
   });
   const plain = extensionProcess('biz', 'ext-biz-publication', {command: 'framework/scripts/run-ext.sh biz -- node extensions/biz/publication.cjs connect'}, 'node.exe', health);
-  assert.deepEqual(plain.entrypoint.slice(5), ['node.exe', 'extensions/biz/publication.cjs', 'connect']);
+  // Without the option (a process.yaml from before it) the process is still supervised.
+  assert.deepEqual(plain.entrypoint.slice(4, 6), ['--supervised', '--']);
+  assert.deepEqual(plain.entrypoint.slice(6), ['node.exe', 'extensions/biz/publication.cjs', 'connect']);
   assert.equal(plain.readiness_probe, undefined);
   for (const command of ['bash extensions/biz/run.sh', 'framework/scripts/run-ext.sh other -- node x.cjs', 'framework/scripts/run-ext.sh biz -- python3 x.py', 'framework/scripts/run-ext.sh biz -- node']) {
     assert.throws(() => extensionProcess('biz', 'p', {command}, 'node.exe', health), /native Windows runs a process only as/);
@@ -144,7 +146,12 @@ test('an extension check: doctor.cjs wins, a Bash-only doctor is not run on nati
   assert.equal(doctor('both', {windows: true, spawn: spawn(0)}), 'ok');
   assert.equal(doctor('both', {windows: false, spawn: spawn(3)}), 'failed');
   assert.equal(doctor('none', {windows: false, spawn: spawn(0)}), 'none');
+  // A required secret is empty: the check cannot run, and is never reported as passing.
+  fs.writeFileSync(path.join(root, 'extensions', 'both', 'secrets.yaml'), '- name: BOTH_TOKEN\n  required: true\n');
+  assert.equal(doctor('both', {windows: false, spawn: spawn(0), env: {}}), 'pending');
+  assert.equal(doctor('both', {windows: false, spawn: spawn(0), env: {BOTH_TOKEN: 'set'}}), 'ok');
   assert.deepEqual(calls, ['mise exec -- node framework/scripts/extensions.cjs run both -- node extensions/both/doctor.cjs',
+    'framework/scripts/run-ext.sh both -- node extensions/both/doctor.cjs',
     'framework/scripts/run-ext.sh both -- node extensions/both/doctor.cjs']);
 });
 

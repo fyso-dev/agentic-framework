@@ -150,11 +150,16 @@ const WINDOWS_BASICS = ['SystemRoot','SystemDrive','ComSpec','PATHEXT','TEMP','T
   'HOMEDRIVE','HOMEPATH','ProgramData','ProgramFiles','windir','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE',
   'MISE_DATA_DIR','MISE_CACHE_DIR','MISE_STATE_DIR','MISE_SOPS_ROPS'];
 function run(id, command) {
-  if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> -- <cmd…>');
+  // --supervised: a process the stack supervises (process.yaml `command`), nothing else.
+  const supervised = command[0] === '--supervised' && !!command.shift();
+  if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> [--supervised] -- <cmd…>');
   const absent = missing(id);
-  // Not configured yet: end cleanly so the supervisor does not restart it in a loop.
-  // Saving the secret restarts the process (ext.cjs configured).
-  if (absent.length) {console.error(`${id}: waiting for required secret(s): ${absent.join(', ')}`); return;}
+  if (absent.length) {
+    // A supervised process that is not configured yet ends cleanly, so the start does not fail;
+    // saving the secret restarts it (ext.cjs configured). Checks, probes, workflows and tasks fail.
+    if (supervised) {console.error(`${id}: waiting for required secret(s): ${absent.join(', ')}`); return;}
+    throw Error(`${id}: required secret(s) not set: ${absent.join(', ')}`);
+  }
   const windows = process.platform === 'win32';
   const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE',...secrets(id).map(s => s.name),
     // What any program needs to start on Windows (variable names are case-insensitive there).
@@ -198,10 +203,14 @@ function doctorScript(id, {root = '.', windows = process.platform === 'win32'} =
   if (!windows && fs.existsSync(path.join(root, `extensions/${id}/doctor.sh`))) return ['bash', `extensions/${id}/doctor.sh`];
   return null;
 }
-/** Run one extension's check through its launcher: 'ok', 'failed', or 'none' (it has none to run here). */
-function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', spawn = require('node:child_process').spawnSync} = {}) {
+/**
+ * Run one extension's check through its launcher: 'ok', 'failed', 'none' (it has none to run here),
+ * or 'pending' (a required secret is empty, so the check cannot run yet).
+ */
+function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', spawn = require('node:child_process').spawnSync, env = process.env} = {}) {
   const script = doctorScript(id, {windows});
   if (!script) return 'none';
+  if (missing(id, env).length) return 'pending';
   const [command, args] = launcher(id, ...script, windows);
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
@@ -215,7 +224,7 @@ if (require.main === module) {
     } else if (process.argv[2] === 'pending') {
       pending().forEach(line => console.log(line));
     } else if (process.argv[2] === 'doctors') {
-      // `mise run doctor`: one line per check, `<ok|failed> <file>`; the checks' own output goes to stderr.
+      // `mise run doctor`: one line per check, `<ok|failed|pending> <file>`; the checks' own output goes to stderr.
       for (const id of installed().filter(validId)) {
         const script = doctorScript(id);
         if (!script) continue;

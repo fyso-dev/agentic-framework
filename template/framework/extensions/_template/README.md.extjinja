@@ -41,7 +41,9 @@ Write **only** these paths. Never edit files another template owns (`mise.toml`,
 - **Run everything through `run-ext.sh`:** `framework/scripts/run-ext.sh [[ extension_id ]] -- <cmd…>`.
   It loads the project's mise env and passes only `PATH`, `HOME`, `FYSO_*` and the
   names in `secrets.yaml`. It refuses to start when a `required: true` secret is empty.
-  Use it in processes, readiness probes and workflow steps.
+  Use it in processes, readiness probes and workflow steps. A process `command` passes
+  `--supervised` (`run-ext.sh [[ extension_id ]] --supervised -- <cmd…>`): without the secret it
+  ends cleanly instead of failing, so the stack still starts.
 - **Keep `$VARS` in single quotes after `run-ext.sh`** (`-- bash -c 'exec tool --port "$FYSO_EXT_…_PORT"'`).
   process-compose's own shell has the environment of the last `mise run up`, which
   lacks this extension right after a panel install.

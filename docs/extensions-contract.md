@@ -127,7 +127,7 @@ Every framework process starts from a cleared environment (Phase 1). Extensions 
 version: "0.5"
 processes:
   ext-sample:
-    command: framework/scripts/run-ext.sh sample -- bash -c 'exec miniserve --port "$FYSO_EXT_SAMPLE_PORT" extensions/sample/public'
+    command: framework/scripts/run-ext.sh sample --supervised -- bash -c 'exec miniserve --port "$FYSO_EXT_SAMPLE_PORT" extensions/sample/public'
     readiness_probe:
       exec: { command: framework/scripts/run-ext.sh sample -- extensions/sample/doctor.sh }
       timeout_seconds: 10
@@ -144,7 +144,7 @@ processes:
 
 Set `SOPS_AGE_KEY_FILE` in mise or in the wrapper's environment when an extension needs SOPS with an age key file at a custom location, for example when running `mise run dist:key` or `mise run dist:publish`. The wrapper also forwards `MISE_SOPS_AGE_KEY_FILE` for tools that use that setting. Raw key material (`SOPS_AGE_KEY` and `MISE_SOPS_AGE_KEY`) and key commands (`SOPS_AGE_KEY_CMD`) are outside the default allowlist.
 
-The wrapper fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
+When a `required: true` secret is empty the wrapper never runs the command. It fails with a clear message, so checks, readiness probes, workflow steps and tasks never pass without running. A process's `command` passes `--supervised` (`run-ext.sh <ext> --supervised -- <cmd…>`): it then ends cleanly with a waiting message instead, so the stack still starts, and saving the secret restarts the process. `mise run doctor` and the panel report the extension's check as pending until the secret is set. Process names must start with `ext-<ext>`.
 
 The wrapper remains the PID tracked by the supervisor. It starts the command in a separate process group and forwards SIGTERM, SIGINT, and SIGHUP to that group so that stops and restarts reach the service. It exits with the child's exit code or re-raises the signal that terminated the child.
 

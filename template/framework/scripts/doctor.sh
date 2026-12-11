@@ -43,7 +43,11 @@ node framework/scripts/extensions.cjs check && ok "extension ports and configura
 while read -r line; do warn "$line"; done < <(node framework/scripts/extensions.cjs pending)
 # Each extension's check (doctor.cjs, or doctor.sh), through its launcher: extensions.cjs doctors.
 while read -r state check; do
-  [ "$state" = ok ] && ok "$check" || bad "$check failed"
+  case "$state" in
+    ok) ok "$check" ;;
+    pending) warn "$check waits for the extension's required secrets" ;;
+    *) bad "$check failed" ;;
+  esac
 done < <(node framework/scripts/extensions.cjs doctors || true)
 
 echo "Tools"

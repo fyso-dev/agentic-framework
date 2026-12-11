@@ -106,11 +106,19 @@ test('extension sockets accept only valid ids and numeric ports',()=>fixture(({r
   const result=run(['node','-e',script]);assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{ok:'/tmp/fyso-ext-biz-34700.sock',bad:[]});
 }));
-test('run-ext waits, without failing, for missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
+test('run-ext never executes a command without its required secrets; only a supervised process ends cleanly',()=>fixture(({root,put,run})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
-  // A clean exit: the supervisor's on_failure policy must not restart it in a loop.
+  // A supervised process waits for the secret: a clean exit, so the start does not fail.
+  const supervised=run(['bash','framework/scripts/run-ext.sh','sample','--supervised','--','touch','executed'],{SAMPLE_TOKEN:''});
+  assert.equal(supervised.status,0,supervised.stderr);assert.match(supervised.stderr,/sample.*waiting.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+  // Checks, probes, workflow steps and tasks fail: they must never pass without running.
   const result=run(['bash','framework/scripts/run-ext.sh','sample','--','touch','executed'],{SAMPLE_TOKEN:''});
-  assert.equal(result.status,0,result.stderr);assert.match(result.stderr,/sample.*waiting.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+  assert.equal(result.status,1);assert.match(result.stderr,/sample.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+  // The extension's check is pending, never ok, while the secret is empty.
+  put('.copier-answers.ext-sample.yml','_src_path: fixture\n');put('extensions/sample/doctor.cjs','process.exit(1);\n');
+  const doctors=run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:''});
+  assert.equal(doctors.stdout,'pending extensions/sample/doctor.cjs\n',doctors.stderr);assert.equal(doctors.status,0);
+  assert.equal(run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:'set'}).stdout,'failed extensions/sample/doctor.cjs\n');
 }));
 test('panel inventory uses names and presence only; substitution is restricted to FYSO',()=>fixture(({root,put,run})=>{
   put('.copier-answers.ext-sample.yml','_src_path: fixture\n_commit: v1\n');
