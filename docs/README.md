@@ -226,6 +226,8 @@ Desktop Windows integration uses the native runtime for new local projects and r
 
 Windows startup now recovers supervisor state left by an interrupted run when the stored loopback port refuses the connection. Startup also uses the same unauthenticated API route as doctor to detect gateway readiness. [Native Windows runtime](windows-native.md)
 
+2026-12-11: Windows startup checks the authenticated Process Compose liveness endpoint before waiting for the gateway. The process list collects OS metrics, which can delay the supervisor check while services start. An isolated Windows run verified that the liveness endpoint rejects requests without the token and that supervisor start, status and stop succeed. A separate project on its own ports reached the authenticated panel, and doctor reported all four services ready. [Native Windows runtime](windows-native.md)
+
 The hosted Windows x64 installer run found that Git Bash can put GNU tar ahead of Windows tar. Native dependency and Tinyauth extraction now select Windows tar explicitly so drive-letter archive paths are read locally. [Native Windows runtime](windows-native.md)
 
 The Windows supervisor starts in a hidden console that its children inherit. An isolated Process Compose run confirmed the child's console was hidden, the supervisor stayed running after the launcher exited, and the stop task shut it down. [Native Windows runtime](windows-native.md)
