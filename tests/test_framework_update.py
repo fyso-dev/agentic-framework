@@ -532,6 +532,11 @@ esac
             (project / 'framework/docs/keep.md').write_text('keep dirty\n')
             (project / 'framework/docs/gone.md').write_text('gone dirty\n')
             (project / 'framework/docs/new.md').write_text('new untracked\n')
+            # Staged new files the target also adds: one on disk, one deleted after `git add`.
+            (project / 'framework/docs/staged.md').write_text('staged local\n')
+            (project / 'framework/docs/staged-gone.md').write_text('staged gone\n')
+            run(['git', 'add', '--', 'framework/docs/staged.md', 'framework/docs/staged-gone.md'])
+            (project / 'framework/docs/staged-gone.md').unlink()
         kept = {name: (project / name).read_bytes()
                 for name in [*owned, *local, 'config.txt', *([] if legacy else ['framework/scripts/update.sh'])]}
         before = answers()
@@ -540,6 +545,8 @@ esac
         (template / 'framework/docs/a.md').write_text('a v2\n')
         (template / 'framework/docs/gone.md').unlink()
         (template / 'framework/docs/new.md').write_text('new v2\n')
+        (template / 'framework/docs/staged.md').write_text('staged v2\n')
+        (template / 'framework/docs/staged-gone.md').write_text('staged gone v2\n')
         (template / 'project/notes.md').write_text('template notes v2\n')
         commit(source)
         run(['git', 'tag', 'v2.0.0'], source)
@@ -552,7 +559,8 @@ esac
         before.pop('_commit')
         self.assertEqual(after, before)
         target = {'framework/docs/a.md': 'a v2\n', 'framework/docs/keep.md': 'keep\n',
-                  'framework/docs/new.md': 'new v2\n'}
+                  'framework/docs/new.md': 'new v2\n', 'framework/docs/staged.md': 'staged v2\n',
+                  'framework/docs/staged-gone.md': 'staged gone v2\n'}
         for name, text in target.items():
             self.assertEqual((project / name).read_text(), text, name)
             self.assertEqual(run(['git', 'show', f'HEAD:{name}']).stdout, text, name)
@@ -573,6 +581,7 @@ esac
             self.assertIn('+a dirty', (kept_dir / 'edits.patch').read_text())
             self.assertIn('+keep dirty', (kept_dir / 'edits.patch').read_text())
             self.assertEqual((kept_dir / 'untracked/framework/docs/new.md').read_text(), 'new untracked\n')
+            self.assertEqual((kept_dir / 'untracked/framework/docs/staged.md').read_text(), 'staged local\n')
 
 
 if __name__ == '__main__':

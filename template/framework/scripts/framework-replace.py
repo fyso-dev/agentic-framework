@@ -13,6 +13,7 @@ fast-forward is not blocked; they are kept in .data/framework-edits/<time>/ (a p
 untracked files) in case the update still stops later. An update script that already does this sets
 FYSO_UPDATE_REPLACES_FRAMEWORK=1, and an archive install (framework-pin.json) has no framework/.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -33,7 +34,8 @@ def render(src, commit, answers):
     folder = Path(tempfile.mkdtemp(prefix="fyso-framework-render."))
     lines = answers.read_text(encoding="utf-8").splitlines(keepends=True)
     # Render from the clone Copier already holds, at the exact commit being applied.
-    lines = [f"_src_path: '{src}'\n" if line.startswith("_src_path:") else line for line in lines]
+    # JSON's double-quoted string is valid YAML, whatever the path holds.
+    lines = [f"_src_path: {json.dumps(src)}\n" if line.startswith("_src_path:") else line for line in lines]
     (folder / ANSWERS).write_text("".join(lines), encoding="utf-8")
     subprocess.run([sys.executable, "-m", "copier", "recopy", "--trust", "--defaults", "--skip-answered",
                     "--skip-tasks", "--quiet", "--vcs-ref", commit, str(folder)], check=True,
@@ -99,10 +101,15 @@ def discard_in_checkout(dst, owned):
     # Discarded, but never lost: the update may still stop later (a conflict outside framework/).
     keep = checkout / ".data" / "framework-edits" / time.strftime("%Y%m%dT%H%M%S")
     keep.mkdir(parents=True, exist_ok=True)
+    # A staged new file left in the index would still block the fast-forward: unstage first.
+    git("reset", "-q", "--", *tracked, *untracked, cwd=checkout)
     if tracked:
         (keep / "edits.patch").write_text(git("diff", "--binary", "HEAD", "--", *tracked, cwd=checkout), encoding="utf-8")
         git("checkout", "-q", "HEAD", "--", *tracked, cwd=checkout)
     for name in untracked:
+        # Staged, then deleted from disk: unstaging was all it needed.
+        if not (checkout / name).is_symlink() and not (checkout / name).exists():
+            continue
         (keep / "untracked" / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(checkout / name), keep / "untracked" / name)
     print(f"framework/: local edits discarded; kept in {keep.relative_to(checkout).as_posix()}", file=sys.stderr)
