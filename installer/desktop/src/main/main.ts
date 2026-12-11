@@ -2,14 +2,14 @@
 // environment registry. Starting and stopping stay `mise run up|down` in the project; creating
 // one stays installer/qt/runtime/install.py; bringing one from Fyso Business adds fyso-ext-biz.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { access, readFile, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PANEL_GRANT_FILE, extensionArgs, extensionSource, followArgs, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
+import { PANEL_GRANT_FILE, extensionArgs, extensionCommitted, extensionSource, followArgs, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
 import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
-import { bizTarget } from "../biz/origin.ts";
+import { bizTarget, parseBizUrl } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
 import { hostFactsFor, openCommandLineToolsInstaller } from "../create/preflight.ts";
 import { environmentsConfined } from "../create/confinement.ts";
@@ -20,7 +20,7 @@ import { ClaudeConnect, type ConnectTarget } from "../engines/connect.ts";
 import { credentialFiles, findOnPath, hostEngineFacts } from "../engines/engines.ts";
 import { configureNativeMise, personPath, spawnMise } from "../environments/mise.ts";
 import { readPanelPassword } from "../environments/password.ts";
-import { localFolder, type Place } from "../environments/wsl.ts";
+import { localFolder, runWsl, wslArgs, type Place } from "../environments/wsl.ts";
 import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
 import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
@@ -379,7 +379,17 @@ async function main(): Promise<void> {
     trash: (folder) => shell.trashItem(folder),
     onRegistered: async () => void (await environments.refresh()),
     takeBring: () => bizFlow.take(),
-    extensionInstalled: (folder) => access(join(folder, ".copier-answers.ext-biz.yml")).then(() => true, () => false),
+    // Committed, as ext.cjs judges it: an answers file alone is an incomplete install, resumed below.
+    extensionInstalled: ({ folder, distribution }) => extensionCommitted(folder, distribution
+      ? async (argv, cwd) => (await runWsl(wslArgs(distribution, cwd, argv), { timeoutMs: 30_000 })).code
+      : undefined),
+    // The extension step again, in the base environment it left (the grant was handed over then).
+    installExtension: async (place, origin, log) => {
+      const bizUrl = parseBizUrl(origin.bizUrl);
+      if (!bizUrl) return -1;
+      await linkCheckout(place.folder, extension);
+      return (await spawnMise(place, extensionArgs(extension, { bizUrl, organization: origin.organization, projectId: origin.projectId }, nativeWindows), log)).exited;
+    },
     forget: async (folder, origin) => {
       if (origin.kind !== "biz" || !("url" in target) || origin.bizUrl !== target.url) return;
       const meta = await metadata(target.url);

@@ -452,7 +452,8 @@ function renderCreate(view) {
   }
   if (view.kind === "partial") {
     byId("create-partial-title").textContent = t(`create.partial_${view.reason}`, { name: view.name });
-    byId("create-partial-what").textContent = t(view.canResume ? "create.partial_resumable" : "create.partial_removable", { folder: view.folder });
+    const what = view.bizIncomplete ? (view.canResume ? "create.partial_biz_incomplete" : "create.partial_biz_removable") : view.canResume ? "create.partial_resumable" : "create.partial_removable";
+    byId("create-partial-what").textContent = t(what, { folder: view.folder });
     const message = byId("create-partial-message");
     const detail = [view.failedStep ? t("create.failed_step", { step: view.failedStep }) : "", view.message ?? ""].filter(Boolean).join(" ");
     message.hidden = detail === "";

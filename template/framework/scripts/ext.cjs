@@ -7,6 +7,8 @@
 //   node framework/scripts/ext.cjs update [<id>] [-- copier args]
 //   node framework/scripts/ext.cjs apply <add|update|remove|recover> <id> [-- -d key=value ...]   prints JSON
 //                                  (no arguments: MODE and ID from the environment, as Dagu passes them)
+//                                  add exits 3 on an incomplete install (files in place, not
+//                                  committed); `apply add` again resumes it
 //   node framework/scripts/ext.cjs configured <id>                                               prints JSON
 //   node framework/scripts/ext.cjs follow <ref>       every catalog follows <ref> (§8), one commit
 //   node framework/scripts/ext.cjs remove <id> | list | search [text] | refresh | activate
@@ -17,7 +19,10 @@ const {spawnSync} = require('node:child_process');
 const windows = process.platform === 'win32';
 const ID = /^[a-z][a-z0-9-]{1,30}$/;
 class Failure extends Error {}
+/** An install whose files are in place but not committed: `apply add` again resumes it (exit 3). */
+class Incomplete extends Failure {}
 const fail = message => { throw new Failure(message); };
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
  * Run a program to its end. `out`: where its standard output goes ('inherit', or 2 for stderr,
@@ -32,6 +37,34 @@ function run(command, args, {out = 'inherit', quiet = false, check = true, env =
 }
 const node = (args, options) => run(process.execPath, args, options);
 const git = (args, options) => run('git', args, options);
+
+const INDEX_LOCKED = /Unable to create '[^']*index\.lock': File exists/;
+const LOCK_ATTEMPTS = 10;
+class IndexLocked extends Failure {}
+
+/**
+ * A Git write (add, commit) that waits out another Git process holding the index: only Git's
+ * "index.lock: File exists" failure is retried, at most LOCK_ATTEMPTS times within
+ * FYSO_EXT_GIT_LOCK_WAIT_MS (15 s). The lock belongs to that other process: it is never touched.
+ */
+function gitWrite(args) {
+  const budget = Number(process.env.FYSO_EXT_GIT_LOCK_WAIT_MS) || 15_000;
+  const end = Date.now() + budget;
+  for (let attempt = 1, delay = 200; ; attempt++, delay = Math.min(delay * 2, 2000)) {
+    const result = spawnSync('git', args, {stdio: ['ignore', 2, 'pipe'], encoding: 'utf8', windowsHide: true});
+    if (result.error) fail(`git: ${result.error.message}`);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.status === 0) return;
+    if (!INDEX_LOCKED.test(result.stderr || '')) fail(`git ${args.slice(0, 3).join(' ')} failed (exit ${result.status ?? 1})`);
+    if (attempt >= LOCK_ATTEMPTS || Date.now() + delay > end) {
+      throw new IndexLocked(`another Git process holds the project's index (.git/index.lock) after ${attempt} attempts`);
+    }
+    sleep(delay);
+  }
+}
+
+/** An extension is installed once its answers file is in HEAD (the desktop app asks the same). */
+const committed = id => run('git', ['cat-file', '-e', `HEAD:.copier-answers.ext-${id}.yml`], {quiet: true, check: false}) === 0;
 
 /** Copier through the GitHub credential helper, as every framework Copier call (absolute: see ext.sh). */
 function copier(args, options) {
@@ -89,7 +122,7 @@ function completed(pcw, name, {timeoutMs = 120_000} = {}) {
     try { state = JSON.parse(pcw(['process', 'list', '-o', 'json'], {capture: true, check: false}) || '[]').find(item => item.name === name); } catch { /* not answering yet */ }
     if (state && state.status === 'Completed') return state.exit_code === 0;
     if (Date.now() >= end) return false;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    sleep(500);
   }
 }
 
@@ -329,13 +362,25 @@ function applyAdd(id, rest) {
     data.push('-d', rest[i + 1]);
   }
   const answers = `.copier-answers.ext-${id}.yml`;
-  if (fs.existsSync(answers)) fail(`${id} is already installed`);
-  add([id, '--', '--defaults', ...data], {apply: true, out: 2});
+  if (committed(id)) fail(`${id} is already installed`);
+  if (fs.existsSync(answers)) {
+    // An earlier install rendered the extension but never committed it: render it again at the
+    // version it recorded (its answers kept), then commit and activate as a first install would.
+    console.error(`${id}: resuming an incomplete install`);
+    copier(['recopy', '--trust', '--defaults', '--overwrite', '--vcs-ref', ':current:', '--answers-file', answers, ...data], {out: 2});
+    refresh({out: 2});
+  } else add([id, '--', '--defaults', ...data], {apply: true, out: 2});
   const version = readVersion(answers);
   const existing = slots(id).filter(file => fs.existsSync(file));
-  git(['add', '--', ...existing], {out: 2});
-  if (git(['diff', '--cached', '--quiet', '--', ...existing], {check: false}) !== 0) {
-    git(['commit', '-q', '-m', `ext: add ${id} ${version}`, '--', ...existing], {out: 2});
+  try {
+    gitWrite(['add', '--', ...existing]);
+    // `commit -- <paths>` commits only the extension's slots; anything else staged stays staged.
+    if (git(['diff', '--cached', '--quiet', '--', ...existing], {check: false}) !== 0) {
+      gitWrite(['commit', '-q', '-m', `ext: add ${id} ${version}`, '--', ...existing]);
+    }
+  } catch (error) {
+    if (!(error instanceof IndexLocked)) throw error;
+    throw new Incomplete(`incomplete install of ${id}: its files are in place but not committed, because ${error.message}; run the install again when that process ends to resume it`);
   }
   activate();
   console.log(JSON.stringify({id, mode: 'add', version: version || null, from: null, changed: true, commit: shortHead()}));
@@ -433,6 +478,6 @@ if (require.main === module) void (async()=>{
     else fail('Usage: ext.cjs <add|update|apply|configured|follow|remove|list|search|refresh|activate>');
   } catch (error) {
     console.error(`error: ${error.message}`);
-    process.exitCode = 1;
+    process.exitCode = error instanceof Incomplete ? 3 : 1;
   }
 })();

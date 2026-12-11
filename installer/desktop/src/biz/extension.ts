@@ -2,6 +2,7 @@
 // then install fyso-ext-biz with its managed-access answers, the same the Swift app passes: the
 // organization alone (`biz_access_organization`; the extension reads the person's departments
 // and policy itself), plus `biz_access_project` only on the legacy project path.
+import { execFile } from "node:child_process";
 import { lstat, mkdir, open, readFile, rename, symlink } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Grant } from "./oauth.ts";
@@ -66,6 +67,26 @@ export async function handOff(folder: string, grant: Grant, name: string = GRANT
     await handle.close();
   }
   await rename(temp, file);
+}
+
+/** The extension's Copier answers file: written before the install is committed, so alone it is no proof. */
+export const EXTENSION_ANSWERS = ".copier-answers.ext-biz.yml";
+
+/**
+ * ext.cjs's own "installed" criterion: the answers file is in the project's HEAD, which only the
+ * install's `ext: add biz` commit puts there. Rendered but uncommitted files are an incomplete install.
+ */
+export const COMMITTED_CHECK: readonly string[] = ["git", "cat-file", "-e", `HEAD:${EXTENSION_ANSWERS}`];
+
+/** Runs `argv` in `cwd`; its exit code (null: it did not run). */
+export type Check = (argv: readonly string[], cwd: string) => Promise<number | null>;
+
+const runHere: Check = ([command, ...args], cwd) =>
+  new Promise((resolve) => execFile(command!, args, { cwd, timeout: 20_000, windowsHide: true }, (error) => resolve(error ? (typeof error.code === "number" ? error.code : null) : 0)));
+
+/** Whether fyso-ext-biz's install is committed in the project at `folder` (inside WSL: pass `check`). */
+export async function extensionCommitted(folder: string, check: Check = runHere): Promise<boolean> {
+  return (await check(COMMITTED_CHECK, folder).catch(() => null)) === 0;
 }
 
 export async function linkCheckout(folder: string, source: ExtensionSource): Promise<void> {

@@ -114,6 +114,8 @@
   "create.partial_cancelled": "You cancelled creating {{name}}",
   "create.partial_interrupted": "Creating {{name}} was left unfinished",
   "create.partial_resumable": "The project is in {{folder}}, stopped and not in your list. You can resume creating it (it starts the environment and checks it) or remove what was created.",
+  "create.partial_biz_incomplete": "The base environment was created in {{folder}}, stopped and not in your list, but its Fyso Business setup did not finish. You can resume it in that same environment (without creating it again) or remove what was created.",
+  "create.partial_biz_removable": "The base environment was created in {{folder}}, stopped and not in your list, but its Fyso Business setup did not finish and cannot be resumed: remove it and create the environment again.",
   "create.partial_removable": "A half-created folder is left in {{folder}}, stopped and not in your list. It cannot be completed: remove it and create the environment again.",
   "create.failed_step": "Failed step: {{step}}.",
   "create.failed_checks": "The check (doctor) found these problems. Fix them, then resume:",

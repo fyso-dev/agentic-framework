@@ -176,6 +176,11 @@ export type CreateView =
       readonly checks: readonly string[];
       readonly log: string;
       readonly canResume: boolean;
+      /**
+       * A Fyso Business environment whose base environment exists but whose extension install is
+       * not committed: its Biz setup is incomplete (resumable there when `canResume`).
+       */
+      readonly bizIncomplete: boolean;
       readonly busy: "resuming" | "removing" | null;
       readonly tail: readonly string[];
       /** With reason `failed`: the agent that can look at it (D109). */

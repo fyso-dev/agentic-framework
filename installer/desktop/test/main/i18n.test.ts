@@ -44,7 +44,7 @@ test("both locales have the same keys, and every key the app uses exists", async
   for (const k of ["clt_offer", "clt_started", "clt_install", "clt_reopen"]) used.add(`create.${k}`);
   for (const m of ["python3", "bwrap", "socat", "userns"]) used.add(`create.missing_${m}`);
   for (const r of ["failed", "cancelled", "interrupted"]) used.add(`create.partial_${r}`);
-  for (const k of ["cancel", "cancelling", "resume", "resuming", "remove", "removing", "partial_resumable", "partial_removable", "pending_running", "pending_partial"]) {
+  for (const k of ["cancel", "cancelling", "resume", "resuming", "remove", "removing", "partial_resumable", "partial_removable", "partial_biz_incomplete", "partial_biz_removable", "pending_running", "pending_partial"]) {
     used.add(`create.${k}`);
   }
   const reasons = ["unreachable", "oauth_not_supported", "registration_failed", "timeout", "denied", "invalid_callback", "token_failed", "refused", "tool_error", "unexpected_response", "invalid_origin"];

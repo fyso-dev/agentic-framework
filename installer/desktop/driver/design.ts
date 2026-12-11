@@ -55,7 +55,7 @@ const running = (over: Partial<Extract<CreateView, { kind: "running" }>> = {}): 
 const partial = (over: Partial<Extract<CreateView, { kind: "partial" }>> = {}): CreateView => ({
   kind: "partial", name: "Mi proyecto", folder: "~/Fyso/mi-proyecto", reason: "failed", phase: "doctor", failedStep: "doctor",
   message: "doctor found 2 problems", checks: ["✗ engine: claude is not signed in (run `claude` once)", "✗ port 8424 is taken by another program"],
-  log: "~/Fyso/mi-proyecto/.data/logs/install.log", canResume: true, busy: null, tail, ...over,
+  log: "~/Fyso/mi-proyecto/.data/logs/install.log", canResume: true, bizIncomplete: false, busy: null, tail, ...over,
 });
 const organization = (over: Partial<Extract<BizView, { kind: "organization" }>> = {}): BizView =>
   ({
@@ -99,6 +99,7 @@ const scenes: Scene[] = [
   { name: "running-biz-cancelling", view: "new", create: running({ stages: [...stages, "connecting"], stage: "connecting", cancelling: true }) },
   { name: "done", view: "new", create: { kind: "done", id: "a", name: "Mi proyecto" } },
   { name: "partial-failed", wide: true, view: "new", create: partial() },
+  { name: "partial-biz-incomplete", view: "new", create: partial({ phase: "extension", failedStep: null, message: "incomplete install of biz", checks: [], bizIncomplete: true }) },
   { name: "partial-removing", view: "new", create: partial({ reason: "interrupted", canResume: false, busy: "removing", checks: [], failedStep: null, message: null }) },
   { name: "biz-signing-in", view: "new", step: "biz", biz: { kind: "signing-in", bizUrl: "http://localhost:3000", dev: true } },
   { name: "biz-listing", view: "new", step: "biz", biz: { kind: "listing", bizUrl: "https://fyso.biz" } },
