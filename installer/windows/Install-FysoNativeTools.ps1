@@ -9,8 +9,8 @@ if (!$ToolsDirectory) {
     $ToolsDirectory = if ($env:FYSO_HOME) { Join-Path $env:FYSO_HOME 'tools' }
     else { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Fyso\tools' }
 }
-if ($env:OS -ne 'Windows_NT' -or [Environment]::OSVersion.Version.Build -lt 22000) {
-    throw 'Fyso requires Windows 11 or newer.'
+if ($env:OS -ne 'Windows_NT' -or [Environment]::OSVersion.Version.Build -lt 19045) {
+    throw 'Fyso requires Windows 10 22H2 (x64) or Windows 11 or newer.'
 }
 
 $gitVersion = '2.56.1'
@@ -23,6 +23,7 @@ switch ([string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
         $miseHash = '07a552fd755664057bc58cd4fabb8a9fedde77d6b68fcbc81b23714ac0ca034a'
     }
     Arm64 {
+        if ([Environment]::OSVersion.Version.Build -lt 22000) { throw 'Fyso on ARM64 requires Windows 11 or newer.' }
         $gitPlatform = 'arm64'
         $gitHash = '96571e442e90523a90e5fd8661b4c4e43bc192910f3c6db938816e6955b4cc8c'
         $misePlatform = 'arm64'

@@ -40,7 +40,7 @@ function Test-PortBlock([int]$port, $excluded) {
 try {
     $request = [Console]::ReadLine() | ConvertFrom-Json
     Stop-IfCancelled
-    if ([Environment]::OSVersion.Version.Build -lt 22000) { throw 'Fyso requires Windows 11 or newer.' }
+    if ([Environment]::OSVersion.Version.Build -lt 19045) { throw 'Fyso requires Windows 10 22H2 (x64) or Windows 11 or newer.' }
     $parent = [IO.Path]::GetFullPath($request.folder)
     if ($parent.StartsWith('\\')) { throw 'Choose a folder on a local Windows drive.' }
     $port = [int]$request.port
