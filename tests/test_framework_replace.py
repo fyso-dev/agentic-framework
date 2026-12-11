@@ -1,0 +1,40 @@
+"""framework-replace.py's file replacement, without Copier."""
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('framework_replace', ROOT / 'template/framework/scripts/framework-replace.py')
+framework_replace = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(framework_replace)
+
+
+class FrameworkReplace(unittest.TestCase):
+    def test_target_tree_wins_over_local_files_dirs_and_rej(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            rendered, dst = Path(tmp, 'rendered'), Path(tmp, 'project')
+            for name, text in {'framework/guides/readme.md': 'guide v2\n', 'framework/a.md': 'a v2\n'}.items():
+                (rendered / name).parent.mkdir(parents=True, exist_ok=True)
+                (rendered / name).write_text(text)
+            (dst / 'framework').mkdir(parents=True)
+            # A local file where the target has a folder, a diverged file, a stale tracked file and a .rej.
+            (dst / 'framework/guides').write_text('a file\n')
+            (dst / 'framework/a.md').write_text('a local\n')
+            (dst / 'framework/gone.md').write_text('gone\n')
+            subprocess.run(['git', 'init', '-q'], cwd=dst, check=True)
+            subprocess.run(['git', 'add', '-A'], cwd=dst, check=True)
+            (dst / 'framework/a.md.rej').write_text('rejected hunk\n')
+            owned = framework_replace.replace(rendered, dst)
+            self.assertEqual(owned, {'framework/guides/readme.md', 'framework/a.md'})
+            self.assertEqual((dst / 'framework/guides/readme.md').read_text(), 'guide v2\n')
+            self.assertEqual((dst / 'framework/a.md').read_text(), 'a v2\n')
+            self.assertFalse((dst / 'framework/gone.md').exists())
+            self.assertFalse((dst / 'framework/a.md.rej').exists())
+            staged = subprocess.run(['git', 'ls-files', 'framework'], cwd=dst, check=True, capture_output=True, text=True).stdout.split()
+            self.assertEqual(sorted(staged), ['framework/a.md', 'framework/guides/readme.md'])
+
+
+if __name__ == '__main__':
+    unittest.main()

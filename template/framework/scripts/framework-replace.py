@@ -56,13 +56,19 @@ def replace(rendered, dst):
             target.unlink()
         elif target.is_dir():
             shutil.rmtree(target)
+        # A local file (or link) where the target has a folder gives way too.
+        for ancestor in reversed(target.relative_to(dst).parents[:-1]):
+            if (dst / ancestor).is_symlink() or (dst / ancestor).is_file():
+                (dst / ancestor).unlink()
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(rendered / name, target, follow_symlinks=False)
     # A tracked file the target does not render goes too.
     for name in git("ls-files", "-z", "--", "framework", cwd=dst).split("\0"):
         if name and name not in owned:
             git("rm", "-q", "--cached", "--ignore-unmatch", "--", name, cwd=dst)
-            (dst / name).unlink(missing_ok=True)
+            # Already gone, or now a folder of the target's.
+            if (dst / name).is_symlink() or (dst / name).is_file():
+                (dst / name).unlink()
     # Copier records a conflict as unmerged index entries; framework/ is resolved now.
     git("add", "-A", "--", "framework", cwd=dst)
     return owned
