@@ -91,10 +91,12 @@ function pcSocket(env = process.env) {
   return `/tmp/fyso-${env.FYSO_PROJECT || 'unknown'}-${env.FYSO_HTTP_PORT || 0}.sock`;
 }
 function pc(args, options) {
-  const {glob} = require('./extensions.cjs');
-  const configs = ['process-compose.yaml', ...glob('project/apps/*/process.yaml'), ...glob('extensions/*/process.yaml')].flatMap(file => ['-f', file]);
+  const {glob, waitingOverride} = require('./extensions.cjs');
   const loads = args[0] === 'up' || (args[0] === 'project' && args[1] === 'update');
-  return run('process-compose', [...(loads ? configs : []), ...args, '--unix-socket', pcSocket()], options);
+  // Processes of extensions waiting for a required secret load disabled (extensions.cjs).
+  const configs = loads ? ['process-compose.yaml', ...glob('project/apps/*/process.yaml'), ...glob('extensions/*/process.yaml'),
+    waitingOverride(path.join(process.env.FYSO_DATA || '.data', 'process-compose.waiting.json'))].flatMap(file => ['-f', file]) : [];
+  return run('process-compose', [...configs, ...args, '--unix-socket', pcSocket()], options);
 }
 function stackRunning() {
   if (windows) {
@@ -400,7 +402,8 @@ function configured([id] = []) {
     if (windows) reloadWindows({login});
     else {
       if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
-      if (fs.existsSync(`extensions/${id}/process.yaml`)) {
+      // A process still waiting for a secret stays disabled; restarting one starts it.
+      if (fs.existsSync(`extensions/${id}/process.yaml`) && !ext.missing(id).length) {
         for (const name of Object.keys(ext.read(`extensions/${id}/process.yaml`)?.processes || {})) pc(['process', 'restart', name], {out: 2, check: false});
       }
     }

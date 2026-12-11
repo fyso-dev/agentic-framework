@@ -106,11 +106,34 @@ test('extension sockets accept only valid ids and numeric ports',()=>fixture(({r
   const result=run(['node','-e',script]);assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{ok:'/tmp/fyso-ext-biz-34700.sock',bad:[]});
 }));
-test('run-ext waits, without failing, for missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
+test('run-ext refuses missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
-  // A clean exit: the supervisor's on_failure policy must not restart it in a loop.
+  // Workflows, checks and probes run through it too: skipped work is never reported as done.
   const result=run(['bash','framework/scripts/run-ext.sh','sample','--','touch','executed'],{SAMPLE_TOKEN:''});
-  assert.equal(result.status,0,result.stderr);assert.match(result.stderr,/sample.*waiting.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+  assert.equal(result.status,1);assert.match(result.stderr,/sample.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+}));
+test('an extension waiting for a required secret is pending in doctor, never failed nor ok',()=>fixture(({root,put,run})=>{
+  put('.copier-answers.ext-sample.yml','_src_path: fixture\n');
+  put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  put('extensions/sample/doctor.cjs','require("fs").writeFileSync("ran","");process.exit(1);\n');
+  const script='console.log(require("./framework/scripts/extensions.cjs").doctor("sample"))';
+  let result=run(['node','-e',script],{SAMPLE_TOKEN:''});assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),'pending');
+  result=run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:''});
+  assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'');assert.ok(!fs.existsSync(path.join(root,'ran')));
+  result=run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:'set'});
+  assert.equal(result.status,1);assert.match(result.stdout,/^failed /);
+}));
+test('processes of an extension waiting for a required secret load disabled',()=>fixture(({root,put,run})=>{
+  put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  put('extensions/sample/process.yaml','version: "0.5"\nprocesses:\n  ext-sample: {command: "true"}\n  ext-sample-worker: {command: "true"}\n');
+  put('extensions/other/secrets.yaml','- name: OTHER_TOKEN\n  required: true\n');
+  put('extensions/other/process.yaml','version: "0.5"\nprocesses:\n  ext-other: {command: "true"}\n');
+  const file=path.join(root,'.data/process-compose.waiting.json');
+  let result=run(['node','framework/scripts/extensions.cjs','waiting-override',file],{SAMPLE_TOKEN:'',OTHER_TOKEN:'set'});
+  assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),file);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{version:'0.5',processes:{'ext-sample':{disabled:true},'ext-sample-worker':{disabled:true}}});
+  result=run(['node','framework/scripts/extensions.cjs','waiting-override',file],{SAMPLE_TOKEN:'set',OTHER_TOKEN:'set'});
+  assert.equal(result.status,0,result.stderr);assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{version:'0.5',processes:{}});
 }));
 test('panel inventory uses names and presence only; substitution is restricted to FYSO',()=>fixture(({root,put,run})=>{
   put('.copier-answers.ext-sample.yml','_src_path: fixture\n_commit: v1\n');

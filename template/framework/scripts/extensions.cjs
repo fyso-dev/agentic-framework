@@ -141,6 +141,24 @@ function pending(env = process.env) {
   return glob('extensions/*/secrets.yaml').map(file => file.split('/')[1])
     .flatMap(id => missing(id,env).map(name => `${id}: required secret ${name} is empty; the extension stays stopped until it is set`));
 }
+/**
+ * The supervisor's processes of extensions waiting for a required secret. They start disabled
+ * (process-compose `disabled`), so neither a restart policy loops them nor the stack reads as
+ * starting; saving the secret starts them (ext.cjs configured). run() itself still refuses, so a
+ * workflow, a check or a probe never reports work it did not do.
+ */
+function waitingProcesses(env = process.env) {
+  return glob('extensions/*/secrets.yaml').map(file => file.split('/')[1]).filter(id => missing(id,env).length)
+    .filter(id => fs.existsSync(`extensions/${id}/process.yaml`))
+    .flatMap(id => Object.keys(read(`extensions/${id}/process.yaml`)?.processes || {}));
+}
+/** A process-compose override that disables the waiting processes (JSON is YAML). */
+function waitingOverride(file, env = process.env) {
+  const processes = Object.fromEntries(waitingProcesses(env).map(name => [name, {disabled: true}]));
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, JSON.stringify({version: '0.5', processes}) + '\n');
+  return file;
+}
 /** Same short /tmp convention as the framework's other sockets (macOS caps paths at 104 bytes). */
 function extensionSocket(id, port = process.env.FYSO_HTTP_PORT) {
   if (!validId(id) || !/^[0-9]+$/.test(String(port || ''))) throw Error('extension socket needs a valid id and FYSO_HTTP_PORT');
@@ -152,9 +170,7 @@ const WINDOWS_BASICS = ['SystemRoot','SystemDrive','ComSpec','PATHEXT','TEMP','T
 function run(id, command) {
   if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> -- <cmd…>');
   const absent = missing(id);
-  // Not configured yet: end cleanly so the supervisor does not restart it in a loop.
-  // Saving the secret restarts the process (ext.cjs configured).
-  if (absent.length) {console.error(`${id}: waiting for required secret(s): ${absent.join(', ')}`); return;}
+  if (absent.length) throw Error(`${id}: required secret(s) empty: ${absent.join(', ')}`);
   const windows = process.platform === 'win32';
   const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE',...secrets(id).map(s => s.name),
     // What any program needs to start on Windows (variable names are case-insensitive there).
@@ -198,15 +214,19 @@ function doctorScript(id, {root = '.', windows = process.platform === 'win32'} =
   if (!windows && fs.existsSync(path.join(root, `extensions/${id}/doctor.sh`))) return ['bash', `extensions/${id}/doctor.sh`];
   return null;
 }
-/** Run one extension's check through its launcher: 'ok', 'failed', or 'none' (it has none to run here). */
+/**
+ * Run one extension's check through its launcher: 'ok', 'failed', 'none' (it has none to run here)
+ * or 'pending' (a required secret is empty: the check cannot run yet, and that is not a failure).
+ */
 function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', spawn = require('node:child_process').spawnSync} = {}) {
   const script = doctorScript(id, {windows});
   if (!script) return 'none';
+  if (missing(id).length) return 'pending';
   const [command, args] = launcher(id, ...script, windows);
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
 }
-module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, extensionSocket, launcher, doctorScript, doctor};
+module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, waitingProcesses, waitingOverride, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));
@@ -214,12 +234,16 @@ if (require.main === module) {
       const errors = check(); errors.forEach(e => console.error(e)); process.exitCode = errors.length ? 1 : 0;
     } else if (process.argv[2] === 'pending') {
       pending().forEach(line => console.log(line));
+    } else if (process.argv[2] === 'waiting-override') {
+      console.log(waitingOverride(process.argv[3]));
     } else if (process.argv[2] === 'doctors') {
       // `mise run doctor`: one line per check, `<ok|failed> <file>`; the checks' own output goes to stderr.
       for (const id of installed().filter(validId)) {
         const script = doctorScript(id);
         if (!script) continue;
         const state = doctor(id, {stdio: ['ignore', 2, 2]});
+        // Waiting for a secret: `pending` already reports it as a warning.
+        if (state === 'pending') continue;
         console.log(`${state} ${script[1]}`);
         if (state === 'failed') process.exitCode = 1;
       }
