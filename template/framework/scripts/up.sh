@@ -9,6 +9,8 @@ shared_login || require_env FYSO_AUTH_USERS
 
 node framework/scripts/mcp-config.cjs
 node framework/scripts/extensions.cjs check
+# Extensions without their required secrets do not stop the start: they wait, idle, until set.
+node framework/scripts/extensions.cjs pending | sed 's/^/warning: /' >&2
 node framework/scripts/panel-data.cjs config
 
 # Extension connection hooks sync with outside services (Fyso Biz). The stack works without
