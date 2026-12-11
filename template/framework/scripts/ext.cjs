@@ -231,9 +231,25 @@ function inside(dir, fn) {
   try { return fn(); } finally { process.chdir(previous); }
 }
 
-/** Discard uncommitted changes to these paths: staged ones unstaged, tracked files back to HEAD, untracked ones removed (ignored ones stay). */
-function discard(paths) {
+/**
+ * Discard uncommitted changes to these paths: staged ones unstaged, tracked files back to HEAD,
+ * untracked ones removed (ignored ones stay). Never lost: they are kept first in
+ * .data/extension-edits/<id>/<time>/ (a patch, and the untracked files).
+ */
+function discard(id, paths) {
   git(['reset', '-q', '--', ...paths], {out: 2});
+  const edits = git(['diff', '--binary', 'HEAD', '--', ...paths], {capture: true});
+  const untracked = git(['ls-files', '-z', '--others', '--exclude-standard', '--', ...paths], {capture: true}).split('\0').filter(Boolean);
+  if (edits || untracked.length) {
+    const keep = path.join('.data', 'extension-edits', id, new Date().toISOString().replace(/[:.]/g, '-'));
+    fs.mkdirSync(keep, {recursive: true});
+    if (edits) fs.writeFileSync(path.join(keep, 'edits.patch'), edits);
+    for (const name of untracked) {
+      fs.mkdirSync(path.dirname(path.join(keep, 'untracked', name)), {recursive: true});
+      fs.cpSync(name, path.join(keep, 'untracked', name), {verbatimSymlinks: true});
+    }
+    console.error(`${id}: local edits to its files discarded; kept in ${keep.split(path.sep).join('/')}`);
+  }
   const tracked = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\n').filter(Boolean);
   if (tracked.length) git(['checkout', '-q', 'HEAD', '--', ...tracked], {out: 2});
   git(['clean', '-fdq', '--', ...paths], {out: 2});
@@ -362,7 +378,7 @@ function apply(argv, env = process.env) {
     }
     const head = git(['-C', wt, 'rev-parse', 'HEAD'], {capture: true}).trim();
     // Uncommitted edits to those files in the project are discarded too, so the update always lands.
-    if (changed) discard(slots(id));
+    if (changed) discard(id, slots(id));
     // The project may have committed meanwhile (a scheduled snapshot): then the update's one commit
     // is applied on top of it, which fails only where the extension's own files changed locally.
     if (git(['merge', '-q', '--ff-only', head], {out: 2, check: false}) !== 0 && changed &&
