@@ -144,7 +144,7 @@ processes:
 
 Set `SOPS_AGE_KEY_FILE` in mise or in the wrapper's environment when an extension needs SOPS with an age key file at a custom location, for example when running `mise run dist:key` or `mise run dist:publish`. The wrapper also forwards `MISE_SOPS_AGE_KEY_FILE` for tools that use that setting. Raw key material (`SOPS_AGE_KEY` and `MISE_SOPS_AGE_KEY`) and key commands (`SOPS_AGE_KEY_CMD`) are outside the default allowlist.
 
-The wrapper fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
+The wrapper fails with a clear message when a `required: true` secret is empty, so a workflow, a check or a probe never reports work it did not do. An empty required secret never stops the project's start: the extension's processes load `disabled` in process-compose (`extensions.cjs waiting-override`), `mise run up` and `mise run doctor` list it as a warning (`extensions.cjs pending`), and saving the secret starts them (`ext.cjs configured`). Process names must start with `ext-<ext>`.
 
 The wrapper remains the PID tracked by the supervisor. It starts the command in a separate process group and forwards SIGTERM, SIGINT, and SIGHUP to that group so that stops and restarts reach the service. It exits with the child's exit code or re-raises the signal that terminated the child.
 

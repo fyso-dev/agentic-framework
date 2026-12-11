@@ -132,7 +132,7 @@ async function writeStack(env, {reload = false} = {}) {
     throw Error('Configure ten distinct project ports between 1024 and 65535.');
   }
   // Installed extensions with processes: each gets a private API port and token (ext-tcp.caddy).
-  const {glob, read, secrets} = require('./extensions.cjs');
+  const {glob, read, secrets, missing} = require('./extensions.cjs');
   const extensions = glob('extensions/*/process.yaml').map(file => file.split('/')[1])
     .filter(id => fs.existsSync(`.copier-answers.ext-${id}.yml`));
   const yaml = require('./which.cjs').yaml();
@@ -229,7 +229,8 @@ async function writeStack(env, {reload = false} = {}) {
     for (const [name, spec] of Object.entries(read(`extensions/${id}/process.yaml`)?.processes || {})) {
       if (services[name]) throw Error(`Extension ${id}: process name ${name} is taken.`);
       const {entrypoint, ...extra} = extensionProcess(id, name, spec, node, probe(api.port, '/health'));
-      service(name, entrypoint, values, false, extra);
+      // Waiting for a required secret: disabled until it is set (extensions.cjs waitingProcesses).
+      service(name, entrypoint, values, false, missing(id, env).length ? {...extra, disabled: true} : extra);
     }
   }
   service('prepare-caddy', ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', 'framework/scripts/prepare-caddy.ps1'],

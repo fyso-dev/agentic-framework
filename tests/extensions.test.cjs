@@ -106,12 +106,23 @@ test('extension sockets accept only valid ids and numeric ports',()=>fixture(({r
   const result=run(['node','-e',script]);assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{ok:'/tmp/fyso-ext-biz-34700.sock',bad:[]});
 }));
-test('run-ext waits, idle and without failing, for missing required secrets before executing a command',()=>fixture(({root,put,env})=>{
+test('run-ext refuses missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
-  // It stays up (no restart policy loops it) and a stop ends it cleanly.
-  const result=spawnSync('bash',['framework/scripts/run-ext.sh','sample','--','touch','executed'],{cwd:root,env:{...env,SAMPLE_TOKEN:''},encoding:'utf8',timeout:3000,killSignal:'SIGTERM'});
-  assert.equal(result.error?.code,'ETIMEDOUT','still waiting when stopped');assert.equal(result.status,0,result.stderr);
-  assert.match(result.stderr,/sample.*waiting.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+  // Workflows, checks and probes run through it too: skipped work is never reported as done.
+  const result=run(['bash','framework/scripts/run-ext.sh','sample','--','touch','executed'],{SAMPLE_TOKEN:''});
+  assert.equal(result.status,1);assert.match(result.stderr,/sample.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+}));
+test('processes of an extension waiting for a required secret load disabled',()=>fixture(({root,put,run})=>{
+  put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  put('extensions/sample/process.yaml','version: "0.5"\nprocesses:\n  ext-sample: {command: "true"}\n  ext-sample-worker: {command: "true"}\n');
+  put('extensions/other/secrets.yaml','- name: OTHER_TOKEN\n  required: true\n');
+  put('extensions/other/process.yaml','version: "0.5"\nprocesses:\n  ext-other: {command: "true"}\n');
+  const file=path.join(root,'.data/process-compose.waiting.json');
+  let result=run(['node','framework/scripts/extensions.cjs','waiting-override',file],{SAMPLE_TOKEN:'',OTHER_TOKEN:'set'});
+  assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),file);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{version:'0.5',processes:{'ext-sample':{disabled:true},'ext-sample-worker':{disabled:true}}});
+  result=run(['node','framework/scripts/extensions.cjs','waiting-override',file],{SAMPLE_TOKEN:'set',OTHER_TOKEN:'set'});
+  assert.equal(result.status,0,result.stderr);assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{version:'0.5',processes:{}});
 }));
 test('panel inventory uses names and presence only; substitution is restricted to FYSO',()=>fixture(({root,put,run})=>{
   put('.copier-answers.ext-sample.yml','_src_path: fixture\n_commit: v1\n');

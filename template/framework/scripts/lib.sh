@@ -106,6 +106,8 @@ pc() {
   # Only startup loads configuration. Client commands address that same server;
   # process-compose 1.124.0 rejects -f for process list/logs and down.
   if [ "${1:-}" = up ] || [ "${1:-} ${2:-}" = "project update" ]; then
+    # Processes of extensions waiting for a required secret load disabled (extensions.cjs).
+    configs+=(-f "$(node framework/scripts/extensions.cjs waiting-override "$FYSO_DATA/process-compose.waiting.json")")
     process-compose "${configs[@]}" "$@" --unix-socket "$PC_SOCKET"
   else
     process-compose "$@" --unix-socket "$PC_SOCKET"
