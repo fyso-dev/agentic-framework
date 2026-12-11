@@ -124,6 +124,22 @@ class FrameworkReplace(unittest.TestCase):
             self.assertEqual((dst / 'project/docs/important.rej').read_text(), 'project content\n')
             self.assertFalse((dst / 'project/docs/a.md').exists())
 
+    def test_an_ignored_link_at_a_target_file_is_never_written_through(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            rendered, dst = Path(tmp, 'rendered'), Path(tmp, 'project')
+            (rendered / 'framework/docs').mkdir(parents=True)
+            (rendered / 'framework/docs/readme.md').write_text('readme v2\n')
+            (dst / 'project').mkdir(parents=True)
+            (dst / 'project/notes.md').write_text('project notes\n')
+            (dst / 'framework/docs').mkdir(parents=True)
+            (dst / 'framework/docs/readme.md').symlink_to('../../project/notes.md')
+            (dst / '.gitignore').write_text('framework/docs/readme.md\n')
+            subprocess.run(['git', 'init', '-q'], cwd=dst, check=True)
+            framework_replace.replace(rendered, dst)
+            self.assertEqual((dst / 'project/notes.md').read_text(), 'project notes\n')
+            self.assertFalse((dst / 'framework/docs/readme.md').is_symlink())
+            self.assertEqual((dst / 'framework/docs/readme.md').read_text(), 'readme v2\n')
+
     def checkout_with_worktree(self, tmp, files):
         checkout = Path(tmp, 'project')
         for name, text in files.items():

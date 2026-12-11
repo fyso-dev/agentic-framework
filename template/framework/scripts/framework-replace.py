@@ -71,6 +71,9 @@ def replace(rendered, dst):
             if (dst / ancestor).is_symlink() or (dst / ancestor).is_file():
                 (dst / ancestor).unlink()
         target.parent.mkdir(parents=True, exist_ok=True)
+        # What Git does not list (an ignored link) is never written through either.
+        if target.is_symlink() or target.is_file():
+            target.unlink()
         shutil.copy2(rendered / name, target, follow_symlinks=False)
     # Copier records a conflict as unmerged index entries; framework/ is resolved now.
     git("add", "-A", "--", "framework", cwd=dst)
