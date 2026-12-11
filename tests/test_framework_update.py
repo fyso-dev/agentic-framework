@@ -444,7 +444,13 @@ esac
             with self.subTest(dirty=dirty), tempfile.TemporaryDirectory(prefix='update-overwrite-') as tmp:
                 self.check_overwrite(Path(tmp), dirty)
 
-    def check_overwrite(self, base, dirty):
+    def test_older_update_script_gets_the_target_framework(self):
+        """A project whose update.sh predates #226 merges framework/: the target's migration replaces it."""
+        for dirty in (False, True):
+            with self.subTest(dirty=dirty), tempfile.TemporaryDirectory(prefix='update-legacy-') as tmp:
+                self.check_overwrite(Path(tmp), dirty, legacy=True)
+
+    def check_overwrite(self, base, dirty, legacy=False):
         source, project, toolbin = [base / name for name in ['source', 'project', 'bin']]
         for d in (source, project, toolbin):
             d.mkdir()
@@ -468,9 +474,12 @@ esac
                 'console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").read(process.argv[1])))',
                 '.copier-answers.yml']).stdout)
 
+        # The real template's migration, as copier.yml declares it.
+        migration = (ROOT / 'copier.yml').read_text().split('\n_migrations:\n', 1)[1].split('\n\n')[0]
         (source / 'copier.yml').write_text(
             '_subdirectory: template\n'
             '_skip_if_exists: ["project/**", "state/**", ".sops.yaml", "secrets.enc.yaml"]\n'
+            + ('_migrations:\n' + migration + '\n' if legacy else '') +
             'project_name:\n  type: str\n  default: Fixture\n')
         template = source / 'template'
         (template / 'framework/docs').mkdir(parents=True)
@@ -487,12 +496,15 @@ esac
         run(COPIER + ['copy', '--trust', '--defaults', '-d', 'project_name=Mine', str(source), '.'])
         scripts = project / 'framework/scripts'
         scripts.mkdir(parents=True)
-        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs']:
+        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs', 'framework-replace.py']:
             shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
         for name in ['mcp-config.cjs', 'panel-data.cjs']:
             (scripts / name).write_text('')
         # framework/scripts is template-owned: the target revision ships it, as the real template does.
         shutil.copytree(scripts, source / 'template/framework/scripts', dirs_exist_ok=True)
+        if legacy:
+            # The project still runs the update script it was created with, before #226.
+            shutil.copy2(ROOT / 'tests/fixtures/update-before-226.sh', scripts / 'update.sh')
         (toolbin / 'mise').write_text('#!/usr/bin/env bash\nexit 0\n')
         (toolbin / 'mise').chmod(0o755)
         (project / '.gitignore').write_text('.data/\n')
@@ -521,7 +533,7 @@ esac
             (project / 'framework/docs/gone.md').write_text('gone dirty\n')
             (project / 'framework/docs/new.md').write_text('new untracked\n')
         kept = {name: (project / name).read_bytes()
-                for name in [*owned, *local, 'config.txt', 'framework/scripts/update.sh']}
+                for name in [*owned, *local, 'config.txt', *([] if legacy else ['framework/scripts/update.sh'])]}
         before = answers()
         base_head = run(['git', 'rev-parse', 'HEAD']).stdout.strip()
 

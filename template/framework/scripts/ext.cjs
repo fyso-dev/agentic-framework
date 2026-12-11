@@ -152,7 +152,7 @@ function reloadWindows({login = true, restart = []} = {}) {
 /**
  * Load tools, processes and routes before a hook can contact its own service: reload the running
  * supervisor and restart the login and the gateway (natively on Windows: reloadWindows), then run
- * the hooks, failing on a failed one.
+ * the hooks; a failed one is reported, never fatal.
  */
 function extensionProcesses(id) {
   const file = `extensions/${id}/process.yaml`;
@@ -170,7 +170,11 @@ function activate(restart = []) {
     pc(['process', 'restart', 'web-auth'], {out: 2});
     pc(['process', 'restart', 'caddy'], {out: 2});
   }
-  run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2});
+  // A hook syncs with an outside service (Fyso Biz) and may need the person to sign in again: that
+  // is asked for separately, and never fails an install or update that is already applied.
+  if (run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2, check: false}) !== 0) {
+    console.error("warning: an extension's connection step failed (see above). The change is applied; it runs again on the next start.");
+  }
 }
 
 /** `ext:add <id|src> [-- copier args]`. A bare id comes from project/marketplaces.yaml's catalogs, pinned to its latest tag (D31). */
@@ -219,6 +223,20 @@ const bundledSource = source => typeof source === 'string' &&
   /^(?:\.\/)?framework\/extensions\/[a-z][a-z0-9-]{1,30}$/.test(source);
 const readVersion = file => require('./extensions.cjs').read(file)._commit || '';
 const shortHead = () => git(['rev-parse', '--short', 'HEAD'], {capture: true}).trim();
+
+/** Run `fn` with the process in `dir` (slots() reads relative paths). */
+function inside(dir, fn) {
+  const previous = process.cwd();
+  process.chdir(dir);
+  try { return fn(); } finally { process.chdir(previous); }
+}
+
+/** Discard uncommitted changes to these paths: tracked files back to HEAD, untracked ones removed (ignored ones stay). */
+function discard(paths) {
+  const tracked = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\n').filter(Boolean);
+  if (tracked.length) git(['checkout', '-q', 'HEAD', '--', ...tracked], {out: 2});
+  git(['clean', '-fdq', '--', ...paths], {out: 2});
+}
 
 /** `mise run ext:update [<id>] [-- copier args]`: every installed extension, or one. */
 function update(argv) {
@@ -325,8 +343,12 @@ function apply(argv, env = process.env) {
     const line = resolved.status === 0 ? resolved.stdout.replace(/\r?\n$/, '') : '';
     // The catalog's pinned release, only when the extension came from that catalog source.
     if (line.includes('\t') && line.slice(0, line.indexOf('\t')) === src) ref = line.slice(line.indexOf('\t') + 1);
-    const operation = bundledSource(src) ? 'recopy' : 'update';
-    copier([operation, '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
+    // The extension's own files are the downloaded version's, file for file: local edits to them are
+    // discarded, never merged (a merge could stop on a conflict, or commit its markers). Its answers
+    // stay, so Copier renders the new version from scratch with the person's choices.
+    const own = inside(wt, () => slots(id)).filter(slot => slot !== answers);
+    for (const slot of own) fs.rmSync(path.join(wt, slot), {recursive: true, force: true});
+    copier(['recopy', '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
     version = readVersion(path.join(wt, answers));
     if (local) {
       setSource(path.join(wt, answers), src);
@@ -338,12 +360,14 @@ function apply(argv, env = process.env) {
       changed = true;
     }
     const head = git(['-C', wt, 'rev-parse', 'HEAD'], {capture: true}).trim();
+    // Uncommitted edits to those files in the project are discarded too, so the update always lands.
+    if (changed) discard(slots(id));
     // The project may have committed meanwhile (a scheduled snapshot): then the update's one commit
     // is applied on top of it, which fails only where the extension's own files changed locally.
     if (git(['merge', '-q', '--ff-only', head], {out: 2, check: false}) !== 0 && changed &&
       git(['cherry-pick', head], {out: 2, check: false}) !== 0) {
       git(['cherry-pick', '--abort'], {quiet: true, check: false});
-      fail(`uncommitted changes in ${id}'s files block the upgrade; commit or discard them`);
+      fail(`the project committed changes to ${id}'s files during the update; run it again`);
     }
   } finally {
     run('git', ['worktree', 'remove', '--force', wt], {quiet: true, check: false});
