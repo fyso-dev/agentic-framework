@@ -1,5 +1,6 @@
 """framework-replace.py's file replacement, without Copier."""
 import importlib.util
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -122,6 +123,41 @@ class FrameworkReplace(unittest.TestCase):
             self.assertEqual(framework_replace.replace(rendered, dst), set())
             self.assertEqual((dst / 'project/docs/important.rej').read_text(), 'project content\n')
             self.assertFalse((dst / 'project/docs/a.md').exists())
+
+    def checkout_with_worktree(self, tmp, files):
+        checkout = Path(tmp, 'project')
+        for name, text in files.items():
+            (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / name).write_text(text)
+        env = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
+        subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
+        subprocess.run(['git', 'add', '-A'], cwd=checkout, check=True)
+        subprocess.run(['git', *env, 'commit', '-qm', 'base'], cwd=checkout, check=True)
+        worktree = Path(tmp, 'worktree')
+        subprocess.run(['git', 'worktree', 'add', '-q', '--detach', str(worktree)], cwd=checkout, check=True)
+        return checkout, worktree
+
+    def test_a_local_link_over_a_tracked_folder_is_never_followed(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            checkout, worktree = self.checkout_with_worktree(tmp, {'framework/docs/readme': 'tracked\n'})
+            (checkout / 'project/docs/readme').mkdir(parents=True)
+            (checkout / 'project/docs/readme/data.txt').write_text('project data\n')
+            shutil.rmtree(checkout / 'framework/docs')
+            (checkout / 'framework/docs').symlink_to('../project/docs')
+            framework_replace.discard_in_checkout(worktree, set())
+            self.assertEqual((checkout / 'project/docs/readme/data.txt').read_text(), 'project data\n')
+            self.assertFalse((checkout / 'framework/docs').is_symlink())
+            self.assertEqual((checkout / 'framework/docs/readme').read_text(), 'tracked\n')
+
+    def test_an_untracked_folder_is_kept_and_removed(self):
+        with tempfile.TemporaryDirectory(prefix='framework-replace-') as tmp:
+            checkout, worktree = self.checkout_with_worktree(tmp, {'framework/a.md': 'a\n'})
+            (checkout / 'framework/local').mkdir()
+            (checkout / 'framework/local/a').write_text('local\n')
+            framework_replace.discard_in_checkout(worktree, {'framework/local'})
+            self.assertFalse((checkout / 'framework/local').exists())
+            [kept] = list((checkout / '.data/framework-edits').iterdir())
+            self.assertEqual((kept / 'untracked/framework/local/a').read_text(), 'local\n')
 
 
 if __name__ == '__main__':

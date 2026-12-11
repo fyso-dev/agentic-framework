@@ -253,9 +253,10 @@ function discard(id, paths) {
     console.error(`${id}: local edits to its files discarded; kept in ${keep.split(path.sep).join('/')}`);
   }
   git(['reset', '-q', '--', ...paths], {out: 2});
+  // Untracked first (a folder where a file of its own goes), then its files as HEAD has them.
+  git(['clean', '-fdq', '--', ...paths], {out: 2});
   const tracked = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\n').filter(Boolean);
   if (tracked.length) git(['checkout', '-q', 'HEAD', '--', ...tracked], {out: 2});
-  git(['clean', '-fdq', '--', ...paths], {out: 2});
 }
 
 /** `mise run ext:update [<id>] [-- copier args]`: every installed extension, or one. */

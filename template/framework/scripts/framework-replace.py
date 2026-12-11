@@ -13,6 +13,7 @@ fast-forward is not blocked; they are kept first in .data/framework-edits/<time>
 unstaged patches, and every untracked file) in case the update still stops later. An update script that already does this sets
 FYSO_UPDATE_REPLACES_FRAMEWORK=1, and an archive install (framework-pin.json) has no framework/.
 """
+import contextlib
 import json
 import os
 import shutil
@@ -49,31 +50,26 @@ def files(root):
 
 
 def replace(rendered, dst):
+    """framework/ becomes the rendered one: everything Git sees there goes, then the target is copied in."""
     # framework/ itself as a link points at something else: never touched through it.
     if (dst / "framework").is_symlink():
         return set()
     owned = files(rendered)
-    for rej in (dst / "framework").rglob("*.rej"):
-        rej.unlink()
-    # First a tracked file the target does not render: before anything of the target's is
-    # installed, so no path is reached through a link the target adds.
-    for name in git("ls-files", "-z", "--", "framework", cwd=dst).split("\0"):
-        if name and name not in owned:
-            git("rm", "-q", "--cached", "--ignore-unmatch", "--", name, cwd=dst)
-            through_link = any((dst / ancestor).is_symlink() for ancestor in Path(name).parents[:-1])
-            if not through_link and ((dst / name).is_symlink() or (dst / name).is_file()):
-                (dst / name).unlink()
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "framework", cwd=dst)
+    for name in sorted(set(filter(None, listed.split("\0")))):
+        # Never through a link: Git lists a link as one entry, and it goes as one.
+        if any((dst / ancestor).is_symlink() for ancestor in Path(name).parents[:-1]):
+            continue
+        if (dst / name).is_symlink() or (dst / name).is_file():
+            (dst / name).unlink()
+    for folder, _, _ in os.walk(dst / "framework", topdown=False):
+        with contextlib.suppress(OSError):
+            os.rmdir(folder)
     for name in sorted(owned):
         target = dst / name
-        # First a local file or link where the target has a folder, outermost first: nothing below
-        # is inspected through a link, which could point at project-owned content.
         for ancestor in reversed(target.relative_to(dst).parents[:-1]):
             if (dst / ancestor).is_symlink() or (dst / ancestor).is_file():
                 (dst / ancestor).unlink()
-        if target.is_symlink() or target.is_file():
-            target.unlink()
-        elif target.is_dir():
-            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(rendered / name, target, follow_symlinks=False)
     # Copier records a conflict as unmerged index entries; framework/ is resolved now.
@@ -89,8 +85,10 @@ def discard_in_checkout(dst, owned):
     if git_dir.resolve() == common.resolve() or common.name != ".git":
         return
     checkout = common.parent
+    if (checkout / "framework").is_symlink():
+        return
     # Everything first, before the index or a file is touched: staged and unstaged edits as two
-    # patches, and every untracked file (a local folder where a tracked file was included).
+    # patches, and every untracked file (a link is kept as a link, never followed).
     staged = git("diff", "--cached", "--binary", "--", "framework", cwd=checkout)
     unstaged = git("diff", "--binary", "--", "framework", cwd=checkout)
     others = [name for name in git("ls-files", "-z", "--others", "--exclude-standard", "--", "framework",
@@ -106,30 +104,12 @@ def discard_in_checkout(dst, owned):
     for name in others:
         (keep / "untracked" / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(checkout / name, keep / "untracked" / name, follow_symlinks=False)
-    # Then discard: the index first (a staged new file would block the fast-forward), tracked files
-    # back to HEAD, and the untracked files the target ships or that stand where it has a folder.
+    # Then Git discards them, as HEAD has framework/: it never writes through a link and settles a
+    # folder where a file was (or the reverse) itself. Ignored files (the panel's node_modules) stay.
     git("reset", "-q", "--", "framework", cwd=checkout)
-    tracked = [name for name in git("ls-files", "-z", "--modified", "--deleted", "--", "framework",
-                                    cwd=checkout).split("\0") if name]
-    # Listed again: a staged new file is untracked once unstaged.
-    for name in git("ls-files", "-z", "--others", "--exclude-standard", "--", "framework", cwd=checkout).split("\0"):
-        if not name:
-            continue
-        path = checkout / name
-        if (name in owned or name in folders(owned)) and (path.is_symlink() or path.is_file()):
-            path.unlink()
-    for name in tracked:
-        # A local folder where the tracked file was (its files are kept above).
-        if (checkout / name).is_dir() and not (checkout / name).is_symlink():
-            shutil.rmtree(checkout / name)
-    if tracked:
-        git("checkout", "-q", "HEAD", "--", *sorted(set(tracked)), cwd=checkout)
+    git("clean", "-fdq", "--", "framework", cwd=checkout)
+    git("checkout", "-q", "HEAD", "--", "framework", cwd=checkout)
     print(f"framework/: local edits discarded; kept in {keep.relative_to(checkout).as_posix()}", file=sys.stderr)
-
-
-def folders(owned):
-    """The folders the target's files need."""
-    return {parent.as_posix() for name in owned for parent in Path(name).parents[:-1]}
 
 
 def main(src, commit):
