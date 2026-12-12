@@ -21,6 +21,17 @@ if [ -n "${FYSO_AUTH_UPSTREAM:-}" ]; then
 else
   [ -n "${FYSO_AUTH_USERS:-}" ] && ok "local web users configured" || bad "run mise run setup to create local web users"
 fi
+# One authority per environment (D117). Managed mode without a session slot refuses everyone.
+if ! mode=$( (auth_mode) 2>&1); then
+  bad "${mode#*: }"
+elif [ "$mode" = managed ]; then
+  sessions=$(ls "$FYSO_ROOT"/extensions/*/session.caddy 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$sessions" = 1 ]; then
+    ok "access is managed by an extension; the local web login is not accepted"
+  else
+    bad "FYSO_AUTH_MODE=managed needs exactly one extension with a session (extensions/*/session.caddy), found $sessions"
+  fi
+fi
 [ "${FYSO_BIND:-127.0.0.1}" = 127.0.0.1 ] || bad "HTTP web login must remain bound to loopback"
 
 echo "Confinement"

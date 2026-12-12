@@ -279,7 +279,7 @@ Herdr applies the same permissions as the web panel ([ADR 0007](adr/0007-herdr-s
 | Piece | Where | What it does |
 |---|---|---|
 | Sign-in logic | `installer/desktop/src/environments/panel-sign-in.ts`, `panel-biz-session.ts`, `src/biz/loopback.ts` | The desktop app's own files (D102, D104). Dependency-free; `install.sh` copies them to `mods/fyso/shared/` (symlinks in the repository) |
-| Session helper | `mods/fyso/session.mjs status\|sign-in\|sign-out` | Runs under the project's mise environment. Web login with the stored password (`mise run web-auth:password`, in memory only), then the Biz panel session: claim, else loopback hand-off in the browser (five minutes). Prints one JSON line: state, person, departments, freedom preset, capabilities |
+| Session helper | `mods/fyso/session.mjs status\|sign-in\|sign-out` | Runs under the project's mise environment. Reads the environment's authority first (`/.well-known/fyso-auth`, D117). Local: web login with the stored password (`mise run web-auth:password`, in memory only). Managed: never the password; only the Biz panel session: claim, else loopback hand-off in the browser (five minutes). Prints one JSON line: state, person, departments, freedom preset, capabilities |
 | Gateway client | `mods/fyso/gateway.mjs` | curl with the environment's jar: `$HERDR_APP_HOME/data/fyso/sessions/<environment id>.cookies` (folder 0700, file 0600). No `Origin` header; the browser guard refuses only a foreign one |
 | Relay | `gateway.mjs forward`, herdr-chat `--cookie-jar` | Loopback forwarder for programs that only send Bearer (the `openmausbot` CLI): its own random token in, the session cookies out, no `Set-Cookie` back |
 | Access | `main.js` | `/api/panel-access` every 30 s and on window focus. 204 unmanaged; 200 with `app:panel` signed in; anything else denies |
@@ -601,6 +601,35 @@ bot sends the native entry as JSON to `fyso-bot-architect` (`OP=plan`, review mo
 (protected and chief bots, Bot Architect itself, busy and managed bots) apply unchanged. The panel's
 draft model (edit `team.yaml` text, "N cambios sin aplicar", Descartar) is not reproduced; changes
 are planned and applied one bot at a time.
+
+## Sub-agents in the parent's layout
+
+The `fyso` layout can show direct Herdr child terminals below the active tab, in the same window.
+Each read-only card shows the child's name, remote machine when applicable, localized state and
+the last screen lines. Cards have no controls; mouse presses stop at the block. Whether native
+Herdr keeps keyboard focus on the parent pane still needs a live-window check.
+
+The parent is `focused().shown` when Herdr has replaced the visible terminal, otherwise
+`focused().terminal`. Its direct children come from `terminals()`'s `parent` field, including
+pane-less and machine-qualified remote terminals. Reads use `hc read <address> --json`; when a
+previously seen child leaves the list, `hc get` distinguishes a finished child from a removed one.
+Finished cards remain while the parent stays focused, with one final screen read. An unreachable
+machine keeps its last readable output and is retried.
+
+The layout's hidden `subagents` block sits below the active tab. The status part shows and hides it
+as the focused parent's child count changes. Screen reads run every 1.5 seconds while the window is
+visible, at most eight children per round. Each `hc` call has a two-second timeout. Per-parent
+records and generation checks discard stale responses after focus changes; screen text passes
+through the log redactor. Older layouts without the block are left alone.
+
+This view covers Herdr child terminals, such as `hc run` children. It does not infer Claude/Codex
+internal sub-agents, OpenMausBot teammates, or Dagu workflow phases: those do not appear as child
+terminals in Herdr's `terminals()` list.
+
+`tests/herdr-subagents.test.cjs` covers the pure helpers, parent switching, local and remote child
+addresses, finished/removed states, bounded reads, redaction behavior, layout visibility, locales,
+and the read-only UI contract. It uses fixtures for Herdr APIs. Native layout rendering and live
+Herdr behavior require a separate runtime check.
 
 ## Remote environments over SSH (D113, testable beta)
 

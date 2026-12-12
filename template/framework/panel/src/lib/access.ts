@@ -66,6 +66,8 @@ export function routePage(route: Route): string {
   switch (route.name) {
     case "extension": return `extension:${route.extensionId}:${route.pageId}`;
     case "app": return `app:${route.id}`;
+    // An agent is its OpenMausBot conversation: the same permission as the embedded app.
+    case "agent": return "app:omb";
     case "bot": return "bots";
     default: return route.name;
   }

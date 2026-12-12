@@ -4,6 +4,7 @@
 // and policy itself), plus `biz_access_project` only on the legacy project path.
 import { execFile } from "node:child_process";
 import { lstat, mkdir, open, readFile, rename, symlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Grant } from "./oauth.ts";
 import { PRODUCTION_BIZ, type BizUrl } from "./origin.ts";
@@ -67,6 +68,25 @@ export async function handOff(folder: string, grant: Grant, name: string = GRANT
     await handle.close();
   }
   await rename(temp, file);
+}
+
+/** Save a panel grant with a one-use secret the extension can validate during local claim. */
+export async function handOffPanelGrant(folder: string, grant: Grant): Promise<void> {
+  const claimSecret = randomBytes(32).toString("base64url");
+  const panelGrant = { ...grant, claimSecret };
+  await handOff(folder, panelGrant, PANEL_GRANT_FILE);
+}
+
+/** Read only a well-formed claim secret from this environment's private grant file. */
+export async function readPanelGrantClaimSecret(folder: string): Promise<string | null> {
+  try {
+    const saved: unknown = JSON.parse(await readFile(join(folder, PANEL_GRANT_FILE), "utf8"));
+    if (!saved || typeof saved !== "object" || !("claimSecret" in saved)) return null;
+    const claimSecret = saved.claimSecret;
+    return typeof claimSecret === "string" && /^[A-Za-z0-9_-]{43}$/.test(claimSecret) ? claimSecret : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The extension's Copier answers file: written before the install is committed, so alone it is no proof. */

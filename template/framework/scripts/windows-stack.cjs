@@ -118,7 +118,7 @@ function reloaded(previous, fresh) {
 async function writeStack(env, {reload = false} = {}) {
   const use = names => Object.fromEntries(names.filter(name => env[name]).map(name => [name, env[name]]));
   const base = use(['FYSO_ROOT', 'FYSO_DATA', 'FYSO_PROJECT', 'FYSO_PROJECT_NAME', 'FYSO_WEB_DOMAIN',
-    'FYSO_WEB_SCHEME', 'FYSO_HTTP_PORT', 'FYSO_AUTH_PORT', 'FYSO_AUTH_UPSTREAM', 'FYSO_CADDY_ADMIN_PORT',
+    'FYSO_WEB_SCHEME', 'FYSO_AUTH_MODE', 'FYSO_HTTP_PORT', 'FYSO_AUTH_PORT', 'FYSO_AUTH_UPSTREAM', 'FYSO_CADDY_ADMIN_PORT',
     'FYSO_DAGU_PORT', 'FYSO_OMB_PORT', 'FYSO_OMB_WEBHOOK_PORT']);
   const admin = use(['FYSO_ADMIN_USER', 'FYSO_ADMIN_PASSWORD']);
   const secretTools = use(['MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'SOPS_AGE_KEY_FILE',

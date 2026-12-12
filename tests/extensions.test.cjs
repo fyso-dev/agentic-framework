@@ -271,6 +271,7 @@ test('a page may be listed only while its own extension API says so; anything el
     'visible: {api: status, field: "a.b"}\n','visible: {api: status}\n','visible: {api: status, field: x, url: /x}\n','visible: true\n',
   ]) { page(invalid); result=invoke(); assert.equal(result.status,1,invalid); assert.match(result.stderr,/invalid page visibility/); }
 }));
+
 test('a confined extension apply explains an older connector service; other errors are unchanged',()=>fixture(async({root,env})=>{
   const port=String(20000+(process.pid+7)%20000),socket=`/tmp/fyso-connectors-${port}.sock`;
   let answer;
@@ -328,4 +329,19 @@ test('native Windows launches the Biz stdio MCP through the extension runner wit
   const reply=run([server.command,...server.args],{UNDECLARED:'not for the proxy'},JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize'}));
   assert.equal(reply.status,0,reply.stderr);
   assert.deepEqual(JSON.parse(reply.stdout),{jsonrpc:'2.0',id:1,result:{capabilities:{tools:{}}}});
+}));
+
+test('a page may ship a native Herdr view at herdr/<page>; any other value or a missing mod is refused',()=>fixture(({put,run})=>{
+  put('.copier-answers.ext-biz.yml','_src_path: fixture\n');
+  put('extensions/biz/panel/index.html','<!doctype html>');
+  put('extensions/biz/herdr/overview/mod.json','{}');put('extensions/biz/herdr/overview/main.js','');
+  const page=herdr=>put('extensions/biz/pages/overview.yaml',`name: Biz\nurl: /extensions/biz/panel/index.html\n${herdr}`);
+  const invoke=()=>run(['node','-e','console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").inventory([])))']);
+  page('herdr: herdr/overview\n');
+  let result=invoke();assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout)[0].pages[0].herdr,'herdr/overview');
+  page('');result=invoke();assert.equal('herdr' in JSON.parse(result.stdout)[0].pages[0],false);
+  for (const invalid of ['herdr: herdr/other\n','herdr: ../x\n','herdr: /etc\n','herdr: true\n']) {
+    page(invalid);result=invoke();assert.equal(result.status,1,invalid);assert.match(result.stderr,/invalid herdr view/);
+  }
 }));

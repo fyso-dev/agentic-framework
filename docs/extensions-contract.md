@@ -62,6 +62,8 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Processes | `extensions/<ext>/process.yaml` | process-compose: `up.sh` passes one extra `-f` per file (verified: merge works and `depends_on` crosses files) |
 | Routes | `extensions/<ext>/Caddyfile` | Caddy: `import {$FYSO_ROOT}/extensions/*/Caddyfile` (verified: an empty glob is valid). Each `http://<app>.{$FYSO_WEB_DOMAIN}` site inherits the panel's web-login rule unless the project declares that app (D58) |
 | Browser request authorization | `extensions/<ext>/authorize.caddy` | Caddy imports these directives inside `fyso_login`, after Tinyauth authenticates the request and before browser application handlers run. |
+| Managed session (D117) | `extensions/<ext>/session.caddy` | Only when `FYSO_AUTH_MODE=managed`. Caddy imports it inside `fyso_login` for every non-bearer request, **instead of** Tinyauth. A `forward_auth` to the extension that copies `Remote-User Remote-Name Remote-Email Remote-Groups X-Fyso-Session-Public` on 2xx; see [managed session slots](#managed-session-slots-d117). |
+| Managed sign-out (D117) | `extensions/<ext>/session-end.caddy` | Only when `FYSO_AUTH_MODE=managed`: the panel's `POST /api/session/logout`, inside a `route` (for example `rewrite` and `import fyso_ext_upstream <id>`). Without one the answer is 204. |
 | Browser OAuth return | `GET /extensions/<ext>/oauth/callback` | Caddy routes this navigation to `GET /profile/callback` on the extension's private socket after web authentication and authorization. The extension must validate and consume the OAuth state and bind it to the initiating browser. |
 | Browser sign-in page | `GET /extensions/<ext>/sign-in` | Caddy routes this navigation to `GET /profile/sign-in` on the extension's private socket after web authentication and authorization, outside the cross-site `/api/*` guard. A policy that redirects a person to its sign-in page uses this path: Firefox labels the redirect from the panel root `Sec-Fetch-Site: cross-site`. The page must have no side effects and refuse framing. Requires `access-api.json` version 2. |
 | Panel permission report | `extensions/<ext>/panel-access.caddy` | A provider serves `GET /api/panel-access` after gateway authentication. HTTP 204 means unmanaged access. HTTP 200 with `{"capabilities":[]}` reports the current principal's effective permissions. The panel uses these for navigation and the gateway still checks protected requests. |
@@ -432,43 +434,6 @@ An extension's own Caddy files (`authorize.caddy`, its routes) reach the API thr
 
 Use it for reads and small, idempotent actions. Keep changes that people review, that need run history or that write to the repository on Dagu workflows. The socket is private to the project user. Trust the identity headers only on this socket, never on a TCP port.
 
-## 10. HTTPS provider (D62)
-
-An extension that terminates TLS for the project declares it in its conf.d file
-(`.config/mise/conf.d/ext-<ext>.toml`):
-
-```toml
-[env]
-FYSO_WEB_SCHEME = "https"
-```
-
-The core then treats `https://<app>.<web_domain>` as the project's addresses
-([web-auth.md](web-auth.md#https-through-a-provider-extension-d62)). The provider:
-
-- delivers every `<app>.<web_domain>` name to `127.0.0.1:$FYSO_HTTP_PORT` (directly or
-  through its own relay) and keeps the `Host` header;
-- serves a certificate browsers and CLI clients trust without configuration;
-- tells the person which `web_domain` to set (`copier update -d web_domain=…`), because
-  that answer belongs to the project;
-- states in its README and its doctor who can reach the addresses (public, peers only,
-  groups). That is the provider administrator's decision, not the project's;
-- is the only provider of the project. Nothing detects a second one yet.
-
-Features that need HTTPS check the scheme, not a particular extension.
-
-### Managed access compatibility
-
-`framework/panel/access-api.json` version 1 marks projects with the browser
-authorization, permission report, and remote MCP authorization slots. Version 2 adds the
-browser sign-in page route.
-Extensions that enable managed access should require this marker during
-installation. Installing a policy extension into an older gateway must not
-silently enable a mode that the gateway cannot enforce.
-
-The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes Copier
-answers to the panel's install path. The menu bar app uses this path to connect a new
-instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
-
 ### Herdr view (slot C, D112)
 
 Herdr has no web view, so an extension may ship a native view for one of its pages. The shell host
@@ -567,6 +532,21 @@ The core then treats `https://<app>.<web_domain>` as the project's addresses
 
 Features that need HTTPS check the scheme, not a particular extension.
 
+### Managed access compatibility
+
+`framework/panel/access-api.json` version 1 marks projects with the browser
+authorization, permission report, and remote MCP authorization slots. Version 2 adds the
+browser sign-in page route. Version 3 adds the bearer authorization and native sign-in
+slots below. Version 4 adds the authority mode (`FYSO_AUTH_MODE`, `/.well-known/fyso-auth`) and
+the managed session slots (D117).
+Extensions that enable managed access should require this marker during
+installation. Installing a policy extension into an older gateway must not
+silently enable a mode that the gateway cannot enforce.
+
+The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes Copier
+answers to the panel's install path. The menu bar app uses this path to connect a new
+instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
+
 ### Bearer authorization and native sign-in slots (D113)
 
 Decision: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). A managed-access extension may
@@ -593,6 +573,41 @@ extension that uses them should require that version at install.
   Herdr shell uses to sign the person in with PKCE and a loopback redirect. Without the file the
   discovery path answers 404, which the client reads as "no native sign-in".
 
+### Managed session slots (D117)
+
+Decision: [web authentication](web-auth.md#one-authority-per-environment-d117). An extension that
+manages access for an environment:
+
+- sets `FYSO_AUTH_MODE = "managed"` in `.config/mise/conf.d/ext-<ext>.toml`, only when it is
+  configured to manage access (for Biz, an organization), and requires `access-api.json`
+  version 4 at install;
+- ships `session.caddy`, for example
+  `import fyso_ext_forward_auth <id> /session/check { copy_headers Remote-User Remote-Name Remote-Email Remote-Groups X-Fyso-Session-Public }`.
+  The gateway has already stripped forged `Remote-*`, `X-Fyso-Session-*` and forwarding headers
+  and the client's `Authorization`; `forward_auth` sends the original method and URI. Answer 2xx
+  with `Remote-User` (a stable subject that is the same for the browser session and the bearer
+  token of the same person) for a signed-in person allowed into this environment. For anyone
+  else answer what the client should see: a redirect to `/extensions/<id>/sign-in` for a page,
+  a 401/403 JSON state for an API (sign-in required, denied, unavailable, consent expired, other
+  subject). A request that ends without `Remote-User` is answered 401 by the gateway.
+  The gateway passes these answers through unchanged, so they are never empty: a page the person
+  cannot open (access denied, the provider did not answer, the access check failed, including
+  starting the sign-in itself) shows that state with its recovery action, "Try again" when the
+  provider was unavailable and "Sign in again" (to `/extensions/<id>/sign-in`) when access was
+  denied or expired. The same applies to `authorize.caddy` and `panel-access.caddy`.
+- may answer 2xx with `X-Fyso-Session-Public: <id>` and no `Remote-User` for its own sign-in
+  routes (status, hand-off, claim, callback, sign-in page). The gateway honours it only on the
+  panel host, for `/api/ext/<id>/…` and `/extensions/<id>/…` paths without `..` or `//`;
+  `authorize.caddy` still runs after it.
+- sets its session cookie for the environment's domain (`Domain=<web_domain>`, or a host-only
+  `__Host-` cookie only if OpenMausBot and the other apps are not meant to open), never the web
+  login's name, and strips it in `authorize.caddy` before any app;
+- ships `session-end.caddy` to end that session on `POST /api/session/logout`.
+
+`bearer.caddy`, `authorize.caddy`, `panel-access.caddy`, `native-sign-in.caddy` and
+`mcp-authorize` keep their contracts in both modes. In local mode the two session files are not
+read.
+
 ### Proposed policy capability slot
 
 Status: proposal, not implemented. A policy extension such as Fyso Biz can report a
@@ -613,6 +628,11 @@ provider. Each row is a core action that would call it.
 | `framework:mcp_servers:catalog`, `framework:mcp_servers:any` | Adding project MCP servers (`project/mcp.json`) and panel-created connectors | Not gated by policy |
 | `framework:bots:create` | Bot Architect `create` | Existing managed-bot lock only |
 | `framework:machine:read`, `framework:machine:write`, `:ask` | File access by agents outside `project/` | Sandbox only |
+
+The Herdr shell (D112) reads these strings from the permission report and applies
+`framework:machine:read|write` (start, stop, restart, logs) and `framework:shell`
+(terminals, coding agents) in its UI, the click being the `:ask` confirmation. That is
+display policy for actions that never reach the gateway, not enforcement.
 
 Open decisions before any enforcement: whether the check is a synchronous call to the
 provider or a cached permission report, how a `:ask` confirmation reaches the person,

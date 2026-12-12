@@ -7,8 +7,8 @@ import { badge, button, card, cardHead, dot, eyebrow, icon, mono, pageHeader, ru
 import { elapsed } from "../lib.js";
 import { finished } from "../dag.js";
 import {
-  PERIODS, USD_KEYS, accounts, amount, compact, dayLabel, filterRows, formatUsd, groups, parseObservation, recentTraces, stacks,
-  stale, tokensOf, total, uniqueValues, usdOf, windowDays,
+  PERIODS, USD_KEYS, accountGroups, accounts, alertKey, amount, compact, dayLabel, filterRows, formatUsd, groups, parseObservation, recentTraces, stacks,
+  stale, tokensOf, total, uncoveredSubscription, uniqueValues, usdOf, windowDays,
 } from "./usage-data.js";
 
 const FILE = "/config/observability.json";
@@ -118,9 +118,9 @@ function chartCard(view, t, state, days, rows, colors) {
   return card(t, "usage-chart").child(head).child(body);
 }
 
-function planCard(view, t, data, now) {
+function planCard(view, t, data, now, subscription = data.subscription) {
   const lang = view.lang;
-  const plan = accounts(data.subscription);
+  const plan = accounts(subscription);
   const card_ = card(t, "usage-plan").child(cardHead(t, view.t("usage.plan.title"), view.t("usage.plan.sub")));
   const body = v_flex().px(16).pb(14).gap(12);
   if (data.sources.subscription === "unavailable") body.child(div().text_size(12).text_color(t.muted).child(view.t("usage.plan.unavailable")));
@@ -148,6 +148,68 @@ function planCard(view, t, data, now) {
     body.child(div().text_size(11).text_color(t.muted).child(view.t("usage.plan.unknownAccounts", { engines: plan.unknown.map((a) => engineLabel(view, a.engine)).join(", ") })));
   }
   if (plan.known.length || plan.unknown.length) body.child(div().text_size(11).text_color(t.dim).child(view.t("usage.plan.unknownNote")));
+  return card_.child(body);
+}
+
+const STATUS_TONE = { active: "success", backup: "neutral", overCap: "danger", signedOut: "warning", unknown: "neutral" };
+const LEVEL_FILL = (t) => ({ over: t.blocked, danger: t.blocked, warn: t.working, ok: t.accent, unknown: t.raised });
+
+/** A meter with the account's cap as a vertical mark; the numbers are always written out beside it. */
+function capMeter(t, id, used, cap, level, max = 100) {
+  const pct = (v) => `${Math.max(0, Math.min(100, (v ?? 0) / max * 100))}%`;
+  return div().id(id).relative().h(8).w_full().rounded_full().bg(t.raised).overflow_hidden()
+    .child(div().h(8).bg(LEVEL_FILL(t)[level]).w(pct(used)))
+    .when(Number.isFinite(cap) && cap > 0 && cap < max, (el) => el.child(div().absolute().top(0).left(pct(cap)).w(2).h(8).bg(t.foreground)));
+}
+
+/** The account pool: one block per engine in routing order, the active account first. */
+function accountsCard(view, t, data, now) {
+  const lang = view.lang;
+  const card_ = card(t, "usage-accounts").child(cardHead(t, view.t("usage.accounts.title"), view.t("usage.accounts.sub")));
+  const body = v_flex().px(16).pb(14).gap(14);
+  for (const group of accountGroups(data)) {
+    const engine = engineLabel(view, group.engine);
+    const block = v_flex().gap(8).child(h_flex().gap(8).items_center().child(eyebrow(t, engine))
+      .when(group.allOverCap, (el) => el.child(badge(t, view.t("usage.accounts.allOverCap"), "danger"))));
+    if (group.allOverCap) block.child(div().text_size(11).text_color(t.ansi1).child(view.t("usage.accounts.allOverCapNote", { engine })));
+    for (const a of group.accounts) {
+      const head = h_flex().gap(8).flex_wrap().items_center()
+        .child(mono(div()).text_size(13).font_semibold().text_color(t.foreground).child(a.id))
+        .child(badge(t, view.t(`usage.account.status.${a.status}`), STATUS_TONE[a.status] ?? "neutral"))
+        .when(Boolean(a.origin), (el) => el.child(badge(t, view.t(`usage.account.origin.${a.origin}`), a.origin === "biz" ? "violet" : "info")))
+        .when(Boolean(a.kind), (el) => el.child(badge(t, view.t(`usage.account.kind.${a.kind}`), "neutral")))
+        .child(div().text_size(11).text_color(t.muted).child(a.priority === null ? view.t("usage.account.noPriority") : view.t("usage.account.priority", { value: amount(a.priority, lang) })));
+      const meters = h_flex().gap(16).flex_wrap();
+      for (const w of a.windows) {
+        const reset = w.resetsAt ? elapsedUntil(view, w.resetsAt, now) : null;
+        meters.child(v_flex().flex_1().min_w(180).gap(4)
+          .child(h_flex().justify_between().items_center()
+            .child(div().text_size(12).text_color(t.muted).child(view.t(`usage.plan.${w.name}`)))
+            .child(mono(div()).text_size(13).font_semibold().text_color(w.used === null ? t.dim : w.level === "over" ? t.ansi1 : t.foreground)
+              .child(`${w.used === null ? "—" : `${amount(w.used, lang)} %`} · ${w.cap === null ? view.t("usage.account.noCap") : view.t("usage.account.cap", { value: amount(w.cap, lang) })}`)))
+          .child(capMeter(t, `usage-acct-${a.id}-${w.name}`, w.used, w.cap, w.level))
+          .child(div().text_size(11).text_color(t.muted).child(reset ?? view.t("usage.plan.noReset"))));
+      }
+      if (a.budget) {
+        const b = a.budget;
+        meters.child(v_flex().flex_1().min_w(180).gap(4)
+          .child(h_flex().justify_between().items_center()
+            .child(div().text_size(12).text_color(t.muted).child(view.t("usage.account.budget")))
+            .child(mono(div()).text_size(13).font_semibold().text_color(b.used === null ? t.dim : b.level === "over" ? t.ansi1 : t.foreground)
+              .child(b.cap === null ? formatUsd(b.used, lang) : `${formatUsd(b.used, lang)} ${view.t("usage.account.budgetOf", { limit: formatUsd(b.cap, lang) })}`)))
+          .when(b.cap !== null, (el) => el.child(capMeter(t, `usage-acct-${a.id}-usd`, b.used, null, b.level, b.cap)))
+          .when(b.cap === null, (el) => el.child(div().text_size(11).text_color(t.ansi3).child(view.t("usage.account.noBudget")))));
+      }
+      const u = a.usage;
+      const month = u ? view.t("usage.account.month", { turns: amount(u.turns, lang), tokens: amount(tokensOf(u), lang), usd: formatUsd(usdOf(u), lang) }) : view.t("usage.account.monthNone");
+      block.child(v_flex().id(`usage-acct-${a.id}`).gap(10).p(12).rounded(8).border_1()
+        .border_color(a.status === "overCap" ? t.blocked : a.status === "signedOut" ? t.working : a.status === "active" ? t.done : t.border)
+        .child(head).when(a.windows.length > 0 || Boolean(a.budget), (el) => el.child(meters))
+        .child(div().text_size(11).text_color(t.muted).child(month)));
+    }
+    body.child(block);
+  }
+  body.child(div().text_size(11).text_color(t.dim).child(view.t("usage.accounts.note")));
   return card_.child(body);
 }
 
@@ -304,7 +366,14 @@ export default {
     page.child(chartCard(view, t, state, days, rows, colors));
     if (state.metric === "usd" && data.pricing?.checkedAt) page.child(div().text_size(11).text_color(t.muted).child(view.t("usage.pricing", { date: data.pricing.checkedAt, unknown: view.t("usage.unknown") })));
 
-    page.child(planCard(view, t, data, now));
+    // With an account pool the accounts block replaces the plain windows; engines outside the pool keep them.
+    if (data.accounts.length) {
+      page.child(accountsCard(view, t, data, now));
+      const rest = uncoveredSubscription(data.subscription, data.accounts);
+      if (rest.length) page.child(planCard(view, t, data, now, rest));
+    } else {
+      page.child(planCard(view, t, data, now));
+    }
     page.child(tableCard(view, t, rows, ctx.wide));
 
     const costs = card(t, "usage-costs").child(cardHead(t, view.t("usage.costs")));
@@ -318,7 +387,7 @@ export default {
     const alerts = card(t, "usage-alerts").child(cardHead(t, view.t("usage.alerts")));
     if (!data.alerts.length) alerts.child(div().px(16).pb(12).text_size(12).text_color(t.muted).child(view.t("usage.noAlerts")));
     data.alerts.forEach((alert, i) => {
-      const text = view.t(`usage.alert.${alert.kind}`, { value: amount(alert.value, lang), limit: amount(alert.limit, lang), engine: engineLabel(view, alert.engine),
+      const text = view.t(`usage.alert.${alertKey(alert)}`, { value: amount(alert.value, lang), limit: amount(alert.limit, lang), engine: engineLabel(view, alert.engine), account: alert.account ?? "",
         window: alert.window === "weekly" ? view.t("usage.plan.weekly") : alert.window === "fiveHour" ? view.t("usage.plan.fiveHour") : "" });
       alerts.child(h_flex().id(`usage-alert-${i}`).min_h(34).px(16).py(6).gap(10).items_center().border_t(1).border_color(t.border)
         .child(icon("triangle-alert", 13, t.ansi3))

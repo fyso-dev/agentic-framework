@@ -41,7 +41,7 @@ Design this pattern once, as a reusable component, and use it everywhere.
 
 ## Structure
 
-One top bar and three sections: **Puesta a punto** (home), **Bots** and **Apps**. Use tabs or a sidebar on desktop, and a bottom bar or menu on mobile.
+One top bar and three sections: **Puesta a punto** (home), **Bots** and **Apps**, plus the project's agents in the menu ([below](#agents-in-the-menu-d118)). Use tabs or a sidebar on desktop, and a bottom bar or menu on mobile.
 
 ### 1. Top bar
 
@@ -130,6 +130,33 @@ Icons carry the meaning; secondary text goes in tooltips (`data-tip`), with an a
 }
 ```
 
+#### Agents in the menu (D118)
+
+Below the panel's sections, the left menu has an **Agentes** group (after a hairline, like the
+embedded apps). It lists every non-archived bot that the gateway's `/api/omb/bots` returns for the
+person's session, with the same mascot and tint as the Bots screen (an image avatar or the initials
+circle when that is what the bot has) and its name.
+
+- **State:** a coloured dot plus words, never colour alone: *Te espera* (red, OMB `activity:
+  waiting-on-you`), *Trabajando* (green, `busy`), *Esperando al equipo* (amber,
+  `waitingForTeammates`), *Disponible* (hollow). The store re-reads the roster every 5 s and on
+  focus, so changes show without a reload; nothing else is read.
+- **Order:** agents that need someone or are working or waiting come first, then alphabetical. The
+  menu shows 8; beyond that, **Ver todos (n)** opens `#/bots`.
+- **Collapsed menu:** only the mascot with a small state dot; the tooltip and accessible name are
+  "name · state".
+- **Phones:** the bottom bar keeps its sections; the agents are in the **⋯** overflow menu with the
+  same mascot, name and state.
+- **Access:** agents follow `app:omb`, like the embedded chat app. Unmanaged projects (204) show
+  them; without `app:omb`, or when `/api/panel-access` is denied or unreadable, neither the entries
+  nor the route render.
+- **Click:** opens `#/agents/<bot id>` inside the panel (reload keeps it): a header with mascot,
+  name, state, role and **Configuración** (the bot's detail), above the project's embedded chat app
+  (`apps.json` `omb`). OpenMausBot does not yet accept a URL that selects a bot, so a line under the
+  header asks the person to pick the agent in the chat's list.
+- **Terminal:** there is no **Abrir terminal** action until [ADR 0009](adr/0009-panel-harness-terminal.md)
+  decides its transport, authorization, scope and environment (T1–T4).
+
 ### 4. Apps
 
 Three tabs, kept in the address (`#/apps`, `#/apps?tab=ext`, `#/apps?tab=skills`). Details live in tooltips; the page keeps text short.
@@ -147,6 +174,9 @@ Three tabs, kept in the address (`#/apps`, `#/apps?tab=ext`, `#/apps?tab=skills`
 - **Health dot**; its tooltip carries the state and the address, e.g. `dagu.localhost`.
 - The whole tile opens a new tab; an arrow appears on hover.
 - **Optional flag:** "Apagada", "No responde", or the access note, e.g. for OpenMausBot: "Login del proyecto".
+- **"Mostrar en el menú" / "Show in menu"** (pin icon and text) under each enabled app the person can open, and, when pinned, **Subir/Bajar** to change its place. Shown only with `workflow:fyso-app-pins:run`, once the saved list was read; if reading it fails, a banner shows the error and *Reintentar / Retry*.
+
+**Pinned apps (menu).** One ordered list per project, shared by everyone (no per-person override), in `project/panel-menu.json` (`{"version":1,"pins":["omb","crm"]}`), read by everyone who can open the panel (`GET /config/panel-menu.json`) and saved through `fyso-app-pins` ([panel contract](panel-contract.md#fyso-app-pins--apps-pinned-to-the-menu)). The left menu shows them in an "Apps" group after the fixed sections, in pin order, with the app's icon and localized name; collapsed, the icon with the name as tooltip and accessible name. Each entry opens the app exactly as its tile does: `#/apps/<id>` (`AppFrame`) for `embed` apps, a new tab otherwise, and it is marked current on that route. On mobile the bottom bar's Apps tab opens a menu with "All apps" and the pinned apps, never extra bottom tabs, and that menu scrolls when it would not fit above the bar; the tab and the open app's entry are marked current (`aria-current`) on that app's route. Pins of apps that are off, uninstalled or not visible to the person (`canOpenPage`) are not shown, and the next save drops them. With nothing to show there is no "Apps" group. Apps that open inside the panel no longer get a menu entry on their own: pin them.
 
 **States to design:**
 - the 4 health states,

@@ -1,0 +1,42 @@
+# Changelog
+
+Notable changes to the Fyso Agentic Framework template, its Desktop app and its Herdr shell.
+Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions-log).
+
+## Unreleased
+
+### Changed
+
+- **One sign-in authority per environment (D115).** An environment uses either its local web
+  login (Tinyauth, the default) or a managed-access extension such as Fyso Biz, never both. The
+  mode is `FYSO_AUTH_MODE` (`local` or `managed`) from the environment's trusted configuration,
+  set by the extension's mise conf.d file, and the gateway enforces it at startup; an unknown
+  value stops the gateway. In a managed environment an existing local (Admin) cookie opens
+  neither the panel nor OpenMausBot, the local login page sends people to the panel and its API
+  is closed, `/api/session` shows the Biz identity with its email, and signing out ends the Biz
+  session. Environments without Biz keep opening with their local account.
+  [Web authentication](docs/web-auth.md#one-authority-per-environment-d115)
+- Fyso Desktop and the Herdr shell read the mode from the gateway (`/.well-known/fyso-auth`)
+  before signing in. In a managed environment they never read or post the project password, not
+  even silently when a session expires; they go straight to the Biz sign-in.
+- The panel's account menu shows the email when the authority provides one.
+- A Biz session whose consent expired, or a denied account, is never reused: signing in again
+  from Desktop or Herdr revokes the previous Biz session and opens a new browser sign-in, so the
+  person can renew consent or switch to another account in the same environment.
+
+### Fixed
+
+- The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
+  sign-in; before, a healthy managed gateway timed out the Windows start.
+
+### Added
+
+- Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
+  `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and
+  `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)
+- `mise run doctor` checks that a managed environment has exactly one session slot and that the
+  running gateway enforces the configured mode.
+- Tests: `tests/auth-mode.test.cjs` (direct requests to a real Caddy in both modes) and
+  `tests/auth-mode-clients.test.cjs` (the Herdr session helper and the Desktop sign-in modules
+  against that gateway), `tests/auth-mode-desktop-window.test.cjs` (the Desktop panel window in
+  Electron) and `tests/auth-mode-herdr-flow.test.cjs` (the Herdr mod's sign-in and gateway calls).

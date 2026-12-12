@@ -7,7 +7,7 @@ name: Desktop app canary release
 # `desktop-canary` with the packages and their update feeds
 # (installer/desktop/scripts/publish-release.sh --canary). Stable releases are never touched.
 # macOS packages are Developer ID signed (and notarized when the notary secrets exist) by desktop.yml
-# exactly as stable's are: this call passes a version, so it fails without the certificate (D110).
+# exactly as stable's are: this call passes a version, so it fails without the certificate (D115).
 # With `live`, the packages are built after the runtime is published, and each
 # system creates an environment through it before anything is published.
 #

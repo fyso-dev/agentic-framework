@@ -200,7 +200,11 @@ $lock = $null
 try {
     $request = [Console]::ReadLine() | ConvertFrom-Json
     Stop-IfCancelled
-    if ([Environment]::OSVersion.Version.Build -lt 22000) { throw 'Fyso requires Windows 11 or newer.' }
+    $windowsBuild = [Environment]::OSVersion.Version.Build
+    $architecture = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    if ($windowsBuild -lt 19045 -or ($windowsBuild -lt 22000 -and $architecture -ne 'X64')) {
+        throw 'Fyso requires Windows 10 22H2 (x64) or Windows 11 or newer.'
+    }
     $tracked = $request.PSObject.Properties.Name -contains 'install_id'
     $resuming = $request.PSObject.Properties.Name -contains 'resume'
     if ($resuming -and (!$tracked -or $null -eq $request.resume)) { throw 'Invalid native installation resume request.' }

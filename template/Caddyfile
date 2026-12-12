@@ -81,6 +81,7 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 		request_header -X-Auth-Request-*
 		request_header -X-Original-*
 		request_header -X-Forwarded-*
+		request_header -X-Fyso-Session-*
 		map {path} {fyso_auth_ua} {
 			~^/(api|config)/ Fyso-API
 			default {http.request.header.User-Agent}
@@ -99,21 +100,10 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 		respond @bearerRefused 401
 		# The web login never sees an Authorization header; the upstream never sees a bearer.
 		request_header @webLogin -Authorization
-		forward_auth @webLogin {$FYSO_AUTH_UPSTREAM} {
-			uri /api/auth/caddy
-			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
-			header_up User-Agent {fyso_auth_ua}
-			# The login builds its redirects from the public scheme (D62).
-			header_up X-Forwarded-Proto {$FYSO_WEB_SCHEME:http}
-		}
-		# Only the panel's authority-backed handlers may retain the web session.
-		@upstream {
-			not {
-				host panel.{$FYSO_WEB_DOMAIN}
-				path /api/session /api/session/logout
-			}
-		}
-		request_header @upstream Cookie "(^|;[ \t]*)tinyauth-session-[^=;]+=[^;]*" ""
+		# One authority per environment (D117): the project's web login (local) or the
+		# managed-access extension's session (managed), chosen by FYSO_AUTH_MODE at startup.
+		# An unknown mode names no snippet and the gateway does not start.
+		import fyso_identity_{$FYSO_AUTH_MODE:local}
 		# Extension authorization runs on the authenticated request before any app handler.
 		import "{$FYSO_ROOT}/extensions/*/authorize.caddy"
 		# The extension's checks (authorize.caddy, panel-access.caddy) see the bearer; no app does.
@@ -122,6 +112,67 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 			not path /api/panel-access
 		}
 		request_header @stripBearer -Authorization
+	}
+}
+
+# Local mode: the project's web login (Tinyauth) authenticates every browser request.
+(fyso_identity_local) {
+	forward_auth @webLogin {$FYSO_AUTH_UPSTREAM} {
+		uri /api/auth/caddy
+		copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+		header_up User-Agent {fyso_auth_ua}
+		# The login builds its redirects from the public scheme (D62).
+		header_up X-Forwarded-Proto {$FYSO_WEB_SCHEME:http}
+	}
+	# Only the panel's authority-backed handlers may retain the web session.
+	@upstream {
+		not {
+			host panel.{$FYSO_WEB_DOMAIN}
+			path /api/session /api/session/logout
+		}
+	}
+	request_header @upstream Cookie "(^|;[ \t]*)tinyauth-session-[^=;]+=[^;]*" ""
+}
+
+# Managed mode: the managed-access extension's own session (`extensions/<ext>/session.caddy`, a
+# forward_auth that copies the identity headers on 2xx) authenticates every browser request. The
+# web login is never asked and its cookie is never a substitute: a local session opens nothing.
+(fyso_identity_managed) {
+	route @webLogin {
+		import "{$FYSO_ROOT}/extensions/*/session.caddy"
+	}
+	# The extension may let its own sign-in routes through without a person (an answer with
+	# `X-Fyso-Session-Public: <its id>`), and only those: the panel host, its API and its pages.
+	@managedRefused {
+		not header_regexp fysoManagedBearer Authorization "^Bearer [A-Za-z0-9._~+/=-]+$"
+		expression `{http.request.header.Remote-User} == "" && !({http.request.host} == "panel.{$FYSO_WEB_DOMAIN}" && {http.request.header.X-Fyso-Session-Public}.matches("^[a-z][a-z0-9-]{1,30}$") && {http.request.uri.path}.matches("^/(api/ext|extensions)/" + {http.request.header.X-Fyso-Session-Public} + "/[A-Za-z0-9._~/-]*$") && !{http.request.uri.path}.contains("..") && !{http.request.uri.path}.contains("//"))`
+	}
+	respond @managedRefused 401
+	request_header Cookie "(^|;[ \t]*)tinyauth-session-[^=;]+=[^;]*" ""
+}
+
+# The panel's /api/session: the web login's own answer, or the managed identity in the same shape.
+(fyso_session_read_local) {
+	rewrite * /api/context/user
+	reverse_proxy {$FYSO_AUTH_UPSTREAM}
+}
+(fyso_session_read_managed) {
+	templates {
+		mime application/json
+		between [[ ]]
+	}
+	header Content-Type application/json
+	respond `{"mode":"managed","auth":{"authenticated":true,"providerId":"managed","username":[[ .Req.Header.Get "Remote-User" | toJson ]],"name":[[ .Req.Header.Get "Remote-Name" | toJson ]],"email":[[ .Req.Header.Get "Remote-Email" | toJson ]]}}` 200
+}
+(fyso_session_end_local) {
+	rewrite * /api/user/logout
+	reverse_proxy {$FYSO_AUTH_UPSTREAM}
+}
+# The extension ends its own session (`extensions/<ext>/session-end.caddy`); without one there is none.
+(fyso_session_end_managed) {
+	route {
+		import "{$FYSO_ROOT}/extensions/*/session-end.caddy"
+		respond 204
 	}
 }
 
@@ -140,7 +191,7 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 	}
 }
 
-http://auth.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
+(fyso_auth_site_local) {
 	# An OAuth authorization response is a cross-site navigation. Tinyauth
 	# validates its pending session cookie, state and PKCE verifier.
 	@loginCallback {
@@ -173,6 +224,24 @@ http://auth.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	reverse_proxy {$FYSO_AUTH_UPSTREAM}
 }
 
+# Managed mode has no local login: the address sends people to the panel, where the
+# extension's sign-in takes over, and the login API is not reachable through the gateway.
+(fyso_auth_site_managed) {
+	import fyso_brand
+	import fyso_browser_guard
+	header Cache-Control no-store
+	@navigation {
+		method GET HEAD
+		not path /api/* /.well-known/* /authorize /oauth/*
+	}
+	redir @navigation {$FYSO_WEB_SCHEME:http}://panel.{$FYSO_WEB_DOMAIN}{$FYSO_WEB_PORT_SUFFIX}/ 303
+	respond 404
+}
+
+http://auth.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
+	import fyso_auth_site_{$FYSO_AUTH_MODE:local}
+}
+
 # Panel files and same-origin Dagu API.
 http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	# Remote MCP clients (D63) carry a bearer token instead of a web session: this
@@ -188,6 +257,17 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	# Native sign-in (D113): the managed-access extension answers its discovery, token and logout
 	# paths here, outside the web login, with its own `route` blocks. Without one, discovery is 404.
 	import "{$FYSO_ROOT}/extensions/*/native-sign-in.caddy"
+	# Which authority this environment uses (D117), public so a client picks its sign-in
+	# before it has a session: the gateway's own setting, never the client's guess.
+	@authMode {
+		method GET HEAD
+		path /.well-known/fyso-auth
+	}
+	route @authMode {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond `{"version":1,"mode":"{$FYSO_AUTH_MODE:local}"}` 200
+	}
 	@nativeDiscovery path /.well-known/fyso-native-sign-in
 	route @nativeDiscovery {
 		respond 404
@@ -195,8 +275,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	import fyso_brand
 	import fyso_login
 	handle /api/session {
-		rewrite * /api/context/user
-		reverse_proxy {$FYSO_AUTH_UPSTREAM}
+		import fyso_session_read_{$FYSO_AUTH_MODE:local}
 	}
 	@panelAccess {
 		method GET
@@ -211,8 +290,7 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	handle /api/session/logout {
 		@logout method POST
 		handle @logout {
-			rewrite * /api/user/logout
-			reverse_proxy {$FYSO_AUTH_UPSTREAM}
+			import fyso_session_end_{$FYSO_AUTH_MODE:local}
 		}
 		respond 405
 	}
@@ -231,6 +309,16 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		handle @read {
 			rewrite * /team.yaml
 			root * "{$FYSO_ROOT}/project/bots"
+			file_server
+		}
+		respond 405
+	}
+	# Pinned apps: everyone who can open the panel reads them; saving runs fyso-app-pins.
+	handle /config/panel-menu.json {
+		@read method GET HEAD
+		handle @read {
+			rewrite * /panel-menu.json
+			root * "{$FYSO_ROOT}/project"
 			file_server
 		}
 		respond 405

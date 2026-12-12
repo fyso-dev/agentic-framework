@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { BottomNav, SideNav, TopBar, useNavCollapsed } from "./components/Layout";
 import { PanelAccessContext, canOpenPage, routePage, usePanelAccess } from "./lib/access";
+import { PinsProvider } from "./lib/pins";
 import { useRoute, type Route } from "./lib/router";
 import { localized } from "./lib/i18n";
 import { applyFavicon, applyLook } from "./lib/brand";
@@ -13,6 +14,8 @@ import { Apps } from "./screens/Apps";
 import { Observability } from "./screens/Observability";
 import { ExtensionPage } from "./screens/ExtensionPage";
 import { AppFrame } from "./screens/AppFrame";
+import { AgentFrame } from "./screens/AgentFrame";
+import type { LiveBot } from "./lib/agents";
 import { ManagedMcp } from "./screens/ManagedMcp";
 import { Mcp } from "./screens/Mcp";
 import { Setup } from "./screens/Setup";
@@ -65,6 +68,9 @@ export function App() {
     case "app":
       screen = <AppFrame id={route.id} />;
       break;
+    case "agent":
+      screen = <AgentFrame id={route.id} />;
+      break;
     default:
       screen = <Setup />;
   }
@@ -75,6 +81,7 @@ export function App() {
 
   return (
     <PanelAccessContext.Provider value={access}>
+      <PinsProvider>
       {/* Hash routing: the skip link moves focus instead of changing the hash. */}
       <a
         href="#main"
@@ -95,12 +102,13 @@ export function App() {
           <button type="button" className="btn btn-sm btn-soft" onClick={s.reload}>{t("common.retry")}</button>
         </div>
       )}
-      <div className={`shell${route.name === "app" ? " shell-app" : ""}`} id="main" tabIndex={-1} style={{ outline: "none" }}>
+      <div className={`shell${route.name === "app" || route.name === "agent" ? " shell-app" : ""}`} id="main" tabIndex={-1} style={{ outline: "none" }}>
 
         <SideNav showMcp={access.capabilities !== null} visible={visible} route={route} collapsed={navCollapsed} />
         {screen}
       </div>
       <BottomNav showMcp={access.capabilities !== null} visible={visible} route={route} />
+      </PinsProvider>
     </PanelAccessContext.Provider>
   );
 }
@@ -113,6 +121,10 @@ function placeName(route: Route, s: Store, lang: string, t: (key: string) => str
     case "connectors": return t("nav.connectors");
     case "mcp": return t("mcp.title");
     case "apps": return t("nav.apps");
+    case "agent": {
+      const bot = (s.runtimeBots.data as LiveBot[] | undefined)?.find((item) => item.id === route.id);
+      return bot?.name ?? t("agents.section");
+    }
     case "app": {
       const app = s.apps.data?.find((item) => item.id === route.id);
       return app ? localized(lang, app.name, app.name_i18n) : t("nav.apps");
