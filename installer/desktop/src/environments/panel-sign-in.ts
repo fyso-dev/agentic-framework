@@ -3,6 +3,8 @@
 // in and, if not, signs in through the web login's own API (Tinyauth's POST /api/user/login)
 // with the password the project keeps (D64, the same read as "Copy password"). The password
 // stays in memory: it is never logged, shown or written.
+// Shared: the Herdr shell's session helper (installer/herdr/mods/fyso/session.mjs) runs this same
+// file. Keep it dependency-free: Node built-ins and type-only imports, nothing else.
 import type { PasswordRead } from "./password.ts";
 
 export type PanelSignIn =

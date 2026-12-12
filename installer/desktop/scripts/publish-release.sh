@@ -21,7 +21,7 @@ if [ "$canary" = 1 ]; then
   tag=desktop-canary prefix=Fyso-Canary notes_file=release-notes-canary.md title_kind=" canary" legacy=
 else
   tag=desktop-latest prefix=Fyso notes_file=release-notes.md title_kind=""
-  # MIGRATION MIRROR (D110): apps installed before the rename read their updates from this tag. It
+  # MIGRATION MIRROR (D115): apps installed before the rename read their updates from this tag. It
   # gets the same files, so each of those installs updates once to a build that reads $tag. Remove
   # it (and its lines below) once those installs have moved.
   legacy=desktop-preview
@@ -74,9 +74,10 @@ if [ "$canary" = 1 ]; then
   gh release create "$tag" --prerelease --latest=false --target "$commit" --title "$title" --notes-file "$notes" "${files[@]}"
   exit 0
 fi
+
 cp "${stable_installer[0]}" "$dist/install.ps1"
 gh release create "$tag" --latest=false --target "$commit" --title "$title" --notes-file "$notes" "${files[@]}" "$dist/install.ps1"
-# MIGRATION MIRROR (D110): the same files at the old address, so installs still reading it update.
+# MIGRATION MIRROR (D115): the same files at the old address, so installs still reading it update.
 { echo "Moved: this release only keeps older installs updating. The newest build is [$tag](https://github.com/$GH_REPO/releases/tag/$tag)."; echo; cat "$notes"; } > "$notes.legacy"
 gh release delete "$legacy" --cleanup-tag --yes 2>/dev/null || true
 gh release create "$legacy" --prerelease --target "$commit" --title "$title" --notes-file "$notes.legacy" "${files[@]}"

@@ -112,6 +112,7 @@ jobs:
         run: |
           npm run typecheck
           npm test
+
       - name: Test the stable PowerShell installer
         if: runner.os == 'Windows'
         shell: pwsh

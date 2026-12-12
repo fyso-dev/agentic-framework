@@ -6,7 +6,7 @@ name: Desktop app release
 # (installer/desktop/scripts/publish-release.sh). Each build has its own version,
 # 0.1.<this workflow's run number>: the installed apps update to it (D105). The same packages
 # also stay in a permanent release desktop-v<version>, the address winget's manifests point to
-# (D106). The script also mirrors `desktop-preview` for installs older than D110.
+# (D106). The script also mirrors `desktop-preview` for installs older than D115.
 on:
   push:
     branches: [main]

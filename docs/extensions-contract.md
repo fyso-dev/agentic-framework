@@ -432,43 +432,6 @@ An extension's own Caddy files (`authorize.caddy`, its routes) reach the API thr
 
 Use it for reads and small, idempotent actions. Keep changes that people review, that need run history or that write to the repository on Dagu workflows. The socket is private to the project user. Trust the identity headers only on this socket, never on a TCP port.
 
-## 10. HTTPS provider (D62)
-
-An extension that terminates TLS for the project declares it in its conf.d file
-(`.config/mise/conf.d/ext-<ext>.toml`):
-
-```toml
-[env]
-FYSO_WEB_SCHEME = "https"
-```
-
-The core then treats `https://<app>.<web_domain>` as the project's addresses
-([web-auth.md](web-auth.md#https-through-a-provider-extension-d62)). The provider:
-
-- delivers every `<app>.<web_domain>` name to `127.0.0.1:$FYSO_HTTP_PORT` (directly or
-  through its own relay) and keeps the `Host` header;
-- serves a certificate browsers and CLI clients trust without configuration;
-- tells the person which `web_domain` to set (`copier update -d web_domain=…`), because
-  that answer belongs to the project;
-- states in its README and its doctor who can reach the addresses (public, peers only,
-  groups). That is the provider administrator's decision, not the project's;
-- is the only provider of the project. Nothing detects a second one yet.
-
-Features that need HTTPS check the scheme, not a particular extension.
-
-### Managed access compatibility
-
-`framework/panel/access-api.json` version 1 marks projects with the browser
-authorization, permission report, and remote MCP authorization slots. Version 2 adds the
-browser sign-in page route.
-Extensions that enable managed access should require this marker during
-installation. Installing a policy extension into an older gateway must not
-silently enable a mode that the gateway cannot enforce.
-
-The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes Copier
-answers to the panel's install path. The menu bar app uses this path to connect a new
-instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
-
 ### Herdr view (slot C, D112)
 
 Herdr has no web view, so an extension may ship a native view for one of its pages. The shell host
@@ -567,6 +530,20 @@ The core then treats `https://<app>.<web_domain>` as the project's addresses
 
 Features that need HTTPS check the scheme, not a particular extension.
 
+### Managed access compatibility
+
+`framework/panel/access-api.json` version 1 marks projects with the browser
+authorization, permission report, and remote MCP authorization slots. Version 2 adds the
+browser sign-in page route. Version 3 adds the bearer authorization and native sign-in
+slots below.
+Extensions that enable managed access should require this marker during
+installation. Installing a policy extension into an older gateway must not
+silently enable a mode that the gateway cannot enforce.
+
+The local `framework/scripts/ext.sh apply add <id> -- -d key=value ...` passes Copier
+answers to the panel's install path. The menu bar app uses this path to connect a new
+instance to its Biz organization (and, only for an older Biz, to a project). The Dagu workflow does not accept answers.
+
 ### Bearer authorization and native sign-in slots (D113)
 
 Decision: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). A managed-access extension may
@@ -613,6 +590,11 @@ provider. Each row is a core action that would call it.
 | `framework:mcp_servers:catalog`, `framework:mcp_servers:any` | Adding project MCP servers (`project/mcp.json`) and panel-created connectors | Not gated by policy |
 | `framework:bots:create` | Bot Architect `create` | Existing managed-bot lock only |
 | `framework:machine:read`, `framework:machine:write`, `:ask` | File access by agents outside `project/` | Sandbox only |
+
+The Herdr shell (D112) reads these strings from the permission report and applies
+`framework:machine:read|write` (start, stop, restart, logs) and `framework:shell`
+(terminals, coding agents) in its UI, the click being the `:ask` confirmation. That is
+display policy for actions that never reach the gateway, not enforcement.
 
 Open decisions before any enforcement: whether the check is a synchronous call to the
 provider or a cached permission report, how a `:ask` confirmation reaches the person,
