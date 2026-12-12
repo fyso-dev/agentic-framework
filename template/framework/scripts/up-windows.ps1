@@ -20,6 +20,10 @@ $pc = Join-Path $PSScriptRoot 'pc-windows.ps1'
 # works without them and they run again on the next start, so a failed hook is a warning, not a
 # failed start.
 function Connect-FysoExtensions {
+    if (Test-Path -LiteralPath 'project/omb-mcp.json') {
+        & node.exe (Join-Path $PSScriptRoot 'managed-mcp.cjs')
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Native MCP restore pending.' }
+    }
     & node.exe (Join-Path $PSScriptRoot 'connect-extensions.cjs')
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "An extension's connection step failed (see above). The services are running; it runs again on the next start. 'mise run doctor' to inspect."
@@ -32,6 +36,8 @@ try {
     if (Test-Path -LiteralPath $portFile) {
         try {
             & $pc status
+            & node.exe (Join-Path $PSScriptRoot 'mcp-config.cjs')
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Project MCP configuration needs attention.' }
             Connect-FysoExtensions
             return
         } catch {

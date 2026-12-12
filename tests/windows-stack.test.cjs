@@ -72,6 +72,12 @@ test('every core service and the gateway of the Windows stack restarts as it doe
   assert.equal(windows['prepare-caddy'].availability, undefined);
 });
 
+test('Windows routes the optional Composio credential only to OMB', async t => {
+  const stack = await renderStack(t, {FYSO_COMPOSIO_API_KEY:'fixture-app-key', COMPOSIO_API_KEY:'ambient'});
+  assert.equal(JSON.stringify(stack).includes('ambient'), false);
+  assert.deepEqual(Object.keys(stack).filter(id => stack[id].environment?.includes('COMPOSIO_API_KEY=fixture-app-key')), ['omb']);
+});
+
 test('Windows agent keeps the isolated profile and locates user-installed engines', async t => {
   const stack = await renderStack(t, {
     USERPROFILE: 'C:\\Users\\Test User', APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'D:\\Local',

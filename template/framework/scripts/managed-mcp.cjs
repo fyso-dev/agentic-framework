@@ -89,6 +89,7 @@ async function operate(op,name,input,env=process.env,request=fetch,command=execF
     if(op==='enable'&&(typeof input?.enabled!=='boolean'||Object.keys(input).some(key=>key!=='enabled')))throw new McpError('invalidInput');
     const saved=read(),prior=Object.hasOwn(saved.mcpServers,name)?saved.mcpServers[name]:undefined;
     const native=(await api('mcp/servers')).servers.find(server=>server.name===name);
+    if(native?.envKeys?.some(key=>/^FYSO_PROJECT_MCP_[0-9A-F]{64}$/.test(key)))throw new McpError('duplicateMcp',409);
     if(op==='create'&&native)throw new McpError('duplicateMcp',409);
     if(op!=='create'&&!prior) {
       await api(`mcp/servers/${name}`,op==='remove'?'DELETE':'PATCH',op==='remove'?undefined:{enabled:input.enabled});

@@ -1,8 +1,10 @@
 type Catalog={configured:boolean};
-type Accounts={configured:boolean;inventoryComplete?:boolean;services:Record<string,{connected:boolean;pending?:boolean;accounts?:{status:string}[]}>};
+type Accounts={configured:boolean;inventoryComplete?:boolean;credentialStore?:string;services:Record<string,{connected:boolean;pending?:boolean;accounts?:{status:string}[]}>};
 export function appConnectionState(catalog:Catalog|undefined,accounts:Accounts|undefined,slug:string) {
-  if(catalog?.configured===false || accounts?.configured===false)return 'needsSetup';
-  if(!catalog || !accounts)return 'unknownState';
+  if(accounts?.credentialStore==='unavailable')return 'unknownState';
+  if(accounts?.configured===false || (!accounts && catalog?.configured===false))return 'needsSetup';
+  if(!accounts)return 'unknownState';
+  if(catalog?.configured===false)return 'unknownState';
   const state=accounts.services[slug];
   if(state?.connected)return 'connected';
   if(state?.pending||state?.accounts?.some(account=>accountConnectionState(account.status)==='accountPending'))return 'pending';

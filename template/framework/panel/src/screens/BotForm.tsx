@@ -301,8 +301,8 @@ export function BotDetail({ bot, tab, runtime, observation }: { bot: Bot | null;
   const windowTip = activity ? t("detail.activity.window", { from: activity.from, to: activity.to }) : t("detail.activity.none");
 
   const connCount = (uses ? 1 : 0)
-    + mcp.rows.filter((r) => accessFor(scope, r.name) !== "none").length
-    + apps.slugs.filter((slug) => (appChanges[slug] ?? apps.level(slug)) !== "off").length;
+    + mcp.rows.filter((row) => row.capability.access !== "none").length
+    + apps.rows.filter((app) => (appChanges[app.slug] ?? app.capability.level) !== "off").length;
   const heading = bot ? bot.name : name.trim() || t("form.newTitle");
   const commit = s.botVersioning.data?.commit;
   const soulOver = bytes > SOUL_MAX_BYTES, soulWarn = bytes >= SOUL_WARN_BYTES;
