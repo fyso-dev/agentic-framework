@@ -21,7 +21,20 @@ async function main(env) {
     await page.locator('input[type=password]').fill(password);
     await page.locator('input[type=password]').press('Enter');
     await page.waitForURL(gateway + '/**');
-    await page.goto((env.FYSO_TEST_VITE === '1' ? host + '5173' : gateway) + '/?lang=es#/connectors');
+    const panel = env.FYSO_TEST_VITE === '1' ? host + '5173' : gateway;
+    await page.goto(panel + '/?lang=es#/');
+    // An iframe load event also fires for a blank page with a missing SDK.
+    for (const [route, file, control] of [
+      ['overview', 'index', '[role="tablist"] button'],
+      ['identity', 'identity', 'button'],
+    ]) {
+      await page.locator(`a[href="#/extensions/biz/${route}"]:visible`).first().click();
+      const frame = page.frameLocator(`iframe[src^="/extensions/biz/panel/${file}.html"]`);
+      await frame.locator('#root main h1').first().waitFor();
+      await frame.locator('#root main ' + control).first().waitFor();
+      console.log(route, 'rendered');
+    }
+    await page.goto(panel + '/?lang=es#/connectors');
     await page.locator('.connector-advanced summary').first().click();
     for (const [name, tool] of [['fyso','fyso_status'], ['fyso-biz','contexto']]) {
       const card = page.locator('#connector-mcp-' + name);
