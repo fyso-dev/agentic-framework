@@ -2,7 +2,7 @@
 
 The target is a generated Fyso project that runs on Windows, opens the authenticated panel in a Windows browser, and starts and stops its own processes from PowerShell. Each project has its own data, ports, credentials and supervisor. The Windows runtime runs Dagu and OpenMausBot without an OS sandbox. The current WSL installer is a separate delivery path.
 
-Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
+Windows 10 22H2 (build 19045) on x64, or Windows 11 or newer on x64 or ARM64, is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
 
 The [desktop app](../installer/desktop/README.md) uses these PowerShell scripts to generate and prepare new Windows environments. The desktop release workflow checks creation, the web login and the start and stop actions through the packaged app on Windows x64.
 

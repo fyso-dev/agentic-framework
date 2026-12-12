@@ -86,7 +86,8 @@ export function projectInfo(environment: Environment, files: ProjectFiles): Proj
   const domain = webDomain && webDomain !== "null" ? webDomain : `${slug}-${environment.port}.localhost`;
   let panelUrl = `http://panel.${domain}:${environment.port}`;
   try {
-    const recorded = JSON.parse(files.panelProject ?? "{}")?.urls?.panel;
+    const urls = JSON.parse(files.panelProject ?? "{}")?.urls;
+    const recorded = urls?.panel ?? (typeof urls?.dagu === "string" && /^https?:\/\/dagu\./.test(urls.dagu) ? urls.dagu.replace(/^(https?:\/\/)dagu\./, "$1panel.") : null);
     if (typeof recorded === "string" && /^https?:\/\//.test(recorded)) panelUrl = recorded;
   } catch {
     // An unreadable project.json keeps the derived URL.

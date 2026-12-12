@@ -139,10 +139,19 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     return runCurl(method, url, options);
   }
 
-  function runCurl(method, url, { body, follow = false, timeout = 15 } = {}) {
+  function runCurl(method, url, { body, follow = false, timeout = 15, headers = {} } = {}) {
     ensureDir(files.dir);
+    const headerEntries = Object.entries(headers);
+    if (headerEntries.some(([name, value]) => !/^[A-Za-z0-9-]+$/.test(name) || typeof value !== "string" || /[\r\n]/.test(value))) {
+      return Promise.resolve({ status: 0, body: "", url });
+    }
+    // curl's argv is visible to other local processes; send sensitive headers through a private,
+    // short-lived file instead. The panel claim request also disables redirects at its caller.
+    const headerFile = headerEntries.length ? join(files.dir, `.headers-${randomBytes(8).toString("hex")}`) : null;
+    if (headerFile) writeFileSync(headerFile, `${headerEntries.map(([name, value]) => `${name}: ${value}`).join("\n")}\n`, { mode: 0o600, flag: "wx" });
     const args = ["-sS", "--max-time", String(timeout), "-b", files.jar, ...(persist ? ["-c", files.jar] : []), "-o", "-",
       "-w", `${MARK}%{http_code} %{url_effective}`, "-H", "Accept: application/json"];
+    if (headerFile) args.push("--header", `@${headerFile}`);
     if (follow) args.push("-L", "--max-redirs", "5");
     if (body !== undefined || method === "POST") {
       args.push("--data-binary", "@-");
@@ -151,11 +160,16 @@ export function gateway({ home, id, panel, curl = "curl", remote = null, tunnel 
     if (!["GET", "POST"].includes(method)) args.push("-X", method);
     args.push("--", url);
     return new Promise((resolve) => {
+      const cleanup = () => { if (headerFile) { try { rmSync(headerFile, { force: true }); } catch {} } };
       const child = spawn(curl, args, { stdio: ["pipe", "pipe", "ignore"] });
       let out = "";
       child.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk; });
-      child.on("error", () => resolve({ status: 0, body: "", url }));
+      child.on("error", () => {
+        cleanup();
+        resolve({ status: 0, body: "", url });
+      });
       child.on("close", () => {
+        cleanup();
         try { if (existsSync(files.jar)) chmodSync(files.jar, 0o600); } catch {}
         const at = out.lastIndexOf(MARK);
         if (at < 0) return resolve({ status: 0, body: "", url });

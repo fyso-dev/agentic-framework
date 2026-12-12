@@ -388,6 +388,7 @@ function NativeBot({ row, version, importing, onImport }: { row: ReturnType<type
   const { t } = useTranslation();
   const canOpen = usePageAccess();
   const s = useStore();
+  const canReadConnectors = useCapability("action:connectors:read");
   const canStartImport = useCapability(`workflow:${DAGS.botArchitect}:run`);
   const canImport = canStartImport && (version === "native" || version === "snapshot");
   const { modelId } = splitModel(row.model);
@@ -408,6 +409,8 @@ function NativeBot({ row, version, importing, onImport }: { row: ReturnType<type
         {s.draft && <p className="note">{t("bots.importDraftHint")}</p>}
         {s.botVersioning.data?.projectDirty && <p className="note">{t("bots.importDirtyHint")}</p>}
         {importing.phase !== "never" && <div><ActionStatus action={importing} /><ActionError action={importing} /></div>}
+        {row.nativeId && row.name.trim().toLowerCase() !== "bot architect" && canOpen("connectors") && canReadConnectors && canStartImport &&
+          <a href={href.connectorsForBot(row.nativeId)} className="btn btn-soft" style={{ alignSelf: "flex-start" }}>{t("botConnectors.openNamed", { name: row.name })}</a>}
         {canImport && <button type="button" className="btn btn-pri" style={{ alignSelf: "flex-start" }} disabled={!!s.draft || !!s.botVersioning.data?.projectDirty || !s.draftReady || importing.phase === "running"} onClick={onImport} aria-label={t("bots.importNamed", { name: row.name })}>{t("bots.import")}</button>}
       </div>
     </section>

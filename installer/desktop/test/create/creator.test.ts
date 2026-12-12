@@ -286,6 +286,45 @@ test("an error of the app itself during an install never leaves the window runni
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = h.creator.view();
   assert.ok(view.kind === "form" && view.error?.kind === "failed");
+  assert.equal(view.error.cause, undefined, "any other failure keeps the generic message");
+  assert.match(await logText(h.data), /create failed during install \(stage preparing, phase prepare\): Error: spawn broke/);
+});
+
+const noSpace = (path?: string) => Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", errno: -28, syscall: "write", ...(path ? { path } : {}) });
+
+test("#239: a full disk while preparing the runtime is logged with its stage and Node's facts, and the form says which drive to free", async () => {
+  const h = await harness("done", {
+    prepareRuntime: async () => {
+      throw noSpace();
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = h.creator.view();
+  const runtimes = join(h.data, "runtimes");
+  assert.ok(view.kind === "form" && view.error?.kind === "failed");
+  assert.deepEqual(view.error.cause, { kind: "no-space", folder: runtimes });
+  const log = await logText(h.data);
+  assert.match(log, /create failed during runtime \(stage preparing, phase prepare\): Error: ENOSPC/);
+  assert.match(log, /code=ENOSPC; syscall=write/);
+  assert.ok(log.includes(`no space left while writing to ${runtimes}`), log);
+  assert.match(log, /free space: (\d+ bytes|unknown)/);
+  assert.equal(await readPending(h.data), null, "no pending record");
+  assert.deepEqual(await readdir(h.root).then((names) => names.includes("projects")), false, "no project folder");
+});
+
+test("#239: a full disk while starting the install names the project folder's parent", async () => {
+  const h = await harness("done", {
+    spawn: () => {
+      throw noSpace("/somewhere/file");
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = h.creator.view();
+  assert.ok(view.kind === "form" && view.error?.kind === "failed");
+  assert.deepEqual(view.error.cause, { kind: "no-space", folder: h.projects });
+  const log = await logText(h.data);
+  assert.match(log, /during install .*code=ENOSPC; syscall=write; path=\/somewhere\/file/);
+  assert.ok(log.includes(`no space left while writing to ${h.projects}`), log);
 });
 
 test("a workflow failure names the failed step and cannot be resumed", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {

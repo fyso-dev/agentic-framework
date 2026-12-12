@@ -3,3 +3,6 @@ node_modules/
 .DS_Store
 *.log
 __pycache__/
+
+/installer/herdr/mods/fyso/jsconfig.json
+/installer/herdr/mods/fyso/gpui-kit.d.ts

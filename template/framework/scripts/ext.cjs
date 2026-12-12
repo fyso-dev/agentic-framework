@@ -295,6 +295,7 @@ function remove(argv) {
   if (!stackRunning()) return;
   if (windows) reloadWindows({login});
   else if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
+  node(['framework/scripts/project-mcp.cjs'], {out: 2, check: false});
 }
 
 /**

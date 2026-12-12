@@ -186,3 +186,46 @@ test('the connection list gives Claude Desktop the address, client id and secret
   assert.equal(printed.status,0,printed.stderr);
   assert.match(printed.stdout,/OAuth Client ID: fyso-mcp/);assert.match(printed.stdout,new RegExp(`OAuth Client Secret: ${SECRET}`));
 });
+
+test('managed environment (D115): a local login token is refused at /mcp, the delegated credential still works',async t=>{
+  const auth=await login(t,'https://auth.demo.example.com',{'token-admin-0123456789':userinfo('admin','fyso-mcp')});
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-mcp-managed-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const source=path.join(root,'framework/scripts');
+  fs.cpSync(scripts,source,{recursive:true});
+  fs.copyFileSync(path.resolve(scripts,'../agent-context.md'),path.join(root,'framework/agent-context.md'));
+  fs.mkdirSync(path.join(root,'extensions/biz'),{recursive:true});
+  fs.writeFileSync(path.join(root,'extensions/biz/mcp-authorize'),'');
+  const port='48839', secret='d'.repeat(43);
+  const digest=require('node:crypto').createHash('sha256').update(secret).digest('hex');
+  const socketPath=`/tmp/fyso-ext-biz-${port}.sock`;
+  fs.rmSync(socketPath,{force:true});
+  const policy=http.createServer(async(req,res)=>{
+    const chunks=[];for await (const chunk of req) chunks.push(chunk);
+    const {principal}=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    res.writeHead(principal.kind!=='delegated'||!principal.digest||principal.digest===digest?204:403).end();
+  });
+  await new Promise((resolve,reject)=>policy.once('error',reject).listen(socketPath,resolve));
+  t.after(()=>policy.close());
+  const serve=async mode=>{
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-mcp-managed-data-'));
+    fs.mkdirSync(path.join(dir,'web-auth/runtime'),{recursive:true});
+    fs.writeFileSync(oauth.accessFile({FYSO_DATA:dir}),JSON.stringify({allow:'admin',block:'',policy:'deny'}));
+    const socket=path.join(dir,'mcp.sock');
+    const child=spawn(process.execPath,[path.join(source,'fyso-mcp.cjs'),'--http',socket],{env:{PATH:process.env.PATH,HOME:process.env.HOME,FYSO_DATA:dir,FYSO_PROJECT:'demo',FYSO_WEB_DOMAIN:'demo.example.com',FYSO_HTTP_PORT:port,
+      FYSO_WEB_SCHEME:'https',FYSO_AUTH_PORT:String(auth.port),FYSO_MCP_CLIENT_SECRET:SECRET,FYSO_AUTH_MODE:mode},stdio:['ignore','ignore','pipe']});
+    t.after(()=>{child.kill();fs.rmSync(dir,{recursive:true,force:true});});
+    await new Promise((resolve,reject)=>{child.stderr.once('data',resolve);child.once('exit',code=>reject(Error(`server exited ${code}`)));});
+    return (headers,urlPath='/mcp',method='POST')=>new Promise((resolve,reject)=>{
+      const req=http.request({socketPath:socket,path:urlPath,method,headers:{'Content-Type':'application/json',...headers}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+      req.on('error',reject);req.end(method==='POST'?JSON.stringify(init):undefined);
+    });
+  };
+  const local=await serve('local');
+  assert.equal(await local(bearer('token-admin-0123456789')),200,'the local login is the authority');
+  const managed=await serve('managed');
+  assert.equal(await managed(bearer('token-admin-0123456789')),401,'a local token is not a managed identity');
+  assert.equal(await managed({},'/.well-known/oauth-protected-resource/mcp','GET'),404);
+  assert.equal(await managed({},'/.well-known/oauth-authorization-server','GET'),404);
+  assert.equal(await managed(bearer(`fyso-ext-biz.${secret}`)),200,'the delegated credential keeps working');
+});

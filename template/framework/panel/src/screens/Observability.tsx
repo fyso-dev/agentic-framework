@@ -5,6 +5,7 @@ import { DAGS } from "../api/types";
 import { ActionButton, ActionStatus } from "../components/Action";
 import { External, RelTime } from "../components/ui";
 import { UsageChart, type ChartSeries } from "../components/UsageChart";
+import { accountGroups, alertKey, uncoveredSubscription, type Level } from "../lib/accounts";
 import { useNow, useTimeFormat } from "../lib/time";
 import { useDaguAction } from "../lib/useDaguAction";
 import { useStore } from "../store";
@@ -96,12 +97,25 @@ export function Observability() {
   const traces = (data?.traces ?? []).filter(r => (!bot || r.bots.some(b => b.name === bot)) && r.startedAt >= firstDay);
   const partial = data && (data.warnings.length > 0 || Object.values(data.sources).some(s => !["ok", "empty"].includes(s)));
   const engineLabel = (id: string | null | undefined) => !id || id === "unknown" ? t("observ.unknown") : id;
+  const pool = useMemo(() => data?.accounts?.length ? accountGroups(data.accounts, data.usage.byAccount, data.alerts) : [], [data]);
+  // With an account pool the accounts block replaces the plain windows; engines outside the pool keep them.
+  const plainWindows = useMemo(() => data?.accounts?.length ? uncoveredSubscription(data.subscription ?? [], data.accounts) : data?.subscription ?? [], [data]);
   const accounts = useMemo(() => {
     const by = new Map<string, SubscriptionWindow[]>();
-    for (const w of data?.subscription ?? []) by.set(w.instanceId, [...(by.get(w.instanceId) ?? []), w]);
+    for (const w of plainWindows) by.set(w.instanceId, [...(by.get(w.instanceId) ?? []), w]);
     const all = [...by.entries()];
     return {known:all.filter(([, w]) => w.some(x => x.usedPercent != null)), unknown:all.filter(([, w]) => w.every(x => x.usedPercent == null))};
-  }, [data]);
+  }, [plainWindows]);
+  const percent = (v: number) => new Intl.NumberFormat(lang, {style:"percent", maximumFractionDigits:0}).format(v / 100);
+  const usd2 = (v: number | null | undefined) => v == null ? t("observ.unknown") : new Intl.NumberFormat(lang, {style:"currency", currency:"USD", minimumFractionDigits:2, maximumFractionDigits:2}).format(v);
+  const statusPill = {active:"pill-ok", backup:"pill-unk", overCap:"pill-down", signedOut:"pill-warn", unknown:"pill-unk"} as const;
+  /** A window or budget meter; the cap is a vertical mark and is always written out too (never colour alone). */
+  const capMeter = (label: string, used: number | null, cap: number | null, level: Level, max = 100, text?: string) =>
+    <div className="plan-meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={used ?? undefined} aria-valuetext={text}
+      data-level={level === "over" ? "down" : level}>
+      <span style={{width:`${Math.max(0, Math.min(100, (used ?? 0) / max * 100))}%`}} />
+      {cap != null && cap > 0 && cap < max && <i className="plan-cap" style={{left:`${cap / max * 100}%`}} aria-hidden="true" />}
+    </div>;
   const unique = (values: string[]) => [...new Set(values)].sort();
   return <main className="page page-wide">
     <div className="page-head">
@@ -122,7 +136,58 @@ export function Observability() {
       </div>
       {partial && <div className="banner banner-down" role="alert">{t("observ.partial")} {data.warnings.map(w => t(`observ.warning.${w}`)).join(" · ")}</div>}
 
-      <section className="observ-section" aria-labelledby="observ-plan">
+      {pool.length > 0 && <section className="observ-section" aria-labelledby="observ-accounts">
+        <h2 className="section-title" id="observ-accounts">{t("observ.accounts.title")}</h2>
+        <div className="card plan-usage">
+          <p className="mute">{t("observ.accounts.note")}</p>
+          {pool.map(group => {
+            const engineName = engineLabel(group.engine);
+            return <div key={group.engine ?? ""} className="pool-engine">
+              <h3 className="pool-engine-head"><span className="plan-engine">{engineName}</span>{group.allOverCap && <span className="pill pill-down">{t("observ.accounts.allOverCap")}</span>}</h3>
+              {group.allOverCap && <p className="pool-warning pool-alert" role="status">{t("observ.accounts.allOverCapNote", {engine:engineName})}</p>}
+              <ol className="pool-list" aria-label={t("observ.accounts.listLabel", {engine:engineName})}>
+                {group.accounts.map(a => {
+                  const u = a.usage;
+                  return <li key={a.id} className="plan-account pool-account" data-status={a.status}>
+                    <div className="pool-account-head">
+                      <strong className="mono pool-id">{a.id}</strong>
+                      <span className={`pill ${statusPill[a.status] ?? "pill-unk"}`}>{t(`observ.accounts.status.${a.status}`)}</span>
+                      {a.origin && <span className={`pill ${a.origin === "biz" ? "pill-accent" : "pill-outline"}`} title={t("observ.accounts.originLabel")}>{t(`observ.accounts.origin.${a.origin}`)}</span>}
+                      {a.kind && <span className="pill pill-outline" title={t("observ.accounts.kindLabel")}>{t(`observ.accounts.kind.${a.kind}`)}</span>}
+                      <span className="mute pool-priority">{a.priority == null ? t("observ.accounts.noPriority") : t("observ.accounts.priority", {value:number(a.priority)})}</span>
+                    </div>
+                    {(a.windows.length > 0 || a.budget) && <div className="pool-meters">
+                      {a.windows.map(w => {
+                        const usedText = w.used == null ? t("observ.unknown") : percent(w.used);
+                        const capText = w.cap == null ? t("observ.accounts.noCap") : t("observ.accounts.cap", {value:percent(w.cap)});
+                        return <div key={w.name} className="plan-window">
+                          <div className="plan-window-head"><span>{t(`observ.plan.${w.name}`)}</span><span><strong className={w.level === "over" ? "pool-over" : ""}>{usedText}</strong> <span className="mute">· {capText}</span></span></div>
+                          {capMeter(t(`observ.plan.${w.name}`), w.used, w.cap, w.level, 100, `${usedText} · ${capText}`)}
+                          <div className="plan-window-foot mute">{w.resetsAt ? <span title={f.exact(w.resetsAt)}>{t("observ.plan.resets", {when:f.relative(w.resetsAt, now)})}</span> : <span>{t("observ.plan.noReset")}</span>}</div>
+                        </div>;
+                      })}
+                      {a.budget && (() => {
+                        const b = a.budget;
+                        const text = b.cap == null ? usd2(b.used) : t("observ.accounts.budgetOf", {value:usd2(b.used), limit:usd2(b.cap)});
+                        return <div className="plan-window">
+                          <div className="plan-window-head"><span>{t("observ.accounts.budget")}</span><strong className={b.level === "over" ? "pool-over" : ""}>{text}</strong></div>
+                          {b.cap != null ? capMeter(t("observ.accounts.budget"), b.used, null, b.level, b.cap, text) : <p className="pool-warning">{t("observ.accounts.noBudget")}</p>}
+                        </div>;
+                      })()}
+                    </div>}
+                    <div className="plan-window-foot mute">
+                      <span>{u ? t("observ.accounts.month", {turns:number(u.turns), tokens:number(sum([u.input, u.output])), usd:usd2(sum(usdKeys.map(k => u[k])))}) : t("observ.accounts.monthNone")}</span>
+                      {a.resetsAt && <span title={f.exact(a.resetsAt)}>{t("observ.accounts.nextReset", {when:f.relative(a.resetsAt, now)})}</span>}
+                    </div>
+                  </li>;
+                })}
+              </ol>
+            </div>;
+          })}
+        </div>
+      </section>}
+
+      {(!pool.length || plainWindows.length > 0) && <section className="observ-section" aria-labelledby="observ-plan">
         <h2 className="section-title" id="observ-plan">{t("observ.plan.title")}</h2>
         <div className="card plan-usage">
           <p className="mute">{t("observ.plan.note")}</p>
@@ -148,7 +213,7 @@ export function Observability() {
           {accounts.unknown.length > 0 && <p className="mute">{t("observ.plan.unknownAccounts", {engines:accounts.unknown.map(([id, w]) => w[0].engine && w[0].engine !== id ? `${engineLabel(w[0].engine)} (${id})` : engineLabel(id)).join(", ")})}</p>}
           {(accounts.known.length > 0 || accounts.unknown.length > 0) && <p className="mute">{t("observ.plan.unknownNote")}</p>}
         </div>
-      </section>
+      </section>}
 
       <div className="observ-filters">
         <label>{t("observ.period")} <select className="select" value={period} onChange={e => setPeriod(e.target.value as Period)}>{(["month", "week", "today"] as const).map(p => <option key={p} value={p}>{t(`observ.periods.${p}`)}</option>)}</select></label>
@@ -190,7 +255,7 @@ export function Observability() {
       </tbody></table>{!traces.length && <p className="observ-empty">{t("observ.empty")}</p>}</div></section>
 
       <section className="observ-section"><h2 className="section-title">{t("observ.alerts")}</h2><div className="card">
-        {!data.alerts.length ? <p className="observ-empty">{t("observ.noAlerts")}</p> : <ul className="list">{data.alerts.map((a,i)=><li key={i} className="row"><span className="grow">{t(`observ.alert.${a.kind}`, {value:number(a.value), limit:number(a.limit), engine:engineLabel(a.engine), window:a.window ? t(`observ.plan.${a.window}`) : ""})}</span>{a.dag && <External href={dagUrl(a.dag)}>{t("common.logs")}</External>}{a.traceId && <External href={traceUrl(a.traceId)}>{t("observ.details")}</External>}</li>)}</ul>}
+        {!data.alerts.length ? <p className="observ-empty">{t("observ.noAlerts")}</p> : <ul className="list">{data.alerts.map((a,i)=><li key={i} className="row"><span className="grow">{t(`observ.alert.${alertKey(a)}`, {value:a.kind === "accountApiBudget" ? usd2(a.value) : number(a.value), limit:a.kind === "accountApiBudget" ? usd2(a.limit) : number(a.limit), engine:engineLabel(a.engine), account:a.account ?? "", window:a.window ? t(`observ.plan.${a.window}`) : ""})}</span>{a.dag && <External href={dagUrl(a.dag)}>{t("common.logs")}</External>}{a.traceId && <External href={traceUrl(a.traceId)}>{t("observ.details")}</External>}</li>)}</ul>}
       </div><p className="mute">{t("observ.alertNote")}</p></section>
     </>}
   </main>;

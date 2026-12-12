@@ -21,6 +21,11 @@ function hooks({root = process.cwd(), windows = process.platform === 'win32'} = 
 }
 
 async function main() {
+  try {
+    await require('./project-mcp.cjs').reconcile();
+  } catch {
+    console.error('Project MCP registration pending. Run mise run up to retry.');
+  }
   for (const [id, program, file] of hooks()) {
     if (!program) {
       console.log(`${id}: its connection hook needs Bash, which native Windows does not have; skipped`);

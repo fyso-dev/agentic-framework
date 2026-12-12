@@ -25,6 +25,9 @@ async function run() {
         if(!entry.skills.length)delete entry.skills;
       }
     }
+    // Bots routed to accounts run on OMB-generated instances: version the engine instead.
+    const accounts=require('./accounts-sync.cjs');
+    accounts.portableTeam(team,accounts.readInstanceMap(env.FYSO_DATA));
     const target=env.FYSO_BOT_EXPORT_DIR||'state/bots';fs.mkdirSync(target,{recursive:true});
     const selected=path.join(tmp,'selected-skills');fs.mkdirSync(selected);
     for(const bot of team.bots||[])for(const skill of bot.skills||[]) {

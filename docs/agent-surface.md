@@ -7,6 +7,16 @@ Two separate things, both available to any MCP client opened in a project (Claud
 
 Both come from the project's generated `.mcp.json` (sources: `framework/mcp.json`, contract in [extensions-contract.md §4](extensions-contract.md#4-mcpjson-is-generated)).
 
+### Project connectors in OpenMausBot
+
+The panel shares one catalog across `#/connectors` and the agent editor. A connector identifies a server or app, a connection represents its live status or account, and a capability is what a particular agent can use. Composio accounts and grants stay in OpenMausBot. Workflow actions continue to use the [Composio adapter](../template/framework/docs/composio.md).
+
+On startup and live extension changes, `project-mcp.cjs` checks the local OpenMausBot environment ID and registers missing project launchers through the native API. It accepts the framework's `fyso` declaration and standard extension Node launchers such as `fyso-biz`. Other definitions keep their original delivery path. Each launch uses an absolute mise executable, the project working directory and explicit mise paths for engines that clear the environment. The registration contains no token or key material. Strict confinement uses the project key.
+
+- Check the connector in the panel, then check the agent's tool selection. A successful server test can coexist with a cached agent startup failure.
+- After fixing the cause, run `mise run up` even when services are running. It requests a new native check for failed, enabled project registrations. Healthy registrations incur no extra tool calls. Disabled servers and independently configured launchers are preserved. Removing an extension removes its unchanged, enabled registration.
+- Check the full path on a disposable local project with Biz connected. Run `node tests/project-connectors-browser.cjs` from this repository with Playwright available, `FYSO_TEST_CONNECTORS=1`, `FYSO_WEB_DOMAIN`, `FYSO_HTTP_PORT` and web login credentials supplied privately via `FYSO_TEST_WEB_USER` and `FYSO_TEST_WEB_PASSWORD`. Use `FYSO_TEST_VITE=1` for live development. The check uses the gateway login and verifies both tool catalogs without sending a message.
+
 ## 1. `fyso` MCP server
 
 `framework/scripts/fyso-mcp.cjs`, MCP over **stdio**, no dependencies, started as `mise exec -- node framework/scripts/fyso-mcp.cjs --no-dagu` from the project root (mise loads the ports and the decrypted login). No port, no process in the stack.
@@ -38,6 +48,8 @@ Both come from the project's generated `.mcp.json` (sources: `framework/mcp.json
 | `fyso_observability` | conversations, execution, AI consumption | `fyso-observability` |
 
 **Not exposed, on purpose** (terminal tasks for a person): secret values (`mise run secrets`), removing extensions (`mise run ext:remove`), starting/stopping the stack (`mise run up/down`), web login users, engine logins and application OAuth. The server's `instructions` tell agents to plan before applying bots and never to ask for secret values.
+
+**Pinned apps (`fyso-app-pins`, #206).** The panel menu's pinned apps are one ordered list per project in `project/panel-menu.json` ([contract](panel-contract.md#fyso-app-pins--apps-pinned-to-the-menu)). There is no `fyso` MCP tool for them: an agent reads the file with `fyso_file_read`, and the list is a menu preference, not a capability. Permissions: reading is the read-only gateway route `GET /config/panel-menu.json`, open to anyone who can open the panel (each person only sees the pins of apps they may open, `app:<id>`); changing it runs the system workflow `fyso-app-pins` (param `PINS_B64`, save only), which needs `workflow:fyso-app-pins:run`. A policy extension's `authorize.caddy` refuses the run for anyone else, as for every workflow; a workflow scope reaches it only by granting it by name (none does by default).
 
 **Problem feedback (D75).** `fyso_feedback` accepts a title, description and optional component and creates a separate UUID-named page in `project/wiki/feedback/` through Dagu's native wiki operation. It returns the page path after Dagu confirms the write. This records feedback for human review; it does not send a notification or create an external issue. Agents must omit secrets and personal data. Dagu must be reachable. New default bots with explicit allow-lists include `mcp:fyso:fyso_feedback`; existing project-owned bot configurations are preserved and need that selector added explicitly if they do not already allow `mcp:fyso:*`.
 

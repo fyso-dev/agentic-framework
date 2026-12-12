@@ -31,6 +31,12 @@ test("the panel URL the project recorded wins; a broken record is ignored", () =
   assert.equal(projectInfo(env, { answers: answers(), panelProject: notWeb }).panelUrl, "http://panel.desk-8400.localhost:8400");
 });
 
+test("legacy gateway metadata supplies the panel host and port", () => {
+  const env = localEnvironment("a", "/srv/desk", 8430);
+  const panelProject = JSON.stringify({ urls: { dagu: "http://dagu.localhost:8430", omb: "http://omb.localhost:8430" } });
+  assert.equal(projectInfo(env, { answers: answers(), panelProject }).panelUrl, "http://panel.localhost:8430");
+});
+
 test("a project without answers falls back to its folder name for the socket", () => {
   const info = projectInfo(localEnvironment("a", "/srv/other", 8420), { answers: null, panelProject: null });
   assert.equal(info.socket, "/tmp/fyso-other-8420.sock");

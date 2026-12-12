@@ -51,7 +51,7 @@ async function checkSelection(tools,env,bot,request) {
     const match=/^mcp:([^:]+):/.exec(selector);if(!match)continue;
     const server=known.get(match[1]);
     if(!server)throw Error(`unknown MCP server: ${match[1]}; connect it in this project first`);
-    if(server.enabled===false && server.sources.every(source=>['omb','project/omb-mcp.json'].includes(source)))throw Error(`MCP server is disabled: ${match[1]}`);
+    if(server.enabled===false)throw Error(`MCP server is disabled: ${match[1]}`);
     if(bot?.mcpServers && !bot.mcpServers.includes(match[1]) && server.sources.includes('omb'))throw Error(`native bot access excludes ${match[1]}; enable it in OpenMausBot first`);
   }
   return catalog.revision;

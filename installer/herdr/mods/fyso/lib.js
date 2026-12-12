@@ -726,6 +726,189 @@ export function redactText(value) {
   return shared ? shared.redactor([]).text(value) : null;
 }
 
+// ---- sub-agents of the focused agent (docs/herdr-shell.md#sub-agents-in-the-parents-layout) ----
+
+/** The layout node that shows the focused agent's sub-agents. */
+export const SUBAGENTS_NODE = "subagents";
+/** Last screen lines shown per sub-agent. */
+export const SUBAGENT_LINES = 8;
+
+/** The terminal the person is looking at: a `terminal.show` replacement, else the focused terminal. */
+export function subagentParent(focus) {
+  return focus?.shown ?? focus?.terminal ?? null;
+}
+
+/** `vps/t7` -> "vps"; a terminal of this computer has a bare address and no machine. */
+export function terminalMachine(address) {
+  const at = String(address ?? "").lastIndexOf("/");
+  return at > 0 ? String(address).slice(0, at) : null;
+}
+
+function childOf(t, state = t.state === "finished" ? "finished" : "live") {
+  return {
+    address: t.address,
+    name: t.name || t.template || t.program?.name || t.address,
+    machine: terminalMachine(t.address),
+    state,
+    status: state === "live" ? (t.status ?? null) : null,
+    exitCode: Number.isInteger(t.exit_code) ? t.exit_code : null,
+  };
+}
+
+/**
+ * Direct children of `parent` as Herdr's `terminals()` reports them (`parent` field, machine-qualified
+ * for other machines), in Herdr's order. `gone` holds children seen before and no longer listed, as
+ * `hc get` answered for them: finished ones stay (with their exit code), removed ones do not show.
+ */
+export function subagentsOf(terminals, parent, gone = new Map()) {
+  if (!parent) return [];
+  const listed = (terminals ?? []).filter((t) => t && t.address && t.address !== parent && t.parent === parent);
+  const out = listed.map((t) => childOf(t));
+  const seen = new Set(out.map((c) => c.address));
+  for (const [address, entry] of gone) {
+    if (seen.has(address) || entry?.parent !== parent || entry.state !== "finished") continue;
+    out.push({ ...entry.child, state: "finished", status: null, exitCode: entry.exitCode ?? entry.child.exitCode ?? null });
+  }
+  return out;
+}
+
+/** What `hc get <t> --json` says about a child that left `terminals()`: finished, removed or unknown. */
+export function goneState(result) {
+  if (!result) return { state: "unknown" };
+  const data = json(result.stdout);
+  if (result.code === 0 && data?.state) {
+    return { state: data.state === "finished" ? "finished" : "live", exitCode: Number.isInteger(data.exit_code) ? data.exit_code : null };
+  }
+  const error = json(result.stderr)?.error ?? json(result.stdout)?.error;
+  return result.code === 3 || error?.kind === "not_found" ? { state: "removed" } : { state: "unknown" };
+}
+
+/** The state word a sub-agent shows (each has a `subagents.state.<word>` string). */
+export function subagentState(child) {
+  if (child.state === "removed") return "removed";
+  if (child.state === "finished") return child.exitCode && child.exitCode !== 0 ? "failed" : "finished";
+  return ["working", "blocked", "done", "idle", "error"].includes(child.status) ? child.status : "running";
+}
+
+/**
+ * The last screen lines of `hc read <t> --json` (`{text, complete, how}`; plain text from older cores),
+ * redacted like logs. `removed` when the core no longer knows the terminal.
+ */
+export function readLines(result, count = SUBAGENT_LINES) {
+  if (!result) return { error: "unreadable" };
+  if (result.code !== 0) return goneState(result).state === "removed" ? { error: "removed" } : { error: "unreadable" };
+  const data = json(result.stdout);
+  const text = typeof data?.text === "string" ? data.text : String(result.stdout ?? "");
+  const redacted = redactText(text);
+  if (redacted === null) return { error: "unreadable" };
+  const lines = redacted.split("\n").map((line) => line.replace(/\s+$/, ""));
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  return { lines: lines.slice(-count) };
+}
+
+/** A read's cache key: the parent is part of it, so one parent's reads never show under another. */
+export function readKey(parent, address) {
+  return `${parent}\n${address}`;
+}
+
+/** The layout node with this id, or null (an older installed layout has no sub-agents block). */
+export function layoutNode(tree, id) {
+  if (!tree || typeof tree !== "object") return null;
+  if (tree.id === id) return tree;
+  for (const child of tree.children ?? []) {
+    const found = layoutNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * The layout command that makes the sub-agents block match `want` (shown when the focused agent
+ * has children), or null. A request is not repeated for `retryMs` while Herdr applies it.
+ */
+export function visibilityCommand(node, want, last, now, retryMs = 3000) {
+  if (!node) return null;
+  const shown = !node.hidden;
+  if (shown === want) return null;
+  if (last && last.want === want && now - last.at < retryMs) return null;
+  return want ? "layout.show" : "layout.hide";
+}
+
+/** A fresh record of the shown sub-agents: the parent they belong to and what was read for it. */
+export function subagentRecord() {
+  return { parent: null, generation: 0, round: 0, seen: new Map(), gone: new Map(), reads: new Map(), served: new Map() };
+}
+
+/** Follows the focused parent. A new parent starts from nothing (true), so nothing of another one shows. */
+export function followParent(record, parent) {
+  if (parent === record.parent) return false;
+  Object.assign(record, { parent, generation: record.generation + 1, round: 0, seen: new Map(), gone: new Map(), reads: new Map(), served: new Map() });
+  return true;
+}
+
+/**
+ * The children the view shows now for `parent` (removed ones drop out; another parent's memory is ignored).
+ * Each child shown for the record's own parent is registered as seen, so a child that finishes and leaves
+ * `terminals()` before the next read round is still asked about (`hc get`) and keeps its final card.
+ */
+export function shownSubagents(record, terminals, parent) {
+  const own = record.parent === parent;
+  const shown = subagentsOf(terminals, parent, own ? record.gone : new Map())
+    .filter((c) => !(own && record.gone.get(c.address)?.state === "removed"));
+  if (own) for (const child of shown) if (!record.seen.has(child.address)) record.seen.set(child.address, child);
+  return shown;
+}
+
+/** Up to `max` of `items`, least recently served first (never served before all), Herdr's order on ties; marks them served. */
+function leastServed(record, items, max, key = (x) => x) {
+  const last = (x) => record.served.get(key(x)) ?? -1;
+  const picked = items.map((x, i) => [x, i]).sort((a, b) => last(a[0]) - last(b[0]) || a[1] - b[1]).slice(0, max).map(([x]) => x);
+  for (const x of picked) record.served.set(key(x), record.round);
+  return picked;
+}
+
+/**
+ * One read round for `parent` with Herdr's `hc(args)` (main.js gives each call a short timeout, so a stalled
+ * machine answers "unreadable" instead of holding the round or a parent switch): children that left
+ * `terminals()` are asked about (`hc get`: finished stays, removed goes; a finished card keeps being asked
+ * about, within the same bound, so an `hc rm` after its last read removes it), live ones are read
+ * (`hc read --json`, the screen only, which sends no input), a finished one once more for its last screen.
+ * Calls use the machine-qualified address, run in parallel and are bounded to `max` per kind, least recently
+ * served first, so every child gets its turn. A failed read keeps the last good screen; a finished child is
+ * then read again later. Answers that arrive after the focus moved to another parent (or a newer round
+ * started) are dropped and false is returned.
+ */
+export async function readRound(record, parent, generation, listed, hcCall, max = 8) {
+  const stale = () => record.generation !== generation || record.parent !== parent;
+  record.round += 1;
+  const current = new Set((listed ?? []).filter((t) => t?.parent === parent).map((t) => t.address));
+  const missing = leastServed(record, [...record.seen].filter(([address]) => !current.has(address) && record.gone.get(address)?.state !== "removed"),
+    max, ([address]) => `get\n${address}`);
+  const answers = await Promise.all(missing.map(([address, child]) =>
+    hcCall(["get", address, "--json"]).then((result) => [address, child, goneState(result)], () => [address, child, goneState(null)])));
+  if (stale()) return false;
+  for (const [address, child, answer] of answers) {
+    // Unknown (an unreachable machine): asked again in a later round.
+    if (answer.state === "finished" || answer.state === "removed") record.gone.set(address, { parent, child, ...answer });
+  }
+  const children = subagentsOf(listed, parent, record.gone);
+  for (const child of children) record.seen.set(child.address, child);
+  const due = leastServed(record, children.filter((c) => c.state === "live" || !record.reads.get(readKey(parent, c.address))?.final),
+    max, (c) => c.address);
+  const results = await Promise.all(due.map((c) =>
+    hcCall(["read", c.address, "--json"]).then((result) => [c, result], () => [c, null])));
+  if (stale()) return false;
+  for (const [child, result] of results) {
+    const read = readLines(result);
+    const key = readKey(parent, child.address);
+    if (read.error === "removed") record.gone.set(child.address, { parent, child, state: "removed" });
+    const previous = record.reads.get(key)?.lines;
+    const kept = read.error === "unreadable" && previous ? { lines: previous } : read;
+    record.reads.set(key, { ...kept, final: child.state !== "live" && !read.error });
+  }
+  return true;
+}
+
 /** Original OMB client inside a real native web pane. Only public identity is persisted. */
 export function botWebPane(project, botId, threadId = null) {
   if (typeof botId !== "string" || !botId || /[\/\x00-\x1f\x7f]/.test(botId)) return null;

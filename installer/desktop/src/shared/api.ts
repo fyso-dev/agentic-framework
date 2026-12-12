@@ -89,7 +89,10 @@ export type CreateError =
   | { readonly kind: "resources" }
   /** The Fyso Business sign-in or choice was no longer there when the form was sent. */
   | { readonly kind: "biz-expired" }
-  | { readonly kind: "failed"; readonly message: string | null; readonly log: string };
+  | { readonly kind: "failed"; readonly message: string | null; readonly log: string; readonly cause?: FailureCause };
+
+/** Why a failed create failed, when the app can tell: the disk of `folder` was full (ENOSPC). */
+export type FailureCause = { readonly kind: "no-space"; readonly folder: string };
 
 /**
  * Why "Que lo arregle <engine>" (D109) is not offered: still looking, the engine's own state

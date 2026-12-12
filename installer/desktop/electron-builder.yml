@@ -11,7 +11,7 @@ executableName: fyso
 # FYSO_DESKTOP_VERSION). Nothing is uploaded from a build (`--publish never`): this only names
 # the feed the installed app reads its updates from (app-update.yml in the package; D105), and
 # makes the build write the feed files (latest.yml, latest-mac.yml, latest-linux.yml) that the
-# release workflow publishes next to the packages. Builds before D110 read `desktop-preview`;
+# release workflow publishes next to the packages. Builds before D115 read `desktop-preview`;
 # the publish script mirrors the same files there until those installs have moved.
 publish:
   provider: generic
