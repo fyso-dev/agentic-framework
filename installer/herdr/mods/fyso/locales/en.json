@@ -198,6 +198,7 @@
   "signin.failed": "The sign-in was cancelled or timed out. Try again.",
   "signin.refused": "The environment's web login refused the stored password.",
   "signin.noPassword": "This environment has no stored password for its web login.",
+  "signin.logoutFailed": "The previous session could not be ended, so the browser did not open. Try again.",
   "access.noAccessTitle": "Your access does not include this environment",
   "access.noAccessBody": "Your administrator sets it in Fyso Business from your departments. Ask whoever manages yours.",
   "access.revokedTitle": "Your access was revoked",

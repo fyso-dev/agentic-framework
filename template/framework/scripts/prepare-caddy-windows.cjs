@@ -50,7 +50,7 @@ async function prepare(env = process.env) {
   delete settings.FYSO_ADMIN_USER;
   Object.assign(settings, {
     FYSO_ROOT: root, FYSO_DATA: data, FYSO_PANEL_ROOT: `${root}/framework/${panel}`,
-    FYSO_WEB_SCHEME: scheme, FYSO_WEB_PORT_SUFFIX: portSuffix ? `:${portSuffix}` : '',
+    FYSO_WEB_SCHEME: scheme, FYSO_AUTH_MODE: web.authMode(env), FYSO_WEB_PORT_SUFFIX: portSuffix ? `:${portSuffix}` : '',
     FYSO_AUTH_UPSTREAM: env.FYSO_AUTH_UPSTREAM || `127.0.0.1:${env.FYSO_AUTH_PORT}`,
     FYSO_MCP_NETWORK: 'tcp',
     // Extension private APIs over authenticated loopback (framework/caddy/ext-tcp.caddy).

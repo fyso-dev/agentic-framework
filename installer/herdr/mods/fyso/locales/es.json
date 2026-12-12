@@ -198,6 +198,7 @@
   "signin.failed": "Se canceló o venció el inicio de sesión. Vuelve a intentarlo.",
   "signin.refused": "El acceso web del entorno rechazó la contraseña guardada.",
   "signin.noPassword": "Este entorno no tiene una contraseña guardada para el acceso web.",
+  "signin.logoutFailed": "No se pudo cerrar la sesión anterior, así que no se abrió el navegador. Vuelve a intentarlo.",
   "access.noAccessTitle": "Tu acceso no incluye este entorno",
   "access.noAccessBody": "Lo define tu administrador en Fyso Business según tus departamentos. Pídele acceso a quien administra el tuyo.",
   "access.revokedTitle": "Tu acceso fue revocado",

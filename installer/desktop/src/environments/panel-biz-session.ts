@@ -24,7 +24,9 @@ export type BizPanelSession =
   /** The extension answered something unexpected, or the callback refused the code. */
   | "failed"
   /** The panel did not answer. */
-  | "unreachable";
+  | "unreachable"
+  /** A new sign-in needed the previous session ended, and the extension did not confirm it: nothing started. */
+  | "logout-failed";
 
 export type LoopbackListener = {
   readonly redirectUri: string;
@@ -43,6 +45,45 @@ export type BizSessionDeps = {
 };
 
 const ok = (status: number) => status >= 200 && status < 300;
+
+/** A cookie the panel origin receives, as the window's session lists it (Electron's, or a curl jar line). */
+export type PanelCookie = {
+  readonly name: string;
+  readonly value: string;
+  readonly path?: string;
+  readonly hostOnly?: boolean;
+  readonly domain?: string;
+};
+
+/**
+ * The extension's panel session cookie among those the panel origin receives: host-only on the
+ * panel (`__Host-` over https). A managed environment's session (D115) covers every host of the
+ * environment, so OpenMausBot gets it too: a cookie for the environment's domain (`__Secure-` over
+ * https) counts as well.
+ */
+export function bizSessionCookie(cookies: readonly PanelCookie[], panelUrl: string, managed: boolean): string | undefined {
+  const panel = new URL(panelUrl);
+  const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
+  const names = managed ? [name, name.replace(/^__Host-/, "__Secure-")] : [name];
+  const domain = panel.hostname.slice("panel.".length);
+  return cookies.find((cookie) => names.includes(cookie.name) && cookie.path === "/"
+    && (cookie.hostOnly || (managed && cookie.domain?.replace(/^\./, "") === domain)))?.value;
+}
+
+/**
+ * The `finishCallback` of BizSessionDeps for a client that lists its cookies: completes the
+ * extension's callback in the panel session and checks that it replaced the session cookie.
+ * Shared by the desktop panel window and the Herdr shell's cookie jar.
+ */
+export async function finishBizCallback(
+  url: string, panelUrl: string, managed: boolean,
+  deps: { readonly cookies: () => Promise<readonly PanelCookie[]>; readonly get: (url: string) => Promise<number> },
+): Promise<{ readonly status: number; readonly cookieChanged: boolean }> {
+  const before = bizSessionCookie(await deps.cookies(), panelUrl, managed);
+  const status = await deps.get(url);
+  const after = ok(status) ? bizSessionCookie(await deps.cookies(), panelUrl, managed) : undefined;
+  return { status, cookieChanged: Boolean(after && after !== before) };
+}
 
 /** The profile sign-in form targets this route on the panel's own origin. */
 export function isBizProfileLogin(url: string, panelUrl: string): boolean {
@@ -113,8 +154,20 @@ export async function bizPanelSession(
   if (!status || status.status === 0) return "unreachable";
   // 404: no Biz-managed access here (the extension answers the status route only with it).
   if (!ok(status.status)) return status.status === 404 ? "unsupported" : "failed";
-  if (!reauthorize) {
-    if (connected(status)) return "already";
+  if (connected(status)) {
+    // A session whose consent Biz asks to renew is not a session: it needs a new authorization.
+    const access = await deps.request(`${origin}/api/panel-access`, "GET").catch(() => null);
+    const renew = !!access && ok(access.status) && json(access.body)?.reauthorizeRequired === true;
+    if (!reauthorize && !renew) return "already";
+    // A new sign-in never keeps the previous identity: the callback refuses another subject while
+    // the old session is there, and a denied account must not outlive the switch (D115). Only a
+    // confirmed logout lets the new sign-in start: otherwise no browser opens and the person retries.
+    const logout = await deps.request(`${origin}/api/ext/biz/profile/logout`, "POST").catch(() => null);
+    // Only a successful status that says `connected: false` confirms it: an error is not a logout.
+    const after = await readStatus();
+    const signedOut = !!after && ok(after.status) && json(after.body)?.connected === false;
+    if (!logout || !ok(logout.status) || !signedOut) return "logout-failed";
+  } else if (!reauthorize) {
     // The grant the person gave in the create's browser tab, left for the extension: no browser now.
     const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);
     if (claimed?.status === 204 && connected(await readStatus())) return "claimed";

@@ -8,10 +8,13 @@
 // (panel-preload.cjs). Links and navigations outside the current environment's own site open in
 // the browser. A panel with Fyso Business-managed access also gets the Biz extension's session:
 // the grant the person gave when it was created, or one sign-in in their browser, where their
-// Biz session is (../environments/panel-biz-session.ts).
+// Biz session is (../environments/panel-biz-session.ts). Each environment has one authority, which
+// its gateway reports (D117): a managed environment gets only the Biz session, never the local
+// password login, whatever the registry remembers about it.
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
 import { loopback } from "../biz/oauth.ts";
 import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
+import { finishBizCallback } from "../environments/panel-biz-session.ts";
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 import { overlayBounds, overlayPage, type OverlayLabels } from "./panel-overlay.ts";
@@ -73,6 +76,8 @@ export class PanelWindows {
    * added after it so it stacks on top, and only as big as the pill (panel-overlay.ts).
    */
   #overlay: WebContentsView | null = null;
+  /** Panels whose gateway reported managed access at the last sign-in (D117). */
+  readonly #managed = new Set<string>();
   #shown = false;
   readonly #window: () => BrowserWindow;
   readonly #appTitle: () => string;
@@ -80,6 +85,7 @@ export class PanelWindows {
   readonly #background: () => string;
   readonly #loopbackPage: (ok: boolean) => string;
   readonly #overlaySetup: { readonly preload: string; readonly labels: () => OverlayLabels };
+  readonly #retryBizSignIn: () => Promise<boolean>;
   readonly #resize = () => this.#fit();
 
   constructor(options: {
@@ -91,6 +97,8 @@ export class PanelWindows {
     loopbackPage: (ok: boolean) => string;
     /** The overlay's preload and its button texts (locales). */
     overlay: { preload: string; labels: () => OverlayLabels };
+    /** The previous Fyso Business session could not be ended, so no sign-in started: whether to try again. */
+    retryBizSignIn: () => Promise<boolean>;
   }) {
     this.#window = options.window;
     this.#appTitle = options.appTitle;
@@ -98,6 +106,7 @@ export class PanelWindows {
     this.#background = options.background;
     this.#loopbackPage = options.loopbackPage;
     this.#overlaySetup = options.overlay;
+    this.#retryBizSignIn = options.retryBizSignIn;
   }
 
   /** The environment the window shows now, or null while it shows the list. */
@@ -170,7 +179,15 @@ export class PanelWindows {
   async #open(view: WebContentsView, target: PanelTarget, reuse: boolean): Promise<PanelSignIn | "shown"> {
     const result = await this.#signIn(view, target);
     let reload = !reuse || result !== "already";
-    if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
+    if (result === "managed") {
+      // Managed (D117): the Biz session is the only way in. Without it the gateway shows the Biz
+      // sign-in (or its denied, unavailable or expired state), never the local login.
+      if (this.#target === target) {
+        const biz = await this.#signInToBiz(view, target);
+        reload = !reuse || biz !== "already";
+        if (!["already", "claimed", "signed-in"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
+      }
+    } else if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
     else if (target.biz && this.#target === target) {
       const biz = await this.#signInToBiz(view, target);
       if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
@@ -263,12 +280,16 @@ export class PanelWindows {
     const view = this.#view;
     const target = this.#target;
     if (!view || !target || !this.isPanel(sender, frameUrl) || !panelOrigin(frameUrl, target.panelUrl)) return;
-    await this.#signIn(view, target);
+    if (await this.#signIn(view, target) === "managed") await this.#signInToBiz(view, target);
   }
 
-  #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
+  async #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
     const ses = view.webContents.session;
-    return signInToPanel(target.panelUrl, target.user, {
+    const result = await signInToPanel(target.panelUrl, target.user, {
+      read: async (url) => {
+        const response = await ses.fetch(url, { credentials: "include", redirect: "manual", bypassCustomProtocolHandlers: true });
+        return { status: response.status, body: await response.text() };
+      },
       check: async (url) => {
         const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
         return { status: response.status, url: response.url };
@@ -277,6 +298,9 @@ export class PanelWindows {
       login: async (url, body) =>
         (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
     });
+    if (result === "managed") this.#managed.add(target.panelUrl);
+    else if (result !== "unreachable") this.#managed.delete(target.panelUrl);
+    return result;
   }
 
   #signInToBiz(view: WebContentsView, target: PanelTarget, reauthorize = false): Promise<BizPanelSession> {
@@ -288,18 +312,15 @@ export class PanelWindows {
         const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
         return { status: response.status, body: await response.text() };
       },
-      finishCallback: async (url) => {
-        const panel = new URL(target.panelUrl);
-        const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
-        const sessionCookie = async () =>
-          (await ses.cookies.get({ url: panel.origin, name })).find((cookie) => cookie.hostOnly && cookie.path === "/")?.value;
-        const before = await sessionCookie();
-        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
-        await response.body?.cancel().catch(() => {});
-        if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
-        const after = response.ok ? await sessionCookie() : undefined;
-        return { status: response.status, cookieChanged: Boolean(after && after !== before) };
-      },
+      finishCallback: (url) => finishBizCallback(url, target.panelUrl, this.#managed.has(target.panelUrl), {
+        cookies: () => ses.cookies.get({ url: new URL(target.panelUrl).origin }),
+        get: async (callback) => {
+          const response = await ses.fetch(callback, { credentials: "include", bypassCustomProtocolHandlers: true });
+          await response.body?.cancel().catch(() => {});
+          if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
+          return response.status;
+        },
+      }),
       loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
       openBrowser: (url) => shell.openExternal(url),
     }, { reauthorize }).finally(() => this.#bizSignIns.delete(target.panelUrl));
@@ -315,6 +336,7 @@ export class PanelWindows {
       return;
     }
     console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);
+    if (result === "logout-failed" && await this.#retryBizSignIn()) await this.#resumeBizSignIn(view, target);
   }
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
@@ -447,7 +469,7 @@ export class PanelWindows {
     });
     contents.on("will-navigate", (event, url) => {
       const target = this.#target;
-      if (target?.biz && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
+      if (target && (target.biz || this.#managed.has(target.panelUrl)) && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
         event.preventDefault();
         void this.#resumeBizSignIn(view, target);
         return;
