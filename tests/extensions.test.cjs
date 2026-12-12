@@ -16,7 +16,7 @@ async function fixture(fn) {
   const ambient=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('FYSO_')));
   const env={...ambient,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_HTTP_PORT:'19400'};
   // Run node directly: a mise shim would parse the fixture's untrusted conf.d files.
-  const run=(args,extra={})=>spawnSync(args[0]==='node'?process.execPath:args[0],args.slice(1),{cwd:root,env:{...env,...extra},encoding:'utf8'});
+  const run=(args,extra={},input)=>spawnSync(args[0]==='node'?process.execPath:args[0],args.slice(1),{cwd:root,env:{...env,...extra},encoding:'utf8',input});
   try {await fn({root,put,run,env});}finally{fs.rmSync(root,{recursive:true,force:true});}
 }
 test('MCP merges framework, project and sorted extensions, preserving placeholders except project ports in URLs',()=>fixture(({root,put,run})=>{
@@ -299,4 +299,33 @@ test('a confined extension apply explains an older connector service; other erro
     result=await apply();
     assert.equal(result.code,0,result.stderr);assert.deepEqual(JSON.parse(result.stdout),answer.body);
   } finally {await new Promise(resolve=>server.close(resolve));fs.rmSync(socket,{force:true});}
+}));
+
+test('native Windows launches the Biz stdio MCP through the extension runner without Bash',()=>fixture(({root,put,run})=>{
+  const config={type:'stdio',command:'framework/scripts/run-ext.sh',args:['biz','--','node','extensions/biz/mcp-proxy.cjs']};
+  const other={...config,command:'custom'};
+  const project={...config,args:[...config.args,'project']};
+  const extra={...config,args:[...config.args,'folder with spaces','--json'],env:{KEY:'${TOKEN}'}};
+  put('project/mcp.json',JSON.stringify({mcpServers:{project}}));
+  put('extensions/biz/mcp.json',JSON.stringify({mcpServers:{'fyso-biz':config,other,extra}}));
+  put('extensions/biz/mcp-proxy.cjs',`
+    const input = require('node:fs').readFileSync(0,'utf8');
+    const {id,method} = JSON.parse(input);
+    if (method !== 'initialize' || process.env.UNDECLARED) process.exit(2);
+    console.log(JSON.stringify({jsonrpc:'2.0',id,result:{capabilities:{tools:{}}}}));
+  `);
+  const load=()=>JSON.parse(fs.readFileSync(path.join(root,'.mcp.json'))).mcpServers;
+  const generate=windows=>run(['node','-e',`require('./framework/scripts/mcp-config.cjs').write({windows:${windows}})`]);
+  assert.equal(generate(false).status,0);
+  assert.deepEqual(load()['fyso-biz'],config);
+  const result=generate(true);
+  assert.equal(result.status,0,result.stderr);
+  const server=load()['fyso-biz'];
+  assert.deepEqual(server,{type:'stdio',command:'mise',args:['exec','--','node','framework/scripts/extensions.cjs','run',...config.args]});
+  assert.deepEqual(load().other,other);
+  assert.deepEqual(load().project,project);
+  assert.deepEqual(load().extra,{...server,args:[...server.args,'folder with spaces','--json'],env:extra.env});
+  const reply=run([server.command,...server.args],{UNDECLARED:'not for the proxy'},JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize'}));
+  assert.equal(reply.status,0,reply.stderr);
+  assert.deepEqual(JSON.parse(reply.stdout),{jsonrpc:'2.0',id:1,result:{capabilities:{tools:{}}}});
 }));
