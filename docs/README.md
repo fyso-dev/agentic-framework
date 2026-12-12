@@ -44,6 +44,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Topic | Where |
 |---|---|
 
+| Apps pinned to the panel menu (#206) | [Panel spec](panel-spec.md#4-apps) · [panel contract](panel-contract.md#fyso-app-pins--apps-pinned-to-the-menu) |
 | Desktop installation, safe retries and Biz verification (proposal for review) | [Installation and recovery PRD](desktop-installation-recovery-prd.md) |
 | Panel tasks in progress | The design proposes surfacing `canary-task` runs, timeline, approvals, bots and review verdicts in the panel | 🟡 awaiting design reviews · [design](panel-tasks-in-progress.md) |
 | Fyso in Herdr (D110, D111, D112, D113 testable beta) | [Agent shell integration](herdr-shell.md), [ADR 0007: gateway and per-person session](adr/0007-herdr-shell-gateway-session.md), [ADR 0008: remote environments over SSH](adr/0008-herdr-remote-environments-ssh.md) |
@@ -132,6 +133,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+- 2026-12-10. **Apps pinned to the panel menu (#206).** One per-project ordered list in `project/panel-menu.json`, read through `GET /config/panel-menu.json` by anyone who can open the panel and saved through the new `fyso-app-pins` workflow (needs `workflow:fyso-app-pins:run`; permissions in [agent surface](agent-surface.md#1-fyso-mcp-server)) (validation, ordering and refusal of unknown ids covered by `tests/app-pins.test.cjs`). Pinned apps form an "Apps" group in the left menu and open from the mobile bottom bar's Apps tab; embedded apps are no longer listed automatically. Pins are editable only after they were read (retry on a failed read), and each save sends the list it started from, which the run checks against the stored file so a stale save cannot replace someone else's pins. Non-embedded pinned apps keep opening in a new tab, like their tile. Verification recorded by #206: panel typecheck and build, root tests. [Panel spec](panel-spec.md#4-apps), [contract](panel-contract.md#fyso-app-pins--apps-pinned-to-the-menu)
 
 - 2026-12-10. **Panel tasks in progress: design first.** The proposed panel view reuses Herdr's existing `task-history.js`, which is already present on current main. Opening the exact OpenMausBot conversation from a panel task remains an open deep-link spike; the design awaits reviews before implementation. [Design](panel-tasks-in-progress.md)
 

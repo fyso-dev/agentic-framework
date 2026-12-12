@@ -313,6 +313,16 @@ http://panel.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 		}
 		respond 405
 	}
+	# Pinned apps: everyone who can open the panel reads them; saving runs fyso-app-pins.
+	handle /config/panel-menu.json {
+		@read method GET HEAD
+		handle @read {
+			rewrite * /panel-menu.json
+			root * "{$FYSO_ROOT}/project"
+			file_server
+		}
+		respond 405
+	}
 	handle /config/* {
 		respond 404
 	}
