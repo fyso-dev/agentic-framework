@@ -219,9 +219,14 @@ async function writeStack(env, {reload = false} = {}) {
       'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'SystemRoot', 'SystemDrive',
       'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'windir'].join(','),
   }, probe(base.FYSO_DAGU_PORT, '/api/v1/health', {Authorization: auth}));
+  // Never adopt a personal key from the launcher. Match run-omb.sh's project-only lookup.
+  const encrypted = path.join(root, 'secrets.enc.yaml');
+  const composioKey = fs.existsSync(encrypted) && /^COMPOSIO_API_KEY:/m.test(fs.readFileSync(encrypted, 'utf8'))
+    ? env.COMPOSIO_API_KEY : env.FYSO_COMPOSIO_API_KEY;
   service('omb', [node, `${omb}/node_modules/openmausbot/cli.js`, 'serve', '--port', base.FYSO_OMB_PORT,
     '--data-dir', `${data}/omb`, '--no-pair', '--no-open'], {
     ...base, ...secretTools, ...ombHome, ...Object.fromEntries(Object.entries(env).filter(([name]) => /^BOT_/.test(name))),
+    ...(composioKey ? {COMPOSIO_API_KEY: composioKey} : {}),
     OMB_EXTRA_PATH: agentPath, OMB_WEBHOOK_PORT: base.FYSO_OMB_WEBHOOK_PORT, DAGU_MCP_AUTH: auth,
   }, probe(base.FYSO_OMB_WEBHOOK_PORT, '/health'));
   service('connector-setup', [node, 'framework/scripts/composio-setup.cjs'],

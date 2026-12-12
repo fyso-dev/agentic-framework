@@ -8,6 +8,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { DAGS, type App } from "../api/types";
 import { useStore } from "../store";
 import { useCapability, usePageAccess } from "./access";
+import { reservedAppIds } from "./reserved-nav";
 import { useDaguAction } from "./useDaguAction";
 
 type PinsResult = { pins: string[]; versioned: boolean };
@@ -63,7 +64,8 @@ export function PinsProvider({ children }: { children: ReactNode }) {
     if (action.phase === "failed") setReads((n) => n + 1);
   }, [action.phase, action.output]);
 
-  const usable = new Map((s.apps.data ?? []).filter((app) => app.enabled && canOpen(`app:${app.id}`)).map((app) => [app.id, app]));
+  const reserved = reservedAppIds(s.extensions.data ?? []);
+  const usable = new Map((s.apps.data ?? []).filter((app) => app.enabled && !reserved.has(app.id) && canOpen(`app:${app.id}`)).map((app) => [app.id, app]));
   const ids = local ?? saved ?? [];
   const editable = canEdit && saved !== null;
   const apps = ids.flatMap((id) => usable.get(id) ?? []);

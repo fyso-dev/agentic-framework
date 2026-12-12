@@ -5,9 +5,11 @@
 //  - Composio apps (fyso-app-access plan/apply)          → applied on save
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { connectors, directMcp, type AppCatalog, type ConnectedApps, type NativeServer } from "../api/connectors";
+import { connectors, type AppCatalog, type ConnectedApps, type NativeServer } from "../api/connectors";
 import type { RuntimeBot } from "../api/types";
-import { accessFor, selectServer, type ToolScope } from "../lib/connector-access";
+import { selectServer, type ToolScope } from "../lib/connector-access";
+import { appConnectors, mcpConnectors, type AppGrant, type AppLevel, type ConnectorInventory } from "../lib/connector-catalog";
+import { useCapability } from "../lib/access";
 import { href } from "../lib/router";
 import { base64Utf8 } from "../lib/team";
 import { useDaguAction } from "../lib/useDaguAction";
@@ -15,119 +17,97 @@ import { useStore } from "../store";
 import { ConnectorLogo } from "./ConnectorLogo";
 import { IconClose, IconEye, IconFlow, IconPencil, IconPlus, IconShieldCheck } from "./Icons";
 
-export type Level = "off" | "read" | "write";
-type Profile = {
-  botId: string; revision: string; composio: boolean;
-  connectorScopes: { apps: Record<string, "read" | "write"> } | null;
-  connectorTools: Record<string, { tools: "*" | string[] }> | null;
-};
-type Inventory = { servers: { name: string; portable: boolean; enabled: boolean | null; sources: string[] }[] };
-export type McpRow = { name: string; label: string; status: string; available: boolean; optional: boolean; server?: NativeServer };
+export type Level = AppLevel;
+type Profile = AppGrant & { botId: string; revision: string };
 
-const sameUrl = (a?: string, b?: string) => !!a && !!b && a.replace(/\/$/, "") === b.replace(/\/$/, "");
-
-/** MCP servers the bot could use: native OMB servers, portable project servers and any already selected. */
 export function useMcpInventory(scope: ToolScope | undefined, runtime: RuntimeBot | undefined, projectTools: boolean) {
   const s = useStore();
-  const inventory = useDaguAction<Inventory>(s.backend, "fyso-bot-architect", "RESULT");
+  const canRead = useCapability("action:connectors:read");
+  const inventory = useDaguAction<ConnectorInventory>(s.backend, "fyso-bot-architect", "RESULT");
   const [native, setNative] = useState<NativeServer[]>();
   const [failed, setFailed] = useState(false);
-  const [request, setRequest] = useState(0);
+
   useEffect(() => {
-    if (s.mock) { setNative([]); return; }
     let active = true;
     setNative(undefined); setFailed(false);
+    if (!canRead) { inventory.reset(); return; }
+    if (s.mock) { setNative([]); return; }
     void connectors.servers().then((r) => { if (active) setNative(r.servers); }).catch(() => { if (active) setFailed(true); });
     void inventory.start({ OP: "connections" });
     return () => { active = false; };
-  }, [request]);
+  }, [canRead, s.mock, inventory.start, inventory.reset]);
 
-  const rows = new Map<string, McpRow>();
-  for (const server of native || []) rows.set(server.name, { name: server.name, label: server.name, status: server.enabled ? "enabled" : "disabled", available: server.enabled, optional: false, server });
-  if (inventory.phase === "ok") for (const server of inventory.output?.servers || []) {
-    if (server.portable && !server.sources.includes("project/omb-mcp.json"))
-      rows.set(server.name, { ...rows.get(server.name), name: server.name, label: server.name, status: projectTools ? "project" : "needsProject", available: projectTools, optional: false });
-  }
-  for (const preset of directMcp) {
-    const existing = native?.find((server) => sameUrl(server.url, preset.url));
-    const row = existing && rows.get(existing.name);
-    if (row) row.label = preset.label;
-  }
-  for (const selector of [...scope?.allow || [], ...scope?.deny || []]) {
-    const name = /^mcp:([^:]+):/.exec(selector)?.[1];
-    if (name && !rows.has(name)) rows.set(name, { name, label: name, status: "unavailable", available: false, optional: false });
-  }
-  for (const row of rows.values()) {
-    row.optional = ["whop", "agentcard"].includes(row.name) || directMcp.some((preset) => sameUrl(row.server?.url, preset.url));
-    const server = row.server;
-    const blocked = !!server && (!!server.bot && server.bot !== runtime?.id || !!runtime?.id && !!server.offFor?.includes(runtime.id) || !!runtime?.mcpServers && !runtime.mcpServers.includes(row.name));
-    if (blocked) { row.status = "blocked"; row.available = false; }
-  }
   return {
-    rows: [...rows.values()].sort((a, b) => a.label.localeCompare(b.label)),
-    loading: inventory.phase === "running" || (!native && !failed),
-    failed: failed || inventory.phase === "failed",
-    refresh: () => setRequest((v) => v + 1),
+    rows: mcpConnectors({ inventory: canRead && inventory.phase === "ok" ? inventory.output : undefined,
+      servers: canRead ? native : undefined, scope, bot: runtime ?? { id: "" }, projectTools }),
+    loading: canRead && (inventory.phase === "running" || (!native && !failed)),
+    failed: canRead && (failed || inventory.phase === "failed" || inventory.phase === "ok" && !inventory.output),
   };
 }
 
 /** Composio app grants of one live bot, plus the project's catalog and accounts. */
 export function useAppAccess(botId: string | undefined) {
   const s = useStore();
+  const canRead = useCapability("action:connectors:read");
   const action = useDaguAction<Profile & { planId?: string; applied?: boolean }>(s.backend, "fyso-app-access", "RESULT");
   const generation = useRef(0);
   const [profile, setProfile] = useState<Profile>();
-  const [data, setData] = useState<{ catalog: AppCatalog; accounts: ConnectedApps }>();
+  const [data, setData] = useState<{ catalog?: AppCatalog; accounts?: ConnectedApps }>();
+  const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const current = ++generation.current;
     setProfile(undefined);
-    if (botId && !s.mock) void action.start({ OP: "read", BOT_ID: botId }).then((r) => { if (current === generation.current && r) setProfile(r); });
+    if (botId && !s.mock && canRead) void action.start({ OP: "read", BOT_ID: botId }).then((r) => { if (current === generation.current && r) setProfile(r); });
     return () => { generation.current++; };
-  }, [botId, s.mock]);
+  }, [botId, s.mock, canRead]);
 
   useEffect(() => {
+    setData(undefined); setFailed(false);
+    if (!canRead) return;
     if (s.mock) { setData({ catalog: { configured: false, cards: [], source: "mock" }, accounts: { configured: false, services: {} } }); return; }
     let active = true;
     void Promise.allSettled([connectors.catalog(), connectors.connected()]).then(([catalog, accounts]) => {
       if (!active) return;
-      if (accounts.status === "rejected") { setFailed(true); return; }
-      setData({ catalog: catalog.status === "fulfilled" ? catalog.value : { configured: accounts.value.configured, cards: [], source: "unavailable" }, accounts: accounts.value });
+      setFailed(catalog.status === "rejected" || accounts.status === "rejected");
+      setData({
+        catalog: catalog.status === "fulfilled" ? catalog.value : undefined,
+        accounts: accounts.status === "fulfilled" ? accounts.value : undefined,
+      });
     });
     return () => { active = false; };
-  }, [s.mock]);
+  }, [s.mock, canRead, revision]);
 
-  const level = (slug: string): Level => {
-    if (!profile || !profile.composio) return "off";
-    if ((profile.connectorScopes && !Object.hasOwn(profile.connectorScopes.apps, slug)) || (profile.connectorTools && !Object.hasOwn(profile.connectorTools, slug))) return "off";
-    return profile.connectorScopes?.apps[slug] || "write";
-  };
-  const card = (slug: string) => data?.catalog.cards.find((c) => c.slug === slug);
-  const slugs = [...new Set([
-    ...Object.keys(data?.accounts.services || {}).filter((slug) => data?.accounts.services[slug]?.connected),
-    ...Object.keys(profile?.connectorScopes?.apps || {}),
-    ...Object.keys(profile?.connectorTools || {}),
-  ])];
+  useEffect(() => {
+    if (!canRead || s.mock) return;
+    const refresh = () => setRevision((value) => value + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [canRead, s.mock]);
+
+  const rows = appConnectors(canRead ? data?.catalog : undefined, canRead ? data?.accounts : undefined, canRead ? profile : undefined)
+    .filter((row) => row.capability.explicit || row.available);
+  const bySlug = new Map(rows.map((row) => [row.slug, row]));
 
   /** Plan and apply in one step; the unified Save calls this. */
   const save = async (changes: Record<string, Level>): Promise<boolean> => {
-    if (!profile || !botId || !Object.keys(changes).length) return true;
+    if (!Object.keys(changes).length) return true;
+    if (!profile || !botId || !canRead || Object.entries(changes).some(([slug, level]) => level !== "off" && !bySlug.get(slug)?.available)) return false;
     const current = generation.current;
     const plan = await action.start({ OP: "plan", BOT_ID: botId, REVISION: profile.revision, CHANGES_B64: base64Utf8(JSON.stringify(changes)) });
     if (current !== generation.current || !plan?.planId) return false;
     const applied = await action.start({ OP: "apply", PLAN_ID: plan.planId });
-    if (current !== generation.current || !applied) return false;
+    if (current !== generation.current || !applied?.applied) return false;
     const fresh = await action.start({ OP: "read", BOT_ID: botId });
-    if (current === generation.current && fresh) setProfile(fresh);
+    if (current !== generation.current) return false;
+    setProfile(fresh);
     return true;
   };
 
   return {
     profile, data, failed: failed || action.phase === "failed", busy: action.phase === "running",
-    configured: !!data?.accounts.configured, slugs, level, card,
-    connected: (slug: string) => !!data?.accounts.services[slug]?.connected,
-    label: (slug: string) => card(slug)?.label || slug,
+    rows, level: (slug: string) => bySlug.get(slug)?.capability.level ?? "off",
     save,
   };
 }
@@ -174,33 +154,37 @@ export function BotAccess({ scope, onScope, uses, onUses, usesLocked, runtime, b
   else add.push({ key: "project", label: t("detail.projectTools"), logo: <span className="bd-logo bd-logo-flow"><IconFlow size={22} /></span>, onAdd: () => onUses(true) });
 
   for (const row of mcp.rows) {
-    const access = accessFor(scope, row.name);
+    const access = row.capability.access;
+    const label = row.label === row.name ? row.label : `${row.label} (${row.name})`;
     if (access !== "none") cards.push({
-      key: `mcp:${row.name}`, label: row.label, sub: t(`botConnectors.status.${row.status}`), dim: !row.available,
+      key: row.id, label, sub: t(`botConnectors.status.${row.connection.status}`), dim: !row.connection.available,
       logo: <ConnectorLogo label={row.label} />, control: full(access === "some"),
       remove: () => onScope(selectServer(scope, row.name, false)), removeTip: t("detail.removeAccess"),
     });
-    else if (row.available) add.push({ key: `mcp:${row.name}`, label: row.label, logo: <ConnectorLogo label={row.label} />, onAdd: () => onScope(selectServer(scope, row.name, true)) });
+    else if (row.capability.selectable) add.push({ key: row.id, label, logo: <ConnectorLogo label={row.label} />, onAdd: () => onScope(selectServer(scope, row.name, true)) });
   }
 
-  for (const slug of apps.slugs) {
-    const level = appLevel(slug), label = apps.label(slug), logo = <ConnectorLogo logo={apps.card(slug)?.logo} label={label} />;
+  for (const app of apps.rows) {
+    const { slug, label } = app;
+    const level = appLevel(slug), logo = <ConnectorLogo logo={app.logo} label={label} />;
     if (level !== "off") cards.push({
-      key: `app:${slug}`, label, sub: t(apps.connected(slug) ? "detail.appSub" : "botConnectors.status.needsConnection"), logo,
+      key: app.id, label, sub: t(app.available ? "detail.appSub" : `connectors.${app.status}`), logo, dim: !app.available,
       control: (
         <div className="bd-seg" role="group" aria-label={t("botConnectors.appAccess", { name: label })}>
-          <button type="button" aria-pressed={level === "read"} disabled={!canEditApps} onClick={() => onAppChange(slug, "read")} data-tip={t("detail.access.readTip")}><IconEye size={16} />{t("detail.access.read")}</button>
-          <button type="button" aria-pressed={level === "write"} disabled={!canEditApps || !apps.connected(slug)} onClick={() => onAppChange(slug, "write")} data-tip={t("detail.access.writeTip")}><IconPencil size={16} />{t("detail.access.write")}</button>
+          <button type="button" aria-pressed={level === "read"} disabled={!canEditApps || !app.available} onClick={() => onAppChange(slug, "read")} data-tip={t("detail.access.readTip")}><IconEye size={16} />{t("detail.access.read")}</button>
+          <button type="button" aria-pressed={level === "write"} disabled={!canEditApps || !app.available} onClick={() => onAppChange(slug, "write")} data-tip={t("detail.access.writeTip")}><IconPencil size={16} />{t("detail.access.write")}</button>
         </div>
       ),
       remove: canEditApps ? () => onAppChange(slug, "off") : undefined, removeTip: t("detail.removeAccess"),
     });
-    else if (canEditApps && apps.connected(slug)) add.push({ key: `app:${slug}`, label, logo, onAdd: () => onAppChange(slug, "read") });
+    else if (canEditApps && app.available) add.push({ key: app.id, label, logo, onAdd: () => onAppChange(slug, "read") });
   }
 
   return (
     <div className="bd-panel">
       {(mcp.failed || apps.failed) && <p role="alert" className="field-err" style={{ marginBottom: 12 }}>{t(mcp.failed ? "botConnectors.failed" : "botConnectors.permissionsFailed")}</p>}
+      {apps.data?.accounts?.credentialStore === "unavailable" && <p role="alert" className="hint">{t("connectors.failed.accounts")}</p>}
+      {apps.data?.accounts?.inventoryComplete === false && <p role="status" className="hint">{t("connectors.partialAccounts")}</p>}
       <div className="bd-cgrid" aria-busy={mcp.loading}>
         {cards.map((c) => (
           <div key={c.key} className={`bd-ccard${c.dim ? " is-dim" : ""}`}>
@@ -231,7 +215,7 @@ export function BotAccess({ scope, onScope, uses, onUses, usesLocked, runtime, b
       </div>
       {mcp.loading && <p role="status" className="hint" style={{ marginTop: 12 }}>{t("common.loading")}</p>}
       {!botExists || !runtime ? <p className="hint" style={{ marginTop: 12 }}>{t("botConnectors.saveBotFirst")}</p>
-        : apps.data && !apps.configured && <p className="hint" style={{ marginTop: 12 }}>{t("connectors.setupRequired")}</p>}
+        : apps.data?.accounts?.configured === false && apps.data.accounts.credentialStore !== "unavailable" && <p className="hint" style={{ marginTop: 12 }}>{t("connectors.setupRequired")}</p>}
     </div>
   );
 }

@@ -7,7 +7,7 @@ async function fixture(fn) {
  let failCommit=false,probe=true;
  const request=async(url,options)=>{
   assert.ok(url.startsWith('http://127.0.0.1:19444/api/'));const route=url.split('/api/')[1];
-  if(route==='mcp/servers'&&options.method==='GET')return {ok:true,json:async()=>({servers:[...servers].map(([name,s])=>({name,enabled:s.enabled,headerKeys:Object.keys(s.headers||{})}))})};
+  if(route==='mcp/servers'&&options.method==='GET')return {ok:true,json:async()=>({servers:[...servers].map(([name,s])=>({name,enabled:s.enabled,envKeys:s.envKeys,headerKeys:Object.keys(s.headers||{})}))})};
   const body=options.body?JSON.parse(options.body):undefined,name=route==='mcp/servers'?body.name:route.split('/')[2];
   writes.push({route,method:options.method});
   if(route.endsWith('/test'))return {ok:true,json:async()=>({ok:probe})};
@@ -30,6 +30,12 @@ async function fixture(fn) {
  const call=(op,name,input)=>operate(op,name,input,env,request,command);
  try{await fn({root,env,servers,secrets,writes,git,call,failCommit:()=>{failCommit=true;},failProbe:()=>{probe=false;}});}finally{fs.rmSync(root,{recursive:true,force:true});}
 }
+test('project launchers cannot be modified through native connector settings',()=>fixture(async({call,servers,writes})=>{
+ servers.set('fyso',{enabled:true,envKeys:['FYSO_PROJECT_MCP_'+'A'.repeat(64)]});
+ await assert.rejects(call('enable','fyso',{enabled:false}),/duplicateMcp/);
+ await assert.rejects(call('remove','fyso'),/duplicateMcp/);
+ assert.deepEqual(writes,[]);
+}));
 test('native definitions reject credential-bearing URLs and non-portable machine paths',()=>{
  assert.throws(()=>definition({name:'demo',type:'http',url:'https://user:password@example.invalid/mcp'}));
  assert.throws(()=>definition({name:'demo',type:'http',url:'https://example.invalid/mcp?api_key=value'}));

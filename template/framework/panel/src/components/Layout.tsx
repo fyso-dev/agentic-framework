@@ -9,7 +9,6 @@ import { useStore, type Store } from "../store";
 import { useExtensionBadges } from "../lib/extensionBadges";
 import { useExtensionVisibility } from "../lib/extensionVisibility";
 import { AppIcon, IconApps, IconBot, IconChecklist, IconExternal, IconMoon, IconPlug, IconSidebar, IconSun, IconUsage } from "./Icons";
-import { External } from "./ui";
 import { SessionMenu } from "./SessionMenu";
 import { desktopHost } from "../lib/desktopHost";
 import markUrl from "../assets/brand/fyso-mark.png";
@@ -17,6 +16,7 @@ import markWhiteUrl from "../assets/brand/fyso-mark-white.png";
 import { HostSwitcher, InstanceSwitcher } from "./InstanceSwitcher";
 import { usePins } from "../lib/pins";
 import { appsTab } from "../lib/pinned-nav";
+import { isPrimaryExtensionPage, reservedAppIds } from "../lib/reserved-nav";
 import { AgentMenuList, AgentNavSection } from "./AgentNav";
 
 export type ThemeProps = { theme: Theme; toggleTheme: () => void };
@@ -154,7 +154,6 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
   const shown = useExtensionVisibility(extensionList, !mock);
   const p = project.data;
   const edition = extensions.data?.some((ext) => ext.id === "biz") ? "pro" : "free";
-  const embedded = (id: string) => !!apps.data?.some((app) => app.id === id && app.enabled && app.embed);
   const route = props.route;
   const host = desktopHost();
   const brandName = p?.brand?.name ?? p?.name ?? t("top.logo");
@@ -191,7 +190,7 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
       {p && <span className="env-badge only-desktop">{t(`top.env.${p.env}`, { defaultValue: p.env })}</span>}
       <span className="grow only-desktop" />
       {!mock && extensionList.flatMap(ext => (ext.pages ?? []).filter(page =>
-        page.topbar && props.visible(`extension:${ext.id}:${page.id}`) && shown(ext.id, page.id, true)).map(page =>
+        page.topbar && !isPrimaryExtensionPage(ext.id, page.id) && props.visible(`extension:${ext.id}:${page.id}`) && shown(ext.id, page.id, true)).map(page =>
         <a key={`${ext.id}:${page.id}`} className="btn btn-sm btn-pri" href={href.extension(ext.id, page.id)}>
           {localized(i18n.language, page.name, page.name_i18n)}
         </a>))}
@@ -203,17 +202,6 @@ export function TopBar(props: ThemeProps & { route: Route; visible: (id: string)
       <span className="only-desktop">
         <ThemeButton {...props} />
       </span>
-      {p && props.visible("app:omb") && openApp?.id !== "omb" && (embedded("omb") ? (
-        <a href={href.app("omb")} className="btn btn-pri">
-          <span className="only-desktop">{t("top.openOmb")}</span>
-          <span className="only-mobile">{t("top.ombShort")}</span>
-        </a>
-      ) : (
-        <External href={p.urls.omb} className="btn btn-pri">
-          <span className="only-desktop">{t("top.openOmb")}</span>
-          <span className="only-mobile">{t("top.ombShort")}</span>
-        </External>
-      ))}
       <SessionMenu />
       <MoreMenu {...props} agents={props.visible("app:omb")} />
     </header>
@@ -231,7 +219,7 @@ const ITEMS: NavItem[] = [
 
 const mcpItem: NavItem = { id: "mcp", href: href.mcp, icon: IconPlug, label: "MCP" };
 
-const extensionItems = (extensions:Extension[],lang:string,shown:(ext:string,page:string,conditional:boolean)=>boolean):NavItem[] => extensions.flatMap(ext=>(ext.pages??[]).filter(page=>!page.topbar && shown(ext.id,page.id,!!page.visible)).map(page=>{
+const extensionItems = (extensions:Extension[],lang:string,shown:(ext:string,page:string,conditional:boolean)=>boolean):NavItem[] => extensions.flatMap(ext=>(ext.pages??[]).filter(page=>isPrimaryExtensionPage(ext.id,page.id) || (!page.topbar && shown(ext.id,page.id,!!page.visible))).map(page=>{
   const icon = page.icon ?? "apps";
   return {
     id: `extension:${ext.id}:${page.id}`,
@@ -258,7 +246,8 @@ export function SideNav({ route, collapsed, visible, showMcp }: { route: Route; 
   const { t, i18n } = useTranslation();
   const s = useStore();
   // Apps the project pinned (Apps → "Show in menu"), in pin order; only those this person may open.
-  const pinned = usePins().apps.filter((app) => visible(`app:${app.id}`));
+  const reserved = reservedAppIds(s.extensions.data ?? []);
+  const pinned = usePins().apps.filter((app) => !reserved.has(app.id) && visible(`app:${app.id}`));
   const shown = useExtensionVisibility(s.extensions.data ?? [], !s.mock);
   const items = [...ITEMS,...(showMcp ? [mcpItem] : []),...extensionItems(s.extensions.data??[],i18n.language,shown)].filter(({ id }) => visible(id));
   const open = openSteps(s);
@@ -373,7 +362,8 @@ export function BottomNav({ route, visible, showMcp }: { route: Route; showMcp: 
   const { t, i18n } = useTranslation();
   const s = useStore();
   const shown = useExtensionVisibility(s.extensions.data ?? [], !s.mock);
-  const pinned = usePins().apps.filter((app) => visible(`app:${app.id}`));
+  const reserved = reservedAppIds(s.extensions.data ?? []);
+  const pinned = usePins().apps.filter((app) => !reserved.has(app.id) && visible(`app:${app.id}`));
   // Pinned apps stay reachable on mobile even without access to the Apps page.
   const apps = appsTab(visible("apps"), pinned.length);
   const items = [...ITEMS,...(showMcp ? [mcpItem] : []),...extensionItems(s.extensions.data??[],i18n.language,shown)].filter(({ id }) => id === "apps" ? apps !== null : visible(id));
