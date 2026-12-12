@@ -45,6 +45,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 |---|---|
 
 | Desktop installation, safe retries and Biz verification (proposal for review) | [Installation and recovery PRD](desktop-installation-recovery-prd.md) |
+| Panel tasks in progress | The design proposes surfacing `canary-task` runs, timeline, approvals, bots and review verdicts in the panel | 🟡 awaiting design reviews · [design](panel-tasks-in-progress.md) |
 | Fyso in Herdr (D110, D111, D112, D113 testable beta) | [Agent shell integration](herdr-shell.md), [ADR 0007: gateway and per-person session](adr/0007-herdr-shell-gateway-session.md), [ADR 0008: remote environments over SSH](adr/0008-herdr-remote-environments-ssh.md) |
 | Install from the private GitHub repository: prerequisites, startup, updates and recovery | [installation.md](installation.md) |
 | Publish a running panel via Fyso Biz | [Managed panel publication brief](biz-panel-publication.md) |
@@ -125,11 +126,14 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 | 7.4 | Linux/Windows installers: Qt wizard + shared Dagu workflow (D38) | 🟡 implementation and Linux runtime routes verified; real engine and Windows-host acceptance pending |
 | 8 | Multi-host: execution hosts over SSH (Dagu workers, OMB computers) | ⬜ not started |
 | Herdr shell | Fyso as a Herdr desktop integration: design, gateway session and permissions, native screens, extensions and slot C (D110–D113) | 🟡 verified live as owner on `skalo`; click tests, restricted member and Biz view on live data pending · [status and open items](herdr-shell.md#status-and-open-items-2026-12-07) |
+| Panel tasks in progress | The design builds on the existing Herdr task-history module; implementation and approval details remain behind the design gate | 🟡 awaiting design reviews · [design](panel-tasks-in-progress.md) |
 | — | Merged tasks on the Fyso Dev Board: the native Merged view and a read-only script that lists each merged pull request with its merge date, filterable by release window | ✅ verified against the live board · [canary-merged-view.md](canary-merged-view.md) |
 
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+- 2026-12-10. **Panel tasks in progress: design first.** The proposed panel view reuses Herdr's existing `task-history.js`, which is already present on current main. Opening the exact OpenMausBot conversation from a panel task remains an open deep-link spike; the design awaits reviews before implementation. [Design](panel-tasks-in-progress.md)
 
 
 
