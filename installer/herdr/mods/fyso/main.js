@@ -2,8 +2,8 @@ import { todayConversations, workflowConversationGroups } from "./conversation-g
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import {
-  agents, appHome, checking, closeOverlay, commands, exec, home, keys, knownAgents, layout, layoutOptions, nextCommand,
-  notify, openOverlay, panes, props, readTextFile, run, setBadge, setShared, settings, shared, spaces, theme,
+  agents, appHome, checking, closeOverlay, commands, exec, focused, home, keys, knownAgents, layout, layoutOptions, nextCommand,
+  notify, openOverlay, panes, props, readTextFile, run, setBadge, setShared, settings, shared, spaces, terminals, theme,
   window, writeTextFile,
 } from "herdr";
 import os from "os";
@@ -14,6 +14,7 @@ import {
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botWebPane, botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
   addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList, serialized,
+  SUBAGENTS_NODE, followParent, layoutNode, readKey, readRound, shownSubagents, subagentParent, subagentRecord, subagentState, visibilityCommand,
 } from "./lib.js";
 import { api, copyText, hostExec, inventory, startWorkflow as startProjectWorkflow, roles, runtimeMetadata, service, session, logTab, messageTab, processLogTab, sessionJar, botChatConfig, botChatArgs, extensionHost } from "./project.js";
 import { dagClient } from "./dag.js";
@@ -21,7 +22,7 @@ import { PAGES, pageById } from "./pages/index.js";
 import { openExtensionPage, sidebarEntries } from "./pages/extensions.js";
 import { localized } from "./pages/extensions-data.js";
 import { OMB_COLORS, botTint, mascotName, mascotSvg } from "./mascot.js";
-import { badge, button, card, cardHead, chip, dot, eyebrow, icon, kbd, mascot, mono, rule, pageHeader, modal, tabsRow, searchField } from "./ui.js";
+import { badge, button, card, cardHead, chip, dot, eyebrow, icon, kbd, mascot, mono, rule, pageHeader, modal, tabsRow, searchField, subagentCard } from "./ui.js";
 
 const githubTabsOpening = new Set();
 const POLL_MS = 3000;
@@ -47,6 +48,15 @@ const accessCache = new Map();
 const lockRemoteList = serialized();
 // States where the gateway lets the person in: everything else is a denial (fail closed).
 const OPEN_STATES = new Set(["signed-in", "unmanaged"]);
+
+// Sub-agents of the focused agent. The subagents block reads and keeps one shared record;
+// the status bar shows or hides that block. Reads are keyed by parent so output cannot cross agents.
+const subagentMemory = subagentRecord();
+const SUBAGENT_TICK_MS = 500;
+const SUBAGENT_READ_MS = 1500;
+const SUBAGENT_READS = 8;
+const SUBAGENT_HC_TIMEOUT_MS = 2000;
+const subagentHc = (args) => exec("hc", args, { timeout: SUBAGENT_HC_TIMEOUT_MS });
 
 // Inicio is the shell's own entry; every other entry is a page of the registry (pages/index.js).
 const HOME_NAV = { id: "home", icon: "home", label: "home" };
@@ -87,6 +97,11 @@ export default class Fyso extends View {
     if (checking()) return;
 
     if (this.part === "palette") this.initPalette(cx);
+    if (this.part === "subagents") {
+      this.initSubagents(cx);
+      return;
+    }
+    if (this.part === "status") this.followSubagentsBlock(cx);
     if (this.part === "sidebar") {
       cx.spawn(async (cx) => {
         for (;;) {
@@ -1272,6 +1287,7 @@ export default class Fyso extends View {
       case "tabs": return this.tabBar(t);
       case "palette": return this.paletteView(t);
       case "bot-card": return this.botCardView(t);
+      case "subagents": return this.subagentsView(t);
       default: break;
     }
     return this.homeView(t);
@@ -1746,6 +1762,73 @@ export default class Fyso extends View {
       .child(h_flex().id("status-commands").gap(6).items_center().flex_none().cursor_pointer().on_click(() => run("fyso.palette"))
         .child(div().text_color(t.muted).child(this.t("commands")))
         .child(kbd(t, this.shortcutLabel("fyso.palette", "cmd-k"))));
+  }
+
+  // ---- sub-agents of the focused agent (read-only) --------------------------------------
+
+  /** Show the block only while the focused agent has direct children. */
+  followSubagentsBlock(cx) {
+    cx.spawn(async (cx) => {
+      let last = null;
+      for (;;) {
+        const want = shownSubagents(subagentMemory, terminals(), subagentParent(focused())).length > 0;
+        const command = visibilityCommand(layoutNode(layout(), SUBAGENTS_NODE), want, last, Date.now());
+        if (command) {
+          last = { want, at: Date.now() };
+          run(command, { id: SUBAGENTS_NODE });
+        }
+        await cx.sleep(SUBAGENT_TICK_MS);
+      }
+    });
+  }
+
+  initSubagents(cx) {
+    cx.spawn(async (cx) => {
+      await this.loadStrings();
+      cx.notify();
+      let readAt = 0;
+      for (;;) {
+        const switched = followParent(subagentMemory, subagentParent(focused()));
+        if (switched) cx.notify();
+        const { parent, generation } = subagentMemory;
+        // Skip reads while the window is hidden; resume on the next visible tick.
+        if (parent && window()?.visible !== false && (switched || Date.now() - readAt >= SUBAGENT_READ_MS)) {
+          readAt = Date.now();
+          await readRound(subagentMemory, parent, generation, terminals(), subagentHc, SUBAGENT_READS);
+          cx.notify();
+        }
+        await cx.sleep(SUBAGENT_TICK_MS);
+      }
+    });
+  }
+
+  subagentsView(t) {
+    const parent = subagentParent(focused());
+    const own = subagentMemory.parent === parent;
+    const children = shownSubagents(subagentMemory, terminals(), parent);
+    // Read-only: presses stop here, so the block never takes focus from the parent's pane.
+    const root = v_flex().id("fyso-subagents").size_full().min_h(0).px(12).pb(12).gap(8).bg(t.canvas)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+    if (!parent || !children.length) return root;
+    const owner = terminals().find((x) => x?.address === parent);
+    const ownerName = owner?.name || owner?.template || owner?.program?.name || parent;
+    return root
+      .child(h_flex().flex_none().h(28).gap(8).items_center()
+        .child(eyebrow(t, this.t("subagents.title")))
+        .child(mono(div()).text_size(11).text_color(t.dim).child(this.n(children.length)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(this.t("subagents.of", { name: ownerName })))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.t("subagents.readOnly"))))
+      .child(h_flex().id("subagents-row").flex_1().min_h(0).gap(12).overflow_x_scroll().children(children.map((child) => {
+        const read = own ? subagentMemory.reads.get(readKey(parent, child.address)) : null;
+        const state = subagentState(child);
+        const note = !read ? this.t("subagents.reading")
+          : read.error === "unreadable" ? this.t("subagents.unreadable")
+          : this.t("subagents.noOutput");
+        return subagentCard(t, `subagent-${child.address}`, {
+          name: child.name, machine: child.machine, state, lines: read?.lines, note,
+          stateLabel: this.t(`subagents.state.${state}`, { code: child.exitCode ?? "" }),
+        });
+      })));
   }
 
   usageLabel(metric) {
