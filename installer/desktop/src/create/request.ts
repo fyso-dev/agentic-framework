@@ -3,6 +3,7 @@
 // Nobody types a panel password: the app generates one per environment, and the project keeps
 // it encrypted (D64), from where "Copy password" reads it again. It exists here only in the
 // returned line.
+import type { Checkpoint } from "./events.ts";
 import { randomInt } from "node:crypto";
 
 export const ENGINES = ["claude", "codex", "pi"] as const;
@@ -94,6 +95,8 @@ export function parseForm(raw: unknown, folder: string, origin: "local" | "biz" 
 }
 
 export type RequestContext = {
+  readonly installId?: string;
+  readonly resume?: Checkpoint & { readonly slug: string };
   readonly folder: string;
   /** Generated (generatePanelPassword) unless the person chose one; 12 to 72 bytes, one line. */
   readonly password: string;
@@ -120,6 +123,8 @@ export function requestLine(form: CreateForm, context: RequestContext): string {
     ref: context.source.ref,
     excluded_ports: context.excludedPorts,
     events: true,
+    ...(context.installId ? { install_id: context.installId } : {}),
+    ...(context.resume ? { resume: context.resume } : {}),
     ...(context.wsl ? { wsl: true } : {}),
     ...(context.channel ? { port_range: [...context.channel.portRange], state: context.channel.stateFolder } : {}),
   };

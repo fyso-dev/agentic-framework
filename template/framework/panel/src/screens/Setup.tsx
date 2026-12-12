@@ -9,10 +9,11 @@ import { ExtensionSetup } from "../components/ExtensionSetup";
 import { SetupFix } from "../components/SetupFix";
 import { Spinner } from "../components/Icons";
 import { GlobalState } from "../components/Layout";
-import { CopyLine, External, RelTime } from "../components/ui";
+import { Avatar, CopyLine, External, RelTime } from "../components/ui";
 import { localized } from "../lib/i18n";
 import { useDaguAction, type Action } from "../lib/useDaguAction";
 import { href } from "../lib/router";
+import { reviewOutcome, runtimeChief } from "../lib/setupReview";
 import { embedded, useStore, type StepState } from "../store";
 
 function StepIcon({ state }: { state: StepState }) {
@@ -281,6 +282,48 @@ function McpCard() {
   );
 }
 
+function EnvironmentReview({ showChatLink }: { showChatLink: boolean }) {
+  const { t } = useTranslation();
+  const canOpen = usePageAccess();
+  const s = useStore();
+  const omb = s.project.data?.urls.omb;
+  const chief = runtimeChief(s.runtimeBots);
+  const outcome = reviewOutcome(s.checkData);
+  const canOpenChat = showChatLink && omb && canOpen("app:omb");
+  const checking = s.check.phase === "running";
+  return (
+    <section className="card hero setup-review" aria-labelledby="setup-review-title">
+      <div className="hero-body">
+        <h2 id="setup-review-title">{t("setup.review.title")}</h2>
+        {chief && (
+          <div className="setup-review-chief">
+            <Avatar key={chief.id} name={chief.name} omb={omb} appearance={chief} />
+            <span><strong>{chief.name}</strong> <span className="mute">· {t("setup.review.chief")}</span></span>
+          </div>
+        )}
+        <div className="setup-review-results mute" role="status">
+          {outcome ? (
+            <RelTime at={outcome.checkedAt} prefix={(when) => t("setup.review.checked", { when })} />
+          ) : s.check.phase === "idle" || s.check.phase === "ok" ? <span>{t("setup.review.unavailable")}</span> : null}
+          {checking && <span>{t("setup.state.checking")}</span>}
+          <span>{outcome
+            ? t("setup.review.enginesResult", { ready: outcome.enginesReady, total: outcome.enginesTotal })
+            : t("setup.review.engines", { state: t(`setup.state.${s.steps.engines}`) })}</span>
+          <span>{t("setup.review.team", { state: t(`setup.state.${s.steps.bots}`) })}</span>
+        </div>
+        <ActionError action={s.check} />
+      </div>
+      <div className="hero-actions">
+        <ActionButton action={s.check} label={t("setup.review.action")} busyLabel={t("common.verifying")}
+          onRun={() => void s.check.start()} primary />
+        {canOpenChat && (embedded(s, "omb")
+          ? <a href={href.app("omb")} className="btn btn-sm btn-soft">{t("top.openOmb")}</a>
+          : <External href={omb} className="btn btn-sm btn-soft">{t("top.openOmb")} </External>)}
+      </div>
+    </section>
+  );
+}
+
 export function Setup() {
   const { t } = useTranslation();
   const canOpen = usePageAccess();
@@ -317,6 +360,7 @@ export function Setup() {
             </div>
           )}
         </section>
+        <EnvironmentReview showChatLink={false} />
         <section aria-labelledby="steps-t" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <h2 id="steps-t" className="section-title">
             {t("setup.steps")} <span>{t("setup.stepsReady", { done, total: TOTAL })}</span>
@@ -344,17 +388,7 @@ export function Setup() {
           </div>
         )}
       </div>
-      {s.noData && (
-        <section className="card hero" aria-labelledby="first-t" style={{ padding: "18px 20px" }}>
-          <div className="hero-body">
-            <h2 id="first-t" style={{ fontWeight: 700, fontSize: 16 }}>{t("setup.firstTitle")}</h2>
-            <p className="mute" style={{ marginTop: 2 }}>{t("setup.firstBody")}</p>
-          </div>
-          <div className="hero-actions">
-            <button type="button" className="btn btn-lg btn-pri" onClick={() => void s.check.start()}>{t("setup.verifyAll")}</button>
-          </div>
-        </section>
-      )}
+      <EnvironmentReview showChatLink />
       {steps}
       {canOpen("mcp") && <McpCard />}
     </main>

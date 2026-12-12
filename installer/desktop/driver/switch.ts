@@ -34,7 +34,7 @@ import { readRegistry } from "../src/registry/store.ts";
 import type { Environment } from "../src/registry/model.ts";
 import { bizSocket } from "../src/environments/access.ts";
 import { readProjectInfo } from "../src/environments/project.ts";
-import { appLaunch, confineMode, confineOff, copyDonePassword, evidence, exists, listeners, log, repo, required, row, run, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
+import { appLaunch, confineMode, confineOff, copyDonePassword, evidence, exists, listeners, log, passEngineStep, repo, required, row, run, sandboxFlags, scrubber, sleep, waitState } from "./helpers.ts";
 import { environmentEntries, trayClick, trayItem, trayMenu, type Tray } from "./tray.ts";
 
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/switch.ts"));
@@ -208,14 +208,13 @@ async function follow(): Promise<string> {
 async function openNew(): Promise<void> {
   if (await page.locator("#create-done").isVisible()) await page.click("#create-to-list");
   if (await page.locator("#new-view").isHidden()) await page.click("#new");
-  if (await page.locator("#back-choice").isVisible()) await page.click("#back-choice");
-  await page.waitForSelector("#new-choice:not([hidden])", { timeout: 5000 });
+  await passEngineStep(page);
 }
 
 async function fillForm(name: string, port: number): Promise<void> {
   await page.click("#create-choose");
   await page.fill('input[name="name"]', name);
-  await page.check('input[name="engine"][value="claude"]');
+  assert.equal(await page.locator('#create-form input[name="engine"]:checked').getAttribute("value"), "claude");
   await page.fill('input[name="port"]', String(port));
 }
 
@@ -268,9 +267,10 @@ let biz!: Environment;
 async function createBoth(): Promise<unknown> {
   const out: Record<string, unknown> = {};
   const confine = confineOff(projects);
-  // Local, through the choice the first run opens on.
-  await page.waitForSelector("#new-choice:not([hidden])", { timeout: 10_000 });
+  // Local, after selecting the engine on first run.
+  await passEngineStep(page);
   await page.click("#choose-local");
+  await page.waitForSelector("#create-form", { timeout: 5000 });
   await fillForm("F5 Local", firstPort);
   let t0 = performance.now();
   await page.click("#create-submit");
@@ -291,6 +291,7 @@ async function createBoth(): Promise<unknown> {
   const choice = projectId ? `#biz-projects button[data-project-id="${projectId}"]` : "#biz-bring";
   await page.waitForSelector(choice, { timeout: 60_000 });
   await page.click(choice);
+  await page.waitForSelector("#create-form", { timeout: 5000 });
   await page.waitForSelector("#create-biz-project:not([hidden])", { timeout: 5000 });
   await fillForm("F5 Biz", firstPort + 20);
   await page.click("#create-submit");

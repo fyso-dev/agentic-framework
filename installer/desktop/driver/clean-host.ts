@@ -13,7 +13,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron } from "playwright-core";
 import { readRegistry } from "../src/registry/store.ts";
-import { appLaunch, chromiumSandboxProof, evidence, exists, log, packagedApp, required, row, scrubber, waitState } from "./helpers.ts";
+import { appLaunch, chromiumSandboxProof, evidence, exists, log, packagedApp, passEngineStep, required, row, scrubber, waitState } from "./helpers.ts";
 
 assert.ok(packagedApp, "FYSO_LIVE_APP is required (see the header of driver/clean-host.ts)");
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/clean-host.ts"));
@@ -47,12 +47,16 @@ await check("firstLaunch", async () => {
   const app = await electron.launch({ ...appLaunch([]), cwd: join(home, "Downloads"), env, timeout: 30_000 });
   try {
     const page = await app.firstWindow();
-    await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 15_000 });
-    const ms = Math.round(performance.now() - t0);
+    await page.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])", { timeout: 15_000 });
+    const launchToEngineMs = Math.round(performance.now() - t0);
+    await page.screenshot({ path: join(evidence, "f6-clean-first-launch-engines.png") });
+    await passEngineStep(page);
+    const launchToChoiceMs = Math.round(performance.now() - t0);
     await page.screenshot({ path: join(evidence, "f6-clean-first-launch.png") });
     const appEnv = await app.evaluate(({ app }) => ({ home: process.env.HOME, userData: app.getPath("userData") }));
     return {
-      launchToChoiceMs: ms,
+      launchToEngineMs,
+      launchToChoiceMs,
       listHidden: await page.locator("#list").isHidden(),
       chromiumSandbox: await chromiumSandboxProof(app.process().pid!),
       dataFolder: join(home, ".config", "Fyso"),

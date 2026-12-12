@@ -147,7 +147,7 @@ async function launch(): Promise<void> {
   app.process().stderr?.on("data", (c: Buffer) => output.push(c.toString()));
   (result as { appOutput?: string[] }).appOutput = output;
   page = await app.firstWindow();
-  // The list is hidden on a first run: the window opens on the choice (F4).
+  // The list is hidden on a first run: the window opens on the engine step.
   await page.waitForSelector('#list[data-ready="true"]', { state: "attached", timeout: 15_000 });
   await app.evaluate(({ dialog, shell }, folder) => {
     const g = globalThis as { __opened?: string[]; __folder?: string };
@@ -230,8 +230,9 @@ async function waitBiz(want: string, timeoutMs = 30_000): Promise<number> {
 async function openNew(): Promise<void> {
   if (await page.locator("#create-done").isVisible()) await page.click("#create-to-list");
   if (await page.locator("#new-view").isHidden()) await page.click("#new");
-  if (await page.locator("#back-choice").isVisible()) await page.click("#back-choice");
-  await page.waitForSelector("#new-choice:not([hidden])", { timeout: 5000 });
+  if (await page.locator("#biz-flow").isVisible()) await page.click("#back-choice");
+  if (await page.locator("#new-choice").isHidden()) await passEngineStep(page);
+  await page.waitForSelector("#new-choice", { timeout: 5000 });
 }
 
 type Stages = { stage: string; atMs: number }[];
@@ -302,7 +303,7 @@ async function bringOne(name: string, port: number, opts: { shots?: boolean; can
     if (opts.screen) await shot(opts.screen);
     await page.click(`#biz-projects button[data-project-id="${projectId}"]`);
   }
-  await passEngineStep(page);
+  await page.waitForSelector("#create-form", { timeout: 5000 });
   await page.waitForSelector('#create-biz-project:not([hidden])', { timeout: 5000 });
   out.banner = await page.locator("#create-biz-project-text").innerText();
   out.prefilledName = await page.inputValue('input[name="name"]');

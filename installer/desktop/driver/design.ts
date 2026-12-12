@@ -78,7 +78,7 @@ type Scene = {
   step?: "local" | "biz";
   create?: CreateView;
   biz?: BizView;
-  /** The engine step's state; without it a local or Biz form scene continues past the step. */
+  /** State to show on the engine step or on a list card. */
   engines?: EnginesView;
 };
 const scenes: Scene[] = [
@@ -90,10 +90,10 @@ const scenes: Scene[] = [
   { name: "form", wide: true, view: "new", step: "local", create: form({ devSource: "~/src/agentic-framework@feat/x" }) },
   { name: "form-invalid", view: "new", step: "local", create: form({ error: { kind: "invalid", fields: ["name", "port"] } }) },
   { name: "form-prerequisites", view: "new", step: "local", create: form({ error: { kind: "prerequisites", missing: ["bwrap", "socat", "userns"], fix: "linux" } }) },
-  { name: "engines-keychain", wide: true, view: "new", step: "local", engines: engines() },
-  { name: "engines-signing-in", view: "new", step: "local", engines: engines({ claude: { kind: "signing-in", url: "https://claude.ai/oauth/authorize?x", asksCode: true } }) },
-  { name: "engines-saved-update", view: "new", step: "local", engines: engines({ states: { claude: "ready", codex: "missing", pi: "signed-out" }, canConnectClaude: false, claude: { kind: "saved", environments: 3, needsUpdate: ["Entorno de 2025"], failed: [] } }) },
-  { name: "engines-failed", view: "new", step: "local", engines: engines({ claude: { kind: "failed", reason: "timeout" } }) },
+  { name: "engines-keychain", wide: true, view: "new", engines: engines() },
+  { name: "engines-signing-in", view: "new", engines: engines({ claude: { kind: "signing-in", url: "https://claude.ai/oauth/authorize?x", asksCode: true } }) },
+  { name: "engines-saved-update", view: "new", engines: engines({ states: { claude: "ready", codex: "missing", pi: "signed-out" }, canConnectClaude: false, claude: { kind: "saved", environments: 3, needsUpdate: ["Entorno de 2025"], failed: [] } }) },
+  { name: "engines-failed", view: "new", engines: engines({ claude: { kind: "failed", reason: "timeout" } }) },
   { name: "list-claude-connecting", snapshot: snapshot(), engines: engines({ from: "card", claude: { kind: "signing-in", url: null, asksCode: false } }) },
   { name: "running", wide: true, view: "new", create: running() },
   { name: "running-biz-cancelling", view: "new", create: running({ stages: [...stages, "connecting"], stage: "connecting", cancelling: true }) },
@@ -151,7 +151,13 @@ async function enter(scene: Scene): Promise<void> {
     await send("fyso:view", "new");
     // The app checks this computer's engines on entering; let that answer land before ours.
     await page.waitForTimeout(300);
+    await page.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])");
     await page.waitForSelector("#engine-recheck:not([data-busy])", { state: "attached" });
+  }
+  await send("fyso:engines-view", scene.engines ?? allReady);
+  if (scene.view === "new" && !scene.engines && (!scene.create || scene.create.kind === "form")) {
+    await page.click("#engine-continue");
+    await page.waitForSelector("#new-choice");
   }
   if (scene.step === "local") await page.click("#choose-local");
   if (scene.step === "biz") {
@@ -159,9 +165,6 @@ async function enter(scene: Scene): Promise<void> {
     await page.waitForSelector('#biz-flow[data-biz="failed"]');
   }
   if (scene.biz) await send("fyso:biz-view", scene.biz);
-  await send("fyso:engines-view", scene.engines ?? allReady);
-  // A form scene shows the form: continue past the engine step with a connected engine.
-  if (!scene.engines && (scene.step === "local" || scene.biz?.kind === "chosen")) await page.click("#engine-continue");
   if (scene.create) await send("fyso:create-view", scene.create);
   await page.mouse.move(1, 1); // no hover left from a click
   await page.mouse.move(2, 2);

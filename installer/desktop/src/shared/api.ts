@@ -147,7 +147,7 @@ export type CreateView =
       readonly folder: string;
       readonly devSource: string | null;
       readonly error: CreateError | null;
-      /** With a `failed` error: the agent that can look at it (D109). */
+      /** With a failed install or preflight: the agent that can diagnose it (D109). */
       readonly fix?: FixView;
     }
   | {
@@ -176,6 +176,8 @@ export type CreateView =
       readonly checks: readonly string[];
       readonly log: string;
       readonly canResume: boolean;
+      readonly requiresPassword?: boolean;
+      readonly missing?: readonly Missing[];
       /**
        * A Fyso Business environment whose base environment exists but whose extension install is
        * not committed: its Biz setup is incomplete (resumable there when `canResume`).
@@ -191,11 +193,13 @@ export type CreateCommand =
   | { readonly kind: "choose-folder" }
   | { readonly kind: "start"; readonly form: CreateForm; readonly origin: "local" | "biz" }
   | { readonly kind: "cancel" }
-  | { readonly kind: "resume" }
+  | { readonly kind: "resume"; readonly chosenPassword?: string }
   | { readonly kind: "remove" }
   | { readonly kind: "reset" }
   /** macOS: open Apple's installer of the Command Line Tools the preflight found missing. */
   | { readonly kind: "install-clt" }
+  /** D109: recheck the current failure's engine availability. */
+  | { readonly kind: "fix-recheck" }
   /** D109: run the environment's engine on the failure, stop it, and what to do with its report. */
   | { readonly kind: "fix-start" }
   | { readonly kind: "fix-cancel" }
@@ -209,7 +213,7 @@ export type CreateCommand =
 
 export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = [
   "choose-folder", "start", "cancel", "resume", "remove", "reset", "install-clt",
-  "fix-start", "fix-cancel", "report-publish", "report-open", "report-copy", "report-view-issue",
+  "fix-recheck", "fix-start", "fix-cancel", "report-publish", "report-open", "report-copy", "report-view-issue",
 ];
 
 /**
@@ -275,6 +279,8 @@ export const UPDATE_COMMANDS: readonly UpdateCommand[] = ["download", "restart"]
 export type FysoApi = {
   snapshot(): Promise<Snapshot>;
   texts(): Promise<Texts>;
+  setAppearance(key: "theme" | "lng", value: string): Promise<boolean>;
+  onLanguage(listener: (lng: string) => void): void;
   act(kind: ActionKind, id: string): Promise<void>;
   onSnapshot(listener: (snapshot: Snapshot) => void): void;
   onPassword(listener: (copy: PasswordCopy) => void): void;

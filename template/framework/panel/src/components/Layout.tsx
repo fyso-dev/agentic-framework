@@ -55,7 +55,10 @@ function LangSwitch() {
   return (
     <div role="group" aria-label={t("top.language")} className="seg">
       {LANGS.map((l) => (
-        <button key={l} type="button" lang={l} aria-pressed={i18n.language === l} onClick={() => setLanguage(l)}>
+        <button key={l} type="button" lang={l} aria-pressed={i18n.language === l} onClick={() => {
+          setLanguage(l);
+          void desktopHost()?.setAppearance?.("lng", l).catch(() => {});
+        }}>
           {l.toUpperCase()}
         </button>
       ))}

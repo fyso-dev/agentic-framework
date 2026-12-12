@@ -21,7 +21,25 @@ connect_extensions() {
   printf "warning: an extension's connection step failed (see above). The services are running; it runs again on the next start. 'mise run doctor' to inspect.\n" >&2
 }
 
+# Native team apply reconciles only missing or changed entries. A failed first
+# restore must remain retryable even when process-compose is already up.
+restoring="$FYSO_DATA/omb/.fyso-restoring"
+restored="$FYSO_DATA/omb/.fyso-restored"
+restore_initial_team() {
+  mkdir -p "$FYSO_DATA/omb"
+  touch "$restoring"
+  framework/scripts/restore.sh
+  # New projects use the declared team. Snapshots have their own roster and memory.
+  if [ ! -s state/bots/team.yaml ]; then
+    framework/scripts/bots.sh check
+  fi
+  mv "$restoring" "$restored"
+}
+
 if stack_running; then
+  if [ -f "$restoring" ] && [ ! -f "$restored" ]; then
+    restore_initial_team
+  fi
   # After `copier update` with the stack up: still repair models the engines retired (D37).
   node framework/scripts/managed-mcp.cjs
   framework/scripts/bots.sh repair || true
@@ -66,9 +84,8 @@ for _ in $(seq 1 120); do
   if framework/scripts/health.sh caddy 2>/dev/null; then
     printf ' ready.\n\n'
     # First start on a fresh data dir: rebuild bots and memory from git.
-    marker="$FYSO_DATA/omb/.fyso-restored"
-    if [ ! -f "$marker" ]; then
-      framework/scripts/restore.sh && touch "$marker"
+    if [ ! -f "$restored" ]; then
+      restore_initial_team
       echo
     fi
     # Models an engine no longer offers would make OMB reject every bot (D37).

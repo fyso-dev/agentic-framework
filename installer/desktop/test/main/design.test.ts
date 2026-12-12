@@ -26,3 +26,21 @@ test("the window's light and dark tokens are the panel's", async () => {
     for (const [name, value] of theme.app) assert.equal(value, theme.panel.get(name), `${theme.name} ${name}`);
   }
 });
+
+test("Desktop keeps the panel's language and theme controls in sync", async () => {
+  const panel = await readFile(panelCss, "utf8");
+  const app = await readFile(join(root, "src", "renderer", "style.css"), "utf8");
+  for (const selector of [".seg", ".seg button", '.seg button[aria-pressed="true"]', ".icon-btn", ".icon-btn:hover"]) {
+    const rule = (css: string) => css.split(selector + " {")[1]?.split("}")[0]?.replace(/\s+/g, " ").trim();
+    assert.ok(rule(panel), selector);
+    assert.equal(rule(app), rule(panel), selector);
+  }
+  for (const lang of ["es", "en"]) {
+    const windowCopy = JSON.parse(await readFile(join(root, "locales", lang + ".json"), "utf8"));
+    const panelCopy = JSON.parse(await readFile(join(panelCss, "..", "locales", lang + ".json"), "utf8"));
+    for (const key of ["language", "toLight", "toDark"]) assert.equal(windowCopy["header." + key], panelCopy.top[key]);
+    for (const [key, text] of Object.entries(windowCopy)) {
+      if (/^(wizard|runtime|engines)\./.test(key)) assert.doesNotMatch(String(text), /\b(?:Dagu|CLI|runtime|checksum)\b/i);
+    }
+  }
+});

@@ -403,6 +403,12 @@ a.row:hover { background: var(--fy-surface-2); color: var(--fy-text); }
 }
 .hero-body { flex: 1 1 300px; min-width: 0; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.setup-review { gap: 10px 16px; padding: 14px 16px; }
+.setup-review h2 { font-size: 16px; }
+.setup-review-chief, .setup-review-results { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; }
+.setup-review-results { font-size: 13px; }
+.setup-review .action-error { margin-top: 8px; }
+.setup-review .hero-actions:empty { display: none; }
 .progress { display: flex; align-items: center; gap: 12px; }
 .progress-bar { flex-grow: 1; max-width: 320px; height: 6px; border-radius: var(--fy-radius-pill); background: var(--fy-line-2); overflow: hidden; }
 .progress-bar div { height: 100%; border-radius: var(--fy-radius-pill); background: var(--fy-ok); transition: width 420ms cubic-bezier(0.6, 0, 0.2, 1); }

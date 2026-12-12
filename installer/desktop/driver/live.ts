@@ -30,6 +30,7 @@ import {
   log,
   packagedApp,
   panelBehindLogin,
+  passEngineStep,
   repo,
   required as requiredBy,
   row,
@@ -277,8 +278,9 @@ try {
       const after = await trayMenu(tray);
 
       await trayClick(tray, (label) => label === "Nuevo entorno…");
-      // F4: "Nuevo entorno…" opens on the choice between local and Fyso Business.
-      await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 5000 });
+      await page.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])", { timeout: 5000 });
+      await page.screenshot({ path: join(evidence, "f2-window-new-engines.png") });
+      await passEngineStep(page);
       await page.screenshot({ path: join(evidence, "f2-window-new.png") });
       return {
         trayItem: { ownerPid: "the app's main process" },
@@ -288,7 +290,7 @@ try {
         startFromSubmenu: startedFromTray,
         openFromSubmenu: { calls },
         stopFromSubmenu: { ...stoppedFromTray, listeners: open },
-        newEnvironmentOpensChoice: true,
+        newEnvironmentOpensEngine: true,
       };
     });
 

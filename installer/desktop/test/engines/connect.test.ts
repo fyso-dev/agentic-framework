@@ -177,3 +177,25 @@ test("nothing the flow prints to the console carries the token", async () => {
   assert.ok(lines.length > 0, "the failed restart was reported");
   assert.equal(lines.join("\n").includes(TOKEN), false);
 });
+
+test("a repair waits for the current probe and a failed recheck clears stale CLI readiness", async () => {
+  let probe = 0;
+  const f = fake([], {
+    path: async () => {
+      if (++probe === 2) throw new Error("probe unavailable");
+      return "/bin";
+    },
+    facts: { credentialFile: true },
+  });
+  await f.connect.check();
+  assert.equal(f.connect.view().states?.claude, "ready");
+  const wizard = f.connect.check();
+  assert.equal(f.connect.view().checking, true);
+  const repair = f.connect.check();
+  assert.equal(repair, wizard);
+  await repair;
+  assert.equal(f.connect.view().checking, false);
+  assert.equal(f.connect.view().states, null);
+  await f.connect.check();
+  assert.equal(f.connect.view().states?.claude, "ready");
+});

@@ -29,7 +29,7 @@ export async function quit(app: ElectronApplication): Promise<void> {
 
 // Supply the disposable folder as the native dialog result. The app still handles the page
 // action and applies its normal folder validation before the driver can submit anything.
-async function selectFolder(app: ElectronApplication, page: Page, folder: string): Promise<void> {
+export async function selectFolder(app: ElectronApplication, page: Page, folder: string): Promise<void> {
   await mkdir(folder, { recursive: true });
   await app.evaluate(async ({ dialog }, path) => {
     const show = dialog.showOpenDialog;
@@ -81,15 +81,15 @@ export async function createEnvironment(options: Hooks & {
   try {
     const window = await app.firstWindow();
     page = window;
-    await step("Choose a local environment", async () => {
-      await window.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
-      await capture("First-run choice", window);
-      await window.click("#choose-local");
-      await window.waitForSelector('#create-local[data-create="form"]', { timeout: 5000 });
-    });
     await step("Choose the coding engine", async () => {
+      await window.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])", { timeout: 30_000 });
       await capture("Coding engine", window);
       await passEngineStep(window);
+    });
+    await step("Choose a local environment", async () => {
+      await capture("First-run choice", window);
+      await window.click("#choose-local");
+      await window.waitForSelector("#create-form", { timeout: 5000 });
     });
     await step("Fill the environment form", async () => {
       if (projectParent) await selectFolder(app, window, projectParent);
@@ -112,6 +112,7 @@ export async function createEnvironment(options: Hooks & {
       const progress = await window.locator("#create-local").evaluate((element) => ({
         state: element.getAttribute("data-create"),
         stage: element.querySelector("#create-stages li.now")?.getAttribute("data-stage") ?? null,
+        phase: element.querySelector("#create-runtime-progress")?.getAttribute("data-phase"),
         runtime: element.querySelector("#create-runtime-progress")?.textContent ?? "",
         tail: element.querySelector("#create-tail")?.textContent ?? "",
       }));
@@ -123,7 +124,7 @@ export async function createEnvironment(options: Hooks & {
         for (const line of lines.slice(previous.length)) console.log(line);
         logTail = progress.tail;
       }
-      seenRuntimeDownload ||= progress.runtime.includes("Downloading runtime");
+      seenRuntimeDownload ||= progress.phase === "downloading" && progress.runtime.includes("MB");
       seenRunning ||= progress.state === "running";
       assert.ok(atS < 50 * 60, "the create still runs after 50 minutes");
       return { ...progress, atS, finished: progress.state !== "running" && (seenRunning || atS > 10) };

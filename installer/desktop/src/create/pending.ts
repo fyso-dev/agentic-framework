@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Origin } from "../registry/model.ts";
-import type { Phase, Target } from "./events.ts";
+import { isCheckpoint, type Checkpoint, type Phase, type Target } from "./events.ts";
 import type { Engine } from "./request.ts";
 
 export const PENDING_FILE = "pending-create.json";
@@ -31,12 +31,15 @@ export type PendingCreate = Target & {
   readonly origin?: Origin;
   /** The AI engine chosen in the form (D109: the one offered to fix a failure); absent before it. */
   readonly engine?: Engine;
+  /** Present only when the backend has vouched for a resumable local workflow. */
+  readonly checkpoint?: Checkpoint;
+  readonly installerDigest?: string;
+  readonly requiresPassword?: boolean;
 };
 
 /**
- * Resume is offered only once the install workflow finished (install.py then registers the
- * project and runs doctor), so `mise run up` and `doctor` in the folder are the rest of the
- * install. A workflow cut short leaves a folder nothing can complete: removing it is the way.
+ * Local workflows require an explicit checkpoint until registration. Older installers
+ * only support the post-registration restart and verification path.
  * A Fyso Business environment is resumable only when its extension step failed on its own, in
  * the base environment install.py left: with the extension installed (its commit is in the
  * project, `extensionInstalled`) its connection hooks are rerun; with its install incomplete
@@ -46,6 +49,11 @@ export type PendingCreate = Target & {
 export function canResume(pending: PendingCreate, folderExists: boolean, extensionInstalled = false, extensionResumable = false): boolean {
   if (!folderExists || pending.outcome === "running") return false;
   if (pending.origin?.kind === "biz") return pending.phase === "extension" && pending.outcome === "failed" && (extensionInstalled || extensionResumable);
+  if (pending.phase === "workflow") {
+    return isCheckpoint(pending.checkpoint) && typeof pending.installerDigest === "string" &&
+      typeof pending.requiresPassword === "boolean" && !!pending.engine &&
+      (pending.outcome === "failed" || pending.outcome === "interrupted" || pending.outcome === "cancelled");
+  }
   return pending.phase === "registered" || pending.phase === "doctor";
 }
 

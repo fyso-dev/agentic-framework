@@ -1,6 +1,7 @@
 // @ts-check
 // The window: the environment list and its actions. Plain JS (the renderer is a browser
 // page, so nothing strips TypeScript types here); tsc checks it through these JSDoc types.
+import { currentStep, steps, installGuide } from "./onboarding.js";
 // @ts-expect-error served by main.ts's app:// handler from node_modules/i18next
 import i18nextModule from "./vendor/i18next.js";
 
@@ -25,9 +26,28 @@ const PORT_BLOCK = 20;
 const texts = await fyso.texts();
 await i18next.init({ lng: texts.lng, fallbackLng: "es", resources: texts.resources, interpolation: { escapeValue: false, defaultVariables: texts.defaults } });
 const t = i18next.t.bind(i18next);
-document.documentElement.lang = texts.lng;
-document.title = t("app.title");
-for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(/** @type {string} */ (el.getAttribute("data-i18n")));
+const theme = byId("theme");
+const languages = byId("language");
+const dark = window.matchMedia("(prefers-color-scheme: dark)");
+function labelTheme() {
+  theme.title = t(dark.matches ? "header.toLight" : "header.toDark");
+  theme.setAttribute("aria-label", theme.title);
+}
+dark.addEventListener("change", labelTheme);
+
+function translateWindow() {
+  labelTheme();
+  languages.setAttribute("aria-label", t("header.language"));
+  for (const option of languages.querySelectorAll("button")) {
+    option.setAttribute("aria-pressed", String(option.lang === i18next.language));
+  }
+  document.documentElement.lang = i18next.language;
+  document.title = t("app.title");
+  for (const element of document.querySelectorAll("[data-i18n]")) {
+    element.textContent = t(/** @type {string} */ (element.getAttribute("data-i18n")));
+  }
+}
+translateWindow();
 
 const list = /** @type {HTMLElement} */ (document.getElementById("list"));
 const notice = /** @type {HTMLElement} */ (document.getElementById("notice"));
@@ -61,12 +81,20 @@ let enginePick = null;
 const ENGINE_ORDER = /** @type {const} */ (["claude", "codex", "pi"]);
 /** @param {"list" | "new"} view */
 function show(view) {
-  // Opening "New environment" starts at the choice unless something is under way.
-  if (view === "new" && currentView !== "new" && createView?.kind === "form" && bizView.kind === "idle") step = "choice";
+  // A fresh creation starts at the CLI. Never interrupt a pending install or a Biz callback.
+  if (view === "new" && currentView !== "new" && createView?.kind === "form" && bizView.kind === "idle") {
+    step = "choice";
+    engineChosen = false;
+  }
   // A sign-in or a choice under way (the app was brought back to it): show that, not the choice.
-  if (view === "new" && bizView.kind !== "idle") step = "biz";
+  if (view === "new" && bizView.kind !== "idle") {
+    step = "biz";
+    engineChosen = true;
+  }
   if (view === "new" && currentView !== "new") askEngines();
   currentView = view;
+  if (view === "list") resumePassword.value = "";
+  showGuide(view === "new" && createView?.kind === "running");
   // "New environment" opens this view; while it is open the button would lead nowhere.
   byId("new").hidden = view === "new";
   list.hidden = view !== "list";
@@ -79,17 +107,37 @@ function show(view) {
 function renderNew() {
   const installing = createView !== null && createView.kind !== "form";
   const bizForm = step === "biz" && bizView.kind === "chosen";
-  if (step === "choice") engineChosen = false;
-  byId("new-choice").hidden = installing || step !== "choice";
-  byId("biz-flow").hidden = installing || step !== "biz" || bizForm;
-  local.hidden = !installing && step !== "local" && !bizForm;
-  // Before the form, local or Fyso Business: which AI engine, and is it connected here.
-  const engineStep = !installing && createView?.kind === "form" && (step === "local" || bizForm) && !engineChosen;
+  const details = step === "local" || bizForm;
+  const active = currentStep(createView, engineChosen, details);
+  const engineStep = active === "cli";
+  byId("new-choice").hidden = installing || engineStep || step !== "choice";
+  byId("biz-flow").hidden = installing || engineStep || step !== "biz" || bizForm;
+  local.hidden = !installing && !engineStep && !details;
   byId("engine-step").hidden = !engineStep;
   form.toggleAttribute("data-engine-step", engineStep);
-  if (createView?.kind === "form") form.hidden = engineStep;
+  if (createView?.kind === "form") form.hidden = engineStep || !details;
+  const back = byId("back-choice");
+  back.hidden = installing || engineStep;
+  back.textContent = t(step === "choice" ? "wizard.change_cli" : "choice.back");
+  const progress = byId("wizard-steps");
+  const complete = createView?.kind === "done";
+  for (const [index, name] of steps.entries()) {
+    const item = progress.children[index];
+    if (!item) continue;
+    item.classList.toggle("complete", complete || index < steps.indexOf(active));
+    if (!complete && name === active) item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
+  }
+  const summary = byId("wizard-cli");
+  summary.hidden = installing || engineStep || details || !enginePick;
+  if (!summary.hidden) summary.textContent = t("wizard.chosen", { engine: t(`engine.${enginePick}`) });
+  const repair = byId("create-fix");
+  // A failed Biz start can return to sign-in after its single-use grant was consumed.
+  const bizError = !installing && step === "biz" && !bizForm && !engineStep && bizView.kind === "idle";
+  const slot = bizError ? byId("biz-repair-slot") : local;
+  if (repair.parentElement !== slot) slot.append(repair);
+  if (createView?.kind === "form") repair.hidden = !createView.fix || engineStep || step === "choice";
   renderEngines();
-  byId("back-choice").hidden = installing || step === "choice";
   byId("create-lead").hidden = bizForm;
   // A Fyso Business environment always gets a generated password: no choice there.
   byId("create-password-choice").hidden = bizForm;
@@ -187,7 +235,10 @@ function renderBiz(view) {
     byId("biz-failed-reason").textContent = bizReason(view.reason, view.message);
     bizSaid("biz-failed-said", view.message);
   }
-  if (view.kind === "chosen" && was !== "chosen") field("name").value = view.project?.name ?? view.organizationName ?? view.organization;
+  if (view.kind === "chosen" && was !== "chosen") {
+    defaultName = false;
+    field("name").value = view.project?.name ?? view.organizationName ?? view.organization;
+  }
   if (view.kind === "idle") renderBizError();
   renderNew();
 }
@@ -327,9 +378,13 @@ function renderSummary(all) {
 // --- Creating a local environment ---
 
 const local = byId("create-local");
+const { showGuide, translateGuide } = installGuide(byId("wizard-team"), t);
 const form = /** @type {HTMLFormElement} */ (byId("create-form"));
+const resumePassword = /** @type {HTMLInputElement} */ (byId("create-resume-password"));
 const field = (/** @type {string} */ name) => /** @type {HTMLInputElement} */ (form.elements.namedItem(name));
 field("name").value = t("create.default_name");
+let defaultName = true;
+field("name").addEventListener("input", () => { defaultName = false; });
 field("port").placeholder = t("create.port_auto");
 const passwordChoice = /** @type {HTMLInputElement} */ (byId("create-choose-password"));
 
@@ -394,15 +449,36 @@ function renderTail(tail) {
   byId("create-tail").textContent = tail.join("\n");
 }
 
+/** @param {string} step */
+function failedAction(step) {
+  if (step.startsWith("tool_")) return t("create.recovery_tools");
+  switch (step) {
+    case "generate": return t("create.recovery_project");
+    case "trust": return t("create.recovery_prepare");
+    case "web_auth":
+    case "setup": return t("stage.configuring");
+    case "git": return t("create.recovery_save");
+    case "start": return t("stage.starting");
+    default: return t("create.recovery_setup");
+  }
+}
+
 /** @param {CreateView} view */
 function renderCreate(view) {
+  const previous = createView;
   createView = view;
+  if (view.kind !== "partial" || previous?.kind !== "partial" || previous.folder !== view.folder) resumePassword.value = "";
+  showGuide(view.kind === "running" && currentView === "new");
   local.setAttribute("data-create", view.kind);
   for (const [id, kind] of [["create-form", "form"], ["create-running", "running"], ["create-done", "done"], ["create-partial", "partial"]]) {
     byId(/** @type {string} */ (id)).hidden = view.kind !== kind;
   }
   // An install that ended or was removed asks for the engine again next time.
   if (view.kind === "done") engineChosen = false;
+  if (view.kind === "form" && previous?.kind === "partial") {
+    step = "choice";
+    engineChosen = false;
+  }
   if (elapsedTimer !== null) clearInterval(elapsedTimer);
   elapsedTimer = null;
   if (view.kind === "form") {
@@ -418,9 +494,13 @@ function renderCreate(view) {
     renderTail([]);
   }
   if (view.kind === "running") {
+    if (previous?.kind !== "running") window.scrollTo(0, 0);
     choosePassword(false); // install.py has it; the window keeps no copy
     byId("create-running-title").textContent = t("create.running", { name: view.name });
     const at = view.stages.indexOf(view.stage);
+    if (previous?.kind !== "running" || previous.stage !== view.stage || !byId("wizard-progress").textContent) {
+      byId("wizard-progress").textContent = t("wizard.progress", { current: at + 1, total: view.stages.length, stage: t(`stage.${view.stage}`) });
+    }
     byId("create-stages").replaceChildren(
       ...view.stages.map((stage, i) => el("li", { class: i < at ? "past" : i === at ? "now" : "next", "data-stage": stage }, t(`stage.${stage}`))),
     );
@@ -430,6 +510,7 @@ function renderCreate(view) {
     byId("create-target").textContent = view.folder ? t("create.target", { folder: view.folder }) : "";
     const runtime = byId("create-runtime-progress");
     runtime.hidden = !view.runtime;
+    runtime.dataset.phase = view.runtime?.kind ?? "";
     if (view.runtime?.kind === "downloading") {
       const { received, total } = view.runtime;
       const mb = (received / 1_000_000).toFixed(1);
@@ -452,10 +533,17 @@ function renderCreate(view) {
   }
   if (view.kind === "partial") {
     byId("create-partial-title").textContent = t(`create.partial_${view.reason}`, { name: view.name });
-    const what = view.bizIncomplete ? (view.canResume ? "create.partial_biz_incomplete" : "create.partial_biz_removable") : view.canResume ? "create.partial_resumable" : "create.partial_removable";
+    const workflow = view.phase === "workflow";
+    const what = workflow && view.canResume ? "create.partial_workflow_resumable" :
+      view.bizIncomplete ? (view.canResume ? "create.partial_biz_incomplete" : "create.partial_biz_removable") :
+      view.canResume ? "create.partial_resumable" : "create.partial_removable";
     byId("create-partial-what").textContent = t(what, { folder: view.folder });
     const message = byId("create-partial-message");
-    const detail = [view.failedStep ? t("create.failed_step", { step: view.failedStep }) : "", view.message ?? ""].filter(Boolean).join(" ");
+    const detail = [
+      ...(view.missing ?? []).map((key) => t(`create.missing_${key}`)),
+      !view.missing && view.failedStep ? t("create.failed_step", { step: failedAction(view.failedStep) }) : "",
+      workflow ? "" : view.message ?? "",
+    ].filter(Boolean).join(" ");
     message.hidden = detail === "";
     message.textContent = detail;
     const checks = byId("create-partial-checks");
@@ -468,6 +556,12 @@ function renderCreate(view) {
     const remove = /** @type {HTMLButtonElement} */ (byId("create-remove"));
     remove.textContent = t(view.busy === "removing" ? "create.removing" : "create.remove");
     resume.disabled = remove.disabled = view.busy !== null;
+    const needsPassword = view.canResume && view.requiresPassword === true;
+    byId("create-resume-password-field").hidden = !needsPassword;
+    resumePassword.required = needsPassword;
+    resumePassword.disabled = !needsPassword || view.busy !== null || view.fix?.run.kind === "running";
+    resumePassword.setCustomValidity("");
+    if (resumePassword.disabled) resumePassword.value = "";
     resume.toggleAttribute("data-busy", view.busy === "resuming");
     remove.toggleAttribute("data-busy", view.busy === "removing");
     renderTail(view.tail);
@@ -493,7 +587,9 @@ function renderFix(fix, canResume) {
   const run = fix.run;
   box.setAttribute("data-fix", run.kind);
   const partial = createView?.kind === "partial";
-  byId("fix-lead").textContent = t(partial ? "fix.lead" : "fix.lead_no_folder", { engine });
+  const preflight = createView?.kind === "form" && createView.error?.kind === "prerequisites";
+  byId("fix-recheck").hidden = !fix.unavailable || fix.unavailable === "checking" || fix.unavailable === "wsl" || run.kind === "running";
+  byId("fix-lead").textContent = t(partial ? "fix.lead" : preflight ? "wizard.preflight" : "fix.lead_no_folder", { engine });
   byId("fix-lead").hidden = run.kind !== "idle" || fix.unavailable !== null;
   const hint = byId("fix-hint");
   hint.hidden = fix.unavailable === null;
@@ -557,6 +653,7 @@ function renderFix(fix, canResume) {
  * @param {import("../shared/api.ts").UpdateView} view
  */
 function renderUpdate(view) {
+  lastUpdate = view;
   const notice = byId("update");
   const button = byId("update-action");
   notice.hidden = view.kind === "none";
@@ -582,6 +679,7 @@ function renderPending() {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault(); // the page's CSP has form-action 'none'; the main process does the work
+  if (createView?.kind !== "form" || !engineChosen || step === "choice" || (step === "biz" && bizView.kind !== "chosen")) return;
   const engine = /** @type {RadioNodeList} */ (form.elements.namedItem("engine")).value;
   void fyso.create({
     kind: "start",
@@ -596,14 +694,38 @@ form.addEventListener("submit", (event) => {
 });
 byId("create-choose").addEventListener("click", () => void fyso.create({ kind: "choose-folder" }));
 byId("create-cancel").addEventListener("click", () => void fyso.create({ kind: "cancel" }));
-byId("create-resume").addEventListener("click", () => void fyso.create({ kind: "resume" }));
+resumePassword.addEventListener("input", () => resumePassword.setCustomValidity(""));
+byId("create-recovery").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const view = createView;
+  if (view?.kind !== "partial" || !view.canResume || view.busy !== null || view.fix?.run.kind === "running") return;
+  if (resumePassword.required) {
+    const chosenPassword = resumePassword.value;
+    if (!chosenPassword) return;
+    // Match the creator's password check so an invalid retry gets immediate feedback.
+    const bytes = new TextEncoder().encode(chosenPassword).length;
+    if (bytes < 12 || bytes > 72 || /[\r\n\0]/.test(chosenPassword)) {
+      resumePassword.setCustomValidity(t("create.resume_password_invalid"));
+      resumePassword.reportValidity();
+      return;
+    }
+    resumePassword.value = "";
+    void fyso.create({ kind: "resume", chosenPassword });
+  } else {
+    void fyso.create({ kind: "resume" });
+  }
+});
+byId("fix-recheck").addEventListener("click", () => void fyso.create({ kind: "fix-recheck" }));
 byId("fix-start").addEventListener("click", () => void fyso.create({ kind: "fix-start" }));
 byId("fix-cancel").addEventListener("click", () => void fyso.create({ kind: "fix-cancel" }));
 byId("report-publish").addEventListener("click", () => void fyso.create({ kind: "report-publish" }));
 byId("report-open").addEventListener("click", () => void fyso.create({ kind: "report-open" }));
 byId("report-copy").addEventListener("click", () => void fyso.create({ kind: "report-copy" }));
 byId("report-view-issue").addEventListener("click", () => void fyso.create({ kind: "report-view-issue" }));
-byId("create-remove").addEventListener("click", () => void fyso.create({ kind: "remove" }));
+byId("create-remove").addEventListener("click", () => {
+  resumePassword.value = "";
+  void fyso.create({ kind: "remove" });
+});
 byId("create-open-panel").addEventListener("click", () => {
   if (createView?.kind === "done") void fyso.act("open-panel", createView.id);
 });
@@ -685,7 +807,8 @@ function onEngines(view) {
 
 function renderEngines() {
   const view = enginesView;
-  const states = view?.states ?? null;
+  const states = view?.checking ? null : view?.states ?? null;
+  const failed = !!view && !view.checking && !view.states;
   const rows = ENGINE_ORDER.map((engine) => {
     const state = states?.[engine] ?? null;
     const input = el("input", { type: "radio", name: "engine-pick", value: engine });
@@ -693,8 +816,9 @@ function renderEngines() {
     input.addEventListener("change", () => {
       enginePick = engine;
       renderEngines();
+      /** @type {HTMLInputElement | null} */ (byId("engine-list").querySelector(`input[value="${engine}"]`))?.focus();
     });
-    const text = el("span", { class: "engine-text" }, el("strong", {}, t(`engine.${engine}`)), el("small", {}, state ? engineText(engine, state) : t("engines.checking")));
+    const text = el("span", { class: "engine-text" }, el("strong", {}, t(`engine.${engine}`)), el("small", {}, state ? engineText(engine, state) : t(failed ? "wizard.unknown" : "engines.checking")));
     const row = el("div", { class: "engine-row", "data-engine": engine, "data-state": state ?? "checking" }, el("label", {}, input, text));
     if (engine === "claude" && view?.canConnectClaude && view.claude.kind === "idle") {
       const connect = el("button", { type: "button", class: "small primary", id: "claude-connect-start" }, t("engines.connect_claude"));
@@ -704,6 +828,7 @@ function renderEngines() {
     return row;
   });
   byId("engine-list").replaceChildren(...rows);
+  byId("engine-detection-error").hidden = !failed;
   const ready = states !== null && enginePick !== null && states[enginePick] === "ready";
   const cont = /** @type {HTMLButtonElement} */ (byId("engine-continue"));
   cont.disabled = !ready;
@@ -760,7 +885,7 @@ byId("engine-recheck").addEventListener("click", askEngines);
 
 /** Continue to the form with the picked engine (connected, or on purpose without). */
 function continueWithEngine() {
-  if (!enginePick) return;
+  if (!enginePick || !enginesView?.states || enginesView.checking) return;
   const radio = /** @type {HTMLInputElement | null} */ (form.querySelector(`input[name="engine"][value="${enginePick}"]`));
   if (radio) radio.checked = true;
   byId("create-engine-name").textContent = t(`engine.${enginePick}`);
@@ -779,7 +904,6 @@ byId("create-engine-change").addEventListener("click", () => {
 
 byId("choose-local").addEventListener("click", () => {
   step = "local";
-  engineChosen = false;
   renderNew();
 });
 byId("choose-biz").addEventListener("click", () => {
@@ -801,6 +925,12 @@ byId("biz-retry").addEventListener("click", () => void fyso.biz({ kind: "retry" 
 byId("biz-bring").addEventListener("click", () => void fyso.biz({ kind: "bring" }));
 byId("create-biz-back").addEventListener("click", () => void fyso.biz({ kind: "back" }));
 byId("back-choice").addEventListener("click", () => {
+  if (step === "choice") {
+    engineChosen = false;
+    askEngines();
+    renderNew();
+    return;
+  }
   if (bizView.kind !== "idle") void fyso.biz({ kind: "cancel" });
   step = "choice";
   renderNew();
@@ -818,6 +948,29 @@ document.getElementById("back")?.addEventListener("click", () => {
   if (bizView.kind !== "idle") void fyso.biz({ kind: "cancel" });
   show("list");
 });
+/** @type {import("../shared/api.ts").UpdateView | undefined} */
+let lastUpdate;
+
+/** @param {string} lng */
+async function applyLanguage(lng) {
+  if (i18next.language === lng) return;
+  await i18next.changeLanguage(lng);
+  translateWindow();
+  translateGuide();
+  if (defaultName) field("name").value = t("create.default_name");
+  field("port").placeholder = t("create.port_auto");
+  if (lastUpdate) renderUpdate(lastUpdate);
+  if (lastSnapshot) render(lastSnapshot);
+  renderBiz(bizView);
+  byId("wizard-progress").textContent = "";
+  if (createView) renderCreate(createView);
+}
+theme.addEventListener("click", () => void fyso.setAppearance("theme", dark.matches ? "light" : "dark"));
+for (const option of languages.querySelectorAll("button")) {
+  option.addEventListener("click", () => void fyso.setAppearance("lng", option.lang));
+}
+fyso.onLanguage(applyLanguage);
+
 fyso.onView(show);
 fyso.onSnapshot(render);
 fyso.onCreate(renderCreate);
@@ -830,6 +983,6 @@ renderBiz(await fyso.bizView());
 renderCreate(await fyso.createView());
 const first = await fyso.snapshot();
 render(first);
-// First run: with no environment and nothing under way, the window opens on the choice.
+// First run: with no environment and nothing under way, start with the CLI.
 const created = /** @type {CreateView | null} */ (createView);
 if (first.environments.length === 0 && !first.error && created?.kind === "form") show("new");

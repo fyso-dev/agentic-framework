@@ -2,6 +2,7 @@
 // environment registry. Starting and stopping stay `mise run up|down` in the project; creating
 // one stays installer/qt/runtime/install.py; bringing one from Fyso Business adds fyso-ext-biz.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join, relative, isAbsolute } from "node:path";
@@ -120,6 +121,9 @@ function createCommand(value: unknown): CreateCommand | null {
   if (typeof value !== "object" || value === null) return null;
   const c = value as { kind?: unknown; form?: unknown };
   if (!CREATE_COMMANDS.includes(c.kind as CreateCommand["kind"])) return null;
+  if (c.kind === "resume" && "chosenPassword" in c) {
+    return typeof c.chosenPassword === "string" ? { kind: "resume", chosenPassword: c.chosenPassword } : null;
+  }
   if (c.kind === "start") {
     const origin = (c as { origin?: unknown }).origin;
     return typeof c.form === "object" && c.form !== null && (origin === "local" || origin === "biz") ? (c as CreateCommand) : null;
@@ -158,7 +162,15 @@ async function main(): Promise<void> {
   await app.whenReady();
   const t0 = performance.now();
   const resources = loadResources(join(root, "locales"));
-  const lng = pickLanguage(app.getPreferredSystemLanguages(), process.env.FYSO_LANG);
+  const preferenceFile = join(app.getPath("userData"), "appearance.json");
+  let lng = pickLanguage(app.getPreferredSystemLanguages(), process.env.FYSO_LANG);
+  try {
+    const saved = JSON.parse(await readFile(preferenceFile, "utf8"));
+    if (saved?.lng === "en" || saved?.lng === "es") lng = saved.lng;
+    if (saved?.theme === "light" || saved?.theme === "dark") nativeTheme.themeSource = saved.theme;
+  } catch {
+    // Missing or unreadable preferences must never block startup.
+  }
   const i18n = await createI18n(lng, resources, build.traits.productName);
   const t = i18n.t.bind(i18n) as (key: string, values?: Record<string, string | number>) => string;
   // An AppImage run by hand has no launcher entry, so the dock shows a generic icon: write one.
@@ -345,7 +357,7 @@ async function main(): Promise<void> {
   const creator = new Creator({
     dataDir,
     resources: installerResources,
-    lang: lng,
+    get lang() { return lng; },
     source: installSource(preview ? {} : process.env, build.templateRef),
     ...(canary ? { installChannel: { portRange: build.traits.portRange, stateFolder: build.traits.stateFolder } } : {}),
     // Its extensions keep following the canary ref on every later install and update (ext:follow).
@@ -579,6 +591,30 @@ async function main(): Promise<void> {
     return true;
   });
 
+  // Only the registered panel origin in the main frame may share display preferences.
+  const fromPanelRoot = (event: IpcMainInvokeEvent) => {
+    const frame = event.senderFrame;
+    return !!frame && frame === event.sender.mainFrame && panels.isPanelOrigin(event.sender, frame.url);
+  };
+  ipcMain.handle("fyso-panel:appearance", (event) => fromPanelRoot(event) ? { lng, theme: nativeTheme.themeSource } : null);
+  ipcMain.handle("fyso:appearance", async (event, key: unknown, value: unknown) => {
+    if (!fromApp(event) && !fromPanelRoot(event)) return false;
+    if (key === "theme" && (value === "light" || value === "dark")) nativeTheme.themeSource = value;
+    else if (key === "lng" && (value === "es" || value === "en")) lng = value;
+    else return false;
+    try {
+      writeFileSync(preferenceFile, JSON.stringify({ theme: nativeTheme.themeSource, lng }), { mode: 0o600 });
+    } catch {
+      console.warn("Could not persist window preferences");
+    }
+    if (key === "lng") {
+      window?.webContents.send("fyso:language", lng);
+      await i18n.changeLanguage(lng);
+      renderTray(environments.snapshot);
+    }
+    if (fromApp(event)) panels.refreshAppearance();
+    return true;
+  });
   ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources, defaults: textDefaults(build.traits.productName) } : null));
   // The floating buttons over a panel (panel-overlay.ts): only their own view asks. While a switch
   // is under way (from the panel's switcher) they act on the environment it is opening.

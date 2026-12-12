@@ -94,9 +94,16 @@
     "progress": "{{done}} de {{total}} pasos listos",
     "progressShort": "{{done}} de {{total}}",
     "progressLabel": "Pasos listos",
-    "firstTitle": "Primera puesta a punto",
-    "firstBody": "Todavía no se verificó nada. Revisa cada paso o verifícalos todos juntos; tarda un par de minutos.",
-    "verifyAll": "Verificar todo",
+    "review": {
+      "title": "Revisión del entorno",
+      "chief": "Jefe de equipo",
+      "action": "Revisar mi entorno",
+      "checked": "Última verificación {{when}}",
+      "unavailable": "Resultados de verificación no disponibles",
+      "enginesResult": "Motores listos {{ready}} de {{total}}",
+      "engines": "Motores · {{state}}",
+      "team": "Equipo · {{state}}"
+    },
     "state": {
       "done": "Hecho",
       "pending": "Pendiente",
