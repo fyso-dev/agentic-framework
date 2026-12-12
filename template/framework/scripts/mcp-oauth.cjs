@@ -55,9 +55,11 @@ const clientId = env => shared(env) ? env.FYSO_MCP_CLIENT_ID || '' : OWN_CLIENT_
 const upstream = env => `http://${shared(env) ? env.FYSO_AUTH_UPSTREAM : `127.0.0.1:${env.FYSO_AUTH_PORT}`}`;
 
 // On only with an HTTPS address (Tinyauth's issuer must be https) and a client: the own
-// login's secret, or the client id the hub gave this project.
+// login's secret, or the client id the hub gave this project. Never in a managed environment
+// (D115): there the web login is not an authority, so its tokens must not reach /mcp either.
 function enabled(env = process.env) {
   if (env.FYSO_WEB_SCHEME !== 'https') return false;
+  if (web.authMode(env) === 'managed') return false;
   if (shared(env)) return /^[A-Za-z0-9._-]{1,128}$/.test(env.FYSO_MCP_CLIENT_ID || '');
   return !!env.FYSO_AUTH_PORT && (env.FYSO_MCP_CLIENT_SECRET || '').length >= 32;
 }

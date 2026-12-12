@@ -1,7 +1,8 @@
 // The person's session with one environment, for the Herdr shell (docs/herdr-shell.md,
-// "Identity and access"). The same two sessions as the desktop app's panel window (D102, D104):
-// the web login with the project's password, then the Biz panel session through the extension's
-// claim or loopback hand-off in the person's browser. The sign-in logic is the desktop app's own
+// "Identity and access"). The same rule as the desktop app's panel window: one authority per
+// environment, the one its gateway reports (D115). A local environment uses the web login with the
+// project's password; a managed one uses only the Biz panel session, through the extension's claim
+// or loopback hand-off in the person's browser, and is never entered with the local password. The sign-in logic is the desktop app's own
 // files (./shared, copied from installer/desktop by install.sh); this file only gives them a
 // curl cookie jar, a loopback listener and the browser.
 //
@@ -18,7 +19,7 @@ import { stopTunnel } from "./tunnel.mjs";
 import { discover, forgetGrant, logout, readGrant, signIn as nativeSignIn } from "./native-auth.mjs";
 import { accessState, REMOTE_SHELL, remoteScript } from "./lib.js";
 import { signInToPanel } from "./shared/panel-sign-in.ts";
-import { bizPanelSession } from "./shared/panel-biz-session.ts";
+import { bizPanelSession, finishBizCallback } from "./shared/panel-biz-session.ts";
 import { loopback } from "./shared/loopback.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -78,6 +79,26 @@ async function webLogin() {
     },
     password,
     login: async (url, body) => (await client.url("POST", url, { body })).status,
+    read: async (url) => {
+      const answer = await client.url("GET", url);
+      return { status: answer.status, body: answer.body };
+    },
+  });
+}
+
+/** The jar's cookies the panel host receives, in the shape the shared sign-in code reads. Values stay in memory. */
+function panelCookies() {
+  let text = "";
+  try { text = readFileSync(client.files.jar, "utf8"); } catch {}
+  const host = new URL(panel).hostname.toLowerCase();
+  return text.split(/\r?\n/).flatMap((line) => {
+    if (line.startsWith("#HttpOnly_")) line = line.slice("#HttpOnly_".length);
+    else if (!line || line.startsWith("#")) return [];
+    const [domain = "", sub, path, , , name, value = ""] = line.split("\t");
+    const bare = domain.replace(/^\./, "").toLowerCase();
+    const hostOnly = sub !== "TRUE";
+    if (!name || !(host === bare || (!hostOnly && host.endsWith(`.${bare}`)))) return [];
+    return [{ name, value, path, hostOnly, domain }];
   });
 }
 
@@ -115,6 +136,7 @@ async function status() {
   }
   let access = await client.request("GET", "/api/panel-access");
   // The web login expired or never happened: sign in again silently, unless the person signed out.
+  // In a managed environment (D115) this signs nobody in: only the person's Biz sign-in can.
   if (!signedOut && (access.status === 401 || (access.status >= 300 && access.status < 400))) {
     await client.writing(webLogin);
     access = await client.request("GET", "/api/panel-access");
@@ -137,7 +159,7 @@ async function status() {
       if (auth?.authenticated) person = { name: auth.name || auth.username, email: auth.email || null, user: auth.username };
     } catch {}
   }
-  const bizSession = client.hasCookie("fyso_biz_profile") || client.hasCookie("__Host-fyso_biz_profile");
+  const bizSession = ["fyso_biz_profile", "__Host-fyso_biz_profile", "__Secure-fyso_biz_profile"].some((name) => client.hasCookie(name));
   client.writeState({ state, signedOut, bizSession: bizSession || (saved.bizSession === true && state !== "signed-out") });
   return { ...describe(state, data), person };
 }
@@ -162,13 +184,15 @@ async function establishRemote() {
   // No native sign-in (404). A password project still has its web login; a managed one cannot be entered over SSH.
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
-  if (web === "refused" || web === "no-password") return { result: "ssh-unavailable" };
+  if (web === "refused" || web === "no-password" || web === "managed") return { result: "ssh-unavailable" };
   return { result: web };
 }
 
 async function establish() {
-  client.writeState({ ...client.readState(), signedOut: false });
+  const saved = client.readState();
+  client.writeState({ ...saved, signedOut: false });
   if (remote) return establishRemote();
+  // Managed (D115): straight to the Biz session; the local password is never read.
   const web = await webLogin();
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: web };
@@ -177,9 +201,16 @@ async function establish() {
       const answer = await client.url(method, url, { follow: true });
       return { status: answer.status, body: answer.body };
     },
+    // The browser hand-off ends at the extension's callback, in this jar (written: establish runs in writing()).
+    finishCallback: (url) => finishBizCallback(url, panel, web === "managed", {
+      cookies: async () => panelCookies(),
+      get: async (callback) => (await client.url("GET", callback, { follow: true })).status,
+    }),
     loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_MS, page: returnPage }),
     openBrowser,
-  });
+  // Signing in again from a denied, revoked or expired session is a new login (another account, or
+  // renewed consent): the previous Biz session is revoked first and never reused.
+  }, { reauthorize: ["no-access", "revoked", "expired"].includes(saved.state) });
   return { result: biz };
 }
 

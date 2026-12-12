@@ -218,6 +218,18 @@ async function main(): Promise<void> {
     },
     appTitle: () => t("app.title"),
     loopbackPage: (ok) => bizReturnPage(ok, "biz.page_received"),
+    retryBizSignIn: async () => {
+      const options: Electron.MessageBoxOptions = {
+        type: "warning",
+        buttons: [t("biz.retry"), t("biz.logout_failed_cancel")],
+        defaultId: 0,
+        cancelId: 1,
+        message: t("biz.logout_failed"),
+        detail: t("biz.logout_failed_detail"),
+      };
+      const result = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+      return result.response === 0;
+    },
     preload: join(root, "src", "preload", "panel-preload.cjs"),
     background: () => (nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6"),
   });

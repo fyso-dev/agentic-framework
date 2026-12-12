@@ -787,6 +787,7 @@ dialog.modal.small { width: min(440px, calc(100vw - 24px)); margin-top: 20vh; }
   border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px #0003;
 }
 .session-dropdown [role="status"] { padding: 4px 8px; }
+.session-email { padding: 4px 8px; font-size: 12px; opacity: .7; overflow-wrap: anywhere; }
 
 /* ── Bots: list + detail in tabs (B1.3) ───────────────────────────────── */
 /* Tooltips: the bubble exists only while shown, so hidden ones never widen the page. */

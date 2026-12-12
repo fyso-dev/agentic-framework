@@ -14,18 +14,27 @@ test("desktop handles the panel's profile login without intercepting a callback 
 });
 
 type Reply = { status: number; body?: string; cookieChanged?: boolean };
+const ok = (status: number) => status >= 200 && status < 300;
 
 /** The panel's routes as the Biz extension answers them; the browser is a function of the authorize page. */
-function world(routes: { status: Reply; afterCallback?: Reply; handoff?: Reply | ((redirect: string) => Reply); callback?: Reply }, browser: (page: string, redirect: string) => Promise<void>) {
+function world(routes: { status: Reply; afterCallback?: Reply; handoff?: Reply | ((redirect: string) => Reply); callback?: Reply; logout?: Reply }, browser: (page: string, redirect: string) => Promise<void>) {
   const calls: string[] = [];
   let redirect = "";
   let receivedCallback = false;
+  let loggedOut = false;
   const deps: BizSessionDeps = {
     request: async (url, method) => {
       const u = new URL(url);
       calls.push(`${method} ${u.pathname}${u.pathname.endsWith("/callback") ? u.search : ""}`);
       const reply = (r: Reply | undefined) => ({ status: r?.status ?? 404, body: r?.body ?? "" });
-      if (u.pathname === "/api/ext/biz/profile/status") return reply(receivedCallback ? routes.afterCallback ?? routes.status : routes.status);
+      if (u.pathname === "/api/ext/biz/profile/status") {
+        return reply(receivedCallback ? routes.afterCallback ?? routes.status : loggedOut ? { status: 200, body: '{"connected":false}' } : routes.status);
+      }
+      if (u.pathname === "/api/ext/biz/profile/logout") {
+        const answer = routes.logout ?? { status: 200 };
+        loggedOut = ok(answer.status);
+        return reply(answer);
+      }
       if (u.pathname === "/api/ext/biz/profile/handoff") {
         redirect = u.searchParams.get("redirect_uri") ?? "";
         return reply(typeof routes.handoff === "function" ? routes.handoff(redirect) : routes.handoff);
@@ -54,7 +63,22 @@ const signsIn = (state: string, code = "c1") => async (page: string, redirect: s
 test("a window that already has the Biz session opens the panel without the browser", async () => {
   const w = world({ status: { status: 200, body: '{"connected":true}' } }, async () => assert.fail("no browser"));
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "already");
-  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status"]);
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "GET /api/panel-access"]);
+});
+
+test("a session whose Biz consent expired is renewed in the browser, never kept as it is", async () => {
+  const w = world({ status: { status: 200, body: '{"connected":true}' }, handoff: handoff(), callback: { status: 200 } }, signsIn("s1"));
+  const request = w.deps.request;
+  const deps: BizSessionDeps = {
+    ...w.deps,
+    request: async (url, method) => new URL(url).pathname === "/api/panel-access"
+      ? { status: 200, body: '{"capabilities":[],"reauthorizeRequired":true}' }
+      : request(url, method),
+  };
+  assert.equal(await bizPanelSession(PANEL, BIZ, deps), "signed-in");
+  assert.ok(w.calls.indexOf("POST /api/ext/biz/profile/logout") < w.calls.indexOf("POST /api/ext/biz/profile/handoff"),
+    "the stale session is revoked before the new authorization");
+  assert.ok(!w.calls.includes("POST /api/ext/biz/profile/handoff/claim"));
 });
 
 test("the panel's explicit sign-in opens the browser even with an existing local session", async () => {
@@ -62,6 +86,8 @@ test("the panel's explicit sign-in opens the browser even with an existing local
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps, { reauthorize: true }), "signed-in");
   assert.ok(w.calls.includes("POST /api/ext/biz/profile/handoff"));
   assert.ok(!w.calls.includes("POST /api/ext/biz/profile/handoff/claim"));
+  // Another account never inherits the previous one: its session is revoked before the browser opens.
+  assert.ok(w.calls.indexOf("POST /api/ext/biz/profile/logout") < w.calls.indexOf("POST /api/ext/biz/profile/handoff"));
 });
 
 test("a panel without Biz-managed access, or with an extension older than the handoff, is left as it is", async () => {
@@ -163,4 +189,44 @@ test("a refused callback and an unreachable panel are told apart", async () => {
   assert.equal(await bizPanelSession(PANEL, BIZ, refused.deps), "failed");
   const down = world({ status: { status: 0 } }, async () => assert.fail("no browser"));
   assert.equal(await bizPanelSession(PANEL, BIZ, down.deps), "unreachable");
+});
+
+test("switching accounts never opens the browser while the previous session is still there", async () => {
+  // The extension refused or could not end the session (503, 500, no answer), or said it did while it is still connected.
+  for (const logout of [{ status: 503 }, { status: 500 }, { status: 0 }, { status: 200, still: true }]) {
+    const w = world({ status: { status: 200, body: '{"connected":true}' }, handoff: handoff(), callback: { status: 200 }, logout }, async () => assert.fail("no browser"));
+    const deps: BizSessionDeps = logout.still
+      ? { ...w.deps, request: async (url, method) => (url.endsWith("/profile/logout") ? (w.calls.push(`${method} /api/ext/biz/profile/logout`), { status: 200, body: "" }) : w.deps.request(url, method)) }
+      : w.deps;
+    assert.equal(await bizPanelSession(PANEL, BIZ, deps, { reauthorize: true }), "logout-failed", JSON.stringify(logout));
+    assert.ok(w.calls.includes("POST /api/ext/biz/profile/logout"));
+    assert.ok(!w.calls.some((call) => call.includes("/handoff") || call.includes("/callback")), "no hand-off, no callback");
+  }
+  // Retrying once the extension answers goes through.
+  const routes = { status: { status: 200, body: '{"connected":true}' }, handoff: handoff(), callback: { status: 200 }, logout: { status: 503 } };
+  const w = world(routes, signsIn("s1"));
+  assert.equal(await bizPanelSession(PANEL, BIZ, w.deps, { reauthorize: true }), "logout-failed");
+  routes.logout = { status: 200 };
+  assert.equal(await bizPanelSession(PANEL, BIZ, w.deps, { reauthorize: true }), "signed-in");
+});
+
+test("an unreadable status after the logout is not a confirmed logout", async () => {
+  // The logout answered 204, then the status check failed or answered something that is not `connected: false`.
+  for (const after of [{ status: 503 }, { status: 500 }, { status: 0 }, { status: 200, body: "not json" }, { status: 200, body: "{}" }]) {
+    const w = world({ status: { status: 200, body: '{"connected":true}' }, handoff: handoff(), callback: { status: 200 }, logout: { status: 204 } }, async () => assert.fail("no browser"));
+    let loggedOut = false;
+    const deps: BizSessionDeps = {
+      ...w.deps,
+      request: async (url, method) => {
+        if (url.endsWith("/profile/logout")) loggedOut = true;
+        if (loggedOut && url.endsWith("/profile/status")) {
+          if (after.status === 0) throw new Error("network");
+          return { status: after.status, body: after.body ?? "" };
+        }
+        return w.deps.request(url, method);
+      },
+    };
+    assert.equal(await bizPanelSession(PANEL, BIZ, deps, { reauthorize: true }), "logout-failed", JSON.stringify(after));
+    assert.ok(!w.calls.some((call) => call.includes("/handoff") || call.includes("/callback")), "no hand-off, no callback");
+  }
 });
