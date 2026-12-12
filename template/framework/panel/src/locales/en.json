@@ -34,7 +34,10 @@
   },
   "top": {
     "logo": "Fyso",
-    "edition": { "free": "Free", "pro": "Pro" },
+    "edition": {
+      "free": "Free",
+      "pro": "Pro"
+    },
     "env": {
       "local": "local",
       "server": "server"
@@ -158,7 +161,7 @@
       "never_one": "{{count}} agent defined, not checked yet",
       "never_other": "{{count}} agents defined, not checked yet",
       "review": "Review and apply",
-    "reviewOnly": "Review changes",
+      "reviewOnly": "Review changes",
       "reviewPlain": "Review and apply",
       "view": "View agents",
       "invalid": "Agents rejects the team: {{error}}"
@@ -184,7 +187,10 @@
     },
     "extension": {
       "failed": "The extension's check failed. Review its configuration: if the keys changed or are examples, enter new ones."
-    }
+    },
+    "firstTitle": "First setup",
+    "firstBody": "Nothing has been checked yet. Review each step or verify them all at once; it takes a couple of minutes.",
+    "verifyAll": "Verify all"
   },
   "bots": {
     "title": "Agents",
@@ -1105,5 +1111,22 @@
       "invalidInput": "The service list was not accepted. Reload the page.",
       "failed": "The services could not be restarted. Try again, or run 'mise run down && mise run up'."
     }
+  },
+  "agents": {
+    "section": "Agents",
+    "all": "See all",
+    "allCount_one": "See all ({{count}})",
+    "allCount_other": "See all ({{count}})",
+    "state": {
+      "blocked": "Needs you",
+      "working": "Working",
+      "waiting": "Waiting for the team",
+      "idle": "Available"
+    },
+    "missing": "This agent is no longer in the project or you have no access to it.",
+    "settings": "Settings",
+    "pickHint": "The project's agent chat is open. Pick {{name}} in its list to continue the conversation.",
+    "frameTitle": "Conversation with {{name}}",
+    "noEmbed": "This project's agent chat cannot open inside the panel."
   }
 }

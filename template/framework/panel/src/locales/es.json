@@ -34,7 +34,10 @@
   },
   "top": {
     "logo": "Fyso",
-    "edition": { "free": "Free", "pro": "Pro" },
+    "edition": {
+      "free": "Free",
+      "pro": "Pro"
+    },
     "env": {
       "local": "local",
       "server": "servidor"
@@ -158,7 +161,7 @@
       "never_one": "{{count}} agente definido, todavía sin verificar",
       "never_other": "{{count}} agentes definidos, todavía sin verificar",
       "review": "Revisar y aplicar",
-    "reviewOnly": "Revisar cambios",
+      "reviewOnly": "Revisar cambios",
       "reviewPlain": "Revisar y aplicar",
       "view": "Ver agentes",
       "invalid": "Agentes rechaza el equipo: {{error}}"
@@ -184,7 +187,10 @@
     },
     "extension": {
       "failed": "La comprobación de la extensión falló. Revisa la configuración: si las claves cambiaron o son de ejemplo, carga unas nuevas."
-    }
+    },
+    "firstTitle": "Primera puesta a punto",
+    "firstBody": "Todavía no se verificó nada. Revisa cada paso o verifícalos todos juntos; tarda un par de minutos.",
+    "verifyAll": "Verificar todo"
   },
   "bots": {
     "title": "Agentes",
@@ -1105,5 +1111,22 @@
       "invalidInput": "No se aceptó la lista de servicios. Recarga la página.",
       "failed": "No se pudieron reiniciar los servicios. Prueba de nuevo o ejecuta 'mise run down && mise run up'."
     }
+  },
+  "agents": {
+    "section": "Agentes",
+    "all": "Ver todos",
+    "allCount_one": "Ver todos ({{count}})",
+    "allCount_other": "Ver todos ({{count}})",
+    "state": {
+      "blocked": "Te espera",
+      "working": "Trabajando",
+      "waiting": "Esperando al equipo",
+      "idle": "Disponible"
+    },
+    "missing": "Este agente ya no está en el proyecto o no tienes acceso a él.",
+    "settings": "Configuración",
+    "pickHint": "Se abrió el chat de agentes del proyecto. Elige a {{name}} en su lista para seguir la conversación.",
+    "frameTitle": "Conversación con {{name}}",
+    "noEmbed": "El chat de agentes de este proyecto no se puede abrir dentro del panel."
   }
 }
