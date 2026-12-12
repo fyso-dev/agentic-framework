@@ -227,7 +227,7 @@
   "wizard.detect_failed": "We couldn’t check which AI tools are available. Try again.",
   "wizard.unknown": "Not verified",
   "wizard.recheck": "Check connection again",
-  "wizard.progress": "Step {{current}} of {{total}} · {{stage}}",
+  "wizard.progress": "Step {{current}} of {{total}}",
   "wizard.team": "Meet the base team",
   "wizard.previous": "Previous agent",
   "wizard.next_agent": "Next agent",
