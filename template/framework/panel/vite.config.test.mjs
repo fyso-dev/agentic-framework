@@ -158,6 +158,13 @@ test("live proxy is loopback-only, origin-guarded, and absent from demo and prod
     assert.equal(live.server.host, "127.0.0.1");
     assert.equal(live.server.port, 5187);
     assert.deepEqual(live.server.allowedHosts, ["panel.develop-c4f32d0-10400.localhost"]);
+    // Installed extension frames import the gateway SDK and its sibling chunks.
+    for (const asset of ["/assets/extension-sdk.js", "/assets/botRoster.js", "/assets/panel.css"]) {
+      assert.equal(isBackendRoute(asset), true, asset);
+      assert.ok(Object.keys(live.server.proxy).some(pattern => new RegExp(pattern).test(asset)), asset);
+    }
+    assert.equal(isBackendRoute("/src/assets/brand/fyso-mark.png"), false);
+    assert.equal(isBackendRoute("/assets-other/file.js"), false);
     for (const route of ["/api", "/config", "/extensions", "/.well-known", "/mcp", "/fyso-brand"]) {
       assert.equal(live.server.proxy[backendRouteProxyPattern(route)].target, "http://127.0.0.1:10400");
     }

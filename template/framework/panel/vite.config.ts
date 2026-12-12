@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 
 const DEFAULT_PORT = 5173;
-const API_ROUTES = ["/api", "/config", "/extensions", "/.well-known", "/mcp", "/fyso-brand"];
+// Installed extensions and their compiled SDK, styles and chunks must come from the same build.
+const API_ROUTES = ["/api", "/config", "/extensions", "/assets", "/.well-known", "/mcp", "/fyso-brand"];
 
 /** Accept only this project's panel hostname on loopback. */
 export function parsePanelTarget(value: string | undefined): URL | undefined {
