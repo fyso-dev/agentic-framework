@@ -105,6 +105,7 @@
   "create.resources": "This copy of the app lacks the installer files. From the source, run: mise run stage-installer",
   "create.failed": "The environment could not be created. No folder was created.",
   "create.log": "Log: {{log}}",
+  "create.no_space": "There is not enough free space on the drive of {{folder}}. Free some space on that drive and try again.",
   "create.running": "Creating {{name}}…",
   "create.elapsed": "{{seconds}} s",
   "create.target": "in {{folder}}",

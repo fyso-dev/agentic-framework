@@ -63,6 +63,8 @@ async function readManifest(tag: string, signal: AbortSignal, expect: { revision
 export async function prepareRuntime(
   dataDir: string, helper: string, signal: AbortSignal, progress: (event: RuntimeProgress) => void, preview?: RuntimePreview,
   channel: RuntimeChannel = STABLE_RUNTIME,
+  /** Tests make the archive's write fail (a full disk, #239); the real stream otherwise. */
+  io: { readonly writeStream?: typeof createWriteStream } = {},
 ): Promise<string | null> {
   const platform = ({ darwin: "macos", linux: "linux", win32: "windows" } as Record<string, string>)[process.platform];
   const native = process.env.PROCESSOR_ARCHITEW6432 ?? machine();
@@ -143,7 +145,7 @@ export async function prepareRuntime(
       },
     });
     await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>),
-      meter, createWriteStream(archive, { flags: "wx" }), { signal });
+      meter, (io.writeStream ?? createWriteStream)(archive, { flags: "wx" }), { signal });
     progress({ kind: "verifying" });
     if (hash.digest("hex") !== asset.sha256) throw new Error("Fyso runtime SHA-256 mismatch");
 
@@ -166,6 +168,7 @@ export async function prepareRuntime(
     });
     return destination;
   } finally {
+    // The stage holds the partial archive and payload; a failure (ENOSPC included) leaves none.
     await rm(stage, { recursive: true, force: true, maxRetries: 3 });
   }
 }
