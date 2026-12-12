@@ -5,6 +5,7 @@ import { bizPanelSession, isBizProfileLogin, type BizSessionDeps } from "../../s
 
 const PANEL = "http://panel.demo-8520.localhost:8520/";
 const BIZ = "https://fyso.biz";
+const CLAIM_SECRET = "s".repeat(43);
 
 test("desktop handles the panel's profile login without intercepting a callback or a consent request", () => {
   assert.equal(isBizProfileLogin(`${PANEL}api/ext/biz/profile/login`, PANEL), true);
@@ -23,7 +24,7 @@ function world(routes: { status: Reply; afterCallback?: Reply; handoff?: Reply |
   let receivedCallback = false;
   let loggedOut = false;
   const deps: BizSessionDeps = {
-    request: async (url, method) => {
+    request: async (url, method, headers) => {
       const u = new URL(url);
       calls.push(`${method} ${u.pathname}${u.pathname.endsWith("/callback") ? u.search : ""}`);
       const reply = (r: Reply | undefined) => ({ status: r?.status ?? 404, body: r?.body ?? "" });
@@ -99,25 +100,37 @@ test("a panel without Biz-managed access, or with an extension older than the ha
 
 test("a new environment's panel claims the grant left at creation, without the browser", async () => {
   const w = world({ status: { status: 200, body: '{"connected":false}' } }, async () => assert.fail("no browser"));
-  const claim = w.deps.request;
   let claimed = false;
-  const deps: BizSessionDeps = {
-    ...w.deps,
-    request: async (url, method) => {
-      if (url.endsWith("/handoff/claim")) {
-        w.calls.push(`${method} claim`);
-        claimed = true;
-        return { status: 204, body: "" };
+  const deps = Object.assign({}, w.deps, {
+    claimSecret: async () => CLAIM_SECRET,
+    request: async (url: string, method: "GET" | "POST", options?: { headers?: Record<string, string>; noRedirect?: boolean }) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/ext/biz/profile/handoff/claim") {
+        w.calls.push(`${method} ${path}`);
+        assert.equal(new URL(url).origin, new URL(PANEL).origin);
+        assert.equal(options?.noRedirect, true, "the secret-bearing request cannot follow a redirect");
+        claimed = options?.headers?.["X-Fyso-Grant-Claim"] === CLAIM_SECRET;
+        return { status: claimed ? 204 : 404, body: "" };
       }
-      if (claimed && url.endsWith("/profile/status")) {
-        w.calls.push("GET /api/ext/biz/profile/status");
+      assert.equal(options?.headers, undefined, "the secret is only sent to the panel claim route");
+      if (claimed && path === "/api/ext/biz/profile/status") {
+        w.calls.push(`${method} ${path}`);
         return { status: 200, body: '{"connected":true}' };
       }
-      return claim(url, method);
+      return w.deps.request(url, method);
     },
-  };
+  });
   assert.equal(await bizPanelSession(PANEL, BIZ, deps), "claimed");
-  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST claim", "GET /api/ext/biz/profile/status"]);
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST /api/ext/biz/profile/handoff/claim", "GET /api/ext/biz/profile/status"]);
+});
+
+test("a local grant secret is never read for a non-panel target", async () => {
+  const w = world({ status: { status: 200, body: '{"connected":false}' }, handoff: handoff() }, async () => assert.fail("untrusted target must not receive a claim secret"));
+  let reads = 0;
+  const deps = Object.assign({}, w.deps, { claimSecret: async () => { reads++; return CLAIM_SECRET; } });
+  await bizPanelSession("https://attacker.example/", BIZ, deps);
+  assert.equal(reads, 0);
+  assert.ok(!w.calls.includes("POST /api/ext/biz/profile/handoff/claim"));
 });
 
 test("signs in once in the browser and brings the code to the extension's callback from the window", async () => {
@@ -126,7 +139,7 @@ test("signs in once in the browser and brings the code to the extension's callba
     signsIn("s1", "the-code"),
   );
   assert.equal(await bizPanelSession(PANEL, BIZ, w.deps), "signed-in");
-  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST /api/ext/biz/profile/handoff/claim", "POST /api/ext/biz/profile/handoff", "GET /extensions/biz/oauth/callback?state=s1&code=the-code", "GET /api/ext/biz/profile/status"]);
+  assert.deepEqual(w.calls, ["GET /api/ext/biz/profile/status", "POST /api/ext/biz/profile/handoff", "GET /extensions/biz/oauth/callback?state=s1&code=the-code", "GET /api/ext/biz/profile/status"]);
 });
 
 test("an HTTP 200 login page is not proof the callback opened a session", async () => {

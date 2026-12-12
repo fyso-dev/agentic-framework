@@ -7,7 +7,7 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PANEL_GRANT_FILE, extensionArgs, extensionCommitted, extensionSource, followArgs, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
+import { extensionArgs, extensionCommitted, extensionSource, followArgs, handOff, handOffPanelGrant, linkCheckout, readPanelGrantClaimSecret, revokeGrantFile } from "../biz/extension.ts";
 import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
 import { bizTarget, parseBizUrl } from "../biz/origin.ts";
@@ -267,7 +267,8 @@ async function main(): Promise<void> {
         // Biz panel session through the person's browser, where their Biz session already is.
         const fromBiz = environment.origin.kind === "biz" ? environment.origin.bizUrl : null;
         const biz = signIn === "biz" || fromBiz ? { bizUrl: fromBiz } : undefined;
-        await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment), biz });
+        await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment),
+          claimSecret: () => readPanelGrantClaimSecret(localFolder(environment)), biz });
       },
       folder: async (folder) => {
         await shell.openPath(folder);
@@ -353,7 +354,7 @@ async function main(): Promise<void> {
       await handOff(folder, grant);
       // The person's panel session, from the same browser tab: left for the extension whenever it
       // arrives, so the first "Abrir panel" claims it instead of going to the browser again.
-      void panel.then((g) => g && handOff(folder, g, PANEL_GRANT_FILE)).catch((error) => console.warn("panel grant:", (error as Error).message));
+      void panel.then((g) => g && handOffPanelGrant(folder, g)).catch((error) => console.warn("panel grant:", (error as Error).message));
       await linkCheckout(folder, extension);
       return spawnMise(place, extensionArgs(extension, { bizUrl: grant.origin, organization: origin.organization, projectId: origin.projectId }, nativeWindows), log);
     },
