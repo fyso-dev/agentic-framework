@@ -28,6 +28,7 @@ jobs:
           cache: npm
           cache-dependency-path: template/framework/panel/package-lock.json
       - run: npm ci --prefix template/framework/panel
+      - run: node --test template/framework/panel/vite.config.test.mjs
       - run: npm run build --prefix template/framework/panel
       - name: Run affected framework regressions
         env:

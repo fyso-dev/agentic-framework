@@ -4,7 +4,67 @@ The panel SPA (PLAN §9): setup checklist, bots over `project/bots/team.yaml`, a
 
 `dist/` is committed, so a generated project serves it as static files with no Node build step. Caddy serves it at the root of `panel.localhost:<port>`; routing uses the URL hash, so no SPA fallback is needed.
 
-## Develop
+## Develop against a live project
+
+Run the framework checkout's panel against an existing generated project. The
+browser loads panel source from this checkout; API requests and login go to the
+generated project's live gateway. This gives the panel frontend Vite HMR while
+leaving the generated project's committed `dist/` and services in place.
+
+Choose the project once. By default, `make dev` reads
+`.data/dev-project/mise.toml`; bind that path to a generated project, or set
+`FYSO_PROJECT_DIR` to its root (the directory containing `mise.toml`):
+
+```sh
+# From the framework repository root, if the generated project is a sibling.
+mkdir -p .data
+ln -s ../my-project .data/dev-project
+# Or, instead of the symlink:
+export FYSO_PROJECT_DIR=../my-project
+```
+
+In one terminal, start the existing project from its own directory. In another,
+start Vite from the framework repository root:
+
+```sh
+mise run up
+# From the framework repository root:
+make dev
+```
+
+The Makefile reads `FYSO_WEB_DOMAIN` and `FYSO_HTTP_PORT` from the selected
+project's `mise.toml` and uses them to form `FYSO_PANEL_URL`, the gateway URL.
+If the project is elsewhere or those settings cannot be inferred, provide it
+explicitly, for example `FYSO_PANEL_URL=http://panel.<domain>:<gateway-port>`.
+This is the gateway address, not Vite's port.
+
+Sign in through the project's normal native gateway at
+`http://panel.<domain>:<gateway-port>`, then open the same panel hostname on
+Vite's port: `http://panel.<domain>:5173/`. The gateway login is shared with
+that hostname. Vite checks the gateway session before serving the panel page.
+Before sign-in, it shows a stable `Sign in required` page with a link to the
+gateway; it does not redirect or reload itself. Sign in at the gateway, then
+revisit or reload the Vite URL. `PORT` can select another Vite port; use that
+port in the browser URL too.
+
+Vite HMR updates frontend source only. Backend calls are proxied to the
+selected project's gateway, so a missing or starting backend can leave the
+panel visible while project data requests fail. Start or inspect the project
+with `mise run up` and `mise run doctor` from its directory. Pressing Ctrl-C in
+the `make dev` terminal stops Vite only; `mise run down` from the project
+directory stops its services.
+
+For frontend work without a generated project or gateway, use the explicit
+mock demo instead:
+
+```sh
+make demo
+# http://127.0.0.1:5173/?mock=ready
+```
+
+The demo uses in-memory fixtures and does not sign in to or call a project.
+
+## Standalone panel development
 
 From this directory, with the Node version pinned in `mise.toml`:
 
