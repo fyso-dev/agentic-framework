@@ -75,7 +75,7 @@
     --fy-on-accent: #ffffff;
     --fy-on-accent-soft: #e0d0ff;
     --fy-on-down: #26252d;
-    --fy-shadow-card: none;
+    --fy-shadow-card: 0 0 0 transparent;
     --fy-edge: rgba(255, 255, 255, 0.10);
     color-scheme: dark;
   }

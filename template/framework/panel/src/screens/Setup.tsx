@@ -37,7 +37,7 @@ function Step({ state, title, side, mobile, fix, children }: {
 }) {
   const { t } = useTranslation();
   return (
-    <li className={`step${state === "failed" ? " is-failed" : ""}${mobile ? " is-stacked" : ""}`}>
+    <li data-state={state} className={`step${state === "failed" ? " is-failed" : ""}${mobile ? " is-stacked" : ""}`}>
       <StepIcon state={state} />
       <div className="step-body">
         <h3>
@@ -293,11 +293,15 @@ function EnvironmentReview({ showChatLink }: { showChatLink: boolean }) {
   const checking = s.check.phase === "running";
   return (
     <section className="card hero setup-review" aria-labelledby="setup-review-title">
+      {chief && (
+        <div className="setup-review-face" aria-hidden="true">
+          <Avatar key={chief.id} name={chief.name} omb={omb} appearance={chief} />
+        </div>
+      )}
       <div className="hero-body">
         <h2 id="setup-review-title">{t("setup.review.title")}</h2>
         {chief && (
           <div className="setup-review-chief">
-            <Avatar key={chief.id} name={chief.name} omb={omb} appearance={chief} />
             <span><strong>{chief.name}</strong> <span className="mute">· {t("setup.review.chief")}</span></span>
           </div>
         )}
@@ -381,7 +385,7 @@ export function Setup() {
         {!s.noData && (
           <div className="progress">
             <div className="progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={TOTAL} aria-valuenow={done} aria-label={t("setup.progressLabel")}>
-              <div style={{ width: `${(done / TOTAL) * 100}%` }} />
+              {s.stepStates.map((state, index) => <span key={index} data-state={state} />)}
             </div>
             <span className="mute only-desktop" style={{ fontSize: 13 }}>{t("setup.progress", { done, total: TOTAL })}</span>
             <span className="mute only-mobile" style={{ fontSize: 12 }}>{t("setup.progressShort", { done, total: TOTAL })}</span>

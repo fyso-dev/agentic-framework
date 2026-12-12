@@ -88,6 +88,7 @@ function AppTile({ app }: { app: App }) {
       <li>
         <a className={`ap-tile${down ? " down" : ""}`} href={href.app(app.id)}>
           {body}
+          <span className="ap-go" aria-hidden="true">→</span>
           <span className="sr-only">{t(`apps.health.${h}`)}</span>
         </a>
       </li>
