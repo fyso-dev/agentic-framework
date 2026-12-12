@@ -69,10 +69,10 @@ const isFile = (path: string) => stat(path).then((s) => s.isFile(), () => false)
 /** The first executable `name` on `path`, or null. */
 export async function findOnPath(name: string, path: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   const names = platform === "win32" ? [`${name}.exe`, `${name}.cmd`, name] : [name];
-  for (const dir of path.split(delimiter).filter(Boolean)) {
+  for (const dir of path.split(platform === "win32" ? ";" : delimiter).filter(Boolean)) {
     for (const file of names) {
       const full = join(dir, file);
-      if (await access(full, constants.X_OK).then(() => true, () => false)) return full;
+      if (await access(full, constants.X_OK).then(() => isFile(full), () => false)) return full;
     }
   }
   return null;

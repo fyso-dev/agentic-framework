@@ -89,7 +89,10 @@ export type CreateError =
   | { readonly kind: "resources" }
   /** The Fyso Business sign-in or choice was no longer there when the form was sent. */
   | { readonly kind: "biz-expired" }
-  | { readonly kind: "failed"; readonly message: string | null; readonly log: string };
+  | { readonly kind: "failed"; readonly message: string | null; readonly log: string; readonly cause?: FailureCause };
+
+/** Why a failed create failed, when the app can tell: the disk of `folder` was full (ENOSPC). */
+export type FailureCause = { readonly kind: "no-space"; readonly folder: string };
 
 /**
  * Why "Que lo arregle <engine>" (D109) is not offered: still looking, the engine's own state
@@ -147,7 +150,7 @@ export type CreateView =
       readonly folder: string;
       readonly devSource: string | null;
       readonly error: CreateError | null;
-      /** With a `failed` error: the agent that can look at it (D109). */
+      /** With a failed install or preflight: the agent that can diagnose it (D109). */
       readonly fix?: FixView;
     }
   | {
@@ -176,6 +179,13 @@ export type CreateView =
       readonly checks: readonly string[];
       readonly log: string;
       readonly canResume: boolean;
+      readonly requiresPassword?: boolean;
+      readonly missing?: readonly Missing[];
+      /**
+       * A Fyso Business environment whose base environment exists but whose extension install is
+       * not committed: its Biz setup is incomplete (resumable there when `canResume`).
+       */
+      readonly bizIncomplete: boolean;
       readonly busy: "resuming" | "removing" | null;
       readonly tail: readonly string[];
       /** With reason `failed`: the agent that can look at it (D109). */
@@ -186,11 +196,13 @@ export type CreateCommand =
   | { readonly kind: "choose-folder" }
   | { readonly kind: "start"; readonly form: CreateForm; readonly origin: "local" | "biz" }
   | { readonly kind: "cancel" }
-  | { readonly kind: "resume" }
+  | { readonly kind: "resume"; readonly chosenPassword?: string }
   | { readonly kind: "remove" }
   | { readonly kind: "reset" }
   /** macOS: open Apple's installer of the Command Line Tools the preflight found missing. */
   | { readonly kind: "install-clt" }
+  /** D109: recheck the current failure's engine availability. */
+  | { readonly kind: "fix-recheck" }
   /** D109: run the environment's engine on the failure, stop it, and what to do with its report. */
   | { readonly kind: "fix-start" }
   | { readonly kind: "fix-cancel" }
@@ -204,7 +216,7 @@ export type CreateCommand =
 
 export const CREATE_COMMANDS: readonly CreateCommand["kind"][] = [
   "choose-folder", "start", "cancel", "resume", "remove", "reset", "install-clt",
-  "fix-start", "fix-cancel", "report-publish", "report-open", "report-copy", "report-view-issue",
+  "fix-recheck", "fix-start", "fix-cancel", "report-publish", "report-open", "report-copy", "report-view-issue",
 ];
 
 /**
@@ -267,33 +279,11 @@ export type UpdateView =
 export type UpdateCommand = "download" | "restart";
 export const UPDATE_COMMANDS: readonly UpdateCommand[] = ["download", "restart"];
 
-/**
- * The window's toolbar over a panel (src/main/panel-windows.ts). `visible` while a panel is shown
- * or still signing in; `current` is the environment it shows; `embedded` when an embedded app
- * took the view away from the panel's own site ("Back to panel"). `pending` is the environment a
- * switch under way is opening, wherever it started (the toolbar's selector or the panel's own
- * switcher): the selector names it, and reload and the browser act on it.
- */
-export type PanelToolbar = {
-  readonly visible: boolean;
-  readonly current: string | null;
-  readonly pending: string | null;
-  readonly embedded: boolean;
-  readonly opening: boolean;
-};
-
 export type FysoApi = {
-  panelToolbar(): Promise<PanelToolbar>;
-  onPanelToolbar(listener: (toolbar: PanelToolbar) => void): void;
-  returnToPanel(): Promise<void>;
-  /** Reload the shown panel without the HTTP cache; cookies and local storage stay. */
-  reloadPanel(): Promise<void>;
-  /** The shown environment's panel in the system's default browser. */
-  openPanelInBrowser(): Promise<void>;
-  /** Show another environment's panel in the same window (started first when stopped). */
-  switchPanel(id: string): Promise<boolean>;
   snapshot(): Promise<Snapshot>;
   texts(): Promise<Texts>;
+  setAppearance(key: "theme" | "lng", value: string): Promise<boolean>;
+  onLanguage(listener: (lng: string) => void): void;
   act(kind: ActionKind, id: string): Promise<void>;
   onSnapshot(listener: (snapshot: Snapshot) => void): void;
   onPassword(listener: (copy: PasswordCopy) => void): void;

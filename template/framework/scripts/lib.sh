@@ -106,6 +106,8 @@ pc() {
   # Only startup loads configuration. Client commands address that same server;
   # process-compose 1.124.0 rejects -f for process list/logs and down.
   if [ "${1:-}" = up ] || [ "${1:-} ${2:-}" = "project update" ]; then
+    # Processes of extensions waiting for a required secret load disabled (extensions.cjs).
+    configs+=(-f "$(node framework/scripts/extensions.cjs waiting-override "$FYSO_DATA/process-compose.waiting.json")")
     process-compose "${configs[@]}" "$@" --unix-socket "$PC_SOCKET"
   else
     process-compose "$@" --unix-socket "$PC_SOCKET"
@@ -139,6 +141,16 @@ web_scheme() {
   case "${scheme:-http}" in
     http|https) printf '%s' "${scheme:-http}" ;;
     *) fail "FYSO_WEB_SCHEME must be http or https, not \"$scheme\"" ;;
+  esac
+}
+# One authority per environment (D117): the project's web login (local, the default) or a
+# managed-access extension's session (managed), set by that extension's conf.d file. Read fresh,
+# as web_scheme. Anything else stops the gateway: a mistyped mode must never fall back to local.
+auth_mode() {
+  local mode="${FYSO_AUTH_MODE:-$(mise exec -- printenv FYSO_AUTH_MODE 2>/dev/null || true)}"
+  case "${mode:-local}" in
+    local|managed) printf '%s' "${mode:-local}" ;;
+    *) fail "FYSO_AUTH_MODE must be local or managed, not \"$mode\"" ;;
   esac
 }
 # A failure inside $(…) only ends that subshell: each helper stops on its own, and

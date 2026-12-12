@@ -153,8 +153,7 @@ async function daguProbe(folder: string): Promise<Record<string, unknown>> {
 
 try {
   // 1. The engine step, no environment yet.
-  await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
-  await page.click("#choose-local");
+  await page.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])", { timeout: 30_000 });
   await page.waitForSelector('.engine-row[data-engine="claude"]:not([data-state="checking"])', { timeout: 60_000 });
   result.engineStep = {
     claude: await page.getAttribute('.engine-row[data-engine="claude"]', "data-state"),
@@ -179,6 +178,8 @@ try {
 
   // 2. Create; the install's doctor runs with the token.
   await passEngineStep(page, "claude");
+  await page.click("#choose-local");
+  await page.waitForSelector("#create-form", { timeout: 5000 });
   await page.click("#create-choose");
   await page.fill('input[name="name"]', "Claude Connect");
   await page.fill('input[name="port"]', String(port));

@@ -47,6 +47,7 @@ export type Store = {
   steps: Record<StepId, StepState>;
   /** One step per installed extension with a setup.yaml (D51). */
   extSteps: { ext: Extension; state: StepState }[];
+  stepStates: StepState[];
   stepsDone: number;
   stepsTotal: number;
   anyFailed: boolean;
@@ -296,7 +297,7 @@ export function StoreProvider({ loaded, children }: { loaded: LoadedBackend; chi
     backend, mock, project, team, runtimeBots, botVersioning, apps, extensions, skills, health, reload: load,
     draft, draftBase, draftConflict, draftReady, setDraft, workingText,
     baseBots, workingBots, rows, draftChanges, unappliedBots, recordBotPlan,
-    check, snapshot, checkData, steps, extSteps, stepsDone, stepsTotal, anyFailed, noData, afterApply,
+    check, snapshot, checkData, steps, extSteps, stepStates: values, stepsDone, stepsTotal, anyFailed, noData, afterApply,
   };
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

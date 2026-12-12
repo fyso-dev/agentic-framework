@@ -3,7 +3,7 @@
 import { execFile, spawn } from "node:child_process";
 import { mkdir, open } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { miseArgv, wslArgs, WSL_EXE, type Place } from "./wsl.ts";
 
@@ -41,23 +41,58 @@ export function withoutAppImage(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
+// Explorer can launch Desktop before the user installs a CLI. Read the current
+// Windows settings on each check without running the user's shell profile.
+async function persistedWindowsPath(env: NodeJS.ProcessEnv): Promise<string> {
+  const system = env.SystemRoot || env.SYSTEMROOT;
+  if (!system) return "";
+  const powershell = win32.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = [
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
+    "$dirs = foreach ($scope in 'Machine','User') { [Environment]::GetEnvironmentVariable('Path', $scope) }",
+    "[Console]::Write([Environment]::ExpandEnvironmentVariables(($dirs -join ';')))",
+  ].join("; ");
+  return (await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", script],
+    { env, timeout: 5000, windowsHide: true })).stdout;
+}
+
+async function windowsPath(env: NodeJS.ProcessEnv, read: typeof persistedWindowsPath): Promise<string> {
+  const home = env.USERPROFILE || homedir();
+  const roaming = env.APPDATA || win32.join(home, "AppData", "Roaming");
+  const local = env.LOCALAPPDATA || win32.join(home, "AppData", "Local");
+  const dirs = [
+    env.PATH || env.Path || "", await read(env).catch(() => ""),
+    win32.join(home, ".local", "bin"), win32.join(home, ".claude", "local"),
+    win32.join(home, ".codex", "bin"), win32.join(roaming, "npm"),
+    win32.join(local, "Microsoft", "WinGet", "Links"), win32.join(local, "Microsoft", "WindowsApps"),
+  ];
+  const unique = new Map<string, string>();
+  for (const entry of dirs.join(";").split(";")) {
+    const dir = entry.trim().replace(/^"(.*)"$/, "$1");
+    if (!win32.isAbsolute(dir)) continue;
+    const key = win32.normalize(dir).toLowerCase();
+    if (!unique.has(key)) unique.set(key, dir);
+  }
+  return [...unique.values()].join(";");
+}
+
 /**
  * The person's login-shell PATH. An app started from a desktop launcher gets a minimal PATH
  * that lacks mise (the Swift app does the same). ~/.local/bin is where mise installs itself.
  */
-export function personPath(appEnv: NodeJS.ProcessEnv = process.env): Promise<string> {
+export function personPath(appEnv: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
+  read = persistedWindowsPath): Promise<string> {
+  if (platform === "win32") return windowsPath(appEnv, read);
   const env = withoutAppImage(appEnv);
   loginPath ??= (async () => {
     const fallback = env.PATH ?? "/usr/bin:/bin";
     let shellPath = "";
-    if (process.platform !== "win32") {
-      try {
-        // macOS's own default shell, as the macOS installer assumes.
-        const shell = env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
-        shellPath = (await run(shell, ["-lc", 'printf %s "$PATH"'], { timeout: 10_000, env })).stdout.trim();
-      } catch {
-        // keep the app's own PATH
-      }
+    try {
+      // macOS's own default shell, as the macOS installer assumes.
+      const shell = env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
+      shellPath = (await run(shell, ["-lc", 'printf %s "$PATH"'], { timeout: 10_000, env })).stdout.trim();
+    } catch {
+      // keep the app's own PATH
     }
     return [join(homedir(), ".local", "bin"), shellPath || fallback, fallback].join(delimiter);
   })();

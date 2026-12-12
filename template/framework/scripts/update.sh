@@ -32,6 +32,11 @@ const request = http.request({socketPath, path:'/internal/framework-update', met
   response.on('end', () => {
     let data = {}; try { data = JSON.parse(body); } catch {}
     if (response.statusCode === 200) { process.stdout.write(`${JSON.stringify(data)}\n`); return; }
+    // A connector service started before this endpoint existed answers every unknown path with 404.
+    if (response.statusCode === 404 && data.error === 'notFound') {
+      process.stderr.write("error: the connector service is running an older version of the framework; restart connector-setup (mise exec -- framework/scripts/pc.sh process restart connector-setup) or run 'mise run down && mise run up'\n");
+      process.exit(1);
+    }
     if (data.error === 'conflict') process.stdout.write(`${JSON.stringify(data)}\n`);
     process.stderr.write(`error: update failed (${data.error || response.statusCode})\n${data.detail || ''}\n`);
     process.exit(1);
@@ -71,10 +76,42 @@ if [[ $src != "$origin" ]]; then
   answer _src_path "$answers" "$src"
   git commit -q -m "tmp: template source for this update" -- "$answers" >&2
 fi
-node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier update --trust --defaults --skip-answered ${ref:+--vcs-ref "$ref"} >&2
+# This script replaces framework/ itself below: the template's migration (framework-replace.py)
+# is for update scripts that predate that rule.
+FYSO_UPDATE_REPLACES_FRAMEWORK=1 node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier update --trust --defaults --skip-answered ${ref:+--vcs-ref "$ref"} >&2
 if [[ -f framework-pin.json ]]; then
   [[ $(answer framework_dist "$answers") == archive && ! -e framework ]] \
     || fail "the target template does not preserve archive mode"
+fi
+to=$(answer _commit "$answers")
+# framework/ belongs to the template: local edits there are replaced by the target revision,
+# never merged. Copier has already removed the files the target dropped; every file the
+# target renders under framework/ is now written as rendered, from the same answers alone.
+# An archive install keeps framework/ out of git and is replaced by framework:update instead.
+owned=
+if [[ ! -f framework-pin.json ]]; then
+  render=$(mktemp -d "${TMPDIR:-/tmp}/fyso-render.XXXXXXXX")
+  trap 'git worktree remove --force "$wt" >/dev/null 2>&1 || true; rm -rf "$render"' EXIT
+  cp "$answers" "$render/$answers"
+  answer _src_path "$render/$answers" "$src"
+  node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier recopy --trust --defaults \
+    --skip-answered --skip-tasks --quiet ${ref:+--vcs-ref "$ref"} "$render" >&2
+  [[ $(answer _commit "$render/$answers") == "$to" ]] \
+    || fail "the template moved during the update; run it again"
+  [[ ! -d framework ]] || find framework -name '*.rej' -type f -delete
+  if [[ -d $render/framework ]]; then
+    owned=$(cd "$render" && find framework ! -type d)
+    while IFS= read -r path; do rm -rf -- "$path"; done <<<"$owned"
+    mkdir -p framework
+    cp -R "$render/framework/." framework/
+  fi
+  # A committed file under framework/ that the target does not render (a chunk an older
+  # build left behind) goes too: framework/ is the target's, file for file.
+  while IFS= read -r -d '' path; do
+    [[ -e $render/$path || -L $render/$path ]] && continue
+    git rm -q --cached -- "$path" >/dev/null
+    rm -f -- "$path"
+  done < <(git ls-files -z -- framework)
 fi
 if [[ $src != "$origin" ]]; then
   answer _src_path "$answers" "$origin"
@@ -84,7 +121,6 @@ fi
 conflicts=$( { find . -name '*.rej' -not -path './.git/*'; \
   git ls-files -z --modified --others --exclude-standard \
     | xargs -0 grep -IlE '^(<<<<<<<|>>>>>>>) ' /dev/null 2>/dev/null || true; } | sort -u)
-to=$(answer _commit "$answers")
 if [[ -n $conflicts ]]; then
   # Record only the Copier worktree. The current checkout and its local edits stay intact.
   branch="fyso-update/conflict-${wt##*.}"
@@ -96,7 +132,8 @@ if [[ -n $conflicts ]]; then
     "$from" "$to" "$branch" "$conflicts"
   fail "the update conflicts with local changes; nothing was applied: inspect $branch ($conflicts)"
 fi
-git reset -q --soft "$base"
+# Mixed: a conflict Copier left in framework/ and replaced above leaves the index unmerged.
+git reset -q --mixed "$base"
 git add -A
 commit=
 if ! git diff --cached --quiet; then
@@ -105,21 +142,74 @@ if ! git diff --cached --quiet; then
 fi
 cd - >/dev/null
 if [[ -n $commit ]]; then
+  # Copier runs for minutes and the branch may move meanwhile (a memory snapshot, a bot
+  # commit): replay the update commit onto the new tip in the worktree, never in the checkout.
+  for _ in 1 2 3; do
+    head=$(git rev-parse HEAD)
+    [[ $head != "$base" ]] || break
+    if ! git -C "$wt" rebase -q --onto "$head" "$base" >&2; then
+      git -C "$wt" rebase --abort >/dev/null 2>&1 || true
+      fail "the branch gained commits during the update that touch the same files; nothing was applied: run the update again"
+    fi
+    base=$head commit=$(git -C "$wt" rev-parse HEAD)
+  done
+  # Local edits outside framework/ are kept: one the update would overwrite stops it here,
+  # before anything changes. Local edits to the template's framework/ files are replaced.
+  touched=$(git -c core.quotePath=false diff --name-only "$base" "$commit" -- . ':(exclude)framework')
+  blocked=$(git status --porcelain -z --no-renames --untracked-files=all \
+    | while IFS= read -r -d '' entry; do
+      ! grep -qxF -- "${entry:3}" <<<"$touched" || printf '%s ' "${entry:3}"
+    done)
+  [[ -z $blocked ]] \
+    || fail "uncommitted changes block the update; commit or discard them: $blocked"
+  owned+=$'\n'$(git -c core.quotePath=false diff --name-only --diff-filter=D "$base" "$commit" -- framework)
+  git status --porcelain -z --no-renames --untracked-files=all -- framework \
+    | while IFS= read -r -d '' entry; do
+      path=${entry:3}
+      grep -qxF -- "$path" <<<"$owned" || continue
+      if git cat-file -e "HEAD:$path" 2>/dev/null; then
+        GIT_LITERAL_PATHSPECS=1 git checkout -q HEAD -- "$path"
+      else
+        GIT_LITERAL_PATHSPECS=1 git rm -q --cached --ignore-unmatch -- "$path" >/dev/null
+        rm -f -- "$path"
+      fi
+    done
   git merge -q --ff-only "$commit" >&2 \
-    || fail "uncommitted changes in framework files block the update; commit or discard them"
+    || fail "uncommitted changes block the update; commit or discard them"
   commit=$(git rev-parse --short HEAD)
 fi
 
-# Tools, generated config and the new process and route fragments. Dagu itself is
-# not restarted here (it runs this workflow): 'mise run down && mise run up' applies
-# changes to the framework's own processes.
+# Tools, generated config and the new process and route fragments.
 # Always activate, including no-change retries after an earlier activation failure.
 install_tools
 node framework/scripts/mcp-config.cjs >&2
 node framework/scripts/panel-data.cjs config >&2
+# Running processes keep the code they started with. Each run script records what it loads
+# (service-state.cjs), so a process is stale until it restarts: a retry after a failed
+# activation or restart finds the same ones, and an archive installed by framework:update
+# counts as well. Dagu runs this workflow and OMB the bots that may start it: they are left
+# for the panel's restart action. So is the connector service when it runs this update
+# (FYSO_UPDATE_SELF): it restarts itself once the panel has the response.
+restarted=() pending=()
 if stack_running; then
   pc project update >&2
+  restart=() stale=$(node framework/scripts/service-state.cjs stale)
+  for name in $stale; do
+    case $name in
+      dagu|omb|"${FYSO_UPDATE_SELF:-dagu}") pending+=("$name") ;;
+      *) restart+=("$name") ;;
+    esac
+  done
+  node framework/scripts/service-state.cjs pending ${pending[@]+"${pending[@]}"}
+  for name in ${restart[@]+"${restart[@]}"}; do
+    pc process restart "$name" >&2
+    restarted+=("$name")
+  done
   pc process restart caddy >&2
+  restarted+=(caddy)
 fi
-node -e 'console.log(JSON.stringify({from:process.argv[1],to:process.argv[2],commit:process.argv[3]||null,changed:!!process.argv[3]}))' \
-  "$from" "$to" "$commit"
+node -e '
+const [from, to, commit, restarted, pending] = process.argv.slice(1);
+const list = text => text.split(" ").filter(Boolean);
+console.log(JSON.stringify({from, to, commit: commit || null, changed: !!commit, restarted: list(restarted), pending: list(pending)}));
+' "$from" "$to" "$commit" "${restarted[*]:-}" "${pending[*]:-}"

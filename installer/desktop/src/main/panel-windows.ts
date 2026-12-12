@@ -8,14 +8,17 @@
 // (panel-preload.cjs). Links and navigations outside the current environment's own site open in
 // the browser. A panel with Fyso Business-managed access also gets the Biz extension's session:
 // the grant the person gave when it was created, or one sign-in in their browser, where their
-// Biz session is (../environments/panel-biz-session.ts).
+// Biz session is (../environments/panel-biz-session.ts). Each environment has one authority, which
+// its gateway reports (D117): a managed environment gets only the Biz session, never the local
+// password login, whatever the registry remembers about it.
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
-import { loopback } from "../biz/loopback.ts";
+import { loopback } from "../biz/oauth.ts";
 import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
+import { finishBizCallback } from "../environments/panel-biz-session.ts";
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
-import type { PanelToolbar } from "../shared/api.ts";
-import { browserUrl, forceReload, loadFresh, TOOLBAR_HEIGHT } from "./panel-toolbar.ts";
+import { overlayBounds, overlayPage, type OverlayLabels } from "./panel-overlay.ts";
+import { browserUrl, forceReload, loadFresh, type PanelToolbar } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
   readonly id: string;
@@ -23,6 +26,8 @@ export type PanelTarget = {
   readonly panelUrl: string;
   readonly user: string;
   readonly password: () => Promise<PasswordRead>;
+  /** Read the one-use claim secret from this environment's local panel-grant file, if present. */
+  readonly claimSecret?: () => Promise<string | null>;
   /**
    * Fyso Business-managed access: the panel also needs the Biz extension's session, signed in
    * through the person's browser (../environments/panel-biz-session.ts). `bizUrl` is the Biz
@@ -54,7 +59,7 @@ export class PanelWindows {
   #view: WebContentsView | null = null;
   #host: BrowserWindow | null = null;
   #target: PanelTarget | null = null;
-  /** The environment being signed in to before its panel shows; the toolbar already serves it. */
+  /** The environment being signed in to before its panel shows; reload and the browser already serve it. */
   #opening: PanelTarget | null = null;
   /** "Reload" was pressed while this environment was still opening: it loads without the cache. */
   #reloadOpening: PanelTarget | null = null;
@@ -65,15 +70,24 @@ export class PanelWindows {
   #load: PanelLoad | null = null;
   /** "Reload" was pressed while a switch to this environment had not reached the window yet. */
   #reloadNext: string | null = null;
-  /** The environment a switch under way is opening (main.ts), published with the toolbar. */
+  /** The environment a switch under way is opening (main.ts); reload and the browser act on it. */
   #pending: string | null = null;
   readonly #bizSignIns = new Map<string, Promise<BizPanelSession>>();
+  /**
+   * The floating "Reload" and "Open in browser" buttons: a transparent view over the panel's,
+   * added after it so it stacks on top, and only as big as the pill (panel-overlay.ts).
+   */
+  #overlay: WebContentsView | null = null;
+  /** Panels whose gateway reported managed access at the last sign-in (D117). */
+  readonly #managed = new Set<string>();
   #shown = false;
   readonly #window: () => BrowserWindow;
   readonly #appTitle: () => string;
   readonly #preload: string;
   readonly #background: () => string;
   readonly #loopbackPage: (ok: boolean) => string;
+  readonly #overlaySetup: { readonly preload: string; readonly labels: () => OverlayLabels };
+  readonly #retryBizSignIn: () => Promise<boolean>;
   readonly #resize = () => this.#fit();
 
   constructor(options: {
@@ -83,12 +97,18 @@ export class PanelWindows {
     preload: string;
     background: () => string;
     loopbackPage: (ok: boolean) => string;
+    /** The overlay's preload and its button texts (locales). */
+    overlay: { preload: string; labels: () => OverlayLabels };
+    /** The previous Fyso Business session could not be ended, so no sign-in started: whether to try again. */
+    retryBizSignIn: () => Promise<boolean>;
   }) {
     this.#window = options.window;
     this.#appTitle = options.appTitle;
     this.#preload = options.preload;
     this.#background = options.background;
     this.#loopbackPage = options.loopbackPage;
+    this.#overlaySetup = options.overlay;
+    this.#retryBizSignIn = options.retryBizSignIn;
   }
 
   /** The environment the window shows now, or null while it shows the list. */
@@ -97,34 +117,43 @@ export class PanelWindows {
   }
 
   /**
-   * The window's toolbar: shown over every panel, also while it is blank or still signing in, so
-   * reloading, the browser and the selector stay at hand; "Back to panel" when an embedded app
-   * took the view away from the panel's own site.
+   * What reload and the browser act on: the shown panel, also while it is blank or still signing
+   * in, and `pending`, the environment a switch under way is opening.
    */
   get toolbar(): PanelToolbar {
     const target = this.#target;
     const opening = !!this.#opening && this.#opening === target;
     const visible = !!target && (this.#shown || opening);
-    const contents = this.#view?.webContents;
-    const embedded = this.#shown && !!target && !!contents && !contents.isDestroyed()
-      && !!contents.getURL() && !panelOrigin(contents.getURL(), target.panelUrl);
-    return { visible, current: visible ? target.id : null, pending: visible ? this.#pending : null, embedded, opening };
+    return { visible, current: visible ? target.id : null, pending: visible ? this.#pending : null, opening };
   }
 
   /**
    * The environment a switch under way is opening, or null when none is (main.ts's latestSwitch).
-   * The window's toolbar gets it at once, wherever the switch started.
+   * Reload and the browser act on it at once, wherever the switch started.
    */
   set pending(id: string | null) {
-    if (this.#pending === id) return;
     this.#pending = id;
-    this.#updateToolbar();
+  }
+
+  /** Whether an IPC call comes from the floating buttons. */
+  isOverlay(sender: WebContents): boolean {
+    const overlay = this.#overlay;
+    return !!overlay && !overlay.webContents.isDestroyed() && sender === overlay.webContents;
   }
 
   /** Whether an IPC call comes from the panel while it shows its environment's site. */
   isPanel(sender: WebContents, frameUrl: string | undefined): boolean {
     const view = this.#view;
     return !!view && !view.webContents.isDestroyed() && sender === view.webContents && !!this.#target && !!frameUrl && inPanelSite(frameUrl, this.#target.panelUrl);
+  }
+
+  isPanelOrigin(sender: WebContents, url: string): boolean {
+    return !!this.#target && this.isPanel(sender, url) && panelOrigin(url, this.#target.panelUrl);
+  }
+
+  refreshAppearance(): void {
+    const page = this.#view?.webContents;
+    if (page && !page.isDestroyed() && this.isPanelOrigin(page, page.getURL())) page.send("fyso:appearance-changed");
   }
 
   async open(target: PanelTarget, { reset = false } = {}): Promise<PanelSignIn | "shown"> {
@@ -137,26 +166,30 @@ export class PanelWindows {
       this.#reloadNext = null;
     }
     const host = this.#attach();
-    this.#updateToolbar();
-    // The toolbar serves the opening from now on: a window hidden in the tray or minimized shows
-    // it while signing in, not only once the panel has loaded.
+    // A window hidden in the tray or minimized shows while signing in, not only once the panel
+    // has loaded.
     if (host.isMinimized()) host.restore();
     if (!host.isVisible()) host.show();
     try {
       return await this.#open(view, target, reuse);
     } finally {
       if (this.#reloadOpening === target) this.#reloadOpening = null;
-      if (this.#opening === target) {
-        this.#opening = null;
-        this.#updateToolbar();
-      }
+      if (this.#opening === target) this.#opening = null;
     }
   }
 
   async #open(view: WebContentsView, target: PanelTarget, reuse: boolean): Promise<PanelSignIn | "shown"> {
     const result = await this.#signIn(view, target);
     let reload = !reuse || result !== "already";
-    if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
+    if (result === "managed") {
+      // Managed (D117): the Biz session is the only way in. Without it the gateway shows the Biz
+      // sign-in (or its denied, unavailable or expired state), never the local login.
+      if (this.#target === target) {
+        const biz = await this.#signInToBiz(view, target);
+        reload = !reuse || biz !== "already";
+        if (!["already", "claimed", "signed-in"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
+      }
+    } else if (result !== "already" && result !== "signed-in") console.warn(`panel ${target.id}: not signed in (${result}), showing the web login`);
     else if (target.biz && this.#target === target) {
       const biz = await this.#signInToBiz(view, target);
       if (!["already", "claimed", "signed-in", "unsupported"].includes(biz)) console.warn(`panel ${target.id}: no Fyso Business session (${biz}), showing its sign-in`);
@@ -206,11 +239,6 @@ export class PanelWindows {
     return promise.then(() => {}, (error) => console.error(`panel ${target.id}:`, (error as Error).message));
   }
 
-  /** Use the registered panel URL even when an embedded app took over the whole view. */
-  async returnToPanel(): Promise<void> {
-    if (this.#shown && this.#target) await this.open({ ...this.#target }, { reset: true });
-  }
-
   /**
    * Reload the panel without the HTTP cache (panel-toolbar.ts), keeping its cookies and local
    * storage. While the selected environment is still opening (first sign-in, or a switch from
@@ -254,12 +282,16 @@ export class PanelWindows {
     const view = this.#view;
     const target = this.#target;
     if (!view || !target || !this.isPanel(sender, frameUrl) || !panelOrigin(frameUrl, target.panelUrl)) return;
-    await this.#signIn(view, target);
+    if (await this.#signIn(view, target) === "managed") await this.#signInToBiz(view, target);
   }
 
-  #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
+  async #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
     const ses = view.webContents.session;
-    return signInToPanel(target.panelUrl, target.user, {
+    const result = await signInToPanel(target.panelUrl, target.user, {
+      read: async (url) => {
+        const response = await ses.fetch(url, { credentials: "include", redirect: "manual", bypassCustomProtocolHandlers: true });
+        return { status: response.status, body: await response.text() };
+      },
       check: async (url) => {
         const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
         return { status: response.status, url: response.url };
@@ -268,6 +300,9 @@ export class PanelWindows {
       login: async (url, body) =>
         (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
     });
+    if (result === "managed") this.#managed.add(target.panelUrl);
+    else if (result !== "unreachable") this.#managed.delete(target.panelUrl);
+    return result;
   }
 
   #signInToBiz(view: WebContentsView, target: PanelTarget, reauthorize = false): Promise<BizPanelSession> {
@@ -275,22 +310,21 @@ export class PanelWindows {
     if (pending) return pending;
     const ses = view.webContents.session;
     const signIn = bizPanelSession(target.panelUrl, target.biz?.bizUrl ?? null, {
-      request: async (url, method) => {
-        const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
+      claimSecret: () => target.claimSecret?.() ?? Promise.resolve(null),
+      request: async (url, method, options) => {
+        const response = await ses.fetch(url, { method, ...(options?.headers ? { headers: options.headers } : {}), credentials: "include",
+          redirect: options?.noRedirect ? "error" : "follow", bypassCustomProtocolHandlers: true });
         return { status: response.status, body: await response.text() };
       },
-      finishCallback: async (url) => {
-        const panel = new URL(target.panelUrl);
-        const name = panel.protocol === "https:" ? "__Host-fyso_biz_profile" : "fyso_biz_profile";
-        const sessionCookie = async () =>
-          (await ses.cookies.get({ url: panel.origin, name })).find((cookie) => cookie.hostOnly && cookie.path === "/")?.value;
-        const before = await sessionCookie();
-        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
-        await response.body?.cancel().catch(() => {});
-        if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
-        const after = response.ok ? await sessionCookie() : undefined;
-        return { status: response.status, cookieChanged: Boolean(after && after !== before) };
-      },
+      finishCallback: (url) => finishBizCallback(url, target.panelUrl, this.#managed.has(target.panelUrl), {
+        cookies: () => ses.cookies.get({ url: new URL(target.panelUrl).origin }),
+        get: async (callback) => {
+          const response = await ses.fetch(callback, { credentials: "include", bypassCustomProtocolHandlers: true });
+          await response.body?.cancel().catch(() => {});
+          if (!response.ok) console.warn(`panel ${target.id}: Fyso Business callback returned HTTP ${response.status}`);
+          return response.status;
+        },
+      }),
       loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
       openBrowser: (url) => shell.openExternal(url),
     }, { reauthorize }).finally(() => this.#bizSignIns.delete(target.panelUrl));
@@ -306,21 +340,19 @@ export class PanelWindows {
       return;
     }
     console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);
+    if (result === "logout-failed" && await this.#retryBizSignIn()) await this.#resumeBizSignIn(view, target);
   }
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
   hide(): void {
-    if (this.#opening && !this.#shown) {
-      // Back to the list while still signing in: the toolbar leaves; the panel shows once ready.
-      this.#opening = null;
-      if (this.#host && !this.#host.isDestroyed()) this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
-    }
+    // Back to the list while still signing in: the panel shows once ready.
+    if (this.#opening && !this.#shown) this.#opening = null;
     if (!this.#shown) return;
     this.#shown = false;
     this.#opening = null;
     if (this.#host && !this.#host.isDestroyed() && this.#view) {
+      if (this.#overlay) this.#host.contentView.removeChildView(this.#overlay);
       this.#host.contentView.removeChildView(this.#view);
-      this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
       this.#host.setTitle(this.#appTitle());
       this.#host.webContents.focus();
     }
@@ -329,7 +361,9 @@ export class PanelWindows {
   close(): void {
     this.hide();
     if (this.#view && !this.#view.webContents.isDestroyed()) this.#view.webContents.close();
+    if (this.#overlay && !this.#overlay.webContents.isDestroyed()) this.#overlay.webContents.close();
     this.#view = null;
+    this.#overlay = null;
     this.#target = null;
   }
 
@@ -341,8 +375,10 @@ export class PanelWindows {
       this.#shown = true;
       this.#grow(host);
       host.contentView.addChildView(view);
+      // After the panel's view, so it stacks above it (a later child is drawn on top).
+      host.contentView.addChildView(this.#ensureOverlay());
     }
-    this.#updateToolbar();
+    this.#fit();
     this.#title(view.webContents.getTitle());
     if (host.isMinimized()) host.restore();
     host.show();
@@ -357,6 +393,9 @@ export class PanelWindows {
     this.#host = host;
     this.#shown = false;
     host.on("resize", this.#resize);
+    // Full screen changes the content area: the view and the buttons follow it.
+    host.on("enter-full-screen", this.#resize);
+    host.on("leave-full-screen", this.#resize);
     host.once("closed", () => {
       if (this.#host !== host) return;
       this.#host = null;
@@ -365,18 +404,27 @@ export class PanelWindows {
     return host;
   }
 
-  #updateToolbar(): void {
-    if (!this.#host || this.#host.isDestroyed()) return;
-    this.#fit();
-    this.#host.webContents.send("fyso:panel-toolbar", this.toolbar);
-  }
-
+  /** The panel's view fills the whole content area; the buttons sit in its lower right corner. */
   #fit(): void {
     const host = this.#host;
     if (!host || host.isDestroyed() || !this.#view || !this.#shown) return;
     const { width, height } = host.getContentBounds();
-    const y = TOOLBAR_HEIGHT;
-    this.#view.setBounds({ x: 0, y, width, height: Math.max(0, height - y) });
+    this.#view.setBounds({ x: 0, y: 0, width, height });
+    this.#overlay?.setBounds(overlayBounds({ width, height }));
+  }
+
+  #ensureOverlay(): WebContentsView {
+    if (this.#overlay && !this.#overlay.webContents.isDestroyed()) return this.#overlay;
+    const overlay = new WebContentsView({
+      // The page is made here and takes no input but its two buttons (the preload reads their clicks).
+      webPreferences: { preload: this.#overlaySetup.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
+    });
+    overlay.setBackgroundColor("#00000000");
+    overlay.webContents.on("will-navigate", (event) => event.preventDefault());
+    overlay.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    void overlay.webContents.loadURL(overlayPage(this.#overlaySetup.labels()));
+    this.#overlay = overlay;
+    return overlay;
   }
 
   /** The list's window is small for a panel: it grows once, within the screen it is on. */
@@ -413,7 +461,6 @@ export class PanelWindows {
     view.setBackgroundColor(this.#background());
     this.#view = view;
     const contents = view.webContents;
-    contents.on("did-navigate", () => this.#updateToolbar());
     contents.on("page-title-updated", (_event, title) => this.#title(title));
     const staysInPanel = (url: string) => {
       const panelUrl = this.#target?.panelUrl;
@@ -426,7 +473,7 @@ export class PanelWindows {
     });
     contents.on("will-navigate", (event, url) => {
       const target = this.#target;
-      if (target?.biz && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
+      if (target && (target.biz || this.#managed.has(target.panelUrl)) && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
         event.preventDefault();
         void this.#resumeBizSignIn(view, target);
         return;

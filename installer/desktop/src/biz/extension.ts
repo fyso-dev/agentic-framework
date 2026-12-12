@@ -2,7 +2,9 @@
 // then install fyso-ext-biz with its managed-access answers, the same the Swift app passes: the
 // organization alone (`biz_access_organization`; the extension reads the person's departments
 // and policy itself), plus `biz_access_project` only on the legacy project path.
+import { execFile } from "node:child_process";
 import { lstat, mkdir, open, readFile, rename, symlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Grant } from "./oauth.ts";
 import { PRODUCTION_BIZ, type BizUrl } from "./origin.ts";
@@ -66,6 +68,45 @@ export async function handOff(folder: string, grant: Grant, name: string = GRANT
     await handle.close();
   }
   await rename(temp, file);
+}
+
+/** Save a panel grant with a one-use secret the extension can validate during local claim. */
+export async function handOffPanelGrant(folder: string, grant: Grant): Promise<void> {
+  const claimSecret = randomBytes(32).toString("base64url");
+  const panelGrant = { ...grant, claimSecret };
+  await handOff(folder, panelGrant, PANEL_GRANT_FILE);
+}
+
+/** Read only a well-formed claim secret from this environment's private grant file. */
+export async function readPanelGrantClaimSecret(folder: string): Promise<string | null> {
+  try {
+    const saved: unknown = JSON.parse(await readFile(join(folder, PANEL_GRANT_FILE), "utf8"));
+    if (!saved || typeof saved !== "object" || !("claimSecret" in saved)) return null;
+    const claimSecret = saved.claimSecret;
+    return typeof claimSecret === "string" && /^[A-Za-z0-9_-]{43}$/.test(claimSecret) ? claimSecret : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The extension's Copier answers file: written before the install is committed, so alone it is no proof. */
+export const EXTENSION_ANSWERS = ".copier-answers.ext-biz.yml";
+
+/**
+ * ext.cjs's own "installed" criterion: the answers file is in the project's HEAD, which only the
+ * install's `ext: add biz` commit puts there. Rendered but uncommitted files are an incomplete install.
+ */
+export const COMMITTED_CHECK: readonly string[] = ["git", "cat-file", "-e", `HEAD:${EXTENSION_ANSWERS}`];
+
+/** Runs `argv` in `cwd`; its exit code (null: it did not run). */
+export type Check = (argv: readonly string[], cwd: string) => Promise<number | null>;
+
+const runHere: Check = ([command, ...args], cwd) =>
+  new Promise((resolve) => execFile(command!, args, { cwd, timeout: 20_000, windowsHide: true }, (error) => resolve(error ? (typeof error.code === "number" ? error.code : null) : 0)));
+
+/** Whether fyso-ext-biz's install is committed in the project at `folder` (inside WSL: pass `check`). */
+export async function extensionCommitted(folder: string, check: Check = runHere): Promise<boolean> {
+  return (await check(COMMITTED_CHECK, folder).catch(() => null)) === 0;
 }
 
 export async function linkCheckout(folder: string, source: ExtensionSource): Promise<void> {

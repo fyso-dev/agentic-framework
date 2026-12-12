@@ -184,3 +184,152 @@ test('extension lifecycle delegation requires internal admin authentication and 
   assert.deepEqual(calls,[input]);
  } finally { await new Promise(resolve=>server.close(resolve)); }
 }));
+
+// A client that closes its connection after the response, as update.sh's does when it exits.
+function closingRequest(url,{method='POST',headers={},body}={}){
+ return new Promise((resolve,reject)=>{
+  const request=require('node:http').request(url,{method,headers,agent:false},response=>{
+   let text='';response.setEncoding('utf8');response.on('data',chunk=>{text+=chunk;});
+   response.on('end',()=>resolve({status:response.statusCode,json:()=>JSON.parse(text)}));
+  });
+  request.on('error',reject);request.end(body);
+ });
+}
+test('a panel update answers completely before the connector service restarts itself',()=>fixture(async f=>{
+ const events=[];let pending=['connector-setup','dagu'];
+ // A restart ends this process: every connection it still holds is cut at once.
+ const service={status:()=>({processes:[]}),restart:async()=>{},restartLater:(name,env)=>{events.push([name,env.FYSO_ROOT]);server.closeAllConnections();}};
+ const server=createServer(f.env,undefined,undefined,undefined,undefined,async()=>({from:'v1',to:'v2',commit:'abc',changed:true,restarted:['caddy'],pending}),undefined,service);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const url=`http://127.0.0.1:${server.address().port}/internal/framework-update`;
+ const headers={Authorization:'Basic '+Buffer.from('fixture:fixture').toString('base64'),'Content-Type':'application/json'};
+ try{
+  for(const send of [closingRequest,(target,options)=>fetch(target,{method:'POST',...options})]){
+   events.length=0;
+   const response=await send(url,{headers,body:'{"ref":"v2"}'});
+   assert.equal(response.status,200);
+   assert.deepEqual(await response.json(),{from:'v1',to:'v2',commit:'abc',changed:true,restarted:['caddy'],pending:['connector-setup','dagu']},'the complete response arrives');
+   // A keep-alive caller that does not close is not waited on for more than the grace period.
+   for(let i=0;i<120&&!events.length;i++)await new Promise(r=>setTimeout(r,50));
+   assert.deepEqual(events,[['connector-setup',f.root]],'the restart still happens afterwards');
+  }
+  pending=['dagu'];events.length=0;
+  assert.equal((await closingRequest(url,{headers,body:'{}'})).status,200);
+  await new Promise(r=>setTimeout(r,50));
+  assert.deepEqual(events,[],'no self restart when its code did not change');
+ }finally{await new Promise(resolve=>server.close(resolve));}
+ // The update script learns which process runs it, so it never restarts that one itself.
+ const {runUpdate}=require('../template/framework/scripts/composio-setup.cjs');
+ let seen;
+ await runUpdate('v2',f.env,(bin,args,options,done)=>{seen=options.env;done(null,'{"from":"v1","to":"v2","commit":null,"changed":false}\n','');});
+ assert.equal(seen.FYSO_UPDATE_SELF,'connector-setup');assert.equal(seen.REF,'v2');
+}));
+
+test('the panel restarts only allowlisted framework processes, with web credentials and origin',()=>fixture(async f=>{
+ const calls=[];let pending=['dagu','omb'];
+ const service={status:()=>({processes:pending}),restart:async name=>{calls.push(name);},restartLater:name=>{calls.push(`later:${name}`);}};
+ const server=createServer(f.env,undefined,undefined,undefined,undefined,undefined,undefined,service);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base=`http://127.0.0.1:${server.address().port}/api/framework/`;
+ const headers={Authorization:'Basic '+Buffer.from('fixture:fixture').toString('base64'),Origin:'http://panel.localhost:19540','Content-Type':'application/json'};
+ const post=(path,body,override={},method='POST')=>fetch(base+path,{method,headers:{...headers,...override},body:method==='POST'?JSON.stringify(body):undefined});
+ try{
+  for(const path of ['services','restart']){
+   assert.equal((await post(path,{},{Authorization:''})).status,401);
+   assert.equal((await post(path,{},{Origin:'https://foreign.invalid'})).status,403);
+   assert.equal((await post(path,{},{Origin:''})).status,403,'an internal call without the panel origin is refused');
+   assert.equal((await post(path,{},{'Sec-Fetch-Site':'cross-site'})).status,403);
+   assert.equal((await post(path,{},{},'GET')).status,405);
+   assert.equal((await post(path,{},{'Content-Type':'text/plain'})).status,415);
+  }
+  const status=await post('services',{});assert.equal(status.status,200);assert.deepEqual(await status.json(),{processes:['dagu','omb']});
+  for(const processes of [[],['process-compose'],['dagu; id'],['dagu','dagu'],['../omb'],[1],'dagu',null])
+   assert.equal((await post('restart',{processes})).status,400,JSON.stringify(processes));
+  assert.equal((await post('restart',{processes:['dagu'],extra:true})).status,400);
+  assert.deepEqual(calls,[]);
+  // The panel's request reaches this service through Caddy: Caddy restarts only once the reply is out.
+  const ok=await closingRequest(base+'restart',{headers,body:JSON.stringify({processes:['omb','dagu']})});
+  assert.equal(ok.status,200);assert.deepEqual(ok.json(),{restarted:['dagu','omb','caddy']});
+  await new Promise(r=>setTimeout(r,50));
+  assert.deepEqual(calls,['dagu','omb','later:caddy'],'caddy follows OMB: it holds a session minted at its start');
+  calls.length=0;
+  const self=await closingRequest(base+'restart',{headers,body:JSON.stringify({processes:['connector-setup','mcp-remote']})});
+  assert.equal(self.status,200);assert.deepEqual(self.json(),{restarted:['mcp-remote','connector-setup']});
+  await new Promise(r=>setTimeout(r,50));
+  assert.deepEqual(calls,['mcp-remote','later:connector-setup'],'the connector service restarts itself after it answered');
+  calls.length=0;service.restart=async()=>{throw new (require('../template/framework/scripts/composio-setup.cjs').SetupError)('restartFailed',500);};
+  const failed=await post('restart',{processes:['web-auth']});
+  assert.equal(failed.status,500);assert.deepEqual(await failed.json(),{error:'restartFailed'});
+ }finally{await new Promise(resolve=>server.close(resolve));}
+}));
+
+test('service fingerprints follow shared scripts and clear the pending state only after a restart',()=>{
+ const state=require('../template/framework/scripts/service-state.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'service-state-'));
+ const put=(file,text)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),text);};
+ try{
+  fs.copyFileSync(path.resolve(__dirname,'../template/process-compose.yaml'),path.join(root,'process-compose.yaml'));
+  put('framework/scripts/lib.sh','# helpers\n');
+  put('framework/scripts/run-composio-setup.sh','source "$(dirname "$0")/lib.sh"\nnode framework/scripts/composio-setup.cjs\n');
+  put('framework/scripts/composio-setup.cjs',"require('./shared.cjs');\n");
+  put('framework/scripts/shared.cjs','v1\n');
+  put('framework/scripts/run-web-auth.sh','source "$(dirname "$0")/lib.sh"\n');
+  put('framework/scripts/run-mcp-remote.sh','source "$(dirname "$0")/lib.sh"\nmise exec -- node framework/scripts/fyso-mcp.cjs\n');
+  put('framework/scripts/fyso-mcp.cjs','');
+  put('framework/scripts/run-dagu.sh','source "$(dirname "$0")/lib.sh"\nconfined_exec dagu start-all\n');
+  put('framework/scripts/confine.cjs','v1\n');
+  put('framework/scripts/run-omb.sh','source "$(dirname "$0")/lib.sh"\nconfined_exec PATH="$FYSO_ROOT/framework/bin:$PATH" openmausbot serve\n');
+  put('framework/bin/pi','v1\n');
+  const env={FYSO_DATA:path.join(root,'.data')};
+  assert.deepEqual(state.stale(root,env),state.PROCESSES,'a process started before the tracking runs older code');
+  for(const name of state.PROCESSES)state.started(name,root,env);
+  assert.deepEqual(state.stale(root,env),[]);
+  assert.ok(state.files(root,'dagu').includes('framework/scripts/confine.cjs'));
+  put('framework/scripts/shared.cjs','v2\n');
+  assert.deepEqual(state.stale(root,env),['connector-setup'],'a module the service requires');
+  put('framework/scripts/lib.sh','# helpers v2\n');
+  assert.deepEqual(state.stale(root,env),state.PROCESSES,'the sourced shared library');
+  for(const name of state.PROCESSES)state.started(name,root,env);
+  put('framework/bin/pi','v2\n');put('framework/scripts/confine.cjs','v2\n');
+  assert.deepEqual(state.stale(root,env),['dagu','omb']);
+  state.setPending(['dagu','omb'],root,env);
+  assert.deepEqual(state.status(root,env),{processes:['dagu','omb']});
+  state.started('dagu',root,env);
+  assert.deepEqual(state.status(root,env),{processes:['omb']});
+  state.started('omb',root,env);
+  assert.deepEqual(state.status(root,env),{processes:[]});
+  assert.equal(fs.existsSync(path.join(root,'.data/services/restart-pending.json')),false);
+  assert.throws(()=>state.setPending(['caddy; id'],root,env),/unknown framework process/);
+  assert.throws(()=>state.started('caddy',root,env),/unknown framework process/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('a confined update explains an older connector service; other errors are unchanged',()=>fixture(async f=>{
+ const {spawn}=require('node:child_process');
+ fs.mkdirSync(path.join(f.root,'framework/scripts'),{recursive:true});
+ for(const name of ['update.sh','lib.sh'])fs.copyFileSync(path.resolve(__dirname,'../template/framework/scripts',name),path.join(f.root,'framework/scripts',name));
+ const port=String(20000+process.pid%20000),socket=`/tmp/fyso-connectors-${port}.sock`;
+ let answer;
+ const server=require('node:http').createServer((req,res)=>{req.resume();req.on('end',()=>{res.writeHead(answer.status,{'Content-Type':'application/json'});res.end(JSON.stringify(answer.body));});});
+ fs.rmSync(socket,{force:true});
+ await new Promise(resolve=>server.listen(socket,resolve));
+ const run=()=>new Promise(resolve=>{
+  const child=spawn('bash',['framework/scripts/update.sh'],{cwd:f.root,env:{...f.env,FYSO_CONFINED:'1',FYSO_HTTP_PORT:port,REF:'',SRC:''}});
+  let stdout='',stderr='';child.stdout.on('data',d=>{stdout+=d;});child.stderr.on('data',d=>{stderr+=d;});
+  child.on('close',code=>resolve({code,stdout,stderr}));
+ });
+ try{
+  answer={status:404,body:{error:'notFound'}};
+  let result=await run();
+  assert.equal(result.code,1);
+  assert.match(result.stderr,/connector service is running an older version/);
+  assert.match(result.stderr,/restart connector-setup/);assert.match(result.stderr,/mise run down && mise run up/);
+  answer={status:500,body:{error:'updateFailed',detail:'copier said no'}};
+  result=await run();
+  assert.equal(result.code,1);
+  assert.equal(result.stderr,'error: update failed (updateFailed)\ncopier said no\n');
+  answer={status:200,body:{from:'v1',to:'v2',commit:null,changed:false}};
+  result=await run();
+  assert.equal(result.code,0,result.stderr);assert.deepEqual(JSON.parse(result.stdout),answer.body);
+ }finally{await new Promise(resolve=>server.close(resolve));fs.rmSync(socket,{force:true});}
+}));

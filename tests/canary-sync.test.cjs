@@ -75,6 +75,19 @@ test('conflicts only in generated output are rebuilt and committed; anything els
   assert.equal(failing.status,'conflict');assert.equal(git(work,'status','--porcelain').trim(),'');
 }));
 
+test('a generated asset deleted on main but changed on canary, with a failing rebuild, is a conflict and not committed',()=>fixture(({work,onMain,sync})=>{
+  const regen={CANARY_REGENERATE_PATHS:'panel/dist/',CANARY_REGENERATE_COMMAND:'exit 1'};
+  commit(work,{'panel/dist/app.js':'built canary\n'},'canary panel');
+  const before=git(work,'rev-parse','HEAD').trim();
+  const main=path.join(path.dirname(work),'main');
+  git(main,'rm','-q','panel/dist/app.js');git(main,'commit','-qm','main drops the asset');git(main,'push','-q','origin','main');
+  const result=sync(regen);
+  assert.equal(result.status,'conflict');assert.equal(result.regenerated,'false');assert.equal(result.revision,before);
+  assert.equal(git(work,'status','--porcelain').trim(),'','the merge was aborted');
+  assert.equal(fs.readFileSync(path.join(work,'panel/dist/app.js'),'utf8'),'built canary\n');
+  assert.match(result.report,/- `panel\/dist\/app\.js`/);
+}));
+
 /** A gh that records its arguments, and answers `issue list` with ISSUES (an issue number or empty). */
 function fakeGh(base,open) {
   const bin=path.join(base,'bin');fs.mkdirSync(bin,{recursive:true});

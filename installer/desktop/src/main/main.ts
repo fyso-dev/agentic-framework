@@ -2,14 +2,15 @@
 // environment registry. Starting and stopping stay `mise run up|down` in the project; creating
 // one stays installer/qt/runtime/install.py; bringing one from Fyso Business adds fyso-ext-biz.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { access, readFile, stat } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PANEL_GRANT_FILE, extensionArgs, extensionSource, followArgs, handOff, linkCheckout, revokeGrantFile } from "../biz/extension.ts";
+import { extensionArgs, extensionCommitted, extensionSource, followArgs, handOff, handOffPanelGrant, linkCheckout, readPanelGrantClaimSecret, revokeGrantFile } from "../biz/extension.ts";
 import { BIZ_COMMANDS, BizFlow, type BizCommand, type BizView } from "../biz/flow.ts";
 import { metadata, revoke } from "../biz/oauth.ts";
-import { bizTarget } from "../biz/origin.ts";
+import { bizTarget, parseBizUrl } from "../biz/origin.ts";
 import { Creator } from "../create/creator.ts";
 import { hostFactsFor, openCommandLineToolsInstaller } from "../create/preflight.ts";
 import { environmentsConfined } from "../create/confinement.ts";
@@ -20,7 +21,7 @@ import { ClaudeConnect, type ConnectTarget } from "../engines/connect.ts";
 import { credentialFiles, findOnPath, hostEngineFacts } from "../engines/engines.ts";
 import { configureNativeMise, personPath, spawnMise } from "../environments/mise.ts";
 import { readPanelPassword } from "../environments/password.ts";
-import { localFolder, type Place } from "../environments/wsl.ts";
+import { localFolder, runWsl, wslArgs, type Place } from "../environments/wsl.ts";
 import { answers, legacySources, readOptional, reconcile } from "../registry/legacy.ts";
 import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
@@ -120,6 +121,9 @@ function createCommand(value: unknown): CreateCommand | null {
   if (typeof value !== "object" || value === null) return null;
   const c = value as { kind?: unknown; form?: unknown };
   if (!CREATE_COMMANDS.includes(c.kind as CreateCommand["kind"])) return null;
+  if (c.kind === "resume" && "chosenPassword" in c) {
+    return typeof c.chosenPassword === "string" ? { kind: "resume", chosenPassword: c.chosenPassword } : null;
+  }
   if (c.kind === "start") {
     const origin = (c as { origin?: unknown }).origin;
     return typeof c.form === "object" && c.form !== null && (origin === "local" || origin === "biz") ? (c as CreateCommand) : null;
@@ -158,7 +162,15 @@ async function main(): Promise<void> {
   await app.whenReady();
   const t0 = performance.now();
   const resources = loadResources(join(root, "locales"));
-  const lng = pickLanguage(app.getPreferredSystemLanguages(), process.env.FYSO_LANG);
+  const preferenceFile = join(app.getPath("userData"), "appearance.json");
+  let lng = pickLanguage(app.getPreferredSystemLanguages(), process.env.FYSO_LANG);
+  try {
+    const saved = JSON.parse(await readFile(preferenceFile, "utf8"));
+    if (saved?.lng === "en" || saved?.lng === "es") lng = saved.lng;
+    if (saved?.theme === "light" || saved?.theme === "dark") nativeTheme.themeSource = saved.theme;
+  } catch {
+    // Missing or unreadable preferences must never block startup.
+  }
   const i18n = await createI18n(lng, resources, build.traits.productName);
   const t = i18n.t.bind(i18n) as (key: string, values?: Record<string, string | number>) => string;
   // An AppImage run by hand has no launcher entry, so the dock shows a generic icon: write one.
@@ -218,7 +230,28 @@ async function main(): Promise<void> {
     },
     appTitle: () => t("app.title"),
     loopbackPage: (ok) => bizReturnPage(ok, "biz.page_received"),
+    retryBizSignIn: async () => {
+      const options: Electron.MessageBoxOptions = {
+        type: "warning",
+        buttons: [t("biz.retry"), t("biz.logout_failed_cancel")],
+        defaultId: 0,
+        cancelId: 1,
+        message: t("biz.logout_failed"),
+        detail: t("biz.logout_failed_detail"),
+      };
+      const result = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+      return result.response === 0;
+    },
     preload: join(root, "src", "preload", "panel-preload.cjs"),
+    overlay: {
+      preload: join(root, "src", "preload", "overlay-preload.cjs"),
+      labels: () => ({
+        reload: t("overlay.reload"),
+        reloadHint: t("overlay.reload_hint"),
+        openInBrowser: t("overlay.open_in_browser"),
+        openInBrowserHint: t("overlay.open_in_browser_hint"),
+      }),
+    },
     background: () => (nativeTheme.shouldUseDarkColors ? "#0e0e12" : "#f5f5f6"),
   });
 
@@ -234,7 +267,8 @@ async function main(): Promise<void> {
         // Biz panel session through the person's browser, where their Biz session already is.
         const fromBiz = environment.origin.kind === "biz" ? environment.origin.bizUrl : null;
         const biz = signIn === "biz" || fromBiz ? { bizUrl: fromBiz } : undefined;
-        await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment), biz });
+        await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment),
+          claimSecret: () => readPanelGrantClaimSecret(localFolder(environment)), biz });
       },
       folder: async (folder) => {
         await shell.openPath(folder);
@@ -320,7 +354,7 @@ async function main(): Promise<void> {
       await handOff(folder, grant);
       // The person's panel session, from the same browser tab: left for the extension whenever it
       // arrives, so the first "Abrir panel" claims it instead of going to the browser again.
-      void panel.then((g) => g && handOff(folder, g, PANEL_GRANT_FILE)).catch((error) => console.warn("panel grant:", (error as Error).message));
+      void panel.then((g) => g && handOffPanelGrant(folder, g)).catch((error) => console.warn("panel grant:", (error as Error).message));
       await linkCheckout(folder, extension);
       return spawnMise(place, extensionArgs(extension, { bizUrl: grant.origin, organization: origin.organization, projectId: origin.projectId }, nativeWindows), log);
     },
@@ -336,7 +370,7 @@ async function main(): Promise<void> {
   const creator = new Creator({
     dataDir,
     resources: installerResources,
-    lang: lng,
+    get lang() { return lng; },
     source: installSource(preview ? {} : process.env, build.templateRef),
     ...(canary ? { installChannel: { portRange: build.traits.portRange, stateFolder: build.traits.stateFolder } } : {}),
     // Its extensions keep following the canary ref on every later install and update (ext:follow).
@@ -370,7 +404,17 @@ async function main(): Promise<void> {
     trash: (folder) => shell.trashItem(folder),
     onRegistered: async () => void (await environments.refresh()),
     takeBring: () => bizFlow.take(),
-    extensionInstalled: (folder) => access(join(folder, ".copier-answers.ext-biz.yml")).then(() => true, () => false),
+    // Committed, as ext.cjs judges it: an answers file alone is an incomplete install, resumed below.
+    extensionInstalled: ({ folder, distribution }) => extensionCommitted(folder, distribution
+      ? async (argv, cwd) => (await runWsl(wslArgs(distribution, cwd, argv), { timeoutMs: 30_000 })).code
+      : undefined),
+    // The extension step again, in the base environment it left (the grant was handed over then).
+    installExtension: async (place, origin, log) => {
+      const bizUrl = parseBizUrl(origin.bizUrl);
+      if (!bizUrl) return -1;
+      await linkCheckout(place.folder, extension);
+      return (await spawnMise(place, extensionArgs(extension, { bizUrl, organization: origin.organization, projectId: origin.projectId }, nativeWindows), log)).exited;
+    },
     forget: async (folder, origin) => {
       if (origin.kind !== "biz" || !("url" in target) || origin.bizUrl !== target.url) return;
       const meta = await metadata(target.url);
@@ -525,14 +569,13 @@ async function main(): Promise<void> {
   // The panel window's instance switcher (D102, panel-preload.cjs): only that window, only on
   // its environment's own site. Ids are checked against the snapshot; nothing else comes in.
   const fromPanel = (event: IpcMainInvokeEvent) => panels.isPanel(event.sender, event.senderFrame?.url);
-  // The panel's switcher and the window's toolbar selector open an environment the same way;
-  // the latest choice wins.
+  // The panel's switcher opens an environment; the latest choice wins.
   const switchTo = latestSwitch({
     snapshot: () => environments.snapshot,
     start: (id) => environments.act("start", id),
     refresh: () => environments.refresh(),
     openPanel: (id, latest) => environments.act("open-panel", id, latest),
-    // Published with the toolbar: the selector, reload and the browser all read this one state.
+    // Reload and the browser (the floating buttons) act on the environment a switch is opening.
     onPending: (id) => {
       panels.pending = id;
     },
@@ -561,24 +604,42 @@ async function main(): Promise<void> {
     return true;
   });
 
-  ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources, defaults: textDefaults(build.traits.productName) } : null));
-  // The window's toolbar over a panel: only the app's own window asks.
-  const fromWindow = (event: IpcMainInvokeEvent) => fromApp(event) && event.sender === window?.webContents;
-  ipcMain.handle("fyso:panel-toolbar", (event) => (fromWindow(event) ? panels.toolbar : null));
-  ipcMain.handle("fyso:return-to-panel", (event) => {
-    if (fromWindow(event)) return panels.returnToPanel();
+  // Only the registered panel origin in the main frame may share display preferences.
+  const fromPanelRoot = (event: IpcMainInvokeEvent) => {
+    const frame = event.senderFrame;
+    return !!frame && frame === event.sender.mainFrame && panels.isPanelOrigin(event.sender, frame.url);
+  };
+  ipcMain.handle("fyso-panel:appearance", (event) => fromPanelRoot(event) ? { lng, theme: nativeTheme.themeSource } : null);
+  ipcMain.handle("fyso:appearance", async (event, key: unknown, value: unknown) => {
+    if (!fromApp(event) && !fromPanelRoot(event)) return false;
+    if (key === "theme" && (value === "light" || value === "dark")) nativeTheme.themeSource = value;
+    else if (key === "lng" && (value === "es" || value === "en")) lng = value;
+    else return false;
+    try {
+      writeFileSync(preferenceFile, JSON.stringify({ theme: nativeTheme.themeSource, lng }), { mode: 0o600 });
+    } catch {
+      console.warn("Could not persist window preferences");
+    }
+    if (key === "lng") {
+      window?.webContents.send("fyso:language", lng);
+      await i18n.changeLanguage(lng);
+      renderTray(environments.snapshot);
+    }
+    if (fromApp(event)) panels.refreshAppearance();
+    return true;
   });
-  // While a switch is under way (from the selector or the panel's switcher) the toolbar publishes
-  // its environment and the selector names it: reload and the browser act on that same one.
+  ipcMain.handle("fyso:texts", (event) => (fromApp(event) ? { lng, resources, defaults: textDefaults(build.traits.productName) } : null));
+  // The floating buttons over a panel (panel-overlay.ts): only their own view asks. While a switch
+  // is under way (from the panel's switcher) they act on the environment it is opening.
+  const fromOverlay = (event: IpcMainInvokeEvent) => panels.isOverlay(event.sender);
   ipcMain.handle("fyso:reload-panel", (event) => {
-    if (fromWindow(event)) return panels.reload(panels.toolbar.pending);
+    if (fromOverlay(event)) return panels.reload(panels.toolbar.pending);
   });
   ipcMain.handle("fyso:open-panel-in-browser", async (event) => {
-    if (!fromWindow(event)) return;
+    if (!fromOverlay(event)) return;
     const pending = panels.toolbar.pending;
     return panels.openInBrowser(pending && pending !== panels.toolbar.current ? await environments.panelUrl(pending) : undefined);
   });
-  ipcMain.handle("fyso:switch-panel", (event, id: unknown) => (fromWindow(event) ? switchTo(id) : false));
   ipcMain.handle("fyso:snapshot", (event) => (fromApp(event) ? environments.snapshot : null));
   ipcMain.handle("fyso:act", async (event, kind: unknown, id: unknown) => {
     if (!fromApp(event) || !ACTION_KINDS.includes(kind as ActionKind) || typeof id !== "string") return;

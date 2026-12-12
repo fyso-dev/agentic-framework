@@ -10,7 +10,7 @@ const organization: BizView = { kind: "organization", organization: "acme", orga
 const form: CreateView = { kind: "form", folder: "/f", devSource: null, error: null };
 const running: CreateView = { kind: "running", name: "A", folder: null, stage: "preparing", stages: ["preparing"], startedAt: 0, cancelling: false, tail: [] };
 const partial = (busy: "resuming" | null): CreateView => ({
-  kind: "partial", name: "A", folder: "/f/a", reason: "failed", phase: "doctor", failedStep: null, message: null, checks: [], log: "/l", canResume: true, busy, tail: [],
+  kind: "partial", name: "A", folder: "/f/a", reason: "failed", phase: "doctor", failedStep: null, message: null, checks: [], log: "/l", canResume: true, bizIncomplete: false, busy, tail: [],
 });
 
 test("the Dock, a second launch or the tray icon keep the screen when nothing is under way", () => {

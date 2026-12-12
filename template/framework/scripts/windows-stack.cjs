@@ -83,8 +83,27 @@ function releaseStaleOmbLease(data, alive = pid => { try { process.kill(pid, 0);
   return found.length;
 }
 
+/**
+ * The restart policy each long-running service has in template/process-compose.yaml (Linux and
+ * macOS): a crash right after start is retried instead of leaving the gateway waiting on a service
+ * that never becomes ready. One-shot steps (prepare-caddy) keep process-compose's default.
+ */
+const CORE_AVAILABILITY = {
+  'web-auth': {restart: 'always', backoff_seconds: 3},
+  dagu: {restart: 'always', backoff_seconds: 3},
+  omb: {restart: 'always', backoff_seconds: 5},
+  'connector-setup': {restart: 'always', backoff_seconds: 3},
+  'mcp-remote': {restart: 'always', backoff_seconds: 3},
+};
+/**
+ * The gateway's policy. Caddy is not a CORE service: a reload renders it fresh, so a reload against a
+ * supervisor an older build started (no availability) restarts the gateway once. Accepted.
+ */
+const GATEWAY_AVAILABILITY = {caddy: {restart: 'always', backoff_seconds: 3}};
+const AVAILABILITY = {...CORE_AVAILABILITY, ...GATEWAY_AVAILABILITY};
+
 /** The services a reload keeps exactly as they run: restarting Dagu would end the panel action that asked for the reload. */
-const CORE = ['web-auth', 'dagu', 'omb', 'connector-setup', 'mcp-remote'];
+const CORE = Object.keys(CORE_AVAILABILITY);
 
 /**
  * The stack a running supervisor reloads (`project update`), as Linux and macOS reload theirs after
@@ -99,7 +118,7 @@ function reloaded(previous, fresh) {
 async function writeStack(env, {reload = false} = {}) {
   const use = names => Object.fromEntries(names.filter(name => env[name]).map(name => [name, env[name]]));
   const base = use(['FYSO_ROOT', 'FYSO_DATA', 'FYSO_PROJECT', 'FYSO_PROJECT_NAME', 'FYSO_WEB_DOMAIN',
-    'FYSO_WEB_SCHEME', 'FYSO_HTTP_PORT', 'FYSO_AUTH_PORT', 'FYSO_AUTH_UPSTREAM', 'FYSO_CADDY_ADMIN_PORT',
+    'FYSO_WEB_SCHEME', 'FYSO_AUTH_MODE', 'FYSO_HTTP_PORT', 'FYSO_AUTH_PORT', 'FYSO_AUTH_UPSTREAM', 'FYSO_CADDY_ADMIN_PORT',
     'FYSO_DAGU_PORT', 'FYSO_OMB_PORT', 'FYSO_OMB_WEBHOOK_PORT']);
   const admin = use(['FYSO_ADMIN_USER', 'FYSO_ADMIN_PASSWORD']);
   const secretTools = use(['MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'SOPS_AGE_KEY_FILE',
@@ -113,7 +132,7 @@ async function writeStack(env, {reload = false} = {}) {
     throw Error('Configure ten distinct project ports between 1024 and 65535.');
   }
   // Installed extensions with processes: each gets a private API port and token (ext-tcp.caddy).
-  const {glob, read, secrets} = require('./extensions.cjs');
+  const {glob, read, secrets, missing} = require('./extensions.cjs');
   const extensions = glob('extensions/*/process.yaml').map(file => file.split('/')[1])
     .filter(id => fs.existsSync(`.copier-answers.ext-${id}.yml`));
   const yaml = require('./which.cjs').yaml();
@@ -139,6 +158,18 @@ async function writeStack(env, {reload = false} = {}) {
   base.FYSO_ROOT = root;
   base.FYSO_DATA = data;
   const omb = execFileSync('mise.exe', ['where', 'npm:openmausbot'], {encoding: 'utf8'}).trim().replaceAll('\\', '/');
+  // Capture the user's CLI locations before isolating the agent profile. The
+  // native agent adds OMB_EXTRA_PATH before its own profile-based fallbacks.
+  const home = env.USERPROFILE;
+  const roaming = env.APPDATA || (home && path.win32.join(home, 'AppData', 'Roaming'));
+  const local = env.LOCALAPPDATA || (home && path.win32.join(home, 'AppData', 'Local'));
+  const agentPath = [
+    env.OMB_EXTRA_PATH, env.PATH || env.Path,
+    home && path.win32.join(home, '.local', 'bin'), home && path.win32.join(home, '.claude', 'local'),
+    home && path.win32.join(home, '.codex', 'bin'), roaming && path.win32.join(roaming, 'npm'),
+    local && path.win32.join(local, 'Microsoft', 'WinGet', 'Links'),
+    local && path.win32.join(local, 'Microsoft', 'WindowsApps'),
+  ].filter(Boolean).join(';');
   const ombProfile = `${data}/omb-profile`;
   fs.mkdirSync(ombProfile, {recursive: true});
   const ombHome = Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'].map(name => [name, ombProfile]));
@@ -158,6 +189,7 @@ async function writeStack(env, {reload = false} = {}) {
         initial_delay_seconds: name === 'omb' ? 5 : 2,
         period_seconds: 3, timeout_seconds: 10, failure_threshold: name === 'omb' ? 60 : 20,
       }}),
+      ...(AVAILABILITY[name] && {availability: {...AVAILABILITY[name]}}),
       ...extra,
     };
   }
@@ -187,10 +219,15 @@ async function writeStack(env, {reload = false} = {}) {
       'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'SystemRoot', 'SystemDrive',
       'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'windir'].join(','),
   }, probe(base.FYSO_DAGU_PORT, '/api/v1/health', {Authorization: auth}));
+  // Never adopt a personal key from the launcher. Match run-omb.sh's project-only lookup.
+  const encrypted = path.join(root, 'secrets.enc.yaml');
+  const composioKey = fs.existsSync(encrypted) && /^COMPOSIO_API_KEY:/m.test(fs.readFileSync(encrypted, 'utf8'))
+    ? env.COMPOSIO_API_KEY : env.FYSO_COMPOSIO_API_KEY;
   service('omb', [node, `${omb}/node_modules/openmausbot/cli.js`, 'serve', '--port', base.FYSO_OMB_PORT,
     '--data-dir', `${data}/omb`, '--no-pair', '--no-open'], {
     ...base, ...secretTools, ...ombHome, ...Object.fromEntries(Object.entries(env).filter(([name]) => /^BOT_/.test(name))),
-    OMB_WEBHOOK_PORT: base.FYSO_OMB_WEBHOOK_PORT, DAGU_MCP_AUTH: auth,
+    ...(composioKey ? {COMPOSIO_API_KEY: composioKey} : {}),
+    OMB_EXTRA_PATH: agentPath, OMB_WEBHOOK_PORT: base.FYSO_OMB_WEBHOOK_PORT, DAGU_MCP_AUTH: auth,
   }, probe(base.FYSO_OMB_WEBHOOK_PORT, '/health'));
   service('connector-setup', [node, 'framework/scripts/composio-setup.cjs'],
     {...base, ...admin, ...secretTools, FYSO_CONNECTOR_SETUP_PORT: connector}, probe(connector, '/health'));
@@ -209,7 +246,8 @@ async function writeStack(env, {reload = false} = {}) {
     for (const [name, spec] of Object.entries(read(`extensions/${id}/process.yaml`)?.processes || {})) {
       if (services[name]) throw Error(`Extension ${id}: process name ${name} is taken.`);
       const {entrypoint, ...extra} = extensionProcess(id, name, spec, node, probe(api.port, '/health'));
-      service(name, entrypoint, values, false, extra);
+      // Waiting for a required secret: disabled until it is set (extensions.cjs waitingProcesses).
+      service(name, entrypoint, values, false, missing(id, env).length ? {...extra, disabled: true} : extra);
     }
   }
   service('prepare-caddy', ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', 'framework/scripts/prepare-caddy.ps1'],
@@ -231,7 +269,7 @@ async function writeStack(env, {reload = false} = {}) {
   return control;
 }
 
-module.exports = {extensionProcess, releaseStaleOmbLease, reloaded};
+module.exports = {AVAILABILITY, extensionProcess, releaseStaleOmbLease, reloaded, writeStack};
 if (require.main === module) {
   // `reload`: render again for the running supervisor (ext.cjs, after an extension change).
   writeStack(process.env, {reload: process.argv[2] === 'reload'}).then(port => console.log(port)).catch(error => {

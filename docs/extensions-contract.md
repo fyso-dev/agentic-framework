@@ -62,6 +62,8 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Processes | `extensions/<ext>/process.yaml` | process-compose: `up.sh` passes one extra `-f` per file (verified: merge works and `depends_on` crosses files) |
 | Routes | `extensions/<ext>/Caddyfile` | Caddy: `import {$FYSO_ROOT}/extensions/*/Caddyfile` (verified: an empty glob is valid). Each `http://<app>.{$FYSO_WEB_DOMAIN}` site inherits the panel's web-login rule unless the project declares that app (D58) |
 | Browser request authorization | `extensions/<ext>/authorize.caddy` | Caddy imports these directives inside `fyso_login`, after Tinyauth authenticates the request and before browser application handlers run. |
+| Managed session (D117) | `extensions/<ext>/session.caddy` | Only when `FYSO_AUTH_MODE=managed`. Caddy imports it inside `fyso_login` for every non-bearer request, **instead of** Tinyauth. A `forward_auth` to the extension that copies `Remote-User Remote-Name Remote-Email Remote-Groups X-Fyso-Session-Public` on 2xx; see [managed session slots](#managed-session-slots-d117). |
+| Managed sign-out (D117) | `extensions/<ext>/session-end.caddy` | Only when `FYSO_AUTH_MODE=managed`: the panel's `POST /api/session/logout`, inside a `route` (for example `rewrite` and `import fyso_ext_upstream <id>`). Without one the answer is 204. |
 | Browser OAuth return | `GET /extensions/<ext>/oauth/callback` | Caddy routes this navigation to `GET /profile/callback` on the extension's private socket after web authentication and authorization. The extension must validate and consume the OAuth state and bind it to the initiating browser. |
 | Browser sign-in page | `GET /extensions/<ext>/sign-in` | Caddy routes this navigation to `GET /profile/sign-in` on the extension's private socket after web authentication and authorization, outside the cross-site `/api/*` guard. A policy that redirects a person to its sign-in page uses this path: Firefox labels the redirect from the panel root `Sec-Fetch-Site: cross-site`. The page must have no side effects and refuse framing. Requires `access-api.json` version 2. |
 | Panel permission report | `extensions/<ext>/panel-access.caddy` | A provider serves `GET /api/panel-access` after gateway authentication. HTTP 204 means unmanaged access. HTTP 200 with `{"capabilities":[]}` reports the current principal's effective permissions. The panel uses these for navigation and the gateway still checks protected requests. |
@@ -70,7 +72,7 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Page declarations | `extensions/<ext>/pages/*.yaml` | Generic panel navigation (§9) |
 | Public page assets | `extensions/<ext>/panel/**` | Authenticated Caddy static file server (§9) |
 | Panel tile | `extensions/<ext>/app.yaml` | `panel-data.cjs` → `apps.json`, with `group: "extension"` |
-| Connection hook (optional) | `extensions/<ext>/connect.cjs` (Node) or `connect.sh` (Bash) | `connect.cjs` wins when both exist and is the only form native Windows runs (it has no Bash; a `.sh`-only hook is skipped there with a notice). Runs through `run-ext.sh` (its Node entry under `mise exec` on Windows) after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. On `up` a failing hook is reported and the start still succeeds; install and update report the failure. Must be idempotent and preserve unrelated project state |
+| Connection hook (optional) | `extensions/<ext>/connect.cjs` (Node) or `connect.sh` (Bash) | `connect.cjs` wins when both exist and is the only form native Windows runs (it has no Bash; a `.sh`-only hook is skipped there with a notice). Runs through `run-ext.sh` (its Node entry under `mise exec` on Windows) after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. A failing hook is reported as a warning and never fails `up`, an install or an update: the change is applied, the hook runs again on the next start, and signing in again (Fyso Biz) is asked for separately. Must be idempotent and preserve unrelated project state |
 | Health check | `extensions/<ext>/doctor.cjs` (Node) or `doctor.sh` (Bash) | `doctor.cjs` wins when both exist and is the only form native Windows runs (as connection hooks). Run through the launcher (`run-ext.sh`, its Node entry under `mise exec` on Windows) by `mise run doctor`, the panel's setup check and after the panel saves the extension's secrets |
 | Secret names | `extensions/<ext>/secrets.yaml` | `run-ext.sh`, doctor, panel |
 | Setup step (optional) | `extensions/<ext>/setup.yaml` | Panel Setup checklist, `fyso-setup-check` (D51) |
@@ -144,7 +146,7 @@ processes:
 
 Set `SOPS_AGE_KEY_FILE` in mise or in the wrapper's environment when an extension needs SOPS with an age key file at a custom location, for example when running `mise run dist:key` or `mise run dist:publish`. The wrapper also forwards `MISE_SOPS_AGE_KEY_FILE` for tools that use that setting. Raw key material (`SOPS_AGE_KEY` and `MISE_SOPS_AGE_KEY`) and key commands (`SOPS_AGE_KEY_CMD`) are outside the default allowlist.
 
-The wrapper fails with a clear message when a `required: true` secret is empty. Process names must start with `ext-<ext>`.
+The wrapper fails with a clear message when a `required: true` secret is empty, so a workflow, a check or a probe never reports work it did not do. An empty required secret never stops the project's start: the extension's processes load `disabled` in process-compose (`extensions.cjs waiting-override`), `mise run up` and `mise run doctor` list it as a warning (`extensions.cjs pending`), and saving the secret starts them (`ext.cjs configured`). Process names must start with `ext-<ext>`.
 
 The wrapper remains the PID tracked by the supervisor. It starts the command in a separate process group and forwards SIGTERM, SIGINT, and SIGHUP to that group so that stops and restarts reach the service. It exits with the child's exit code or re-raises the signal that terminated the child.
 
@@ -157,6 +159,8 @@ The wrapper remains the PID tracked by the supervisor. It starts the command in 
 3. `extensions/*/mcp.json`.
 
 A duplicate server name fails, naming both files. `${VAR}` placeholders are kept as they are (Claude Code expands them), with one exception (D55): in a server `url`, `${FYSO_…_PORT}` is replaced with the project's port number when that variable is set. OpenMausBot validates the URL before expanding placeholders and rejects the server for bots with a tool selection. Ports are not secrets; credentials such as `${DAGU_MCP_AUTH}` are never written. `.mcp.json` is in `.gitignore`; its sources are in git.
+
+On native Windows, a stdio server declared by `extensions/<id>/mcp.json` with command `framework/scripts/run-ext.sh` and arguments `<id> -- node <script> ...` uses the same Node launcher under mise as extension connection hooks. This keeps argument boundaries and the extension's environment filter without requiring Bash. The source manifest stays unchanged. Stop and start an existing environment after updating the framework to regenerate the file, then open a new agent session.
 
 ## 5. Panel data
 
@@ -273,8 +277,10 @@ The panel takes `installed`/`version`/`update` from `extensions.json` (always cu
 
 `node framework/scripts/ext.cjs apply`, run through `mise exec` (Dagu steps start from a cleared environment; `ext.sh apply` hands over to it). `ID` and `MODE` arrive as env vars, never on the command line.
 
-- **add:** `ext:add <id> -- --defaults`, then commit **only** the extension's slots (§2) as `ext: add <id> <version>`. Other uncommitted work is left alone.
-- **update:** a running project always has uncommitted state, and Copier refuses to update a dirty tree. The upgrade runs in a temporary `git worktree` of `HEAD`, is committed there as `ext: update <id> <version>`, and is fast-forwarded into the project. It fails with a clear message only when the extension's own files have local edits.
+- **add:** `ext:add <id> -- --defaults`, then commit **only** the extension's slots (§2) as `ext: add <id> <version>`. Other uncommitted work, staged or not, is left alone.
+  - An extension is installed once its answers file is in `HEAD` (that commit). The desktop app uses the same check. An answers file without it is an **incomplete install**: `add` again resumes it with `copier recopy --vcs-ref :current:` (its recorded version and answers), then commits and activates once. A committed install is refused as already installed.
+  - When another Git process holds the index (`Unable to create '…/index.lock': File exists`), `git add` and `git commit` are retried at most 10 times within `FYSO_EXT_GIT_LOCK_WAIT_MS` (15 s). No other Git failure is retried. The lock file is never removed or changed. If the lock is still held after those retries, `apply add` exits with code 3 and reports `incomplete install of <id>`, leaving the rendered files in place for a later resume.
+- **update:** a running project always has uncommitted state, and Copier refuses to update a dirty tree. The upgrade runs in a temporary `git worktree` of `HEAD`, is committed there as `ext: update <id> <version>`, and is fast-forwarded into the project. The extension's own files (§2) are the downloaded version's, file for file: the worktree's copies are removed and Copier renders the new version from scratch (`recopy`, with the saved answers), and uncommitted edits to them in the project, staged or not, are discarded before the fast-forward, after being kept in `.data/extension-edits/<ext>/<time>/` (staged and unstaged patches and every untracked file, saved before anything is touched). Local edits there are never merged and never block the update; other uncommitted work stays.
 - Then `mise install`, and when the stack runs: `process-compose project update` with every fragment and a Caddy restart (`run-caddy.sh` reads extension ports fresh from mise). The panel tolerates the short gateway restart. Native Windows renders its supervisor's configuration again (`windows-stack.cjs reload`: the core services exactly as they run, the extension processes and the gateway step as rendered now, every private port and token kept), then `project update`, the login and the gateway's configuration step and Caddy; Dagu, running this step, is never restarted.
 
 Output: `{ id, mode, version: string | null, commit: string }`.
@@ -452,8 +458,11 @@ The folder is Herdr's own mod format as-is; there is no Fyso UI schema, and no p
 code is reused.
 
 **Install.** The Herdr shell syncs the folder into the Herdr app home as
-`mods/fyso-x-<ext>-<page>/` whenever it reads the project's extensions (every 30 s and when
-the person opens the page), so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
+`mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: the first 12 hex digits of the SHA-256 of the JSON tuple
+`[environment id, ext, page]`, so environments that install the same extension keep separate copies and
+`sales/ops-board` never shares a folder with `sales-ops/board`; `<ext>-<page>` is only a readable label) whenever it reads the project's
+extensions (every 30 s and when the person opens the page), taking the pages the project's inventory
+(`extensions.cjs`) accepts, so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
 panel's installer all end in the same files. The copy is replaced only when its content differs, and a
 `.fyso-extension.json` marker (`{ext, page, version, project}`) records where it came from. When the
 extension is removed from the project, the shell removes its copies on the next read. Herdr hot-reloads
@@ -483,7 +492,9 @@ Bodies and workflow parameters (a JSON object) go in a file the view writes unde
 `<app home>/data/fyso/tmp/`, never in argv; the host reads and deletes it. Every call travels through
 the gateway with the person's own session, so the gateway's login and the project's access policy
 (`authorize.caddy`) decide it exactly as for the web page. On top of that the host narrows what a view
-may name to its own extension: `/api/ext/<ext>/**`; the workflows `ext-<ext>-*` and the framework's
+may name to its own extension: `/api/ext/<ext>/**`; the workflows the project's inventory lists for
+the extension (`extensions.cjs` `workflows`, matched exactly, so a longer installed id keeps its own
+`ext-<ext>-other-*` files) and the framework's
 `fyso-bots-plan` / `fyso-bots-apply`; `GET /api/panel-access`, `GET /api/omb/bots` and
 `GET /config/project.json`. Anything else exits with an error. The view never receives the
 cookie jar, the extension socket, a token or a decrypted secret.
@@ -526,7 +537,8 @@ Features that need HTTPS check the scheme, not a particular extension.
 `framework/panel/access-api.json` version 1 marks projects with the browser
 authorization, permission report, and remote MCP authorization slots. Version 2 adds the
 browser sign-in page route. Version 3 adds the bearer authorization and native sign-in
-slots below.
+slots below. Version 4 adds the authority mode (`FYSO_AUTH_MODE`, `/.well-known/fyso-auth`) and
+the managed session slots (D117).
 Extensions that enable managed access should require this marker during
 installation. Installing a policy extension into an older gateway must not
 silently enable a mode that the gateway cannot enforce.
@@ -560,6 +572,41 @@ extension that uses them should require that version at install.
   `organization`, which a client adds to the authorization request) that a native client such as the
   Herdr shell uses to sign the person in with PKCE and a loopback redirect. Without the file the
   discovery path answers 404, which the client reads as "no native sign-in".
+
+### Managed session slots (D117)
+
+Decision: [web authentication](web-auth.md#one-authority-per-environment-d117). An extension that
+manages access for an environment:
+
+- sets `FYSO_AUTH_MODE = "managed"` in `.config/mise/conf.d/ext-<ext>.toml`, only when it is
+  configured to manage access (for Biz, an organization), and requires `access-api.json`
+  version 4 at install;
+- ships `session.caddy`, for example
+  `import fyso_ext_forward_auth <id> /session/check { copy_headers Remote-User Remote-Name Remote-Email Remote-Groups X-Fyso-Session-Public }`.
+  The gateway has already stripped forged `Remote-*`, `X-Fyso-Session-*` and forwarding headers
+  and the client's `Authorization`; `forward_auth` sends the original method and URI. Answer 2xx
+  with `Remote-User` (a stable subject that is the same for the browser session and the bearer
+  token of the same person) for a signed-in person allowed into this environment. For anyone
+  else answer what the client should see: a redirect to `/extensions/<id>/sign-in` for a page,
+  a 401/403 JSON state for an API (sign-in required, denied, unavailable, consent expired, other
+  subject). A request that ends without `Remote-User` is answered 401 by the gateway.
+  The gateway passes these answers through unchanged, so they are never empty: a page the person
+  cannot open (access denied, the provider did not answer, the access check failed, including
+  starting the sign-in itself) shows that state with its recovery action, "Try again" when the
+  provider was unavailable and "Sign in again" (to `/extensions/<id>/sign-in`) when access was
+  denied or expired. The same applies to `authorize.caddy` and `panel-access.caddy`.
+- may answer 2xx with `X-Fyso-Session-Public: <id>` and no `Remote-User` for its own sign-in
+  routes (status, hand-off, claim, callback, sign-in page). The gateway honours it only on the
+  panel host, for `/api/ext/<id>/…` and `/extensions/<id>/…` paths without `..` or `//`;
+  `authorize.caddy` still runs after it.
+- sets its session cookie for the environment's domain (`Domain=<web_domain>`, or a host-only
+  `__Host-` cookie only if OpenMausBot and the other apps are not meant to open), never the web
+  login's name, and strips it in `authorize.caddy` before any app;
+- ships `session-end.caddy` to end that session on `POST /api/session/logout`.
+
+`bearer.caddy`, `authorize.caddy`, `panel-access.caddy`, `native-sign-in.caddy` and
+`mcp-authorize` keep their contracts in both modes. In local mode the two session files are not
+read.
 
 ### Proposed policy capability slot
 

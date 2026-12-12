@@ -4,6 +4,7 @@
 //
 // Scenarios: ready (default) · failed · first · empty · applyfail
 import { DAGS, type App, type Backend, type Extension, type Engine, type Marketplace, type MarketplaceEntry, type Plan, type Project, type Run, type SetupCheck, type SkillCatalog, type ThirdPartySkill } from "./types";
+import type { Observation, Usage } from "./observability";
 import { fromBase64Utf8, listedBots, parseTeam, readBots } from "../lib/team";
 
 export type Scenario = "ready" | "failed" | "first" | "empty" | "applyfail";
@@ -250,12 +251,82 @@ function planFor(applied: string, proposed: string): Plan {
   return { plan, created, changed, unchanged, deleted: 0, warnings: [] };
 }
 
+
+// Sample observability snapshot (docs/observability.md). "ready" declares an account pool; every other
+// scenario is the same snapshot without one, so both layouts of the screen can be checked.
+const usage = (turns: number, input: number, output: number, equiv: number | null, api: number | null = null): Usage => ({
+  turns, input, output, cachedInput: Math.round(input * 0.6), reasoning: null, apiReportedUsd: api, subscriptionEquivalentUsd: equiv,
+  estimatedApiUsd: null, unclassifiedUsd: null, missingCost: 0, missingTokens: 0,
+});
+function mockObservation(pool: boolean): Observation {
+  const now = Date.now(), today = new Date(now).toISOString().slice(0, 10), from = `${today.slice(0, 7)}-01`;
+  const at = (hours: number) => new Date(now + hours * 3600_000).toISOString();
+  const days: string[] = [];
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${today}T00:00:00Z`); t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
+  const daily = days.flatMap((day, i) => [
+    { day, bot: "MausBot", model: "claude-sonnet-5", engine: "claude", ...usage(6 + (i % 4), 42000 + i * 900, 5200 + i * 70, 0.9 + i * 0.02) },
+    { day, bot: "Run Operator", model: "claude-haiku-4-5", engine: "claude", ...usage(3 + (i % 3), 15000 + i * 300, 1800, 0.2) },
+    ...(i % 2 ? [{ day, bot: "Dispatcher", model: "gpt-5.5", engine: "codex", ...usage(2, 9000, 1100, null, 0.31) }] : []),
+  ]);
+  const sum = (key: keyof Usage) => daily.reduce<number>((n, r) => n + ((r[key] as number | null) ?? 0), 0);
+  const totals = usage(sum("turns"), sum("input"), sum("output"), sum("subscriptionEquivalentUsd"), sum("apiReportedUsd"));
+  const window = (instanceId: string, engine: string, name: "fiveHour" | "weekly", usedPercent: number | null, hours: number) =>
+    ({ instanceId, engine, plan: engine === "claude" ? "max" : "pro", window: name, usedPercent, resetsAt: usedPercent === null ? null : at(hours), checkedAt: at(-0.05) });
+  const subscription = pool
+    ? [window("acct-work-claude", "claude", "fiveHour", 34, 2.5), window("acct-work-claude", "claude", "weekly", 61, 70),
+      window("acct-home-claude", "claude", "fiveHour", 86, 1.2), window("acct-home-claude", "claude", "weekly", 48, 98)]
+    : [window("claude", "claude", "fiveHour", 34, 2.5), window("claude", "claude", "weekly", 61, 70),
+      window("codex", "codex", "fiveHour", null, 0), window("codex", "codex", "weekly", 12, 120)];
+  const base: Observation = {
+    version: 2, collectedAt: at(-0.03), from, to: today,
+    sources: { ledger: "ok", traces: "ok", harness: "ok", subscription: "ok", runs: "ok" }, warnings: [], invalidRows: 0,
+    coverage: { tracesTruncated: false, runsTruncated: false },
+    usage: { totals, groups: [] }, daily, subscription,
+    traces: [
+      { id: "tr-1", startedAt: now - 40 * 60_000, durationMs: 48_000, running: false, bots: [{ id: "mausbot", name: "MausBot" }], steps: 6, tools: 4, errors: 0, usageStatus: "complete", usage: usage(6, 38000, 4100, 0.8) },
+      { id: "tr-2", startedAt: now - 3 * 3600_000, durationMs: 21_000, running: false, bots: [{ id: "dispatcher", name: "Dispatcher" }], steps: 3, tools: 2, errors: 1, usageStatus: "complete", usage: usage(2, 9000, 1100, null, 0.31) },
+    ],
+    runs: [],
+    pricing: { checkedAt: "2026-11-30", sources: [], project: false, priced: 0 },
+    alerts: [],
+  };
+  if (!pool) return base;
+  return {
+    ...base,
+    usage: { ...base.usage, byAccount: {
+      "work-claude": usage(184, 1_240_000, 151_000, 28.4), "home-claude": usage(41, 260_000, 30_500, 6.1),
+      "biz-codex": usage(22, 198_000, 24_200, null, 4.65),
+    } },
+    accounts: [
+      { id: "work-claude", engine: "claude", kind: "subscription", origin: "local", priority: 1, status: "active",
+        fiveHour: { usedPercent: 34, resetsAt: at(2.5) }, weekly: { usedPercent: 61, resetsAt: at(70) }, monthUsd: null,
+        cap: { fiveHour: 80, weekly: 85 }, resetsAt: at(2.5) },
+      { id: "home-claude", engine: "claude", kind: "subscription", origin: "default", priority: 2, status: "overCap",
+        fiveHour: { usedPercent: 86, resetsAt: at(1.2) }, weekly: { usedPercent: 48, resetsAt: at(98) }, monthUsd: null,
+        cap: { fiveHour: 80 }, resetsAt: at(1.2) },
+      { id: "team-claude", engine: "claude", kind: "subscription", origin: "biz", priority: 3, status: "signedOut",
+        fiveHour: null, weekly: null, monthUsd: null, cap: { fiveHour: 90, weekly: 90 }, resetsAt: null },
+      { id: "biz-codex", engine: "codex", kind: "api", origin: "biz", priority: 1, status: "overCap",
+        fiveHour: null, weekly: null, monthUsd: 25, cap: { monthlyUsd: 25 }, resetsAt: null },
+      { id: "spare-codex", engine: "codex", kind: "api", origin: "local", priority: 2, status: "overCap",
+        fiveHour: null, weekly: null, monthUsd: 10.2, cap: { monthlyUsd: 10 }, resetsAt: null },
+    ],
+    alerts: [
+      { kind: "subscription", value: 86, limit: 80, engine: "claude", window: "fiveHour", account: "home-claude" },
+      { kind: "accountApiBudget", account: "biz-codex", value: 25, limit: 25 },
+      { kind: "accountApiBudget", account: "spare-codex", value: 10.2, limit: 10 },
+      { kind: "accountsAllOverCap", engine: "codex" },
+    ],
+  };
+}
+
 export function createMockBackend(scenario: Scenario): Backend & { initialDraft: string | null } {
   let team = scenario === "empty" ? EMPTY_TEAM : TEAM;
   let applied = team;
   const runs = new Map<string, MockRun>();
   const latest = new Map<string, MockRun>();
   let seq = 0;
+  let pins: string[] = [];
   const installed = new Set(scenario === "empty" ? [] : ["sample"]);
   const skills = new Map<string, ThirdPartySkill>(scenario === "empty" ? [] : [["brand-guidelines", mockSkill("brand-guidelines", "ready")]]);
   const agentsOn = new Set(scenario === "empty" ? [] : ["claude-desktop"]);
@@ -336,7 +407,8 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
 
     async getBotVersioning() { return {collectedAt:new Date().toISOString(), commit:null, bots:[]}; },
     async getRuntimeBots() { return []; },
-    async getObservability() { throw new Error("Observability requires the real stack"); },
+    async getAppPins() { await sleep(100); return [...pins]; },
+    async getObservability() { await sleep(150); return mockObservation(scenario === "ready"); },
     async getProject() {
       await sleep(150);
       return { ...PROJECT, brand: PROJECT.brand && { ...PROJECT.brand } };
@@ -470,6 +542,16 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
             url: `https://github.com/fyso-dev/agentic-framework/issues/new?title=Codex&body=${encodeURIComponent(body)}`, truncated: false,
             publishable: scenario !== "failed", reason: scenario === "failed" ? "unauthenticated" : null,
           }) }) });
+          break;
+        }
+        case DAGS.appPins: {
+          const next = JSON.parse(fromBase64Utf8(params?.PINS_B64 ?? "")) as string[];
+          const base = JSON.parse(fromBase64Utf8(params?.BASE_B64 ?? "null")) as string[] | null;
+          if (!base || base.join("\n") !== pins.join("\n")) {
+            add({ dag, id, createdAt, duration: 300, outcome: "failed", error: "the pinned apps changed since they were loaded; reload and try again", outputs: () => ({}) });
+            break;
+          }
+          add({ dag, id, createdAt, duration: 300, outcome: "succeeded", outputs: () => ({ RESULT: JSON.stringify({ pins: next, versioned: true }) }), onDone: () => { pins = next; } });
           break;
         }
         case DAGS.setupFixPublish:

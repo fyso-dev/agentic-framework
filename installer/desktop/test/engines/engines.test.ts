@@ -76,3 +76,18 @@ test("the host check reads the files and asks `claude auth status`, without a to
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("Windows engine lookup follows semicolon paths, skips directories and finds newly installed executables", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "fyso-cli-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const first = join(dir, "bin"), second = join(dir, "New Tools");
+  await mkdir(join(first, "claude.exe"), { recursive: true });
+  await mkdir(second);
+  const search = [first, second].join(";");
+  assert.equal(await findOnPath("claude", search, "win32"), null);
+  for (const name of ["claude", "codex"]) {
+    const file = join(second, name + ".exe");
+    await writeFile(file, "", { mode: 0o755 });
+    assert.equal(await findOnPath(name, search, "win32"), file);
+  }
+});

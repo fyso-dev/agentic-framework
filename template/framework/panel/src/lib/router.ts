@@ -1,4 +1,4 @@
-// Plain hash routing: #/ · #/bots · #/bots/new · #/bots/<index>[?tab=…] · #/bots/review · #/apps[?tab=ext|skills] · #/apps/<id>
+// Plain hash routing: #/ · #/agents/<bot id> · #/bots · #/bots/new · #/bots/<index>[?tab=…] · #/bots/review · #/apps[?tab=ext|skills] · #/apps/<id>
 import { useEffect, useState } from "react";
 
 export type BotTab = "perfil" | "instrucciones" | "conectores";
@@ -21,12 +21,16 @@ export type Route =
   | { name: "mcp" }
   | { name: "apps"; tab?: AppsTab }
   | { name: "app"; id: string }
+  | { name: "agent"; id: string }
   | { name: "observability" };
 
 export function parseHash(hash: string): Route {
   const [pathname,query]=hash.replace(/^#\/?/, "").split("?");
   const parts = pathname.split("/").filter(Boolean);
   if (parts[0] === "mcp") return { name: "mcp" };
+  if (parts[0] === "agents" && parts[1]) {
+    try { return { name: "agent", id: decodeURIComponent(parts[1]) }; } catch { return { name: "bots" }; }
+  }
   if (parts[0] === "observability") return { name: "observability" };
   if (parts[0] === "connectors") {const botId=new URLSearchParams(query||" ").get("bot");return { name: "connectors",...(botId?{botId}:{}) };}
   if (parts[0] === "extensions" && parts[1] && parts[2]) return {name:"extension",extensionId:parts[1],pageId:parts[2]};
@@ -62,6 +66,7 @@ export const href = {
   mcp: "#/mcp",
   apps: "#/apps",
   app: (id: string) => `#/apps/${encodeURIComponent(id)}`,
+  agent: (id: string) => `#/agents/${encodeURIComponent(id)}`,
   appsTab: (tab: AppsTab) => (tab === "open" ? "#/apps" : `#/apps?tab=${tab}`),
   observability: "#/observability",
 };

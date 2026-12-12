@@ -1,5 +1,7 @@
 // Light/dark theme: system preference by default, plus a remembered toggle.
 // index.html applies the same logic before first paint.
+import { desktopHost } from "./desktopHost";
+import { setLanguage } from "./i18n";
 import { useEffect, useState } from "react";
 
 export type Theme = "light" | "dark";
@@ -40,6 +42,22 @@ export function useTheme(): [Theme, () => void] {
     parent.postMessage({type: "fyso-panel-theme-ready"}, location.origin);
     return () => removeEventListener("message", receive);
   }, []);
+  useEffect(() => {
+    if (window !== parent) return;
+    return desktopHost()?.watchAppearance?.((raw) => {
+      if (!raw || typeof raw !== "object") return;
+      const { lng, theme } = raw as Record<string, unknown>;
+      if (lng === "es" || lng === "en") setLanguage(lng);
+      if (theme !== "light" && theme !== "dark" && theme !== "system") return;
+      setChoice(theme === "system" ? null : theme);
+      try {
+        if (theme === "system") localStorage.removeItem(KEY);
+        else localStorage.setItem(KEY, theme);
+      } catch {
+        /* private mode */
+      }
+    });
+  }, []);
   const theme = choice ?? sys;
   useEffect(() => {
     document.documentElement.className = `fy-${theme}`;
@@ -47,6 +65,7 @@ export function useTheme(): [Theme, () => void] {
   const toggle = () => {
     const next: Theme = theme === "dark" ? "light" : "dark";
     setChoice(next);
+    void desktopHost()?.setAppearance?.("theme", next).catch(() => {});
     try {
       localStorage.setItem(KEY, next);
     } catch {

@@ -3,6 +3,17 @@
     "logout": "Cerrar sesión",
     "unavailable": "No se pudo verificar la sesión"
   },
+  "devGate": {
+    "localOnlyTitle": "Acceso de desarrollo local denegado",
+    "localOnlyMessage": "Abre este servidor Vite con el nombre de panel configurado desde este equipo.",
+    "signInTitle": "Inicia sesión para continuar",
+    "signInMessage": "Inicia sesión en la puerta de enlace del proyecto y vuelve a cargar esta página de Vite.",
+    "gatewayLink": "Abrir la puerta de enlace del proyecto",
+    "forbiddenTitle": "Acceso al proyecto denegado",
+    "forbiddenMessage": "La puerta de enlace del proyecto denegó el acceso a este panel.",
+    "unavailableTitle": "Puerta de enlace del proyecto no disponible",
+    "unavailableMessage": "No se pudo comprobar la sesión del proyecto. Inicia o recupera la puerta de enlace y vuelve a cargar esta página de Vite."
+  },
   "common": {
     "accessDenied": "No tenés permiso para acceder a esta pantalla.",
     "newTab": "(se abre en una pestaña nueva)",
@@ -34,7 +45,10 @@
   },
   "top": {
     "logo": "Fyso",
-    "edition": { "free": "Free", "pro": "Pro" },
+    "edition": {
+      "free": "Free",
+      "pro": "Pro"
+    },
     "env": {
       "local": "local",
       "server": "servidor"
@@ -71,6 +85,8 @@
     }
   },
   "nav": {
+    "pinnedGroup": "Apps",
+    "allApps": "Todas las apps",
     "label": "Secciones",
     "setup": "Puesta a punto",
     "bots": "Agentes",
@@ -94,9 +110,16 @@
     "progress": "{{done}} de {{total}} pasos listos",
     "progressShort": "{{done}} de {{total}}",
     "progressLabel": "Pasos listos",
-    "firstTitle": "Primera puesta a punto",
-    "firstBody": "Todavía no se verificó nada. Revisa cada paso o verifícalos todos juntos; tarda un par de minutos.",
-    "verifyAll": "Verificar todo",
+    "review": {
+      "title": "Revisión del entorno",
+      "chief": "Jefe de equipo",
+      "action": "Revisar mi entorno",
+      "checked": "Última verificación {{when}}",
+      "unavailable": "Resultados de verificación no disponibles",
+      "enginesResult": "Motores listos {{ready}} de {{total}}",
+      "engines": "Motores · {{state}}",
+      "team": "Equipo · {{state}}"
+    },
     "state": {
       "done": "Hecho",
       "pending": "Pendiente",
@@ -149,7 +172,7 @@
       "never_one": "{{count}} agente definido, todavía sin verificar",
       "never_other": "{{count}} agentes definidos, todavía sin verificar",
       "review": "Revisar y aplicar",
-    "reviewOnly": "Revisar cambios",
+      "reviewOnly": "Revisar cambios",
       "reviewPlain": "Revisar y aplicar",
       "view": "Ver agentes",
       "invalid": "Agentes rechaza el equipo: {{error}}"
@@ -175,7 +198,10 @@
     },
     "extension": {
       "failed": "La comprobación de la extensión falló. Revisa la configuración: si las claves cambiaron o son de ejemplo, carga unas nuevas."
-    }
+    },
+    "firstTitle": "Primera puesta a punto",
+    "firstBody": "Todavía no se verificó nada. Revisa cada paso o verifícalos todos juntos; tarda un par de minutos.",
+    "verifyAll": "Verificar todo"
   },
   "bots": {
     "title": "Agentes",
@@ -309,7 +335,8 @@
     "skillsExt": "Vienen de las extensiones instaladas y de las skills de terceros confirmadas. Se aplican junto con los demás cambios del agente.",
     "skillThirdParty": "de terceros · {{src}}",
     "skillPending": "por revisar",
-    "skillsNeedRoot": "Necesitan las herramientas del proyecto: activa «Usa flujos» para poder usarlas.",
+    "skillsNeedRoot": "Necesitan acceso a las herramientas del proyecto (Conectores → Proyecto) para poder usarlas.",
+    "skillsGrantRoot": "Dar acceso al proyecto",
     "piHumanRequestContext": "Para retomar pedidos en esta conversación, Pi puede leer la lista de conversaciones de este agente y las que abrió con otros agentes.",
     "piHumanRequestBlocked": "La lectura de conversaciones está bloqueada. Pi podrá crear pedidos, pero no recibir repreguntas ni volver a esta conversación hasta habilitarla.",
     "team": "Departamento",
@@ -350,6 +377,15 @@
     "done_deleted_other": "{{count}} eliminados"
   },
   "apps": {
+    "pin": {
+      "show": "Mostrar en el menú",
+      "up": "Subir {{name}} en el menú",
+      "down": "Bajar {{name}} en el menú",
+      "upShort": "Subir",
+      "downShort": "Bajar",
+      "failed": "No se pudieron guardar las apps del menú.",
+      "loadFailed": "No se pudieron leer las apps del menú, así que todavía no se pueden cambiar."
+    },
     "title": "Apps",
     "subtitle": "Todo lo que corre en el proyecto. Las del framework se abren acá; las demás, en una pestaña nueva.",
     "framework": "Framework",
@@ -389,7 +425,7 @@
     "title": "Uso de IA",
     "subtitle": "Cuánto usan la IA los agentes del proyecto: tokens, costo y el uso de tu suscripción.",
     "refresh": "Actualizar datos",
-    "mock": "Esta vista requiere datos de la pila real; no presenta consumo ficticio.",
+    "mock": "Modo de demostración: el consumo y las cuentas que ves son datos de ejemplo.",
     "loadError": "No se pudo leer el resumen. Actualiza los datos; si falla, revisa el registro en Automatizaciones.",
     "unknown": "Sin dato",
     "window": "{{from}} → {{to}} · UTC",
@@ -449,7 +485,10 @@
       "failures": "{{value}} fallos en las ejecuciones recientes · umbral {{limit}}",
       "longRun": "Ejecución activa de {{value}} s · umbral {{limit}} s",
       "longConversation": "Conversación activa de {{value}} s · umbral {{limit}} s",
-      "subscription": "Uso de tu suscripción ({{engine}} · {{window}}): {{value}} % · umbral {{limit}} %"
+      "subscription": "Uso de tu suscripción ({{engine}} · {{window}}): {{value}} % · umbral {{limit}} %",
+      "subscriptionAccount": "Cuenta {{account}} ({{engine}} · {{window}}): {{value}} % · tope {{limit}} %",
+      "accountApiBudget": "Cuenta {{account}}: {{value}} este mes · presupuesto {{limit}}",
+      "accountsAllOverCap": "Todas las cuentas de {{engine}} superaron su tope; se usa la que se renueva antes."
     },
     "tokenNote": "Entrada nueva + entrada en caché = entrada total. El razonamiento está incluido en la salida.",
     "tokens": "Tokens",
@@ -481,6 +520,42 @@
       "checked": "Consultado {{when}}",
       "unknownNote": "\"Sin dato\" es normal: algunos planes no tienen una de las ventanas, o el proveedor no respondió.",
       "unknownAccounts": "Sin dato por ahora: {{engines}}."
+    },
+    "accounts": {
+      "title": "Cuentas",
+      "note": "En orden de uso: cada motor atiende con la primera cuenta disponible y pasa a la siguiente cuando una supera su tope o cierra sesión. Los porcentajes los informa el proveedor y son de la cuenta, no del proyecto; la marca vertical es el tope.",
+      "allOverCap": "Todas sobre el tope",
+      "allOverCapNote": "Todas las cuentas de {{engine}} superaron su tope; se sigue usando la que se renueva antes.",
+      "status": {
+        "active": "Activa",
+        "backup": "Respaldo",
+        "overCap": "Sobre el tope",
+        "signedOut": "Sesión cerrada",
+        "unknown": "Sin dato"
+      },
+      "origin": {
+        "local": "Local",
+        "biz": "Biz",
+        "default": "Sesión por defecto"
+      },
+      "kind": {
+        "subscription": "Suscripción",
+        "api": "Clave API"
+      },
+      "originLabel": "Origen",
+      "kindLabel": "Tipo",
+      "priority": "Prioridad {{value}}",
+      "noPriority": "Prioridad sin dato",
+      "cap": "tope {{value}}",
+      "noCap": "sin tope",
+      "capMark": "Tope {{value}}",
+      "budget": "Gasto del mes",
+      "budgetOf": "{{value}} de {{limit}}",
+      "noBudget": "Sin presupuesto mensual: no se le asignan agentes.",
+      "nextReset": "Próximo reinicio {{when}}",
+      "month": "Este mes: {{turns}} turnos · {{tokens}} tokens · {{usd}}",
+      "monthNone": "Este mes: sin consumo registrado",
+      "listLabel": "Cuentas de {{engine}}"
     },
     "pricing": "Los importes que el motor no reporta (por ejemplo, Codex) se estiman con la tabla de precios de lista del {{date}}: es un equivalente estimado, no tu factura ni una parte de tu suscripción. Un modelo que no está en la tabla queda como «{{unknown}}».",
     "pricingProject": "Incluye precios propios de project/pricing.json.",
@@ -728,6 +803,10 @@
     "remove": "Eliminar",
     "noMcp": "Todavía no agregaste servidores MCP.",
     "nativePersistence": "Las definiciones creadas aquí se versionan. OAuth requiere reconexión tras una restauración limpia.",
+    "projectManaged": "Administrado por el proyecto o por una extensión instalada.",
+    "testNeedsAuthorization": "El servidor requiere autorización.",
+    "createdWithoutTest": "Servidor guardado y desactivado. Falta probar la conexión.",
+    "duplicateMcp": "Ya existe un conector MCP con ese nombre.",
     "projectServers": "Conectores declarados en el proyecto",
     "projectServersHint": "Sus definiciones se administran desde los archivos del proyecto o sus extensiones. También puedes asignarlos a agentes desde aquí.",
     "toolCount": "Conexión verificada · {{count}} herramientas",
@@ -752,6 +831,7 @@
     "checkAuthorization": "Ya autoricé · comprobar",
     "callback": "URL de retorno · solo si el proveedor lo requiere",
     "authorized": "Cuenta autorizada.",
+    "authorizedUnverified": "La autorización terminó. Se necesitan permisos adicionales para probar o activar la conexión.",
     "authorizationPending": "La autorización sigue pendiente.",
     "authorizationFailed": "La autorización no se completó. Iníciala de nuevo.",
     "botAccess": "Conectores por agente",
@@ -821,6 +901,11 @@
       "project": "Del proyecto",
       "enabled": "Habilitado",
       "disabled": "Desactivado",
+      "nameConflict": "El nombre nativo coincide con una declaración del proyecto",
+      "declaredUnavailable": "Declarado pero no disponible en Agentes",
+      "startupFailed": "Hay agentes sin conexión. Se volverá a intentar al iniciar el entorno.",
+      "unverified": "Estado sin verificar",
+      "needsAuthorization": "Requiere autorización",
       "needsConnection": "Sin conectar",
       "needsProject": "Activa flujos",
       "unavailable": "No disponible",
@@ -1074,7 +1159,35 @@
     "srcPlaceholder": "Ruta de un clon local, si este host no puede leer el repositorio",
     "srcTip": "Repositorio del template",
     "versionTip": "Commit del template instalado",
-    "done": "Actualizado {{from}} → {{to}} (commit {{commit}}). Si cambiaron los servicios del proyecto, reinícialo.",
-    "current": "Ya estaba al día ({{to}})."
+    "done": "Actualizado {{from}} → {{to}} (commit {{commit}}).",
+    "current": "Ya estaba al día ({{to}}).",
+    "restartPending": "Estos servicios siguen con la versión anterior del framework: {{processes}}.",
+    "restart": "Reiniciar servicios",
+    "restarting": "Reiniciando…",
+    "restartError": {
+      "busy": "Ya hay una actualización o un reinicio en curso. Prueba de nuevo en un momento.",
+      "restartFailed": "Un servicio no se reinició. Revisa su log o ejecuta 'mise run down && mise run up'.",
+      "unavailable": "Este equipo no puede reiniciar servicios desde el panel. Ejecuta 'mise run down && mise run up'.",
+      "invalidInput": "No se aceptó la lista de servicios. Recarga la página.",
+      "failed": "No se pudieron reiniciar los servicios. Prueba de nuevo o ejecuta 'mise run down && mise run up'."
+    }
+  },
+  "agents": {
+    "section": "Agentes",
+    "chatHome": "Chat de agentes",
+    "all": "Ver todos",
+    "allCount_one": "Ver todos ({{count}})",
+    "allCount_other": "Ver todos ({{count}})",
+    "state": {
+      "blocked": "Te espera",
+      "working": "Trabajando",
+      "waiting": "Esperando al equipo",
+      "idle": "Disponible"
+    },
+    "missing": "Este agente ya no está en el proyecto o no tienes acceso a él.",
+    "settings": "Configuración",
+    "pickHint": "Se abrió el chat de agentes del proyecto. Elige a {{name}} en su lista para seguir la conversación.",
+    "frameTitle": "Conversación con {{name}}",
+    "noEmbed": "El chat de agentes de este proyecto no se puede abrir dentro del panel."
   }
 }

@@ -179,3 +179,25 @@ export function modal(t, { id, title, subtitle, body, actions = [], width = 560,
     .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); onClose?.(cx); })
     .child(card_);
 }
+
+/** Badge tone and pulse of each sub-agent state word (lib.js `subagentState`). */
+const SUBAGENT_TONES = {
+  working: ["warning", true], running: ["info", true], blocked: ["danger", false], error: ["danger", false],
+  failed: ["danger", false], done: ["success", false], finished: ["success", false], idle: ["neutral", false],
+  removed: ["neutral", false],
+};
+
+/** A read-only sub-agent card: identity, state and the last screen lines, or a status note. */
+export function subagentCard(t, id, { name, machine, state, stateLabel, lines, note, width = 300 }) {
+  const [toneName, live] = SUBAGENT_TONES[state] ?? ["neutral", false];
+  const body = lines?.length
+    ? lines.map((line, i) => mono(div()).id(`${id}-l${i}`).h(16).flex_none().truncate().text_size(11.5).text_color(t.muted).child(line || " "))
+    : [div().text_size(12).text_color(t.dim).child(note ?? "")];
+  return card(t, id).w(width).h_full().flex_none().overflow_hidden()
+    .child(h_flex().flex_none().h(34).px(12).gap(8).items_center().border_b(1).border_color(t.border)
+      .child(icon(machine ? "server" : "bot", 14, t.muted))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground).child(name))
+      .when(Boolean(machine), (el) => el.child(mono(div()).flex_none().max_w(96).truncate().text_size(10.5).text_color(t.dim).child(machine)))
+      .child(badge(t, stateLabel, toneName, live)))
+    .child(v_flex().id(`${id}-out`).flex_1().min_h(0).px(12).py(8).gap(0).justify_end().overflow_hidden().children(body));
+}

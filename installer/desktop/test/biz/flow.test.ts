@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, stat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { CHECKOUT_LINK, extensionArgs, extensionSource, followArgs, GRANT_FILE, handOff, linkCheckout, revokeGrantFile } from "../../src/biz/extension.ts";
+import { CHECKOUT_LINK, extensionArgs, extensionSource, followArgs, GRANT_FILE, handOff, handOffPanelGrant, linkCheckout, PANEL_GRANT_FILE, readPanelGrantClaimSecret, revokeGrantFile } from "../../src/biz/extension.ts";
 import { BizFlow, type BizView } from "../../src/biz/flow.ts";
 import type { Grant } from "../../src/biz/oauth.ts";
 import { parseBizUrl, PRODUCTION_BIZ, type BizUrl } from "../../src/biz/origin.ts";
@@ -222,4 +222,17 @@ test("hand-off: the grant file is owner-only and in the extension's format; the 
   assert.equal(await revokeGrantFile(folder, origin, async (g) => (revoked.push(g), true)), true);
   assert.equal(await revokeGrantFile(folder, parseBizUrl("https://fyso.biz")!, async () => true), false, "another origin's grant is not touched");
   assert.equal(revoked.length, 1);
+});
+
+test("panel grant: a private one-use claim secret is stored locally without changing the Biz grant", async () => {
+  const folder = await scratch();
+  const origin = parseBizUrl("https://fyso.biz")!;
+  const grant: Grant = { origin, clientId: "c", accessToken: "a", refreshToken: "r", expiresAt: 1, connectedAt: "2026-01-01T00:00:00.000Z" };
+  await handOffPanelGrant(folder, grant);
+  const file = join(folder, PANEL_GRANT_FILE);
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(Object.fromEntries(Object.entries(saved).filter(([key]) => key !== "claimSecret")), grant);
+  assert.match(saved.claimSecret, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(await readPanelGrantClaimSecret(folder), saved.claimSecret);
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
 });

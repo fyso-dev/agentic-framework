@@ -9,7 +9,7 @@ import { Creator, type CreatorDeps } from "../../src/create/creator.ts";
 import { readPending } from "../../src/create/pending.ts";
 import type { CreateForm } from "../../src/create/request.ts";
 import type { Bring } from "../../src/biz/flow.ts";
-import { findOnPath } from "../../src/engines/engines.ts";
+import { findOnPath, type EngineState } from "../../src/engines/engines.ts";
 import { legacySources, reconcile } from "../../src/registry/legacy.ts";
 import { readRegistry, updateRegistry } from "../../src/registry/store.ts";
 import type { EnvironmentId } from "../../src/registry/model.ts";
@@ -286,6 +286,45 @@ test("an error of the app itself during an install never leaves the window runni
   await h.creator.command({ kind: "start", origin: "local", form });
   const view = h.creator.view();
   assert.ok(view.kind === "form" && view.error?.kind === "failed");
+  assert.equal(view.error.cause, undefined, "any other failure keeps the generic message");
+  assert.match(await logText(h.data), /create failed during install \(stage preparing, phase prepare\): Error: spawn broke/);
+});
+
+const noSpace = (path?: string) => Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", errno: -28, syscall: "write", ...(path ? { path } : {}) });
+
+test("#239: a full disk while preparing the runtime is logged with its stage and Node's facts, and the form says which drive to free", async () => {
+  const h = await harness("done", {
+    prepareRuntime: async () => {
+      throw noSpace();
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = h.creator.view();
+  const runtimes = join(h.data, "runtimes");
+  assert.ok(view.kind === "form" && view.error?.kind === "failed");
+  assert.deepEqual(view.error.cause, { kind: "no-space", folder: runtimes });
+  const log = await logText(h.data);
+  assert.match(log, /create failed during runtime \(stage preparing, phase prepare\): Error: ENOSPC/);
+  assert.match(log, /code=ENOSPC; syscall=write/);
+  assert.ok(log.includes(`no space left while writing to ${runtimes}`), log);
+  assert.match(log, /free space: (\d+ bytes|unknown)/);
+  assert.equal(await readPending(h.data), null, "no pending record");
+  assert.deepEqual(await readdir(h.root).then((names) => names.includes("projects")), false, "no project folder");
+});
+
+test("#239: a full disk while starting the install names the project folder's parent", async () => {
+  const h = await harness("done", {
+    spawn: () => {
+      throw noSpace("/somewhere/file");
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const view = h.creator.view();
+  assert.ok(view.kind === "form" && view.error?.kind === "failed");
+  assert.deepEqual(view.error.cause, { kind: "no-space", folder: h.projects });
+  const log = await logText(h.data);
+  assert.match(log, /during install .*code=ENOSPC; syscall=write; path=\/somewhere\/file/);
+  assert.ok(log.includes(`no space left while writing to ${h.projects}`), log);
 });
 
 test("a workflow failure names the failed step and cannot be resumed", { skip: process.platform === "win32" && "install.py on this machine; Windows installs through WSL (installer-wsl.test.ts)" }, async () => {
@@ -330,7 +369,9 @@ test("macOS without Apple's Command Line Tools: the app opens Apple's installer,
   await h.creator.command({ kind: "install-clt" });
   assert.equal(opened, 0, "nothing to install before the preflight found it missing");
   await h.creator.command({ kind: "start", origin: "local", form });
-  assert.deepEqual(h.creator.view(), { kind: "form", folder: h.projects, devSource: null, error: { kind: "prerequisites", missing: ["clt", "python3", "git"], fix: "darwin" } });
+  const blocked = h.creator.view();
+  assert.ok(blocked.kind === "form");
+  assert.deepEqual(blocked.error, { kind: "prerequisites", missing: ["clt", "python3", "git"], fix: "darwin" });
   await h.creator.command({ kind: "install-clt" });
   assert.equal(opened, 1);
   const waiting = h.creator.view();
@@ -442,6 +483,60 @@ test("Biz: an extension step that failed with the extension installed resumes wi
   const folder = join(h.projects, "fake-project");
   assert.deepEqual(h.mise.slice(1), [`up ${folder}`, `connect ${folder}`, `doctor ${folder}`]);
   assert.deepEqual((await readRegistry(h.data)).environments[0]?.origin, BIZ_ORIGIN);
+});
+
+test("Biz: a failed extension step with an incomplete install resumes it in the same base environment", async () => {
+  const b = bring(3); // ext.cjs: incomplete install (Git's index was locked)
+  let installed = false;
+  const reinstalls: string[] = [];
+  let reinstallExit = 3;
+  const h = await harness("done", {
+    takeBring: () => b.value,
+    extensionInstalled: async () => installed,
+    installExtension: async (place, origin) => {
+      reinstalls.push(`${place.folder} ${origin.organization}`);
+      if (reinstallExit === 0) installed = true;
+      return reinstallExit;
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const failed = await h.waitFor("partial");
+  const folder = join(h.projects, "fake-project");
+  assert.ok(failed.kind === "partial");
+  assert.deepEqual([failed.reason, failed.phase, failed.bizIncomplete, failed.canResume, failed.folder], ["failed", "extension", true, true, folder]);
+  assert.equal((await readRegistry(h.data)).environments.length, 0, "not registered while Biz setup is incomplete");
+
+  // The lock is still held: the resume fails the same way, and the environment stays as it is.
+  await h.creator.command({ kind: "resume" });
+  const again = await h.waitFor("partial");
+  assert.ok(again.kind === "partial" && again.bizIncomplete && again.canResume && again.phase === "extension");
+  assert.deepEqual(reinstalls, [`${folder} acme`]);
+  assert.ok(!h.mise.includes(`up ${folder}`), "nothing starts on an incomplete install");
+  assert.deepEqual(h.trashed, []);
+
+  reinstallExit = 0;
+  await h.creator.init(); // as the next launch
+  await h.creator.command({ kind: "resume" });
+  await h.waitFor("done");
+  assert.deepEqual(reinstalls, [`${folder} acme`, `${folder} acme`], "the install ran again there, never a new environment");
+  assert.deepEqual(h.mise.slice(-3), [`up ${folder}`, `connect ${folder}`, `doctor ${folder}`]);
+  const environments = (await readRegistry(h.data)).environments;
+  assert.equal(environments.length, 1);
+  assert.deepEqual([environments[0]?.folder, environments[0]?.origin], [folder, BIZ_ORIGIN]);
+  assert.equal(await readPending(h.data), null);
+  assert.deepEqual(b.calls.filter((c) => c.startsWith("connect")), [`connect ${folder}`], "the grant was handed over once");
+});
+
+test("Biz: a committed extension is not installed again on resume", async () => {
+  const b = bring(1);
+  const reinstalls: string[] = [];
+  const h = await harness("done", { takeBring: () => b.value, extensionInstalled: async () => true, installExtension: async (place) => (reinstalls.push(place.folder), 0) });
+  await h.creator.command({ kind: "start", origin: "biz", form });
+  const failed = await h.waitFor("partial");
+  assert.ok(failed.kind === "partial" && failed.canResume && !failed.bizIncomplete);
+  await h.creator.command({ kind: "resume" });
+  await h.waitFor("done");
+  assert.deepEqual(reinstalls, []);
 });
 
 test("D114: a canary environment follows its extension ref after install.py and before the Biz extension; stable runs nothing", async () => {
@@ -600,6 +695,10 @@ test("a failed create offers its engine; the run streams, the report comes back 
   assert.ok(h.copied[0]!.startsWith("# mise could not install node"));
   assert.equal(fixOf(h.creator.view())!.copied, true);
 
+  const beforeRecheck = h.creator.view();
+  await h.creator.command({ kind: "fix-recheck" });
+  assert.deepEqual(h.creator.view(), beforeRecheck, "a recheck keeps the report and publication result");
+
   // Removing the partial install drops the fix with it.
   await h.creator.command({ kind: "remove" });
   const form0 = await h.waitFor("form");
@@ -673,6 +772,112 @@ test("the button only when the engine is ready here and its command is found", u
   assert.equal(fixOf(await until(viaMise, "offered", (v) => fixOf(v)?.unavailable !== "checking"))!.unavailable, null);
 });
 
+test("D109 rechecks the selected engine after installation and sign-in without changing the pending install", unixOnly, async () => {
+  const checked: string[] = [];
+  let state: EngineState = "missing";
+  const h = await fixHarness("fail-doctor", [], { engineState: async (engine) => {
+    checked.push(engine);
+    return state;
+  } });
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, engine: "codex" } });
+  const failed = await until(h, "a missing engine", (v) => fixOf(v)?.unavailable === "missing");
+  assert.ok(failed.kind === "partial" && failed.canResume);
+  const pending = await readPending(h.data);
+  assert.ok(pending);
+  const installRecord = await readFile(h.record, "utf8");
+  const mise = [...h.mise];
+
+  state = "ready";
+  await h.creator.command({ kind: "fix-recheck" });
+  assert.equal(fixOf(h.creator.view())?.unavailable, "not-found", "a ready state still needs an executable");
+  await fakeBin(join(h.bin, ".."), ["codex"]);
+  state = "signed-out";
+  await h.creator.command({ kind: "fix-recheck" });
+  assert.equal(fixOf(h.creator.view())?.unavailable, "signed-out");
+  state = "ready";
+  await h.creator.command({ kind: "fix-recheck" });
+
+  assert.deepEqual(checked, ["codex", "codex", "codex", "codex"]);
+  assert.equal(fixOf(h.views.at(-2)!)?.unavailable, "checking");
+  assert.deepEqual(h.views.at(-1), { ...failed, fix: { ...fixOf(failed), unavailable: null } });
+  assert.deepEqual(await readPending(h.data), pending);
+  assert.equal(await readFile(h.record, "utf8"), installRecord);
+  assert.deepEqual(h.mise, mise);
+  assert.deepEqual(await h.calls(), []);
+  assert.deepEqual(h.gh, []);
+});
+
+test("D109 ignores overlapping commands and discards a recheck of a replaced preflight failure", unixOnly, async () => {
+  const probe = Promise.withResolvers<EngineState>();
+  let checks = 0;
+  let delay = false;
+  const h = await fixHarness("done", ["claude", "codex"], {
+    hostFacts: async () => ({ tools: new Set(["python3"]), userNamespaces: null }),
+    engineState: async (engine) => {
+      checks++;
+      return engine === "claude" ? (delay ? probe.promise : "signed-out") : "ready";
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  await until(h, "a signed-out engine", (v) => fixOf(v)?.unavailable === "signed-out");
+  delay = true;
+  const recheck = h.creator.command({ kind: "fix-recheck" });
+  assert.equal(fixOf(h.creator.view())?.unavailable, "checking");
+  await h.creator.command({ kind: "fix-recheck" });
+  await h.creator.command({ kind: "fix-start" });
+  assert.equal(checks, 2);
+
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, engine: "codex" } });
+  const replacement = await until(h, "the new engine", (v) => fixOf(v)?.engine === "codex" && fixOf(v)?.unavailable === null);
+  const updates = h.views.length;
+  probe.resolve("ready");
+  await recheck;
+  assert.equal(h.views.length, updates);
+  assert.deepEqual(h.creator.view(), replacement);
+  assert.deepEqual(await h.calls(), []);
+});
+
+test("D109 a signed-in engine can diagnose preflight only after an explicit start", unixOnly, async () => {
+  let tokenReads = 0;
+  let checks = 0;
+  const running = Promise.withResolvers<void>();
+  const h = await fixHarness("done", ["codex"], {
+    hostFacts: async () => ({ tools: new Set(["python3"]), userNamespaces: null }),
+    source: { source: "https://user:private-source-credential@example.test/framework", ref: "main", dev: true },
+    claudeToken: async () => (tokenReads++, "private-claude-token"),
+    engineState: async () => (checks++, "ready"),
+    onChange: (view) => {
+      if (fixOf(view)?.run.kind === "running") running.resolve();
+    },
+  });
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, engine: "codex", chosenPassword: PASSWORD } });
+  const failed = await until(h, "a preflight diagnosis offer", (v) => fixOf(v)?.unavailable === null);
+  assert.ok(failed.kind === "form" && failed.error?.kind === "prerequisites");
+  assert.equal(failed.fix?.engine, "codex");
+  assert.deepEqual(await h.calls(), []);
+  assert.equal(await readPending(h.data), null);
+  await assert.rejects(readFile(h.record), { code: "ENOENT" });
+
+  const diagnosis = h.creator.command({ kind: "fix-start" });
+  await running.promise;
+  await h.creator.command({ kind: "fix-recheck" });
+  assert.equal(checks, 2, "a running diagnosis ignores availability rechecks");
+  await diagnosis;
+  const [call] = await h.calls();
+  assert.equal(call?.role, "codex");
+  assert.ok(call.cwd.startsWith(join(h.data, "fix")));
+  const context = await readFile(join(call.cwd, "context.md"), "utf8");
+  assert.match(context, /Failed step: preflight/);
+  assert.match(context, /Missing host prerequisites: git/);
+  assert.match(context, /Only diagnose and report/);
+  assert.ok(!context.includes(PASSWORD));
+  assert.ok(!context.includes("private-source-credential"));
+  assert.equal(tokenReads, 0, "Codex does not need Desktop's stored Claude token");
+  assert.deepEqual(h.mise, []);
+  assert.deepEqual(h.gh, []);
+  assert.equal(await readPending(h.data), null);
+});
+
 test("a run without a report, or stopped, ends as failed with its reason; the agent can run again", unixOnly, async () => {
   const h = await fixHarness("fail-doctor", ["pi"]);
   process.env.FAKE_CLI_REPORT = "none";
@@ -689,4 +894,87 @@ test("a run without a report, or stopped, ends as failed with its reason; the ag
   // Resume drops the fix: it belongs to the failure it looked at.
   await h.creator.command({ kind: "resume" });
   assert.equal(fixOf(await h.waitFor("done")), undefined);
+});
+
+test("a verified workflow resumes after restart in place, with no credentials stored", async () => {
+  const h = await harness("checkpoint");
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, chosenPassword: PASSWORD } });
+  const pending = await readPending(h.data);
+  assert.ok(pending?.checkpoint);
+  assert.ok(!JSON.stringify(pending).includes(PASSWORD));
+  const sentinel = join(pending.folder, "keep");
+  await writeFile(sentinel, "original");
+  const reopened = await harness("done", { dataDir: h.data, defaultFolder: h.root });
+  await reopened.creator.init();
+  const partial = reopened.creator.view();
+  assert.ok(partial.kind === "partial" && partial.canResume && partial.requiresPassword);
+  await reopened.creator.command({ kind: "resume" });
+  await reopened.creator.command({ kind: "resume", chosenPassword: "short" });
+  await assert.rejects(readFile(reopened.record));
+  await Promise.all([1, 2].map(() => reopened.creator.command({ kind: "resume", chosenPassword: PASSWORD })));
+  assert.equal(reopened.creator.view().kind, "done");
+  const request = JSON.parse(await readFile(reopened.record, "utf8")).request;
+  assert.deepEqual(request.resume, { ...pending.checkpoint, slug: pending.slug });
+  assert.equal(request.folder, h.projects);
+  assert.equal(request.port, pending.port);
+  assert.equal(request.engine, pending.engine);
+  assert.equal(request.install_id, pending.checkpoint.id);
+  assert.equal(await readFile(sentinel, "utf8"), "original");
+  assert.equal(await readPending(h.data), null);
+  assert.equal((await readRegistry(h.data)).environments.length, 1);
+  assert.ok(!(await logText(h.data)).includes(PASSWORD));
+});
+
+test("a missing prerequisite on resume preserves the attempt until it is available", async () => {
+  let installed = true;
+  const h = await harness("checkpoint", {
+    platform: "darwin",
+    hostFacts: async () => ({ tools: new Set(["python3", "git"]), commandLineTools: installed, userNamespaces: null }),
+  });
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const pending = await readPending(h.data);
+  assert.ok(pending?.checkpoint);
+  installed = false;
+  await h.creator.command({ kind: "resume" });
+  const blocked = h.creator.view();
+  assert.ok(blocked.kind === "partial" && blocked.canResume);
+  assert.deepEqual(blocked.missing, ["clt"]);
+  assert.deepEqual(await readPending(h.data), pending);
+  installed = true;
+  await h.creator.command({ kind: "resume" });
+  assert.equal(h.creator.view().kind, "done");
+});
+
+test("a checkpoint from another install is ignored", async () => {
+  const h = await harness("wrong-id");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const partial = h.creator.view();
+  assert.ok(partial.kind === "partial" && !partial.canResume);
+});
+
+test("an incomplete retry cannot mark the environment ready, and changed identity blocks further retries", async () => {
+  const h = await harness("checkpoint");
+  await h.creator.command({ kind: "start", origin: "local", form });
+  const first = await readPending(h.data);
+  assert.ok(first?.checkpoint);
+  process.env.FAKE_MODE = "false-success";
+  await h.creator.command({ kind: "resume" });
+  assert.equal(h.creator.view().kind, "partial");
+  assert.equal((await readRegistry(h.data)).environments.length, 0);
+  assert.deepEqual((await readPending(h.data))?.checkpoint, first.checkpoint);
+  await writeFile(join(first.folder, ".copier-answers.yml"), "project_slug: other\n");
+  process.env.FAKE_MODE = "done";
+  await h.creator.command({ kind: "resume" });
+  const partial = h.creator.view();
+  assert.ok(partial.kind === "partial" && !partial.canResume);
+});
+
+test("an access step already completed does not ask for the password again", async () => {
+  const h = await harness("after-setup", { prepareRuntime: async () => "test-bundle" });
+  await h.creator.command({ kind: "start", origin: "local", form: { ...form, chosenPassword: PASSWORD } });
+  const partial = h.creator.view();
+  assert.ok(partial.kind === "partial" && partial.canResume && !partial.requiresPassword);
+  process.env.FAKE_MODE = "done";
+  await h.creator.command({ kind: "resume" });
+  assert.equal(h.creator.view().kind, "done");
 });

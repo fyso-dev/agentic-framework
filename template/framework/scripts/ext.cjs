@@ -7,6 +7,8 @@
 //   node framework/scripts/ext.cjs update [<id>] [-- copier args]
 //   node framework/scripts/ext.cjs apply <add|update|remove|recover> <id> [-- -d key=value ...]   prints JSON
 //                                  (no arguments: MODE and ID from the environment, as Dagu passes them)
+//                                  add exits 3 on an incomplete install (files in place, not
+//                                  committed); `apply add` again resumes it
 //   node framework/scripts/ext.cjs configured <id>                                               prints JSON
 //   node framework/scripts/ext.cjs follow <ref>       every catalog follows <ref> (§8), one commit
 //   node framework/scripts/ext.cjs remove <id> | list | search [text] | refresh | activate
@@ -17,7 +19,10 @@ const {spawnSync} = require('node:child_process');
 const windows = process.platform === 'win32';
 const ID = /^[a-z][a-z0-9-]{1,30}$/;
 class Failure extends Error {}
+/** An install whose files are in place but not committed: `apply add` again resumes it (exit 3). */
+class Incomplete extends Failure {}
 const fail = message => { throw new Failure(message); };
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
  * Run a program to its end. `out`: where its standard output goes ('inherit', or 2 for stderr,
@@ -32,6 +37,34 @@ function run(command, args, {out = 'inherit', quiet = false, check = true, env =
 }
 const node = (args, options) => run(process.execPath, args, options);
 const git = (args, options) => run('git', args, options);
+
+const INDEX_LOCKED = /Unable to create '[^']*index\.lock': File exists/;
+const LOCK_ATTEMPTS = 10;
+class IndexLocked extends Failure {}
+
+/**
+ * A Git write (add, commit) that waits out another Git process holding the index: only Git's
+ * "index.lock: File exists" failure is retried, at most LOCK_ATTEMPTS times within
+ * FYSO_EXT_GIT_LOCK_WAIT_MS (15 s). The lock belongs to that other process: it is never touched.
+ */
+function gitWrite(args) {
+  const budget = Number(process.env.FYSO_EXT_GIT_LOCK_WAIT_MS) || 15_000;
+  const end = Date.now() + budget;
+  for (let attempt = 1, delay = 200; ; attempt++, delay = Math.min(delay * 2, 2000)) {
+    const result = spawnSync('git', args, {stdio: ['ignore', 2, 'pipe'], encoding: 'utf8', windowsHide: true});
+    if (result.error) fail(`git: ${result.error.message}`);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.status === 0) return;
+    if (!INDEX_LOCKED.test(result.stderr || '')) fail(`git ${args.slice(0, 3).join(' ')} failed (exit ${result.status ?? 1})`);
+    if (attempt >= LOCK_ATTEMPTS || Date.now() + delay > end) {
+      throw new IndexLocked(`another Git process holds the project's index (.git/index.lock) after ${attempt} attempts`);
+    }
+    sleep(delay);
+  }
+}
+
+/** An extension is installed once its answers file is in HEAD (the desktop app asks the same). */
+const committed = id => run('git', ['cat-file', '-e', `HEAD:.copier-answers.ext-${id}.yml`], {quiet: true, check: false}) === 0;
 
 /** Copier through the GitHub credential helper, as every framework Copier call (absolute: see ext.sh). */
 function copier(args, options) {
@@ -58,10 +91,12 @@ function pcSocket(env = process.env) {
   return `/tmp/fyso-${env.FYSO_PROJECT || 'unknown'}-${env.FYSO_HTTP_PORT || 0}.sock`;
 }
 function pc(args, options) {
-  const {glob} = require('./extensions.cjs');
-  const configs = ['process-compose.yaml', ...glob('project/apps/*/process.yaml'), ...glob('extensions/*/process.yaml')].flatMap(file => ['-f', file]);
+  const {glob, waitingOverride} = require('./extensions.cjs');
   const loads = args[0] === 'up' || (args[0] === 'project' && args[1] === 'update');
-  return run('process-compose', [...(loads ? configs : []), ...args, '--unix-socket', pcSocket()], options);
+  // Processes of extensions waiting for a required secret load disabled (extensions.cjs).
+  const configs = loads ? ['process-compose.yaml', ...glob('project/apps/*/process.yaml'), ...glob('extensions/*/process.yaml'),
+    waitingOverride(path.join(process.env.FYSO_DATA || '.data', 'process-compose.waiting.json'))].flatMap(file => ['-f', file]) : [];
+  return run('process-compose', [...configs, ...args, '--unix-socket', pcSocket()], options);
 }
 function stackRunning() {
   if (windows) {
@@ -89,7 +124,7 @@ function completed(pcw, name, {timeoutMs = 120_000} = {}) {
     try { state = JSON.parse(pcw(['process', 'list', '-o', 'json'], {capture: true, check: false}) || '[]').find(item => item.name === name); } catch { /* not answering yet */ }
     if (state && state.status === 'Completed') return state.exit_code === 0;
     if (Date.now() >= end) return false;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    sleep(500);
   }
 }
 
@@ -117,7 +152,7 @@ function reloadWindows({login = true, restart = []} = {}) {
 /**
  * Load tools, processes and routes before a hook can contact its own service: reload the running
  * supervisor and restart the login and the gateway (natively on Windows: reloadWindows), then run
- * the hooks, failing on a failed one.
+ * the hooks; a failed one is reported, never fatal.
  */
 function extensionProcesses(id) {
   const file = `extensions/${id}/process.yaml`;
@@ -135,7 +170,11 @@ function activate(restart = []) {
     pc(['process', 'restart', 'web-auth'], {out: 2});
     pc(['process', 'restart', 'caddy'], {out: 2});
   }
-  run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2});
+  // A hook syncs with an outside service (Fyso Biz) and may need the person to sign in again: that
+  // is asked for separately, and never fails an install or update that is already applied.
+  if (run('mise', ['exec', '--', 'node', 'framework/scripts/connect-extensions.cjs'], {out: 2, check: false}) !== 0) {
+    console.error("warning: an extension's connection step failed (see above). The change is applied; it runs again on the next start.");
+  }
 }
 
 /** `ext:add <id|src> [-- copier args]`. A bare id comes from project/marketplaces.yaml's catalogs, pinned to its latest tag (D31). */
@@ -185,6 +224,42 @@ const bundledSource = source => typeof source === 'string' &&
 const readVersion = file => require('./extensions.cjs').read(file)._commit || '';
 const shortHead = () => git(['rev-parse', '--short', 'HEAD'], {capture: true}).trim();
 
+/** Run `fn` with the process in `dir` (slots() reads relative paths). */
+function inside(dir, fn) {
+  const previous = process.cwd();
+  process.chdir(dir);
+  try { return fn(); } finally { process.chdir(previous); }
+}
+
+/**
+ * Discard uncommitted changes to these paths: staged ones unstaged, tracked files back to HEAD,
+ * untracked ones removed (ignored ones stay). Never lost: everything is kept first, before the
+ * index or a file is touched, in .data/extension-edits/<id>/<time>/ (staged and unstaged patches,
+ * and every untracked file).
+ */
+function discard(id, paths) {
+  const staged = git(['diff', '--cached', '--binary', '--', ...paths], {capture: true});
+  const unstaged = git(['diff', '--binary', '--', ...paths], {capture: true});
+  const untracked = git(['ls-files', '-z', '--others', '--exclude-standard', '--', ...paths], {capture: true}).split('\0').filter(Boolean);
+  if (staged || unstaged || untracked.length) {
+    const keep = path.join('.data', 'extension-edits', id, new Date().toISOString().replace(/[:.]/g, '-'));
+    fs.mkdirSync(keep, {recursive: true});
+    if (staged) fs.writeFileSync(path.join(keep, 'staged.patch'), staged);
+    if (unstaged) fs.writeFileSync(path.join(keep, 'unstaged.patch'), unstaged);
+    for (const name of untracked) {
+      fs.mkdirSync(path.dirname(path.join(keep, 'untracked', name)), {recursive: true});
+      fs.cpSync(name, path.join(keep, 'untracked', name), {verbatimSymlinks: true});
+    }
+    console.error(`${id}: local edits to its files discarded; kept in ${keep.split(path.sep).join('/')}`);
+  }
+  git(['reset', '-q', '--', ...paths], {out: 2});
+  // Untracked first (a folder where a file of its own goes), then its files as HEAD has them.
+  git(['clean', '-fdq', '--', ...paths], {out: 2});
+  // NUL-separated: a name with accents or quotes is listed as it is, not quoted.
+  const tracked = git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...paths], {capture: true}).split('\0').filter(Boolean);
+  if (tracked.length) git(['checkout', '-q', 'HEAD', '--', ...tracked], {out: 2});
+}
+
 /** `mise run ext:update [<id>] [-- copier args]`: every installed extension, or one. */
 function update(argv) {
   const {glob} = require('./extensions.cjs');
@@ -220,6 +295,7 @@ function remove(argv) {
   if (!stackRunning()) return;
   if (windows) reloadWindows({login});
   else if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
+  node(['framework/scripts/project-mcp.cjs'], {out: 2, check: false});
 }
 
 /**
@@ -290,8 +366,14 @@ function apply(argv, env = process.env) {
     const line = resolved.status === 0 ? resolved.stdout.replace(/\r?\n$/, '') : '';
     // The catalog's pinned release, only when the extension came from that catalog source.
     if (line.includes('\t') && line.slice(0, line.indexOf('\t')) === src) ref = line.slice(line.indexOf('\t') + 1);
-    const operation = bundledSource(src) ? 'recopy' : 'update';
-    copier([operation, '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
+    // The extension's own files are the downloaded version's, file for file: local edits to them are
+    // discarded, never merged (a merge could stop on a conflict, or commit its markers). Its answers
+    // stay, so Copier renders the new version from scratch with the person's choices.
+    // As committed: a file deleted in the checkout (a staged workflow deletion) is still one of its own.
+    const committedSlots = inside(wt, () => slots(id));
+    const own = committedSlots.filter(slot => slot !== answers);
+    for (const slot of own) fs.rmSync(path.join(wt, slot), {recursive: true, force: true});
+    copier(['recopy', '--trust', '--defaults', '--answers-file', answers, ...(ref ? ['--vcs-ref', ref] : [])], {out: 2, cwd: wt});
     version = readVersion(path.join(wt, answers));
     if (local) {
       setSource(path.join(wt, answers), src);
@@ -303,12 +385,15 @@ function apply(argv, env = process.env) {
       changed = true;
     }
     const head = git(['-C', wt, 'rev-parse', 'HEAD'], {capture: true}).trim();
+    // Uncommitted edits to those files in the project are discarded too, so the update always lands.
+    // Even when the version is unchanged: the checkout's copy must still be the downloaded one.
+    discard(id, [...new Set([...committedSlots, ...slots(id)])]);
     // The project may have committed meanwhile (a scheduled snapshot): then the update's one commit
     // is applied on top of it, which fails only where the extension's own files changed locally.
     if (git(['merge', '-q', '--ff-only', head], {out: 2, check: false}) !== 0 && changed &&
       git(['cherry-pick', head], {out: 2, check: false}) !== 0) {
       git(['cherry-pick', '--abort'], {quiet: true, check: false});
-      fail(`uncommitted changes in ${id}'s files block the upgrade; commit or discard them`);
+      fail(`the project committed changes to ${id}'s files during the update; run it again`);
     }
   } finally {
     run('git', ['worktree', 'remove', '--force', wt], {quiet: true, check: false});
@@ -329,13 +414,25 @@ function applyAdd(id, rest) {
     data.push('-d', rest[i + 1]);
   }
   const answers = `.copier-answers.ext-${id}.yml`;
-  if (fs.existsSync(answers)) fail(`${id} is already installed`);
-  add([id, '--', '--defaults', ...data], {apply: true, out: 2});
+  if (committed(id)) fail(`${id} is already installed`);
+  if (fs.existsSync(answers)) {
+    // An earlier install rendered the extension but never committed it: render it again at the
+    // version it recorded (its answers kept), then commit and activate as a first install would.
+    console.error(`${id}: resuming an incomplete install`);
+    copier(['recopy', '--trust', '--defaults', '--overwrite', '--vcs-ref', ':current:', '--answers-file', answers, ...data], {out: 2});
+    refresh({out: 2});
+  } else add([id, '--', '--defaults', ...data], {apply: true, out: 2});
   const version = readVersion(answers);
   const existing = slots(id).filter(file => fs.existsSync(file));
-  git(['add', '--', ...existing], {out: 2});
-  if (git(['diff', '--cached', '--quiet', '--', ...existing], {check: false}) !== 0) {
-    git(['commit', '-q', '-m', `ext: add ${id} ${version}`, '--', ...existing], {out: 2});
+  try {
+    gitWrite(['add', '--', ...existing]);
+    // `commit -- <paths>` commits only the extension's slots; anything else staged stays staged.
+    if (git(['diff', '--cached', '--quiet', '--', ...existing], {check: false}) !== 0) {
+      gitWrite(['commit', '-q', '-m', `ext: add ${id} ${version}`, '--', ...existing]);
+    }
+  } catch (error) {
+    if (!(error instanceof IndexLocked)) throw error;
+    throw new Incomplete(`incomplete install of ${id}: its files are in place but not committed, because ${error.message}; run the install again when that process ends to resume it`);
   }
   activate();
   console.log(JSON.stringify({id, mode: 'add', version: version || null, from: null, changed: true, commit: shortHead()}));
@@ -355,7 +452,8 @@ function configured([id] = []) {
     if (windows) reloadWindows({login});
     else {
       if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
-      if (fs.existsSync(`extensions/${id}/process.yaml`)) {
+      // A process still waiting for a secret stays disabled; restarting one starts it.
+      if (fs.existsSync(`extensions/${id}/process.yaml`) && !ext.missing(id).length) {
         for (const name of Object.keys(ext.read(`extensions/${id}/process.yaml`)?.processes || {})) pc(['process', 'restart', name], {out: 2, check: false});
       }
     }
@@ -385,6 +483,8 @@ function follow([ref] = []) {
   }
 }
 
+const OUTDATED_CONNECTOR = "the connector service is running an older version of the framework; restart connector-setup (mise exec -- framework/scripts/pc.sh process restart connector-setup) or run 'mise run down && mise run up'";
+
 async function applyThroughConnector([mode = process.env.MODE, id = process.env.ID, ...rest]) {
   if (rest.length) fail('Options for extension installation require a terminal');
   const port = process.env.FYSO_HTTP_PORT;
@@ -399,6 +499,8 @@ async function applyThroughConnector([mode = process.env.MODE, id = process.env.
         let body='';
         for await (const chunk of response) body+=chunk;
         const result=JSON.parse(body);
+        // A connector service started before this endpoint existed answers every unknown path with 404.
+        if(response.statusCode===404&&result.error==='notFound')fail(OUTDATED_CONNECTOR);
         if(response.statusCode!==200)fail(result.error || 'Extension operation failed');
         console.log(JSON.stringify(result));
         resolve();
@@ -429,6 +531,6 @@ if (require.main === module) void (async()=>{
     else fail('Usage: ext.cjs <add|update|apply|configured|follow|remove|list|search|refresh|activate>');
   } catch (error) {
     console.error(`error: ${error.message}`);
-    process.exitCode = 1;
+    process.exitCode = error instanceof Incomplete ? 3 : 1;
   }
 })();

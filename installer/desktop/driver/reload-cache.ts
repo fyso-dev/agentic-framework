@@ -1,4 +1,4 @@
-// The toolbar's force reload (src/main/panel-toolbar.ts) in real Electron: a panel whose script
+// The panel overlay's force reload (src/main/panel-toolbar.ts) in real Electron: a panel whose script
 // changed under the same URL, and was cached for an hour, shows the new script after a reload from
 // the panel itself, from an embedded app on a sibling origin, and from a blank view; the session
 // cookie and the page's local storage stay. The cached script must never run once the reload is

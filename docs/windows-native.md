@@ -2,9 +2,9 @@
 
 The target is a generated Fyso project that runs on Windows, opens the authenticated panel in a Windows browser, and starts and stops its own processes from PowerShell. Each project has its own data, ports, credentials and supervisor. The Windows runtime runs Dagu and OpenMausBot without an OS sandbox. The current WSL installer is a separate delivery path.
 
-Windows 11 or newer is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
+Windows 10 22H2 (build 19045) on x64, or Windows 11 or newer on x64 or ARM64, is required. Windows x64 (Intel and AMD) is the primary target. The native path was tested end to end on Windows 11 ARM64. The x64 runtime binaries were exercised under x64 emulation on that host. The [x64 acceptance run](#windows-11-x64-acceptance) is still pending.
 
-The [desktop app](../installer/desktop/README.md) uses these PowerShell scripts to generate and prepare new Windows environments. The desktop preview workflow checks creation, the web login and the start and stop actions through the packaged app on Windows x64.
+The [desktop app](../installer/desktop/README.md) uses these PowerShell scripts to generate and prepare new Windows environments. The desktop release workflow checks creation, the web login and the start and stop actions through the packaged app on Windows x64.
 
 When a previous Windows supervisor leaves its state behind, the next start clears that state if its loopback port refuses the connection. If the port accepts connections but the status check fails, startup preserves the state and reports the original error.
 
@@ -18,7 +18,9 @@ PowerShell handles installation and lifecycle commands. Each project has its own
 
 `Install-FysoNativeRuntime.ps1 -ProjectDirectory <path>` prepares an existing project generated from a revision containing the native Windows files. It verifies and links the pinned native SOPS, age and GitHub CLI release assets, lets mise install the remaining project dependencies, initializes encrypted project settings, and downloads the pinned Tinyauth release binary. A failed installation can be retried on the same generated project. [SOPS release assets](https://github.com/getsops/sops/releases/expanded_assets/v3.13.3) · [age release assets](https://github.com/FiloSottile/age/releases/expanded_assets/v1.3.2) · [GitHub CLI release assets](https://github.com/cli/cli/releases/expanded_assets/v2.95.0)
 
-The Windows installer uses the pinned SOPS executable for mise's encrypted environment files. When running project tasks with the external SOPS executable, set `SOPS_AGE_KEY_FILE` to the age key used for setup. The installer uses `MISE_SOPS_AGE_KEY_FILE` when provided, then `SOPS_AGE_KEY_FILE`, then the user's default mise key path.
+The Windows installer uses the pinned SOPS executable for mise's encrypted environment files. Before any mise call, `Install-FysoNativeRuntime.ps1` and `Invoke-FysoNativeMise.ps1` run `Set-FysoNativeMiseAgeKey.ps1`, which resolves one absolute key path: `MISE_SOPS_AGE_KEY_FILE`, then `SOPS_AGE_KEY_FILE`, then `.config/mise/age.txt` in the user's profile. Both variables get that same path. When the project already has `secrets.enc.yaml`, the script opens the key first and stops with an access error if it cannot, before mise starts. First setup still creates the key and its permissions in `setup.ps1`.
+
+Fyso Desktop runs setup, `up` and `doctor` as the Windows user who owns the installation, with the bundled mise and a process-local `Path`, so a global mise is not required. `Path` only selects executables: Windows still authorizes the key by the account that starts the process. From an isolated account, `fyso_status` reports availability; the authenticated `doctor` runs from Fyso Desktop under the owner account.
 
 ## Preassembled Windows runtime bundle
 

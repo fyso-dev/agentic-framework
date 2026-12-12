@@ -9,6 +9,8 @@ shared_login || require_env FYSO_AUTH_USERS
 
 node framework/scripts/mcp-config.cjs
 node framework/scripts/extensions.cjs check
+# Extensions without their required secrets do not stop the start: they wait, idle, until set.
+node framework/scripts/extensions.cjs pending | sed 's/^/warning: /' >&2
 node framework/scripts/panel-data.cjs config
 
 # Extension connection hooks sync with outside services (Fyso Biz). The stack works without
@@ -19,7 +21,25 @@ connect_extensions() {
   printf "warning: an extension's connection step failed (see above). The services are running; it runs again on the next start. 'mise run doctor' to inspect.\n" >&2
 }
 
+# Native team apply reconciles only missing or changed entries. A failed first
+# restore must remain retryable even when process-compose is already up.
+restoring="$FYSO_DATA/omb/.fyso-restoring"
+restored="$FYSO_DATA/omb/.fyso-restored"
+restore_initial_team() {
+  mkdir -p "$FYSO_DATA/omb"
+  touch "$restoring"
+  framework/scripts/restore.sh
+  # New projects use the declared team. Snapshots have their own roster and memory.
+  if [ ! -s state/bots/team.yaml ]; then
+    framework/scripts/bots.sh check
+  fi
+  mv "$restoring" "$restored"
+}
+
 if stack_running; then
+  if [ -f "$restoring" ] && [ ! -f "$restored" ]; then
+    restore_initial_team
+  fi
   # After `copier update` with the stack up: still repair models the engines retired (D37).
   node framework/scripts/managed-mcp.cjs
   framework/scripts/bots.sh repair || true
@@ -64,9 +84,8 @@ for _ in $(seq 1 120); do
   if framework/scripts/health.sh caddy 2>/dev/null; then
     printf ' ready.\n\n'
     # First start on a fresh data dir: rebuild bots and memory from git.
-    marker="$FYSO_DATA/omb/.fyso-restored"
-    if [ ! -f "$marker" ]; then
-      framework/scripts/restore.sh && touch "$marker"
+    if [ ! -f "$restored" ]; then
+      restore_initial_team
       echo
     fi
     # Models an engine no longer offers would make OMB reject every bot (D37).

@@ -1,7 +1,7 @@
 // The app's own updates (D105): the launcher, not the framework (environments update with
 // `copier update`). electron-builder's electron-updater reads the feed the release publishes
 // next to the packages (latest.yml, latest-mac.yml, latest-linux.yml at the rolling
-// `desktop-preview` release, or `desktop-canary` for a canary build (D114); the address is
+// `desktop-latest` release, or `desktop-canary` for a canary build (D114); the address is
 // electron-builder.yml's `publish` (scripts/package.ts for canary), which the package
 // carries in app-update.yml) and compares its version with this build's.
 //
@@ -15,7 +15,7 @@ import { execFile } from "node:child_process";
 import { dirname } from "node:path";
 import type { UpdateView } from "../shared/api.ts";
 
-/** The download page of the channel's rolling release (src/shared/channel.ts): desktop-preview, or desktop-canary. */
+/** The download page of the channel's rolling release (src/shared/channel.ts): desktop-latest, or desktop-canary. */
 export function downloadPage(release: string): string {
   return `https://github.com/fyso-dev/agentic-framework/releases/tag/${release}`;
 }

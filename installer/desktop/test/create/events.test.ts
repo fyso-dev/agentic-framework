@@ -77,3 +77,20 @@ test("doctor's failed checks come from its last run in the log, warnings and pas
   const coloured = "\x1b[32m\x1b[2m[doctor]\x1b[0m \x1b[1m$ framework/scripts/doctor.sh\x1b[0m\nLogins\n  ✗ claude is not signed in\n  ! pi is not signed in\n";
   assert.deepEqual(doctorFailures(coloured), ["claude is not signed in"]);
 });
+
+test("only recognized checkpoints are accepted, with no other fields forwarded", () => {
+  const id = "89a7d6da-95f1-4480-91e5-88787be90dc6";
+  const receipt = (mode: string, next: string, token = id) =>
+    parseLine(JSON.stringify({ fyso: "checkpoint", id: token, mode, next, extra: "ignore" }));
+  for (const [mode, next] of [["dagu", "workflow"], ["bundle", "trust"], ["bundle", "start"], ["windows", "setup"], ["windows", "start"]] as const) {
+    assert.deepEqual(receipt(mode, next), { kind: "checkpoint", checkpoint: { id, mode, next } });
+  }
+  for (const flag of [false, true, "false", null]) {
+    const event = parseLine(JSON.stringify({ fyso: "checkpoint", id, mode: "dagu", next: "workflow", needs_password: flag }));
+    assert.equal(event?.kind === "checkpoint" && event.accessReady, flag === false ? true : undefined);
+  }
+  assert.equal(receipt("bundle", "generate"), null);
+  assert.equal(receipt("dagu", "start"), null);
+  assert.equal(receipt("windows", "workflow"), null);
+  assert.equal(receipt("dagu", "workflow", "../other"), null);
+});

@@ -159,7 +159,7 @@ async function launch(r: Run, skipPreflight: boolean): Promise<{ app: ElectronAp
   app.process().stdout?.on("data", (c: Buffer) => output.push(c.toString()));
   app.process().stderr?.on("data", (c: Buffer) => output.push(c.toString()));
   const page = await app.firstWindow();
-  // The list is hidden on a first run: the window opens on the choice (F4).
+  // The list is hidden on a first run: the window opens on the engine step.
   await page.waitForSelector('#list[data-ready="true"]', { state: "attached", timeout: 15_000 });
   // The native folder dialog, the confirmation box and the trash, recorded instead of shown.
   await app.evaluate(({ dialog, shell }, projects) => {
@@ -186,11 +186,12 @@ async function calls(app: ElectronApplication): Promise<unknown[][]> {
   return app.evaluate(() => (globalThis as { __calls?: unknown[][] }).__calls ?? []);
 }
 
-async function fillForm(page: Page, name: string, port: number): Promise<void> {
+async function fillForm(page: Page, name: string, port: number, onChoice?: () => Promise<void>): Promise<void> {
   if (await page.locator("#new-view").isHidden()) await page.click("#new");
-  await page.click("#choose-local"); // the choice F4 puts in front of the local form
-  await page.waitForSelector('#create-local[data-create="form"]', { timeout: 5000 });
   await passEngineStep(page);
+  await onChoice?.();
+  await page.click("#choose-local");
+  await page.waitForSelector("#create-form", { timeout: 5000 });
   await page.click("#create-choose");
   await page.waitForFunction(() => document.getElementById("create-folder")?.textContent?.includes("projects"), null, { timeout: 5000 });
   await page.fill('input[name="name"]', name);
@@ -285,13 +286,15 @@ async function createAndOperate(): Promise<unknown> {
   const argv = argvWatch();
   let folder = "";
   try {
-    // An empty registry opens on the choice between a local and a Fyso Business environment.
-    await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 5000 });
-    out.firstRunChoice = { listHidden: await page.locator("#list").isHidden() };
-    await shot(page, "f3-choice.png");
+    // An empty registry opens on the engine step before the environment choice.
+    await page.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])", { timeout: 5000 });
+    await shot(page, "f3-engines.png");
     out.chromiumSandbox = await chromiumSandboxProof(app.process().pid!);
     if (packagedApp) assert.equal((out.chromiumSandbox as { renderersSandboxed: boolean }).renderersSandboxed, true, "renderers are not sandboxed");
-    await fillForm(page, "F3 Live", port);
+    await fillForm(page, "F3 Live", port, async () => {
+      out.firstRunChoice = { listHidden: await page.locator("#list").isHidden() };
+      await shot(page, "f3-choice.png");
+    });
     await shot(page, "f3-form.png");
     const t0 = performance.now();
     await page.click("#create-submit");
@@ -550,8 +553,8 @@ async function cancel(): Promise<unknown> {
     out.partialAtMs = Math.round(performance.now() - t0);
     await shot(first.page, "f3-cancelled.png");
     out.partialView = (await first.page.locator("#create-partial").innerText()).split("\n").filter(Boolean);
-    assert.equal(await first.page.locator("#create-resume").isVisible(), false, "a cut workflow cannot be resumed");
     const pending = await readPending(r.home);
+    assert.equal(await first.page.locator("#create-resume").isVisible(), !!pending?.checkpoint, "resume requires a saved workflow");
     assert.ok(pending, "no pending record");
     started.push({ folder: pending.folder, state: r.state, port });
     out.pending = { outcome: pending.outcome, phase: pending.phase, folder: pending.folder, slug: pending.slug, port: pending.port };
@@ -620,7 +623,7 @@ async function failure(): Promise<unknown> {
     out.pending = { outcome: pending.outcome, phase: pending.phase, failedStep: pending.failedStep, message: pending.message };
     assert.equal(pending.outcome, "failed");
     assert.equal(pending.failedStep, "start", "Dagu's summary names the failed step");
-    assert.equal(await page.locator("#create-resume").isVisible(), false);
+    assert.equal(await page.locator("#create-resume").isVisible(), !!pending.checkpoint);
     assert.equal((await readRegistry(r.home)).environments.length, 0, "a failure was registered");
     out.portsAfterFailure = await listeners(port);
     assert.deepEqual(out.portsAfterFailure, []);

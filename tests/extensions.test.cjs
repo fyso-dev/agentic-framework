@@ -16,7 +16,7 @@ async function fixture(fn) {
   const ambient=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('FYSO_')));
   const env={...ambient,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_HTTP_PORT:'19400'};
   // Run node directly: a mise shim would parse the fixture's untrusted conf.d files.
-  const run=(args,extra={})=>spawnSync(args[0]==='node'?process.execPath:args[0],args.slice(1),{cwd:root,env:{...env,...extra},encoding:'utf8'});
+  const run=(args,extra={},input)=>spawnSync(args[0]==='node'?process.execPath:args[0],args.slice(1),{cwd:root,env:{...env,...extra},encoding:'utf8',input});
   try {await fn({root,put,run,env});}finally{fs.rmSync(root,{recursive:true,force:true});}
 }
 test('MCP merges framework, project and sorted extensions, preserving placeholders except project ports in URLs',()=>fixture(({root,put,run})=>{
@@ -108,8 +108,32 @@ test('extension sockets accept only valid ids and numeric ports',()=>fixture(({r
 }));
 test('run-ext refuses missing required secrets before executing a command',()=>fixture(({root,put,run})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  // Workflows, checks and probes run through it too: skipped work is never reported as done.
   const result=run(['bash','framework/scripts/run-ext.sh','sample','--','touch','executed'],{SAMPLE_TOKEN:''});
   assert.equal(result.status,1);assert.match(result.stderr,/sample.*SAMPLE_TOKEN/);assert.ok(!fs.existsSync(path.join(root,'executed')));
+}));
+test('an extension waiting for a required secret is pending in doctor, never failed nor ok',()=>fixture(({root,put,run})=>{
+  put('.copier-answers.ext-sample.yml','_src_path: fixture\n');
+  put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  put('extensions/sample/doctor.cjs','require("fs").writeFileSync("ran","");process.exit(1);\n');
+  const script='console.log(require("./framework/scripts/extensions.cjs").doctor("sample"))';
+  let result=run(['node','-e',script],{SAMPLE_TOKEN:''});assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),'pending');
+  result=run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:''});
+  assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'');assert.ok(!fs.existsSync(path.join(root,'ran')));
+  result=run(['node','framework/scripts/extensions.cjs','doctors'],{SAMPLE_TOKEN:'set'});
+  assert.equal(result.status,1);assert.match(result.stdout,/^failed /);
+}));
+test('processes of an extension waiting for a required secret load disabled',()=>fixture(({root,put,run})=>{
+  put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
+  put('extensions/sample/process.yaml','version: "0.5"\nprocesses:\n  ext-sample: {command: "true"}\n  ext-sample-worker: {command: "true"}\n');
+  put('extensions/other/secrets.yaml','- name: OTHER_TOKEN\n  required: true\n');
+  put('extensions/other/process.yaml','version: "0.5"\nprocesses:\n  ext-other: {command: "true"}\n');
+  const file=path.join(root,'.data/process-compose.waiting.json');
+  let result=run(['node','framework/scripts/extensions.cjs','waiting-override',file],{SAMPLE_TOKEN:'',OTHER_TOKEN:'set'});
+  assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),file);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{version:'0.5',processes:{'ext-sample':{disabled:true},'ext-sample-worker':{disabled:true}}});
+  result=run(['node','framework/scripts/extensions.cjs','waiting-override',file],{SAMPLE_TOKEN:'set',OTHER_TOKEN:'set'});
+  assert.equal(result.status,0,result.stderr);assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{version:'0.5',processes:{}});
 }));
 test('panel inventory uses names and presence only; substitution is restricted to FYSO',()=>fixture(({root,put,run})=>{
   put('.copier-answers.ext-sample.yml','_src_path: fixture\n_commit: v1\n');
@@ -122,11 +146,15 @@ test('panel inventory uses names and presence only; substitution is restricted t
   const [extension]=JSON.parse(contents);assert.deepEqual(extension.apps,['sample']);assert.deepEqual(extension.workflows,['ext-sample-check']);assert.deepEqual(extension.skills,['help']);assert.deepEqual(extension.mcpServers,['sample']);assert.equal(extension.secrets[0].set,true);
   const [app]=JSON.parse(fs.readFileSync(path.join(root,'.data/panel/apps.json')));assert.equal(app.group,'extension');assert.equal(app.url,'http://sample.localhost:19400/${SAMPLE_TOKEN}');
 }));
-test('extension doctor rejects collisions, out-of-range ports and missing secrets',()=>fixture(({put,run})=>{
+test('extension doctor rejects collisions and out-of-range ports; missing secrets only wait',()=>fixture(({put,run})=>{
   put('extensions/sample/secrets.yaml','- name: REQUIRED_TOKEN\n  required: true\n');
   const result=run(['node','framework/scripts/extensions.cjs','check'],{FYSO_EXT_A_PORT:'19410',FYSO_EXT_B_PORT:'19410',FYSO_EXT_C_PORT:'19420',REQUIRED_TOKEN:''});
-  assert.equal(result.status,1);assert.match(result.stderr,/Port collision.*FYSO_EXT_B_PORT.*FYSO_EXT_A_PORT/);assert.match(result.stderr,/19410..19419/);assert.match(result.stderr,/REQUIRED_TOKEN/);
-  assert.equal(run(['node','framework/scripts/extensions.cjs','check'],{FYSO_EXT_A_PORT:'19419',REQUIRED_TOKEN:'set'}).status,0);
+  assert.equal(result.status,1);assert.match(result.stderr,/Port collision.*FYSO_EXT_B_PORT.*FYSO_EXT_A_PORT/);assert.match(result.stderr,/19410..19419/);assert.doesNotMatch(result.stderr,/REQUIRED_TOKEN/);
+  // A missing secret never stops the start: `check` passes and `pending` names it.
+  assert.equal(run(['node','framework/scripts/extensions.cjs','check'],{FYSO_EXT_A_PORT:'19419',REQUIRED_TOKEN:''}).status,0);
+  const pending=run(['node','framework/scripts/extensions.cjs','pending'],{REQUIRED_TOKEN:''});
+  assert.equal(pending.status,0,pending.stderr);assert.match(pending.stdout,/sample: required secret REQUIRED_TOKEN is empty/);
+  assert.equal(run(['node','framework/scripts/extensions.cjs','pending'],{REQUIRED_TOKEN:'set'}).stdout,'');
 }));
 test('remove deletes only named slots, retaining runtime data, secrets and other extensions',()=>fixture(({root,put,run})=>{
   for(const file of ['.copier-answers.ext-sample.yml','.config/mise/conf.d/ext-sample.toml','extensions/sample/app.yaml','project/workflows/ext-sample-check.yaml','.data/ext/sample/data','secrets.enc.yaml','extensions/other/app.yaml'])put(file,'retained');
@@ -242,6 +270,65 @@ test('a page may be listed only while its own extension API says so; anything el
     'visible: {api: /etc/passwd, field: x}\n','visible: {api: ../other/status, field: x}\n','visible: {api: "https://evil.test/x", field: x}\n',
     'visible: {api: status, field: "a.b"}\n','visible: {api: status}\n','visible: {api: status, field: x, url: /x}\n','visible: true\n',
   ]) { page(invalid); result=invoke(); assert.equal(result.status,1,invalid); assert.match(result.stderr,/invalid page visibility/); }
+}));
+
+test('a confined extension apply explains an older connector service; other errors are unchanged',()=>fixture(async({root,env})=>{
+  const port=String(20000+(process.pid+7)%20000),socket=`/tmp/fyso-connectors-${port}.sock`;
+  let answer;
+  const server=require('node:http').createServer((req,res)=>{req.resume();req.on('end',()=>{res.writeHead(answer.status,{'Content-Type':'application/json'});res.end(JSON.stringify(answer.body));});});
+  fs.rmSync(socket,{force:true});
+  await new Promise(resolve=>server.listen(socket,resolve));
+  // Asynchronous: the fixture server answers in this same process.
+  const apply=()=>new Promise(resolve=>{
+    const child=spawn(process.execPath,['framework/scripts/ext.cjs','apply','update','demo'],{cwd:root,env:{...env,FYSO_CONFINED:'fixture',FYSO_HTTP_PORT:port}});
+    let stdout='',stderr='';child.stdout.on('data',d=>{stdout+=d;});child.stderr.on('data',d=>{stderr+=d;});
+    child.on('close',code=>resolve({code,stdout,stderr}));
+  });
+  try {
+    answer={status:404,body:{error:'notFound'}};
+    let result=await apply();
+    assert.equal(result.code,1);
+    assert.match(result.stderr,/connector service is running an older version/);
+    assert.match(result.stderr,/restart connector-setup/);assert.match(result.stderr,/mise run down && mise run up/);
+    answer={status:500,body:{error:'extensionApplyFailed'}};
+    result=await apply();
+    assert.equal(result.code,1);assert.equal(result.stderr,'error: extensionApplyFailed\n');
+    answer={status:404,body:{error:'other'}};
+    result=await apply();
+    assert.equal(result.stderr,'error: other\n','only the service\'s unknown-path answer means an older service');
+    answer={status:200,body:{id:'demo',mode:'update',changed:false}};
+    result=await apply();
+    assert.equal(result.code,0,result.stderr);assert.deepEqual(JSON.parse(result.stdout),answer.body);
+  } finally {await new Promise(resolve=>server.close(resolve));fs.rmSync(socket,{force:true});}
+}));
+
+test('native Windows launches the Biz stdio MCP through the extension runner without Bash',()=>fixture(({root,put,run})=>{
+  const config={type:'stdio',command:'framework/scripts/run-ext.sh',args:['biz','--','node','extensions/biz/mcp-proxy.cjs']};
+  const other={...config,command:'custom'};
+  const project={...config,args:[...config.args,'project']};
+  const extra={...config,args:[...config.args,'folder with spaces','--json'],env:{KEY:'${TOKEN}'}};
+  put('project/mcp.json',JSON.stringify({mcpServers:{project}}));
+  put('extensions/biz/mcp.json',JSON.stringify({mcpServers:{'fyso-biz':config,other,extra}}));
+  put('extensions/biz/mcp-proxy.cjs',`
+    const input = require('node:fs').readFileSync(0,'utf8');
+    const {id,method} = JSON.parse(input);
+    if (method !== 'initialize' || process.env.UNDECLARED) process.exit(2);
+    console.log(JSON.stringify({jsonrpc:'2.0',id,result:{capabilities:{tools:{}}}}));
+  `);
+  const load=()=>JSON.parse(fs.readFileSync(path.join(root,'.mcp.json'))).mcpServers;
+  const generate=windows=>run(['node','-e',`require('./framework/scripts/mcp-config.cjs').write({windows:${windows}})`]);
+  assert.equal(generate(false).status,0);
+  assert.deepEqual(load()['fyso-biz'],config);
+  const result=generate(true);
+  assert.equal(result.status,0,result.stderr);
+  const server=load()['fyso-biz'];
+  assert.deepEqual(server,{type:'stdio',command:'mise',args:['exec','--','node','framework/scripts/extensions.cjs','run',...config.args]});
+  assert.deepEqual(load().other,other);
+  assert.deepEqual(load().project,project);
+  assert.deepEqual(load().extra,{...server,args:[...server.args,'folder with spaces','--json'],env:extra.env});
+  const reply=run([server.command,...server.args],{UNDECLARED:'not for the proxy'},JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize'}));
+  assert.equal(reply.status,0,reply.stderr);
+  assert.deepEqual(JSON.parse(reply.stdout),{jsonrpc:'2.0',id:1,result:{capabilities:{tools:{}}}});
 }));
 
 test('a page may ship a native Herdr view at herdr/<page>; any other value or a missing mod is refused',()=>fixture(({put,run})=>{

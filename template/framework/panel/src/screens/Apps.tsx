@@ -5,12 +5,13 @@
 // Each installed extension asks for its declared secrets (guided setup, D50) and runs its
 // workflows. Uninstalling runs fyso-ext-remove after an in-page confirmation. The framework itself is updated
 // through fyso-update. Details live in tooltips; the page keeps text short.
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DAGS, type App, type ExtInstallResult, type UpdateResult, type Extension, type Health, type Marketplace as Catalog, type MarketplaceEntry } from "../api/types";
+import { pendingServices, restartServices, ServicesError } from "../api/frameworkServices";
 import { ActionButton, ActionError, ActionStatus } from "../components/Action";
 import {
-  AppIcon, IconApps, IconArrowUpRight, IconCheck, IconDownload, IconExternal, IconFlow, IconInfo, IconLayers,
+  AppIcon, IconApps, IconArrowUpRight, IconCheck, IconChevronDown, IconChevronUp, IconPin, IconDownload, IconExternal, IconFlow, IconInfo, IconLayers,
   IconLock, IconLockOpen, IconPlug, IconPlus, IconPuzzle, IconRefresh, IconSearch, IconTerminal, IconTrash, Spinner,
 } from "../components/Icons";
 import { ExtensionSetup } from "../components/ExtensionSetup";
@@ -19,6 +20,8 @@ import { CopyLine } from "../components/ui";
 import { SkillsTab } from "./Skills";
 import { useCapability, usePageAccess } from "../lib/access";
 import { localized } from "../lib/i18n";
+import { usePins } from "../lib/pins";
+import { isPrimaryExtension, withoutReservedApps } from "../lib/reserved-nav";
 import { go, href, type AppsTab } from "../lib/router";
 import { useDaguAction, type Action } from "../lib/useDaguAction";
 import { useStore } from "../store";
@@ -47,6 +50,37 @@ function newer(latest: string | null, current: string | null): boolean {
 }
 
 // ── Open ────────────────────────────────────────────────────────────────────
+
+/** "Show in menu" for one app, and its place among the pinned apps (Move up / Move down). */
+function PinControls({ app }: { app: App }) {
+  const { t, i18n } = useTranslation();
+  const pins = usePins();
+  if (!pins.canEdit || !pins.pinnable(app.id)) return null;
+  const on = pins.pinned(app.id);
+  const order = pins.apps.findIndex((item) => item.id === app.id);
+  const name = localized(i18n.language, app.name, app.name_i18n);
+  return (
+    <div className="ap-pin">
+      <button type="button" className="ap-pin-toggle" aria-pressed={on} disabled={pins.saving} onClick={() => pins.toggle(app.id)}>
+        <IconPin size={15} />
+        <span>{t("apps.pin.show")}</span>
+        <span className="sr-only">: {name}</span>
+      </button>
+      {on && (
+        <span className="ap-pin-order">
+          <button type="button" className="icon-btn tip-r" disabled={pins.saving || order <= 0} onClick={() => pins.move(app.id, -1)}
+                  aria-label={t("apps.pin.up", { name })} data-tip={t("apps.pin.upShort")}>
+            <IconChevronUp size={15} />
+          </button>
+          <button type="button" className="icon-btn tip-r" disabled={pins.saving || order < 0 || order >= pins.apps.length - 1} onClick={() => pins.move(app.id, 1)}
+                  aria-label={t("apps.pin.down", { name })} data-tip={t("apps.pin.downShort")}>
+            <IconChevronDown size={15} />
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
 
 function AppTile({ app }: { app: App }) {
   const { t, i18n } = useTranslation();
@@ -84,21 +118,24 @@ function AppTile({ app }: { app: App }) {
   }
   if (app.embed) {
     return (
-      <li>
+      <li className="ap-cell">
         <a className={`ap-tile${down ? " down" : ""}`} href={href.app(app.id)}>
           {body}
+          <span className="ap-go" aria-hidden="true">→</span>
           <span className="sr-only">{t(`apps.health.${h}`)}</span>
         </a>
+        <PinControls app={app} />
       </li>
     );
   }
   return (
-    <li>
+    <li className="ap-cell">
       <a className={`ap-tile${down ? " down" : ""}`} href={app.url} target="_blank" rel="noopener noreferrer">
         {body}
         <span className="ap-go" aria-hidden="true"><IconArrowUpRight size={18} /></span>
         <span className="sr-only">{t(`apps.health.${h}`)} · {t("common.newTab")}</span>
       </a>
+      <PinControls app={app} />
     </li>
   );
 }
@@ -144,8 +181,9 @@ function TileSkeleton() {
 function OpenTab() {
   const { t } = useTranslation();
   const s = useStore();
+  const pins = usePins();
   const canOpen = usePageAccess();
-  const apps = (s.apps.data ?? []).filter((app) => canOpen(`app:${app.id}`));
+  const apps = withoutReservedApps((s.apps.data ?? []).filter((app) => canOpen(`app:${app.id}`)), s.extensions.data ?? []);
   const groups: { id: App["group"]; title: string; apps: App[] }[] = [
     { id: "framework", title: t("apps.framework"), apps: apps.filter((a) => a.group === "framework") },
     { id: "project", title: s.project.data?.brand?.name ?? s.project.data?.name ?? t("apps.project"), apps: apps.filter((a) => a.group === "project") },
@@ -157,6 +195,17 @@ function OpenTab() {
         <div role="alert" className="banner banner-down">
           <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("common.loadError", { what: "apps.json" })}</strong> {s.apps.error}</p>
           <button type="button" className="btn btn-sm btn-soft" onClick={s.reload}>{t("common.retry")}</button>
+        </div>
+      )}
+      {pins.loadError !== undefined && (
+        <div role="alert" className="banner banner-down">
+          <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("apps.pin.loadFailed")}</strong> {pins.loadError}</p>
+          <button type="button" className="btn btn-sm btn-soft" onClick={pins.retry}>{t("common.retry")}</button>
+        </div>
+      )}
+      {pins.canEdit && pins.error !== undefined && (
+        <div role="alert" className="banner banner-down">
+          <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("apps.pin.failed")}</strong> {pins.error}</p>
         </div>
       )}
       {groups.filter((g) => g.id !== "extension" || g.apps.length > 0).map((g) => (
@@ -217,6 +266,7 @@ function useMarket(): Market {
     if (result) void catalog.start();
   };
   const onRemove = async (id: string) => {
+    if (isPrimaryExtension(id)) return;
     setRemoving(id);
     await remove.start({ ID: id });
     s.reload();
@@ -273,6 +323,7 @@ function ExtensionCard({ ext, entry, market }: { ext: Extension; entry?: Marketp
   const missing = ext.secrets.filter((x) => x.required && !x.set);
   const [confirming, setConfirming] = useState(false);
   const removingThis = market.removing === ext.id && market.remove.phase === "running";
+  const removable = !isPrimaryExtension(ext.id);
   const caps = [
     { n: ext.mcpServers.length, tip: t("ext.mcpTip"), Icon: IconPlug },
     { n: ext.workflows.length, tip: t("ext.workflowsTip"), Icon: IconFlow },
@@ -329,12 +380,12 @@ function ExtensionCard({ ext, entry, market }: { ext: Extension; entry?: Marketp
             <span className="grow" />
             {removingThis ? (
               <span className="ap-tag acc" role="status"><Spinner />{t("market.removing")}</span>
-            ) : !confirming && (
+            ) : removable && !confirming && (
               <button type="button" className="bd-ib" disabled={market.busy} aria-label={t("market.remove", { name })} data-tip={t("market.remove", { name })}
                 onClick={() => setConfirming(true)}><IconTrash size={18} /></button>
             )}
           </div>
-          {confirming && !removingThis && (
+          {removable && confirming && !removingThis && (
             <div role="group" aria-label={t("market.removeTitle", { name })} className="card action">
               <p><strong>{t("market.removeTitle", { name })}</strong> <span className="mute">{t("market.removeHint")}</span></p>
               <div className="ap-foot">
@@ -437,9 +488,52 @@ function FrameworkCard() {
               : t("update.current", { to: result.to })}</output>
           )}
           <ActionError action={update as Action<unknown>} />
+          <RestartPending refresh={update.phase} />
         </div>
       </div>
     </section>
+  );
+}
+
+const RESTART_ERRORS = ["busy", "restartFailed", "unavailable", "invalidInput"];
+
+/** Framework processes an update left on older code (Dagu, OMB…): restarted here, outside Dagu. */
+function RestartPending({ refresh }: { refresh: string }) {
+  const { t } = useTranslation();
+  const { mock } = useStore();
+  const [processes, setProcesses] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async (attempts = 1) => {
+    for (let i = 0; i < attempts; i++) {
+      try { setProcesses((await pendingServices(mock)).processes); return; }
+      // The service itself may be restarting: try again shortly, then keep the last state.
+      catch { if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 2000)); }
+    }
+  }, [mock]);
+  // After a panel update the connector service may be restarting itself: retry for a while.
+  useEffect(() => { void load(refresh === "ok" ? 10 : 1); }, [load, refresh]);
+  if (!processes.length) return null;
+  const restart = async () => {
+    setBusy(true); setError(null);
+    try {
+      await restartServices(mock, processes);
+      await load(10);
+    } catch (e) {
+      const code = e instanceof ServicesError && RESTART_ERRORS.includes(e.code) ? e.code : "failed";
+      setError(code);
+      // A reply lost while services restart (network error, gateway 502): show the real state, not the old list.
+      if (code === "failed") await load(10);
+    } finally { setBusy(false); }
+  };
+  return (
+    <div role="status" className="banner banner-down" style={{ marginTop: 12 }}>
+      <span className="grow">{t("update.restartPending", { processes: processes.join(", ") })}</span>
+      <button type="button" className="btn btn-sm btn-pri" disabled={busy} onClick={() => void restart()}>
+        {t(busy ? "update.restarting" : "update.restart")}
+      </button>
+      {error && <p role="alert" className="action-error"><strong>{t(`update.restartError.${error}`)}</strong></p>}
+    </div>
   );
 }
 
@@ -518,7 +612,7 @@ function ExtensionsTab({ market }: { market: Market }) {
         <div className="ap-term-body">
           <CopyLine text={t("market.hintCommand")} />
           <CopyLine text="mise run ext:update" />
-          <CopyLine text="mise run ext:remove <id>" />
+          {!s.extensions.data?.some((extension) => isPrimaryExtension(extension.id)) && <CopyLine text="mise run ext:remove <id>" />}
           <CopyLine text="mise run secrets" />
           <CopyLine text="mise run down && mise run up" />
         </div>

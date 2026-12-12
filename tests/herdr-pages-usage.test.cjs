@@ -97,10 +97,96 @@ test("usage: groups, labels and number text", async () => {
   assert.equal(recentTraces(data.traces, ["2026-12-07"], "Run").length, 0);
 });
 
+const pooled = {
+  ...file,
+  usage: { totals: usage(5, 100, 10, 0.5), byAccount: { "work-claude": usage(4, 80, 8, 0.4), "api-codex": usage(1, 20, 2, null) } },
+  accounts: [
+    { id: "api-codex", engine: "codex", kind: "api", origin: "biz", priority: 2, status: "overCap", fiveHour: null, weekly: null,
+      monthUsd: 10, cap: { monthlyUsd: 10 }, resetsAt: null, token: "sk-secret" },
+    { id: "home-claude", engine: "claude", kind: "subscription", origin: "default", priority: 2, status: "backup",
+      fiveHour: { usedPercent: 85, resetsAt: "2026-12-07T21:00:00Z" }, weekly: null, monthUsd: null, cap: { fiveHour: 80 }, resetsAt: "2026-12-07T21:00:00Z" },
+    { id: "work-claude", engine: "claude", kind: "subscription", origin: "local", priority: 1, status: "active",
+      fiveHour: { usedPercent: 30, resetsAt: "2026-12-07T21:00:00Z" }, weekly: { usedPercent: 72, resetsAt: "2026-12-10T08:00:00Z" },
+      monthUsd: null, cap: { fiveHour: 80, weekly: 90 }, resetsAt: "2026-12-07T21:00:00Z" },
+    { id: "biz-extra", engine: null, kind: null, origin: "biz", priority: null, status: "unknown", fiveHour: null, weekly: null, monthUsd: null, cap: {}, resetsAt: null },
+    { engine: "claude" },
+  ],
+  alerts: [
+    { kind: "subscription", value: 85, limit: 80, engine: "claude", window: "fiveHour", account: "home-claude" },
+    { kind: "subscription", value: 75, limit: 70, engine: "codex", window: "weekly" },
+    { kind: "accountApiBudget", account: "api-codex", value: 10, limit: 10 },
+    { kind: "accountsAllOverCap", engine: "codex" },
+  ],
+};
+
+test("usage: accounts are read without anything beyond the public fields; no accounts stays empty", async () => {
+  const { parseObservation } = await load("pages/usage-data.js");
+  const plain = parseObservation(file);
+  assert.deepEqual(plain.accounts, []);
+  assert.deepEqual(plain.byAccount, {});
+  const data = parseObservation(pooled);
+  assert.equal(data.accounts.length, 4);
+  assert.equal(JSON.stringify(data.accounts).includes("sk-secret"), false);
+  assert.equal(data.byAccount["work-claude"].turns, 4);
+  assert.equal(data.accounts.find((a) => a.id === "biz-extra").priority, null);
+});
+
+test("usage: accounts grouped by engine, ordered by priority, with caps, usage and the all-over-cap flag", async () => {
+  const { parseObservation, accountGroups } = await load("pages/usage-data.js");
+  const data = parseObservation(pooled);
+  const list = accountGroups(data);
+  assert.deepEqual(list.map((g) => g.engine), ["claude", "codex", null]);
+  assert.deepEqual(list[0].accounts.map((a) => a.id), ["work-claude", "home-claude"]);
+  assert.equal(list[0].allOverCap, false);
+  assert.equal(list[1].allOverCap, true);
+  const work = list[0].accounts[0];
+  assert.deepEqual(work.windows.map((w) => [w.name, w.used, w.cap, w.level]), [["fiveHour", 30, 80, "ok"], ["weekly", 72, 90, "ok"]]);
+  assert.equal(work.usage.turns, 4);
+  const home = list[0].accounts[1];
+  assert.equal(home.windows[0].level, "over");
+  assert.equal(home.windows[1].used, null);
+  assert.equal(home.windows[1].level, "unknown");
+  assert.equal(home.usage, null);
+  const api = list[1].accounts[0];
+  assert.equal(api.windows.length, 0);
+  assert.deepEqual([api.budget.used, api.budget.cap, api.budget.level], [10, 10, "over"]);
+  const extra = list[2].accounts[0];
+  assert.equal(extra.budget, null);
+  assert.equal(extra.windows.every((w) => w.used === null), true);
+});
+
+test("usage: meter levels follow the cap when there is one, the plain thresholds otherwise", async () => {
+  const { capLevel } = await load("pages/usage-data.js");
+  assert.equal(capLevel(null, 80), "unknown");
+  assert.equal(capLevel(80, 80), "over");
+  assert.equal(capLevel(70, 80), "warn");
+  assert.equal(capLevel(50, 80), "ok");
+  assert.equal(capLevel(95, null), "danger");
+  assert.equal(capLevel(75, null), "warn");
+  assert.equal(capLevel(10, null), "ok");
+});
+
+test("usage: plain windows stay only for engines without accounts; alerts pick account-aware texts", async () => {
+  const { parseObservation, uncoveredSubscription, alertKey } = await load("pages/usage-data.js");
+  const data = parseObservation(pooled);
+  assert.deepEqual(uncoveredSubscription(data.subscription, data.accounts), []);
+  const claudeOnly = data.accounts.filter((a) => a.engine === "claude");
+  assert.deepEqual(uncoveredSubscription(data.subscription, claudeOnly).map((w) => w.instanceId), ["codex", "codex"]);
+  assert.equal(uncoveredSubscription(data.subscription, []).length, 3);
+  assert.deepEqual(data.alerts.map(alertKey), ["subscriptionAccount", "subscription", "accountApiBudget", "accountsAllOverCap"]);
+});
+
 test("usage: locale files carry the same keys and every key the page uses", () => {
   const es = readJson("locales/pages/usage.es.json");
   const en = readJson("locales/pages/usage.en.json");
   assert.deepEqual(Object.keys(es).sort(), Object.keys(en).sort());
   const base = readJson("locales/es.json");
   for (const key of usedKeys("pages/usage.js")) assert.ok(key in es || key in base, `missing key ${key}`);
+  const dynamic = [
+    ...["active", "backup", "overCap", "signedOut", "unknown"].map((k) => `usage.account.status.${k}`),
+    ...["local", "biz", "default"].map((k) => `usage.account.origin.${k}`),
+    ...["subscription", "api"].map((k) => `usage.account.kind.${k}`),
+    ...["subscriptionAccount", "accountApiBudget", "accountsAllOverCap"].map((k) => `usage.alert.${k}`),
+  ];
+  for (const key of dynamic) assert.ok(key in es, `missing key ${key}`);
 });

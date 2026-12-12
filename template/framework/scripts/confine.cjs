@@ -83,11 +83,14 @@ function policy(options, env = process.env, home = os.homedir(), platform = proc
     FYSO_CONFINED: options.project || '1',
   };
   for (const engine of ENGINES) vars[engine.env] = path.join(privateHome, engine.dir);
+  // Pool accounts (account-env.cjs): each account's engine folder, read and written by the engine
+  // a workflow step runs as that account. Inside the project folder already, unless --data is elsewhere.
+  const accounts = inside(data, root) ? [] : [path.join(data, 'accounts')];
   return {
     root, data, privateHome, scratch, projectKey, credentials, sockets, vars,
     denyRead,
-    allowRead: [...new Set([root, scratch, ...toolchain(env, home, denyRead, platform), ...credentials.map(c => c.target), ...options.allowRead.map(p => path.resolve(p))])],
-    allowWrite: [...new Set([root, scratch, ...credentials.map(c => c.target), ...options.allowWrite.map(p => path.resolve(p))])],
+    allowRead: [...new Set([root, scratch, ...toolchain(env, home, denyRead, platform), ...credentials.map(c => c.target), ...accounts, ...options.allowRead.map(p => path.resolve(p))])],
+    allowWrite: [...new Set([root, scratch, ...credentials.map(c => c.target), ...accounts, ...options.allowWrite.map(p => path.resolve(p))])],
   };
 }
 

@@ -32,6 +32,10 @@ test('unknown, disabled, inaccessible and unavailable servers fail before native
   await assert.rejects(inventory(env,async()=>({ok:false})),/unavailable/);
   await assert.rejects(inventory({...env,FYSO_OMB_PORT:''},request),/explicit/);
 }));
+test('a project declaration cannot bypass a native disabled server',()=>fixture(async({put,env,request})=>{
+  put('project/mcp.json',{mcpServers:{disabled:{}}});
+  await assert.rejects(checkSelection({allow:['mcp:disabled:*']},env,null,request),/disabled/);
+}));
 test('connection revision changes when the endpoint changes, even if the name is unchanged',()=>fixture(async({put,env,request})=>{
   put('project/mcp.json',{mcpServers:{project:{url:'https://one.invalid'}}});
   const first=await checkSelection({allow:['mcp:project:*']},env,null,request);

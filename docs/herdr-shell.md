@@ -74,6 +74,12 @@ The first build established the space and action contracts below. The
 
 ## The panel's daily actions, native in Herdr (2026-12-06)
 
+**2026-12-08 clarification for local macOS chat:** the conversation must be inside a tab of
+Herdr's own space. A separate Fyso Electron window was rejected. The Fyso mod now uses the
+private Herdr build's generic `web.open` capability when present, loading the original OMB
+web client in a native WKWebView pane. Older Herdr builds retain the native-chat fallback.
+The new Herdr application build and real macOS window acceptance are pending.
+
 Herdr 0.1.20 has no web view (mods cannot use HTML; upstream
 [herdr-app#1082](https://github.com/herdrdev/herdr-app/issues/1082) is open), so the panel cannot
 open inside Herdr. Decision: bring the actions people use every day into Home, through
@@ -273,7 +279,7 @@ Herdr applies the same permissions as the web panel ([ADR 0007](adr/0007-herdr-s
 | Piece | Where | What it does |
 |---|---|---|
 | Sign-in logic | `installer/desktop/src/environments/panel-sign-in.ts`, `panel-biz-session.ts`, `src/biz/loopback.ts` | The desktop app's own files (D102, D104). Dependency-free; `install.sh` copies them to `mods/fyso/shared/` (symlinks in the repository) |
-| Session helper | `mods/fyso/session.mjs status\|sign-in\|sign-out` | Runs under the project's mise environment. Web login with the stored password (`mise run web-auth:password`, in memory only), then the Biz panel session: claim, else loopback hand-off in the browser (five minutes). Prints one JSON line: state, person, departments, freedom preset, capabilities |
+| Session helper | `mods/fyso/session.mjs status\|sign-in\|sign-out` | Runs under the project's mise environment. Reads the environment's authority first (`/.well-known/fyso-auth`, D117). Local: web login with the stored password (`mise run web-auth:password`, in memory only). Managed: never the password; only the Biz panel session: claim, else loopback hand-off in the browser (five minutes). Prints one JSON line: state, person, departments, freedom preset, capabilities |
 | Gateway client | `mods/fyso/gateway.mjs` | curl with the environment's jar: `$HERDR_APP_HOME/data/fyso/sessions/<environment id>.cookies` (folder 0700, file 0600). No `Origin` header; the browser guard refuses only a foreign one |
 | Relay | `gateway.mjs forward`, herdr-chat `--cookie-jar` | Loopback forwarder for programs that only send Bearer (the `openmausbot` CLI): its own random token in, the session cookies out, no `Set-Cookie` back |
 | Access | `main.js` | `/api/panel-access` every 30 s and on window focus. 204 unmanaged; 200 with `app:panel` signed in; anything else denies |
@@ -596,6 +602,35 @@ bot sends the native entry as JSON to `fyso-bot-architect` (`OP=plan`, review mo
 draft model (edit `team.yaml` text, "N cambios sin aplicar", Descartar) is not reproduced; changes
 are planned and applied one bot at a time.
 
+## Sub-agents in the parent's layout
+
+The `fyso` layout can show direct Herdr child terminals below the active tab, in the same window.
+Each read-only card shows the child's name, remote machine when applicable, localized state and
+the last screen lines. Cards have no controls; mouse presses stop at the block. Whether native
+Herdr keeps keyboard focus on the parent pane still needs a live-window check.
+
+The parent is `focused().shown` when Herdr has replaced the visible terminal, otherwise
+`focused().terminal`. Its direct children come from `terminals()`'s `parent` field, including
+pane-less and machine-qualified remote terminals. Reads use `hc read <address> --json`; when a
+previously seen child leaves the list, `hc get` distinguishes a finished child from a removed one.
+Finished cards remain while the parent stays focused, with one final screen read. An unreachable
+machine keeps its last readable output and is retried.
+
+The layout's hidden `subagents` block sits below the active tab. The status part shows and hides it
+as the focused parent's child count changes. Screen reads run every 1.5 seconds while the window is
+visible, at most eight children per round. Each `hc` call has a two-second timeout. Per-parent
+records and generation checks discard stale responses after focus changes; screen text passes
+through the log redactor. Older layouts without the block are left alone.
+
+This view covers Herdr child terminals, such as `hc run` children. It does not infer Claude/Codex
+internal sub-agents, OpenMausBot teammates, or Dagu workflow phases: those do not appear as child
+terminals in Herdr's `terminals()` list.
+
+`tests/herdr-subagents.test.cjs` covers the pure helpers, parent switching, local and remote child
+addresses, finished/removed states, bounded reads, redaction behavior, layout visibility, locales,
+and the read-only UI contract. It uses fixtures for Herdr APIs. Native layout rendering and live
+Herdr behavior require a separate runtime check.
+
 ## Remote environments over SSH (D113, testable beta)
 
 Decision and evidence: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). This section is the
@@ -716,3 +751,30 @@ delivery brief.
 - Live handles: the space `skalo (mac-mini)` stays open in the person's Herdr window.
 - Next action: the fyso-ext-biz PR (both slots, opaque environment-bound token), then the live
   checklist on `mac-mini-de-salvador`.
+
+### Native web pages and session identity (macOS prototype)
+
+On a desktop exposing `web.open`, extension web pages and application links open as reusable panes in the environment space. Native extension views retain precedence. The existing per-environment cookie jar is imported by the native pane; credentials do not enter mod props. Older desktop builds retain the browser fallback. Remote environments without a reachable public URL retain the existing notice.
+
+The Spaces list keeps CLI and Fyso sessions together. CLI rows draw the program icon supplied by Herdr; Fyso rows draw their bot's OMB mascot. OMB session groups use the gateway roster's busy/activity/waiting state, independently of tab focus. An idle OMB bot is not treated as an unread completion; missing activity data is shown separately.
+
+## Workflow conversation parents in Spaces
+
+Spaces can show a logical workflow task as a collapsible parent with phase conversations from
+several bots beneath it. This is independent of Herdr's physical spaces and OMB's per-bot projects.
+The explicit persisted title contract is `workflow/<workflow-id>/<task-id>/<phase>`, for example
+`workflow/canary-task/biz-62/dev`. Launch each phase with `--task new --title` and that value; retain
+the project's existing environment, URL and run flags. Keep the title marker when renaming.
+
+The roster retains only public task summaries, including each thread ID and its own activity.
+Clicking a child uses the native OMB thread link and a pane key specific to that conversation, or
+passes the thread as the native chat session. It never substitutes the bot's currently selected
+thread. Repeated phases remain distinct by thread ID. Ordinary bot/CLI status groups stay visible.
+Unmarked existing threads are not assigned to parents by guessing from their content.
+
+Integration checkpoint: the change is applied to the active OMB-web-chat source. All 128 Herdr
+regression tests passed in offline Docker against that checkout, including installer and remote
+helper fixtures. Syntax and whitespace checks passed. Native visual acceptance and generated-project
+Doctor remain pending; there is no `mise run doctor` task in this upstream source checkout. No live
+profile installation, application restart, workflow execution or retrospective thread rename is
+claimed by this integration step.

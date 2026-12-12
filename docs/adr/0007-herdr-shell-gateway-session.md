@@ -1,6 +1,6 @@
 # ADR 0007: The Herdr shell talks only through the gateway, with a per-person session
 
-Status: accepted (2026-12-07, D112). Amends D110 and D111.
+Status: accepted (2026-12-07, D112). Amends D110 and D111. Step 2 amended by D117: an environment has one authority, so a managed environment uses only the Biz session and never the web login with the project password ([web authentication](../web-auth.md#one-authority-per-environment-d117)).
 
 ## Context
 

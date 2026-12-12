@@ -28,19 +28,28 @@ jobs:
           cache: npm
           cache-dependency-path: template/framework/panel/package-lock.json
       - run: npm ci --prefix template/framework/panel
+      - run: node --test template/framework/panel/vite.config.test.mjs
       - run: npm run build --prefix template/framework/panel
       - name: Run affected framework regressions
         env:
           NODE_PATH: ${{ github.workspace }}/template/framework/panel/node_modules
         run: |
           export PATH="$PWD/template/framework/panel/node_modules/.bin:$PATH"
-          suites=()
+          suites=(tests/project-mcp.test.cjs tests/connector-catalog.test.cjs tests/managed-mcp.test.cjs tests/connections.test.cjs tests/run-mcp-env.test.cjs)
           for suite in tests/owner-extensions.test.cjs tests/skills.test.cjs; do
             if [ -f "$suite" ]; then suites+=("$suite"); fi
           done
-          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/app-access.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs
+          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/ext-apply-add.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/auth-mode.test.cjs tests/auth-mode-clients.test.cjs tests/auth-mode-desktop-window.test.cjs tests/auth-mode-herdr-flow.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/app-access.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs tests/redact-memory-logs.test.cjs tests/render-team.test.cjs tests/app-pins.test.cjs tests/panel-agents-nav.test.cjs tests/panel-chat-menu.test.cjs tests/accounts.test.cjs tests/accounts-sync.test.cjs tests/account-exec.test.cjs tests/panel-accounts.test.cjs tests/workflow-links.test.cjs tests/observability.test.cjs tests/herdr-pages-usage.test.cjs
       - name: Check the Workbench launcher
         run: node --test installer/desktop/test/workbench/launcher.test.ts
+      - name: Test Herdr shell
+        env:
+          NODE_PATH: ${{ github.workspace }}/template/framework/panel/node_modules
+        run: |
+          export PATH="$PWD/template/framework/panel/node_modules/.bin:$PATH"
+          node --test tests/herdr-*.test.cjs tests/bearer-slot.test.cjs
+      - name: Test account pool end to end
+        run: python3 tests/test_accounts_e2e.py
       - run: bash scripts/check-paths.sh
       - run: git diff --check
   distribution:
@@ -55,10 +64,26 @@ jobs:
           install: false
       - run: bash scripts/test-distribution.sh
       - name: Check framework updates and the interactive password prompt
-        run: bash scripts/test-distribution.sh tests.test_framework_update tests.test_web_password_prompt
+        run: bash scripts/test-distribution.sh tests.test_framework_replace tests.test_framework_update tests.test_framework_update_consistency tests.test_web_password_prompt
       - name: Check extension updates with the running supervisor
         run: mise exec aqua:F1bonacc1/process-compose@1.124.0 aqua:astral-sh/uv@0.5.1 npm:yaml@2.8.1 node@24.15.0 -- python3 -m unittest tests.test_extension_hook_lifecycle
-      - name: Verify the smoke scanner still blocks credentials
+      - name: Run the real-scanner checks (smoke credentials, memory-log snapshots)
         env:
           FYSO_TEST_GITLEAKS: '1'
-        run: mise exec aqua:gitleaks/gitleaks@8.30.1 node@24.15.0 -- node --test --test-name-pattern='real scanner' tests/dev-smoke-publication.test.cjs
+        run: mise exec aqua:gitleaks/gitleaks@8.30.1 node@24.15.0 -- node --test --test-name-pattern='real scanner' tests/dev-smoke-publication.test.cjs tests/redact-memory-logs.test.cjs
+  windows-engine-mcp:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.11.2
+          install: false
+      - name: Resolve Windows engines and start an extension MCP over stdio
+        run: node --test --test-name-pattern="Windows engine" installer/desktop/test/environments/mise.test.ts installer/desktop/test/engines/engines.test.ts tests/windows-mcp-native.test.cjs

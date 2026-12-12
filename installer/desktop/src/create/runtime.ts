@@ -13,8 +13,8 @@ const repository = "fyso-dev/agentic-framework";
 const downloadBase = `https://github.com/${repository}/releases/download`;
 /**
  * The release whose runtime-manifest.json names the runtime bundle. Stable reads
- * fyso-runtime-current; canary reads fyso-runtime-canary and accepts only the bundle built from
- * its own framework commit (D114), with no fallback to another one.
+ * fyso-runtime-current. With `revision` (canary, D114) the versioned release of that framework
+ * commit is read directly and its manifest must name the full SHA, with no fallback to another one.
  */
 export type RuntimeChannel = { readonly tag: string; readonly revision?: string };
 export const STABLE_RUNTIME: RuntimeChannel = { tag: "fyso-runtime-current" };
@@ -63,6 +63,8 @@ async function readManifest(tag: string, signal: AbortSignal, expect: { revision
 export async function prepareRuntime(
   dataDir: string, helper: string, signal: AbortSignal, progress: (event: RuntimeProgress) => void, preview?: RuntimePreview,
   channel: RuntimeChannel = STABLE_RUNTIME,
+  /** Tests make the archive's write fail (a full disk, #239); the real stream otherwise. */
+  io: { readonly writeStream?: typeof createWriteStream } = {},
 ): Promise<string | null> {
   const platform = ({ darwin: "macos", linux: "linux", win32: "windows" } as Record<string, string>)[process.platform];
   const native = process.env.PROCESSOR_ARCHITEW6432 ?? machine();
@@ -86,8 +88,11 @@ export async function prepareRuntime(
     }
     manifest = await readManifest(preview.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { revision: preview.revision, preview: true });
   } else try {
-    manifest = await readManifest(channel.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-      channel.revision === undefined ? { rolling: true } : { rolling: true, revision: channel.revision });
+    // A pinned channel reads the versioned release of its own commit, not the moving channel
+    // manifest, so a later canary publication never strands this build (D114).
+    manifest = pinned
+      ? await readManifest(pinned, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { revision: channel.revision! })
+      : await readManifest(channel.tag, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), { rolling: true });
   } catch (error) {
     signal.throwIfAborted();
     // A pinned channel never falls back to a bundle of another framework revision.
@@ -140,7 +145,7 @@ export async function prepareRuntime(
       },
     });
     await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>),
-      meter, createWriteStream(archive, { flags: "wx" }), { signal });
+      meter, (io.writeStream ?? createWriteStream)(archive, { flags: "wx" }), { signal });
     progress({ kind: "verifying" });
     if (hash.digest("hex") !== asset.sha256) throw new Error("Fyso runtime SHA-256 mismatch");
 
@@ -163,6 +168,7 @@ export async function prepareRuntime(
     });
     return destination;
   } finally {
+    // The stage holds the partial archive and payload; a failure (ENOSPC included) leaves none.
     await rm(stage, { recursive: true, force: true, maxRetries: 3 });
   }
 }

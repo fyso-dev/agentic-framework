@@ -134,6 +134,23 @@
                 0,
                 12
               ]
+            },
+            {
+              "id": "subagents",
+              "type": "block",
+              "hidden": true,
+              "size": {
+                "px": 220
+              },
+              "min": 140,
+              "max": 520,
+              "background": "canvas",
+              "content": {
+                "mod": "fyso",
+                "props": {
+                  "part": "subagents"
+                }
+              }
             }
           ]
         }

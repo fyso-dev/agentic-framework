@@ -2,6 +2,8 @@
 # Dagu for this project only: own home, own ports, localhost, basic auth (D19).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+# Record the code this start loads: fyso-update restarts the process when it changes.
+node framework/scripts/service-state.cjs started dagu || true
 require_env FYSO_DATA FYSO_ROOT FYSO_ADMIN_USER FYSO_ADMIN_PASSWORD FYSO_DAGU_PORT FYSO_OMB_PORT OPENMAUSBOT_URL
 mkdir -p "$FYSO_DATA/dagu"
 claude_env=()

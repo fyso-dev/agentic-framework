@@ -26,7 +26,7 @@ if mode == 'refuse':
     print('A Fyso installer is already open. Finish or close it first.', file=sys.stderr)
     event('result', outcome='failed', phase='prepare', message='A Fyso installer is already open. Finish or close it first.')
     sys.exit(1)
-target = Path(request['folder']) / 'fake-project'
+target = Path(request['folder']).resolve() / 'fake-project'
 port = request.get('port') or 8600
 event('target', folder=str(target), slug='fake-project', port=port, url=f'http://panel.fake-project-{port}.localhost:{port}')
 print('Installing', request['name'], flush=True)
@@ -34,17 +34,29 @@ if mode == 'hold-early':  # cancelled while preparing, before the workflow creat
     cancelled.wait(20)
     event('result', outcome='cancelled', phase='prepare')
     sys.exit(130)
-target.mkdir(parents=True)
-(target / '.copier-answers.yml').write_text(f'project_slug: fake-project\nport_base: {port}\nproject_name: {request["name"]}\n')
-(target / 'mise.toml').write_text('')
+if request.get('resume'):
+    assert target.is_dir() and request['resume']['slug'] == target.name
+    assert request['install_id'] == request['resume']['id']
+    if mode == 'checkpoint':
+        mode = 'done'
+    if mode == 'false-success':
+        sys.exit(0)
+else:
+    target.mkdir(parents=True)
+    (target / '.copier-answers.yml').write_text(f'project_slug: fake-project\nport_base: {port}\nengine: {request["engine"]}\nproject_name: {request["name"]}\n')
+    (target / 'mise.toml').write_text('')
 event('phase', phase='workflow')
-print(json.dumps({'msg': 'Step started', 'step': 'generate'}), file=sys.stderr, flush=True)
+if not request.get('resume'):
+    print(json.dumps({'msg': 'Step started', 'step': 'generate'}), file=sys.stderr, flush=True)
 print(json.dumps({'msg': 'Step started', 'step': 'tool_node'}), file=sys.stderr, flush=True)
 if mode == 'hold':
     cancelled.wait(20)
     event('result', outcome='cancelled', phase='workflow')
     sys.exit(130)
-if mode == 'fail-workflow':
+if mode in ['checkpoint', 'wrong-id', 'after-setup']:
+    event('checkpoint', id=request['install_id'] if mode != 'wrong-id' else '00000000-0000-4000-8000-000000000000',
+          mode='bundle' if mode == 'after-setup' else 'dagu', next='start' if mode == 'after-setup' else 'workflow')
+if mode in ['fail-workflow', 'checkpoint', 'wrong-id', 'after-setup']:
     print('├─tool_node (0s) [failed]', flush=True)
     event('result', outcome='failed', phase='workflow', message='Installation command failed (exit 1). See the preceding step output.')
     sys.exit(1)

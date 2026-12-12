@@ -53,7 +53,7 @@ export type ExtensionSecret = {
 export type ExtensionPageBadge = { dagu_runs: { status: "waiting"; labels: string[] }; warn_labels?: string[]; attention?: boolean };
 /** Listed only while GET `url` (the extension's own API) answers `{[field]: true}` (D95). */
 export type ExtensionPageVisibility = { url: string; field: string };
-export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; topbar?:true; visible?:ExtensionPageVisibility; /** Native Herdr view folder (slot C), ignored by the panel. */ herdr?:string};
+export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; topbar?:true; visible?:ExtensionPageVisibility; herdr?:string};
 
 export type Extension = {
   id: string;
@@ -103,7 +103,8 @@ export type Marketplace = {
 };
 
 /** Output `result` of `fyso-ext-install`. */
-export type UpdateResult = { from: string | null; to: string | null; commit: string | null; changed: boolean };
+/** `restarted`: processes the update restarted; `pending`: those left for the panel's restart action. */
+export type UpdateResult = { from: string | null; to: string | null; commit: string | null; changed: boolean; restarted?: string[]; pending?: string[] };
 
 /** Output `result` of `fyso-ext-install` and `fyso-ext-remove` (`mode: "remove"`, `version` = the removed one). */
 /** `changed: false` (an update that found nothing newer): no commit was made and `commit` is null. */
@@ -221,6 +222,7 @@ export type Run = {
 /** Action workflows (contract §3). Dagu DAG names. */
 export const DAGS = {
   agentConnect: "fyso-agent-connect",
+  appPins: "fyso-app-pins",
   botArchitect: "fyso-bot-architect",
   observability: "fyso-observability",
   setupCheck: "fyso-setup-check",
@@ -254,6 +256,8 @@ export type Backend = {
   getApps(): Promise<App[]>;
   getExtensions(): Promise<Extension[]>;
   getSkills(): Promise<ThirdPartySkill[]>;
+  /** The project's pinned app ids (`project/panel-menu.json`), readable by anyone who can open the panel. */
+  getAppPins(): Promise<string[]>;
   /** Run an action (contract §2): `start` when the workflow may overlap, otherwise `enqueue` (D80). Returns the dagRunId. */
   enqueue(dag: string, params?: Record<string, string>): Promise<string>;
   getRun(dag: string, runId: string): Promise<Run>;

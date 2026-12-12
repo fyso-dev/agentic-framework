@@ -76,9 +76,12 @@ try {
         foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    $lastProbe = 'no response'
     while ([DateTime]::UtcNow -lt $deadline -and !$process.HasExited) {
         try {
-            $request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$ControlPort/processes")
+            # Listing processes collects OS metrics during startup. The gateway
+            # readiness check in up-windows.ps1 verifies the services separately.
+            $request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$ControlPort/live")
             $request.Proxy = $null
             $request.AllowAutoRedirect = $false
             $request.Timeout = 2000
@@ -90,11 +93,18 @@ try {
                 $response.Dispose()
             }
         } catch [Net.WebException] {
-            if ($_.Exception.Response) { $_.Exception.Response.Dispose() }
+            $failedResponse = $_.Exception.Response
+            if ($failedResponse) {
+                $lastProbe = "HTTP $([int]$failedResponse.StatusCode)"
+                $failedResponse.Dispose()
+            } else {
+                $lastProbe = [string]$_.Exception.Status
+            }
         }
         Start-Sleep -Milliseconds 300
     }
-    throw "Could not verify this project's Windows supervisor. See $log."
+    $reason = if ($process.HasExited) { "exit code $($process.ExitCode)" } else { "last liveness probe: $lastProbe" }
+    throw "Could not verify this project's Windows supervisor ($reason). See $log."
 } catch {
     if (!$process -or $process.HasExited) {
         Remove-Item -LiteralPath $portFile, $tokenFile -ErrorAction SilentlyContinue

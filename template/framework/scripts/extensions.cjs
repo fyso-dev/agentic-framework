@@ -61,10 +61,9 @@ function pages(id) {
     if(icon.includes('/') && (!icon.startsWith(`/extensions/${id}/panel/`) || !/^\/extensions\/[a-z][a-z0-9-]{1,30}\/panel\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:png|webp)$/.test(icon) || !fs.existsSync('.'+icon))) {
       throw new Error(`${file}: invalid page icon asset`);
     }
-    if(data.topbar!==undefined && (data.topbar!==true || !data.visible))throw new Error(`${file}: a topbar page requires visibility`);
-    // Optional native Herdr view (slot C, extensions-contract §9): exactly `herdr/<page>`, a mod folder.
     if(data.herdr!==undefined && (data.herdr!==`herdr/${pageId}` || !fs.existsSync(`extensions/${id}/${data.herdr}/mod.json`) || !fs.existsSync(`extensions/${id}/${data.herdr}/main.js`)))throw new Error(`${file}: invalid herdr view`);
-    return {id:pageId,...name,url:data.url,icon,...(data.topbar===true&&{topbar:true}),...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
+    if(data.topbar!==undefined && (data.topbar!==true || !data.visible))throw new Error(`${file}: a topbar page requires visibility`);
+    return {id:pageId,...name,url:data.url,icon,...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.topbar===true&&{topbar:true}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
   });
 }
 /** Optional Setup step an extension adds (D51): `extensions/<ext>/setup.yaml` with a title and description. */
@@ -128,15 +127,37 @@ function check(env = process.env) {
     if (ports.has(port)) errors.push(`Port collision: ${name} and ${ports.get(port)}`);
     ports.set(port,name);
   }
-  for (const file of glob('extensions/*/secrets.yaml')) {
-    const id = file.split('/')[1];
-    for (const name of missing(id,env)) errors.push(`${id}: required secret ${name} is empty`);
-  }
   for (const id of installed()) {try {pages(id);} catch(error) {errors.push(error.message);}}
   const switchers = installed().filter(id => fs.existsSync(`extensions/${id}/switcher.yaml`));
   for (const id of switchers) {try {switcher(id);} catch(error) {errors.push(error.message);}}
   if (switchers.length > 1) errors.push(`Only one extension may declare a switcher: ${switchers.join(', ')}`);
   return errors;
+}
+/**
+ * Extensions waiting for a required secret. Never a start failure: the stack runs, the extension's
+ * processes stay idle, and saving the secret (ext.cjs configured) restarts them.
+ */
+function pending(env = process.env) {
+  return glob('extensions/*/secrets.yaml').map(file => file.split('/')[1])
+    .flatMap(id => missing(id,env).map(name => `${id}: required secret ${name} is empty; the extension stays stopped until it is set`));
+}
+/**
+ * The supervisor's processes of extensions waiting for a required secret. They start disabled
+ * (process-compose `disabled`), so neither a restart policy loops them nor the stack reads as
+ * starting; saving the secret starts them (ext.cjs configured). run() itself still refuses, so a
+ * workflow, a check or a probe never reports work it did not do.
+ */
+function waitingProcesses(env = process.env) {
+  return glob('extensions/*/secrets.yaml').map(file => file.split('/')[1]).filter(id => missing(id,env).length)
+    .filter(id => fs.existsSync(`extensions/${id}/process.yaml`))
+    .flatMap(id => Object.keys(read(`extensions/${id}/process.yaml`)?.processes || {}));
+}
+/** A process-compose override that disables the waiting processes (JSON is YAML). */
+function waitingOverride(file, env = process.env) {
+  const processes = Object.fromEntries(waitingProcesses(env).map(name => [name, {disabled: true}]));
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, JSON.stringify({version: '0.5', processes}) + '\n');
+  return file;
 }
 /** Same short /tmp convention as the framework's other sockets (macOS caps paths at 104 bytes). */
 function extensionSocket(id, port = process.env.FYSO_HTTP_PORT) {
@@ -193,26 +214,36 @@ function doctorScript(id, {root = '.', windows = process.platform === 'win32'} =
   if (!windows && fs.existsSync(path.join(root, `extensions/${id}/doctor.sh`))) return ['bash', `extensions/${id}/doctor.sh`];
   return null;
 }
-/** Run one extension's check through its launcher: 'ok', 'failed', or 'none' (it has none to run here). */
+/**
+ * Run one extension's check through its launcher: 'ok', 'failed', 'none' (it has none to run here)
+ * or 'pending' (a required secret is empty: the check cannot run yet, and that is not a failure).
+ */
 function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', spawn = require('node:child_process').spawnSync} = {}) {
   const script = doctorScript(id, {windows});
   if (!script) return 'none';
+  if (missing(id).length) return 'pending';
   const [command, args] = launcher(id, ...script, windows);
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
 }
-module.exports = {read, parse, setSource, glob, validId, secrets, missing, setup, switcher, workflows, inventory, check, extensionSocket, launcher, doctorScript, doctor};
+module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, waitingProcesses, waitingOverride, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));
     else if (process.argv[2] === 'check') {
       const errors = check(); errors.forEach(e => console.error(e)); process.exitCode = errors.length ? 1 : 0;
+    } else if (process.argv[2] === 'pending') {
+      pending().forEach(line => console.log(line));
+    } else if (process.argv[2] === 'waiting-override') {
+      console.log(waitingOverride(process.argv[3]));
     } else if (process.argv[2] === 'doctors') {
       // `mise run doctor`: one line per check, `<ok|failed> <file>`; the checks' own output goes to stderr.
       for (const id of installed().filter(validId)) {
         const script = doctorScript(id);
         if (!script) continue;
         const state = doctor(id, {stdio: ['ignore', 2, 2]});
+        // Waiting for a secret: `pending` already reports it as a warning.
+        if (state === 'pending') continue;
         console.log(`${state} ${script[1]}`);
         if (state === 'failed') process.exitCode = 1;
       }

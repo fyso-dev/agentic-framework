@@ -37,6 +37,24 @@ test("resume is offered only after the install workflow finished, with the folde
   }
 });
 
+test("a Fyso Business install resumes only from a failed extension step: committed, or reinstallable there", () => {
+  const biz: PendingCreate = { ...pending, phase: "extension", origin: { kind: "biz", bizUrl: "http://localhost:3000", organization: "acme", organizationName: null, account: null, projectId: null, projectName: null } };
+  // [patch, folderExists, extensionInstalled (committed), extensionResumable, expected]
+  const cases: [Partial<PendingCreate>, boolean, boolean, boolean, boolean][] = [
+    [{}, true, true, false, true],
+    [{}, true, false, true, true],
+    [{}, true, false, false, false],
+    [{}, false, true, true, false],
+    [{ outcome: "cancelled" }, true, true, true, false],
+    [{ outcome: "interrupted" }, true, false, true, false],
+    [{ phase: "workflow" }, true, false, true, false],
+    [{ phase: "doctor" }, true, true, true, false],
+  ];
+  for (const [patch, folderExists, installed, resumable, expected] of cases) {
+    assert.equal(canResume({ ...biz, ...patch }, folderExists, installed, resumable), expected, JSON.stringify({ patch, folderExists, installed, resumable }));
+  }
+});
+
 test("a record still marked running at launch was cut off", () => {
   assert.equal(atLaunch({ ...pending, outcome: "running" }).outcome, "interrupted");
   const failed = { ...pending, outcome: "failed" } as const;

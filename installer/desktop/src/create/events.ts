@@ -10,7 +10,24 @@ export type Target = { readonly folder: string; readonly slug: string; readonly 
 
 export type Outcome = "done" | "failed" | "cancelled";
 
+/** An explicit installer receipt, never inferred from a progress line. */
+export type Checkpoint = {
+  readonly id: string;
+  readonly mode: "dagu" | "bundle" | "windows";
+  readonly next: "workflow" | "trust" | "web_auth" | "setup" | "git" | "start";
+};
+
+export function isCheckpoint(value: unknown): value is Checkpoint {
+  if (!value || typeof value !== "object") return false;
+  const { id, mode, next } = value as Partial<Checkpoint>;
+  if (typeof id !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) return false;
+  if (mode === "dagu") return next === "workflow";
+  if (mode === "windows") return next === "setup" || next === "start";
+  return mode === "bundle" && typeof next === "string" && ["trust", "web_auth", "setup", "git", "start"].includes(next);
+}
+
 export type InstallEvent =
+  | { readonly kind: "checkpoint"; readonly checkpoint: Checkpoint; readonly accessReady?: true }
   /** The project folder, slug and port install.py chose; sent before anything is created. */
   | ({ readonly kind: "target" } & Target)
   | { readonly kind: "phase"; readonly phase: Phase }
@@ -29,6 +46,12 @@ function phase(value: unknown): Phase | null {
 
 function own(json: Record<string, unknown>): InstallEvent | null {
   switch (json.fyso) {
+    case "checkpoint": {
+      const accessReady = json.needs_password === false;
+      if (!isCheckpoint(json)) return null;
+      const { id, mode, next } = json;
+      return { kind: "checkpoint", checkpoint: { id, mode, next }, ...(mode === "dagu" && accessReady ? { accessReady: true } : {}) };
+    }
     case "target": {
       const { folder, slug, port, url } = json;
       if (typeof folder !== "string" || typeof slug !== "string" || typeof url !== "string") return null;

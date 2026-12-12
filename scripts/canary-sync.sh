@@ -48,12 +48,15 @@ elif ! git merge --no-ff --no-edit -m "Merge main ($short) into canary" "$main" 
     # Build output has no meaningful merge: take one side, rebuild it from the merged sources.
     echo "canary-sync: only generated files conflict; regenerating them" >&2
     while IFS= read -r file; do
-      git checkout --theirs -- "$file" 2>/dev/null || git rm -q --cached -- "$file"
+      git checkout --theirs -- "$file" 2>/dev/null || git rm -q -f -- "$file"
     done <<< "$conflicts"
+    # Commit only when the rebuild and its staging succeed; anything else aborts the merge.
+    rebuilt=false
     if bash -c "$CANARY_REGENERATE_COMMAND" >&2; then
-      for prefix in $CANARY_REGENERATE_PATHS; do git add -A -- "$prefix"; done
+      rebuilt=true
+      for prefix in $CANARY_REGENERATE_PATHS; do git add -A -- "$prefix" || rebuilt=false; done
     fi
-    if [ -z "$(git diff --name-only --diff-filter=U)" ] && git commit -q --no-edit >&2; then
+    if "$rebuilt" && [ -z "$(git diff --name-only --diff-filter=U)" ] && git commit -q --no-edit >&2; then
       regenerated=true
     else
       git merge --abort
