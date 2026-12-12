@@ -21,6 +21,7 @@ import { SkillsTab } from "./Skills";
 import { useCapability, usePageAccess } from "../lib/access";
 import { localized } from "../lib/i18n";
 import { usePins } from "../lib/pins";
+import { isPrimaryExtension, withoutReservedApps } from "../lib/reserved-nav";
 import { go, href, type AppsTab } from "../lib/router";
 import { useDaguAction, type Action } from "../lib/useDaguAction";
 import { useStore } from "../store";
@@ -182,7 +183,7 @@ function OpenTab() {
   const s = useStore();
   const pins = usePins();
   const canOpen = usePageAccess();
-  const apps = (s.apps.data ?? []).filter((app) => canOpen(`app:${app.id}`));
+  const apps = withoutReservedApps((s.apps.data ?? []).filter((app) => canOpen(`app:${app.id}`)), s.extensions.data ?? []);
   const groups: { id: App["group"]; title: string; apps: App[] }[] = [
     { id: "framework", title: t("apps.framework"), apps: apps.filter((a) => a.group === "framework") },
     { id: "project", title: s.project.data?.brand?.name ?? s.project.data?.name ?? t("apps.project"), apps: apps.filter((a) => a.group === "project") },
@@ -265,6 +266,7 @@ function useMarket(): Market {
     if (result) void catalog.start();
   };
   const onRemove = async (id: string) => {
+    if (isPrimaryExtension(id)) return;
     setRemoving(id);
     await remove.start({ ID: id });
     s.reload();
@@ -321,6 +323,7 @@ function ExtensionCard({ ext, entry, market }: { ext: Extension; entry?: Marketp
   const missing = ext.secrets.filter((x) => x.required && !x.set);
   const [confirming, setConfirming] = useState(false);
   const removingThis = market.removing === ext.id && market.remove.phase === "running";
+  const removable = !isPrimaryExtension(ext.id);
   const caps = [
     { n: ext.mcpServers.length, tip: t("ext.mcpTip"), Icon: IconPlug },
     { n: ext.workflows.length, tip: t("ext.workflowsTip"), Icon: IconFlow },
@@ -377,12 +380,12 @@ function ExtensionCard({ ext, entry, market }: { ext: Extension; entry?: Marketp
             <span className="grow" />
             {removingThis ? (
               <span className="ap-tag acc" role="status"><Spinner />{t("market.removing")}</span>
-            ) : !confirming && (
+            ) : removable && !confirming && (
               <button type="button" className="bd-ib" disabled={market.busy} aria-label={t("market.remove", { name })} data-tip={t("market.remove", { name })}
                 onClick={() => setConfirming(true)}><IconTrash size={18} /></button>
             )}
           </div>
-          {confirming && !removingThis && (
+          {removable && confirming && !removingThis && (
             <div role="group" aria-label={t("market.removeTitle", { name })} className="card action">
               <p><strong>{t("market.removeTitle", { name })}</strong> <span className="mute">{t("market.removeHint")}</span></p>
               <div className="ap-foot">
@@ -609,7 +612,7 @@ function ExtensionsTab({ market }: { market: Market }) {
         <div className="ap-term-body">
           <CopyLine text={t("market.hintCommand")} />
           <CopyLine text="mise run ext:update" />
-          <CopyLine text="mise run ext:remove <id>" />
+          {!s.extensions.data?.some((extension) => isPrimaryExtension(extension.id)) && <CopyLine text="mise run ext:remove <id>" />}
           <CopyLine text="mise run secrets" />
           <CopyLine text="mise run down && mise run up" />
         </div>

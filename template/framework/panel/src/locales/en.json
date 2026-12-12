@@ -1164,6 +1164,7 @@
   },
   "agents": {
     "section": "Agents",
+    "chatHome": "Agent chat",
     "all": "See all",
     "allCount_one": "See all ({{count}})",
     "allCount_other": "See all ({{count}})",
