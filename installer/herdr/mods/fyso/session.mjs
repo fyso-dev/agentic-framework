@@ -156,6 +156,14 @@ function panelCookies() {
   });
 }
 
+/** The creation grant's one-use secret stays in the project's private local file. */
+function panelGrantClaimSecret() {
+  try {
+    const saved = JSON.parse(readFileSync(join(process.cwd(), ".data", "ext", "biz", "panel-grant.json"), "utf8"));
+    return typeof saved?.claimSecret === "string" && /^[A-Za-z0-9_-]{43}$/.test(saved.claimSecret) ? saved.claimSecret : null;
+  } catch { return null; }
+}
+
 /** A bearer session (native sign-in over SSH): the extension's token, no cookies, no Biz profile. */
 async function bearerStatus(saved) {
   const access = await client.request("GET", "/api/panel-access");
@@ -372,8 +380,9 @@ async function establish() {
   if (web === "unreachable") return { result: "unreachable" };
   if (web === "refused" || web === "no-password") return { result: web };
   const biz = await bizPanelSession(panel, env.FYSO_BIZ_URL || null, {
-    request: async (url, method) => {
-      const answer = await client.url(method, url, { follow: true });
+    claimSecret: async () => panelGrantClaimSecret(),
+    request: async (url, method, options) => {
+      const answer = await client.url(method, url, { follow: !options?.noRedirect, headers: options?.headers });
       return { status: answer.status, body: answer.body };
     },
     // The browser hand-off ends at the extension's callback, in this jar (written: establish runs in writing()).

@@ -26,6 +26,8 @@ export type PanelTarget = {
   readonly panelUrl: string;
   readonly user: string;
   readonly password: () => Promise<PasswordRead>;
+  /** Read the one-use claim secret from this environment's local panel-grant file, if present. */
+  readonly claimSecret?: () => Promise<string | null>;
   /**
    * Fyso Business-managed access: the panel also needs the Biz extension's session, signed in
    * through the person's browser (../environments/panel-biz-session.ts). `bizUrl` is the Biz
@@ -308,8 +310,10 @@ export class PanelWindows {
     if (pending) return pending;
     const ses = view.webContents.session;
     const signIn = bizPanelSession(target.panelUrl, target.biz?.bizUrl ?? null, {
-      request: async (url, method) => {
-        const response = await ses.fetch(url, { method, credentials: "include", bypassCustomProtocolHandlers: true });
+      claimSecret: () => target.claimSecret?.() ?? Promise.resolve(null),
+      request: async (url, method, options) => {
+        const response = await ses.fetch(url, { method, ...(options?.headers ? { headers: options.headers } : {}), credentials: "include",
+          redirect: options?.noRedirect ? "error" : "follow", bypassCustomProtocolHandlers: true });
         return { status: response.status, body: await response.text() };
       },
       finishCallback: (url) => finishBizCallback(url, target.panelUrl, this.#managed.has(target.panelUrl), {

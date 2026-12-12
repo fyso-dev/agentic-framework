@@ -35,8 +35,14 @@ export type LoopbackListener = {
 };
 
 export type BizSessionDeps = {
-  /** A request in the panel window's session (its cookies kept), redirects followed. */
-  readonly request: (url: string, method: "GET" | "POST") => Promise<{ readonly status: number; readonly body: string }>;
+  /** A request in the panel window's session (its cookies kept). */
+  readonly request: (url: string, method: "GET" | "POST", options?: {
+    readonly headers?: Readonly<Record<string, string>>;
+    /** Reject redirects when sending a local secret. */
+    readonly noRedirect?: boolean;
+  }) => Promise<{ readonly status: number; readonly body: string }>;
+  /** Read the per-grant secret from this environment's private local panel-grant file. */
+  readonly claimSecret?: () => Promise<string | null>;
   /** Complete the callback in Electron and check that it replaced the panel session cookie. */
   readonly finishCallback: (url: string) => Promise<{ readonly status: number; readonly cookieChanged: boolean }>;
   /** A one-shot listener on 127.0.0.1 that accepts the callback carrying the state `expected()` returns. */
@@ -45,6 +51,15 @@ export type BizSessionDeps = {
 };
 
 const ok = (status: number) => status >= 200 && status < 300;
+
+/** Only a known panel-origin URL is eligible to receive a local, per-grant claim secret. */
+function trustedPanelUrl(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && url.hostname.toLowerCase().startsWith("panel.")
+      && !url.username && !url.password ? url : null;
+  } catch { return null; }
+}
 
 /** A cookie the panel origin receives, as the window's session lists it (Electron's, or a curl jar line). */
 export type PanelCookie = {
@@ -169,7 +184,16 @@ export async function bizPanelSession(
     if (!logout || !ok(logout.status) || !signedOut) return "logout-failed";
   } else if (!reauthorize) {
     // The grant the person gave in the create's browser tab, left for the extension: no browser now.
-    const claimed = await deps.request(`${origin}/api/ext/biz/profile/handoff/claim`, "POST").catch(() => null);
+    const trustedPanel = trustedPanelUrl(panelUrl);
+    const secret = trustedPanel?.origin === origin ? await deps.claimSecret?.().catch(() => null) : null;
+    const claimUrl = trustedPanel?.origin === origin ? `${origin}/api/ext/biz/profile/handoff/claim` : "";
+    const validSecret = typeof secret === "string" && /^[A-Za-z0-9_-]{43}$/.test(secret);
+    const claimed = validSecret
+      ? await deps.request(claimUrl, "POST", {
+        headers: { "X-Fyso-Grant-Claim": secret },
+        noRedirect: true,
+      }).catch(() => null)
+      : null;
     if (claimed?.status === 204 && connected(await readStatus())) return "claimed";
   }
 

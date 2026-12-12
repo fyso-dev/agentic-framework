@@ -705,7 +705,8 @@ test("gateway: a private jar per environment, never under an implicit home", asy
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "fyso-herdr-home-"));
   const seen = [];
   const server = http.createServer((req, res) => {
-    seen.push({ path: req.url, cookie: req.headers.cookie ?? "", origin: req.headers.origin });
+    seen.push({ path: req.url, cookie: req.headers.cookie ?? "", origin: req.headers.origin,
+      claim: req.headers['x-fyso-grant-claim'] ?? "" });
     res.writeHead(200, { "Set-Cookie": "s=v; Path=/; HttpOnly", "Content-Type": "application/json" }).end('{"ok":true}');
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -722,6 +723,12 @@ test("gateway: a private jar per environment, never under an implicit home", asy
     await client.json("POST", "/api/x", { body: {} });
     assert.equal(seen[2].cookie, "s=v");
     assert.equal(seen[2].origin, undefined);
+    await client.url("POST", `http://panel.fixture.localhost:${port}/api/ext/biz/profile/handoff/claim`, {
+      headers: { "X-Fyso-Grant-Claim": "local-only-claim-secret" },
+    });
+    assert.equal(seen[3].claim, "local-only-claim-secret");
+    assert.deepEqual(fs.readdirSync(client.files.dir).filter((name) => name.startsWith(".headers-")), [],
+      "the private curl header file is removed after sending");
     assert.equal(fs.statSync(client.files.dir).mode & 0o777, 0o700);
     assert.equal(fs.statSync(client.files.jar).mode & 0o777, 0o600);
     assert.ok(client.files.jar.startsWith(path.join(home, "data", "fyso", "sessions")));
