@@ -71,3 +71,21 @@ test('every core service and the gateway of the Windows stack restarts as it doe
   // One-shot steps must not restart: prepare-caddy runs to completion and caddy waits on that.
   assert.equal(windows['prepare-caddy'].availability, undefined);
 });
+
+test('Windows agent keeps the isolated profile and locates user-installed engines', async t => {
+  const stack = await renderStack(t, {
+    USERPROFILE: 'C:\\Users\\Test User', APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'D:\\Local',
+    OMB_EXTRA_PATH: 'D:\\Custom CLI', Path: 'C:\\Tools',
+  });
+  const vars = Object.fromEntries(stack.omb.environment.map(line => line.split('=')));
+  assert.match(vars.USERPROFILE, /omb-profile$/);
+  assert.equal(vars.APPDATA, vars.USERPROFILE);
+  assert.equal(vars.LOCALAPPDATA, vars.USERPROFILE);
+  assert.ok(vars.OMB_EXTRA_PATH, 'expected the native agent search path');
+  const dirs = vars.OMB_EXTRA_PATH.split(';');
+  assert.equal(dirs[0], 'D:\\Custom CLI');
+  assert.ok(dirs.includes('C:\\Users\\Test User\\.local\\bin'));
+  assert.ok(dirs.includes('D:\\Roaming\\npm'));
+  assert.ok(dirs.includes('D:\\Local\\Microsoft\\WinGet\\Links'));
+  assert.ok(!stack.caddy.environment.some(line => line.startsWith('OMB_EXTRA_PATH=')));
+});
