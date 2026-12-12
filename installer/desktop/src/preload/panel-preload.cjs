@@ -6,6 +6,13 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("fysoDesktop", {
+  watchAppearance: (/** @type {(value: unknown) => void} */ receive) => {
+    const refresh = () => void ipcRenderer.invoke("fyso-panel:appearance").then(receive).catch(() => {});
+    ipcRenderer.on("fyso:appearance-changed", refresh);
+    refresh();
+    return () => { ipcRenderer.removeListener("fyso:appearance-changed", refresh); };
+  },
+  setAppearance: (/** @type {string} */ key, /** @type {string} */ value) => ipcRenderer.invoke("fyso:appearance", key, value),
   environments: () => ipcRenderer.invoke("fyso-panel:environments"),
   open: (/** @type {string} */ id) => ipcRenderer.invoke("fyso-panel:open", String(id)),
   create: () => ipcRenderer.invoke("fyso-panel:create"),

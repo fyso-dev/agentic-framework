@@ -136,6 +136,15 @@ export class PanelWindows {
     return !!view && !view.webContents.isDestroyed() && sender === view.webContents && !!this.#target && !!frameUrl && inPanelSite(frameUrl, this.#target.panelUrl);
   }
 
+  isPanelOrigin(sender: WebContents, url: string): boolean {
+    return !!this.#target && this.isPanel(sender, url) && panelOrigin(url, this.#target.panelUrl);
+  }
+
+  refreshAppearance(): void {
+    const page = this.#view?.webContents;
+    if (page && !page.isDestroyed() && this.isPanelOrigin(page, page.getURL())) page.send("fyso:appearance-changed");
+  }
+
   async open(target: PanelTarget, { reset = false } = {}): Promise<PanelSignIn | "shown"> {
     const view = this.#ensure();
     const reuse = !reset && this.#target?.id === target.id && panelOrigin(view.webContents.getURL(), target.panelUrl);

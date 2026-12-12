@@ -78,6 +78,10 @@ test("context.md carries the facts and the rules; without a folder the agent onl
     assert.ok(text.includes(part), part);
   }
   assert.equal(/\{\{\w+\}\}/.test(text), false, "every field filled");
+  const resumable = fixContext({ ...facts, resumeFrom: "setup" });
+  assert.match(resumable, /resume from setup/);
+  assert.match(resumable, /Do not regenerate the project/);
+  assert.doesNotMatch(resumable, /re-run the needed/);
   const none = fixContext({ ...facts, folder: null, failedStep: null, message: null, checks: [] });
   assert.ok(none.includes("Only diagnose and report"));
   assert.ok(none.includes("(not reported)") && none.includes("  - (none)"));

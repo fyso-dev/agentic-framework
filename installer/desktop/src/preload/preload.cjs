@@ -8,6 +8,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 /** @type {import("../shared/api.ts").FysoApi} */
 const api = {
   snapshot: () => ipcRenderer.invoke("fyso:snapshot"),
+  setAppearance: (key, value) => ipcRenderer.invoke("fyso:appearance", key, value),
+  onLanguage: (listener) => { ipcRenderer.on("fyso:language", (_event, lng) => listener(lng)); },
   texts: () => ipcRenderer.invoke("fyso:texts"),
   act: (kind, id) => ipcRenderer.invoke("fyso:act", kind, id),
   onSnapshot: (listener) => {

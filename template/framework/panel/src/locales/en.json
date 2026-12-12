@@ -94,9 +94,16 @@
     "progress": "{{done}} of {{total}} steps ready",
     "progressShort": "{{done}} of {{total}}",
     "progressLabel": "Steps ready",
-    "firstTitle": "First setup",
-    "firstBody": "Nothing has been checked yet. Review each step or verify them all at once; it takes a couple of minutes.",
-    "verifyAll": "Verify all",
+    "review": {
+      "title": "Environment review",
+      "chief": "Chief of staff",
+      "action": "Review my environment",
+      "checked": "Last checked {{when}}",
+      "unavailable": "Check results unavailable",
+      "enginesResult": "Engines ready {{ready}} of {{total}}",
+      "engines": "Engines · {{state}}",
+      "team": "Team · {{state}}"
+    },
     "state": {
       "done": "Done",
       "pending": "Pending",

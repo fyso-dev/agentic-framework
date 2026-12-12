@@ -68,6 +68,7 @@ The report is the result: write it even when you could not fix anything.
 export type FixFacts = {
   readonly log: string;
   readonly failedStep: string | null;
+  readonly resumeFrom?: string;
   readonly message: string | null;
   readonly checks: readonly string[];
   readonly os: string;
@@ -96,7 +97,9 @@ export function fixContext(f: FixFacts): string {
     folder: f.folder ? `\`${f.folder}\`` : "(none: the install stopped before creating it)",
     runDir: f.runDir,
     report: f.report,
-    fixScope: f.folder
+    fixScope: f.folder && f.resumeFrom
+      ? `The installer owns the saved work and will resume from ${f.resumeFrom} after the user retries. Fix only the cause of this failure in the project folder. Do not regenerate the project, change the project identity, run setup, start services, edit workflow records or replay the installation. Report what still needs to be retried.`
+      : f.folder
       ? "Fix what you can inside the project folder only (your working directory): re-run the needed `mise` tasks there (for example `mise install`, `mise run up`, `mise run doctor`). Change nothing outside it except the report."
       : "There is no project folder: do not create one and change nothing on this computer. Only diagnose and report.",
   };

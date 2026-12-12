@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron, type Page } from "playwright-core";
 import { fakeBiz } from "../test/biz/fake-biz.ts";
-import { appLaunch, log, repo, required, sandboxFlags, scrubber, sleep } from "./helpers.ts";
+import { appLaunch, log, passEngineStep, repo, required, sandboxFlags, scrubber, sleep } from "./helpers.ts";
 
 const workspace = await realpath(required("FYSO_LIVE_WORKSPACE", "driver/return.ts"));
 const out = join(repo, "artifacts", "delivery-evidence", "desktop-app");
@@ -36,11 +36,12 @@ await app.evaluate(({ shell }) => {
 const visible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible());
 const hide = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.hide());
 const emit = (event: "activate" | "second-instance") => app.evaluate(({ app }, e) => void app.emit(e), event);
-/** What the window shows: the list, the choice, or the Biz flow's step. */
+/** What the window shows: the list, the engine, the choice, or the Biz flow's step. */
 const screen = () =>
   page.evaluate(() => {
     const shown = (id: string) => !(document.getElementById(id) as HTMLElement).hidden;
     if (shown("list")) return "list";
+    if (shown("engine-step")) return "engine";
     if (shown("new-choice")) return "choice";
     if (shown("biz-flow")) return `biz:${document.getElementById("biz-flow")!.getAttribute("data-biz")}`;
     return "new:other";
@@ -61,7 +62,10 @@ async function comeBack(move: () => Promise<unknown>): Promise<{ visible: boolea
 const result: Record<string, unknown> = { startedAt: new Date().toISOString(), chromiumOsSandbox: label, biz: "test/biz/fake-biz.ts (stand-in)" };
 try {
   // Nothing under way: the Dock and a second launch keep whatever screen was open.
-  await page.waitForSelector("#new-choice:not([hidden])");
+  await page.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])");
+  result.idleOnEngine = { activate: await comeBack(() => emit("activate")), secondInstance: await comeBack(() => emit("second-instance")) };
+  assert.deepEqual(result.idleOnEngine, { activate: { visible: true, screen: "engine" }, secondInstance: { visible: true, screen: "engine" } });
+  await passEngineStep(page);
   result.idleOnChoice = { activate: await comeBack(() => emit("activate")), secondInstance: await comeBack(() => emit("second-instance")) };
   assert.deepEqual(result.idleOnChoice, { activate: { visible: true, screen: "choice" }, secondInstance: { visible: true, screen: "choice" } });
   await page.click("#back");
@@ -70,6 +74,7 @@ try {
 
   // Signing in: the person goes to the browser; a Dock click or opening Fyso again shows the sign-in.
   await page.click("#new");
+  await passEngineStep(page);
   await page.click("#choose-biz");
   await page.waitForSelector('#biz-flow[data-biz="signing-in"]');
   const url = await app.evaluate(() => (globalThis as { __opened?: string[] }).__opened?.[0] ?? "");

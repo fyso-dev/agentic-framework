@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 import { checkLifecycle, createEnvironment, finishWindowsWatch, quit, startWindowsWatch } from "../driver/create-flow.ts";
-import { appLaunch, packagedApp, required, sandboxFlags } from "../driver/helpers.ts";
+import { appLaunch, packagedApp, passEngineStep, required, sandboxFlags } from "../driver/helpers.ts";
 import { freePortBlock } from "./ports.ts";
 
 import { environmentEnv } from "./environment-env.ts";
@@ -70,12 +70,32 @@ const test = base.extend<{ desktop: Desktop }>({
 test("first-run smoke", { tag: "@local" }, async ({ desktop }, testInfo) => {
   const app = await test.step("Launch Fyso with a fresh registry", desktop.launch);
   try {
-    await test.step("Show the local and Business choices", async () => {
-      const page = await app.firstWindow();
-      await expect(page.locator("#new-view:not([hidden]) #new-choice:not([hidden])")).toBeVisible({ timeout: 30_000 });
+    const page = await app.firstWindow();
+    await test.step("Show the engine first, then the local and Business choices", async () => {
+      await expect(page.locator("#new-view:not([hidden]) #engine-step:not([hidden])")).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("#new-choice")).toBeHidden();
+      await testInfo.attach("First-run engine", { body: await page.screenshot(), contentType: "image/png" });
+      await passEngineStep(page);
       await expect(page.locator("#choose-local")).toBeVisible();
       await expect(page.locator("#choose-biz")).toBeVisible();
       await testInfo.attach("First-run choice", { body: await page.screenshot(), contentType: "image/png" });
+    });
+    await test.step("Navigate back and change the engine from the local form", async () => {
+      await page.click("#choose-local");
+      await expect(page.locator("#create-form")).toBeVisible();
+      await page.click("#create-engine-change");
+      await passEngineStep(page, "codex", "form");
+      await expect(page.locator('#create-form input[name="engine"]:checked')).toHaveValue("codex");
+      await page.click("#back-choice");
+      await expect(page.locator("#new-choice")).toBeVisible();
+      await page.click("#back-choice");
+      await expect(page.locator("#engine-step")).toBeVisible();
+    });
+    await test.step("Open a new environment from the list", async () => {
+      await page.click("#back");
+      await page.click("#new");
+      await expect(page.locator("#engine-step")).toBeVisible();
+      await expect(page.locator("#new-choice")).toBeHidden();
     });
   } finally {
     await desktop.close(app);

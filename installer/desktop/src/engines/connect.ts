@@ -44,7 +44,7 @@ const OUTPUT_LIMIT = 256 * 1024;
 export class ClaudeConnect {
   readonly #deps: ConnectDeps;
   #states: EngineStates | null = null;
-  #checking = false;
+  #probe: Promise<void> | null = null;
   #claude: ClaudeConnectView = { kind: "idle" };
   #from: "engines" | "card" = "engines";
   #run: SetupTokenRun | null = null;
@@ -63,7 +63,7 @@ export class ClaudeConnect {
 
   view(): EnginesView {
     const canConnect = this.#states !== null && canConnectClaude(this.#states.claude, this.#deps.platform, this.#confined);
-    return { states: this.#states, checking: this.#checking, canConnectClaude: canConnect, claude: this.#claude, from: this.#from };
+    return { states: this.#states, checking: this.#probe !== null, canConnectClaude: canConnect, claude: this.#claude, from: this.#from };
   }
 
   #emit(): void {
@@ -103,19 +103,25 @@ export class ClaudeConnect {
   }
 
   /** Look again at what this computer and the environments have. */
-  async check(): Promise<void> {
-    if (this.#checking) return;
-    this.#checking = true;
+  check(): Promise<void> {
+    // A repair and the wizard can probe together. Neither may use the previous result.
+    if (this.#probe) return this.#probe;
+    this.#probe = this.#detect().finally(() => {
+      this.#probe = null;
+      this.#emit();
+    });
     this.#emit();
+    return this.#probe;
+  }
+
+  async #detect(): Promise<void> {
     try {
       const path = await this.#deps.path();
       const shared = this.#pending !== null || (await this.#holder()) !== null;
       this.#states = engineStates(await this.#deps.hostFacts(path, shared), this.#deps.platform, this.#confined);
     } catch (error) {
+      this.#states = null; // A failed probe must not keep a previously ready CLI.
       console.error("engines check:", (error as Error).message);
-    } finally {
-      this.#checking = false;
-      this.#emit();
     }
   }
 

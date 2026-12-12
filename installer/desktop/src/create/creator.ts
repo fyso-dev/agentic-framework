@@ -11,12 +11,13 @@
 // becomes an environment. A cancelled or failed one with a folder stays a pending record
 // (pending.ts) whose services are stopped, offered to resume or remove. No Electron here:
 // dialogs, trash and spawning come in as functions so the flow runs in tests too.
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { access, appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { arch, homedir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { addEnvironment, findByFolder, parsePortBase, reservedPortBlocks, type BizOrigin, type CanonicalFolder, type Environment, type EnvironmentId, type Origin } from "../registry/model.ts";
-import { canonicalFolder } from "../registry/legacy.ts";
+import { answers, canonicalFolder } from "../registry/legacy.ts";
 import { newEnvironmentId, readRegistry, updateRegistry } from "../registry/store.ts";
 import { runMiseTask, withoutAppImage, type MiseTask } from "../environments/mise.ts";
 import { probeAt } from "../environments/probe.ts";
@@ -27,11 +28,11 @@ import { findOnPath, type EngineState } from "../engines/engines.ts";
 import { CONTEXT_FILE, REPORT_FILE, engineCommand, fixContext, runFix, shortPrompt } from "./fix.ts";
 import { ghStatus, newIssueUrl, publishIssue, redact, secretValues, splitReport, type Exec, type RedactFacts } from "./report.ts";
 import type { Bring } from "../biz/flow.ts";
-import { advance, doctorFailures, stagesFor, type InstallEvent, type Phase, type Stage, type Target } from "./events.ts";
+import { advance, doctorFailures, stageOfStep, stagesFor, type InstallEvent, type Phase, type Stage, type Target } from "./events.ts";
 import { runInstall, type InstallRun, type Spawn } from "./installer.ts";
 import { atLaunch, canResume, clearPending, readPending, writePending, type PendingCreate } from "./pending.ts";
-import { missingPrerequisites, prerequisitesFix, type HostFacts } from "./preflight.ts";
-import { generatePanelPassword, parseForm, requestLine, type CreateForm, type Engine, type InstallChannel, type InstallSource } from "./request.ts";
+import { missingPrerequisites, prerequisitesFix, type HostFacts, type Missing } from "./preflight.ts";
+import { generatePanelPassword, parseForm, requestLine, validPanelPassword, type CreateForm, type Engine, type InstallChannel, type InstallSource } from "./request.ts";
 
 const TAIL_LINES = 20;
 /** The agent's lines kept for the window (D109). */
@@ -120,11 +121,11 @@ export type CreatorDeps = {
   readonly redactFacts?: Omit<RedactFacts, "secrets">;
 };
 
-/** The agent's run on one failure (D109); `key` names the failure it belongs to. */
+/** The agent's run on one failure (D109); `key` identifies that specific failure. */
 type Fix = {
-  readonly key: string;
+  readonly key: object;
   readonly engine: Engine;
-  readonly log: string;
+  readonly log: string | null;
   readonly failedStep: string | null;
   readonly message: string | null;
   readonly checks: readonly string[];
@@ -150,6 +151,12 @@ type Running = {
   readonly startedAt: number;
   readonly log: string;
   readonly bring: Bring | null;
+  readonly installId: string | undefined;
+  readonly installerDigest: string;
+  readonly customPassword: boolean;
+  readonly retry: boolean;
+  verified: boolean;
+  startedServices: boolean;
   readonly engine: Engine;
   stage: Stage;
   phase: Phase;
@@ -163,7 +170,7 @@ type Running = {
 };
 
 type State =
-  | { readonly kind: "form"; readonly error: CreateError | null }
+  | { readonly kind: "form"; readonly error: CreateError | null; readonly prerequisiteEngine?: Engine }
   | Running
   | { readonly kind: "done"; readonly id: EnvironmentId; readonly name: string }
   | {
@@ -171,6 +178,8 @@ type State =
       readonly pending: PendingCreate;
       readonly folderExists: boolean;
       readonly extensionInstalled: boolean;
+      readonly compatible: boolean;
+      readonly missing?: readonly Missing[];
       readonly busy: "resuming" | "removing" | null;
     };
 
@@ -190,6 +199,7 @@ export class Creator {
   #finished: Promise<void> = Promise.resolve();
   #emitTimer: NodeJS.Timeout | null = null;
   #fix: Fix | null = null;
+  #changingInstall = false;
   /** What the form's failed error does not carry, kept from the install that failed. */
   #failure: { engine: Engine; failedStep: string | null } | null = null;
 
@@ -265,8 +275,10 @@ export class Creator {
           failedStep: p.failedStep,
           message: p.message,
           checks: p.checks ?? [],
+          ...(s.missing ? { missing: s.missing } : {}),
           log: p.log,
           canResume: this.#canResume(s),
+          ...(p.phase === "workflow" && p.requiresPassword && this.#canResume(s) ? { requiresPassword: true } : {}),
           bizIncomplete: p.origin?.kind === "biz" && p.phase === "extension" && s.folderExists && !s.extensionInstalled,
           busy: s.busy,
           tail: this.#tail,
@@ -284,13 +296,33 @@ export class Creator {
   }
 
   #canResume(s: Extract<State, { kind: "partial" }>): boolean {
-    return canResume(s.pending, s.folderExists, s.extensionInstalled, this.#deps.installExtension !== undefined);
+    return s.compatible && canResume(s.pending, s.folderExists, s.extensionInstalled, this.#deps.installExtension !== undefined);
   }
 
-  async #partial(pending: PendingCreate, busy: "resuming" | "removing" | null = null): Promise<State> {
+  #script(): string {
+    return join(this.#deps.resources, this.#deps.nativeWindows ? "Install-FysoNativeDesktop.ps1" : "install.py");
+  }
+
+  async #installerDigest(): Promise<string> {
+    // Never pass a retry to an older adapter that could treat it as a new install.
+    return createHash("sha256").update(await readFile(this.#script()))
+      .update(JSON.stringify([this.#deps.source, this.#deps.installChannel, this.#deps.distribution])).digest("hex");
+  }
+
+  async #compatible(p: PendingCreate): Promise<boolean> {
+    if (!p.checkpoint || !canResume(p, true) || !parsePortBase(p.port) || !/^[a-z][a-z0-9-]*$/.test(p.slug)) return false;
+    const paths = this.#deps.distribution ? posix : { dirname, join };
+    if (paths.join(paths.dirname(p.folder), p.slug) !== p.folder || await this.#canonical(p.folder) !== p.folder) return false;
+    if (p.installerDigest !== await this.#installerDigest()) return false;
+    const project = answers(await readFile(join(this.#local(p.folder), ".copier-answers.yml"), "utf8"));
+    return project.get("project_slug") === p.slug && project.get("port_base") === String(p.port) && project.get("engine") === p.engine;
+  }
+
+  async #partial(pending: PendingCreate, busy: "resuming" | "removing" | null = null, missing?: readonly Missing[]): Promise<State> {
     const folderExists = await exists(this.#local(pending.folder));
     const extensionInstalled = pending.origin?.kind === "biz" && folderExists && (await this.#deps.extensionInstalled?.(this.#place(pending.folder)).catch(() => false)) === true;
-    return { kind: "partial", pending, folderExists, extensionInstalled, busy };
+    const compatible = pending.phase !== "workflow" || await this.#compatible(pending).catch(() => false);
+    return { kind: "partial", pending, folderExists, extensionInstalled, compatible, busy, ...(missing ? { missing } : {}) };
   }
 
   #set(state: State): void {
@@ -300,10 +332,12 @@ export class Creator {
   }
 
   /** The failure the current state shows, if the agent can be offered on it (D109). */
-  #failureKey(): string | null {
+  #failureKey(): object | null {
     const s = this.#state;
-    if (s.kind === "partial" && s.pending.outcome === "failed" && !s.busy) return `partial:${s.pending.log}`;
-    if (s.kind === "form" && s.error?.kind === "failed") return `form:${s.error.log}`;
+    if (s.kind === "partial" && s.pending.outcome === "failed" && !s.busy) return s.pending;
+    if (s.kind === "form" && s.error?.kind === "failed") return s.error;
+    // Opening Apple's installer updates the form but keeps the same preflight findings.
+    if (s.kind === "form" && s.error?.kind === "prerequisites" && s.prerequisiteEngine) return s.error.missing;
     return null;
   }
 
@@ -317,13 +351,15 @@ export class Creator {
     if (!key || this.#fix) return;
     const s = this.#state;
     const fromPartial = s.kind === "partial" ? s.pending : null;
-    const formError = s.kind === "form" && s.error?.kind === "failed" ? s.error : null;
+    const error = formError(s);
+    const prerequisites = error?.kind === "prerequisites" ? error : null;
+    const failed = error?.kind === "failed" ? error : null;
     const fix: Fix = {
       key,
-      engine: fromPartial?.engine ?? this.#failure?.engine ?? "claude",
-      log: fromPartial?.log ?? formError?.log ?? "",
-      failedStep: fromPartial ? fromPartial.failedStep : (this.#failure?.failedStep ?? null),
-      message: fromPartial ? fromPartial.message : (formError?.message ?? null),
+      engine: fromPartial?.engine ?? (s.kind === "form" ? s.prerequisiteEngine : undefined) ?? this.#failure?.engine ?? "claude",
+      log: fromPartial?.log ?? failed?.log ?? null,
+      failedStep: prerequisites ? "preflight" : fromPartial ? fromPartial.failedStep : (this.#failure?.failedStep ?? null),
+      message: prerequisites ? `Missing host prerequisites: ${prerequisites.missing.join(", ")}.` : fromPartial ? fromPartial.message : (failed?.message ?? null),
       checks: fromPartial?.checks ?? [],
       folder: fromPartial && s.kind === "partial" && s.folderExists ? fromPartial.folder : null,
       unavailable: "checking",
@@ -339,25 +375,36 @@ export class Creator {
       gh: null,
     };
     this.#fix = fix;
-    void this.#checkFix(fix)
-      .then(() => this.#fix === fix && this.#emit())
-      .catch((error) => console.error("fix offer:", error));
+    void this.#checkFix(fix).catch((error) => console.error("fix offer:", error));
+  }
+
+  /** Refresh availability without changing the failure or the result of an earlier repair. */
+  async #checkFix(fix: Fix): Promise<void> {
+    const alreadyChecking = fix.unavailable === "checking";
+    fix.unavailable = "checking";
+    fix.executable = null;
+    if (!alreadyChecking) this.#emit();
+    const { executable, unavailable } = await this.#fixAvailability(fix);
+    if (this.#fix !== fix) return;
+    fix.executable = executable;
+    fix.unavailable = unavailable;
+    this.#emit();
   }
 
   /** Offered when the engine is ready here and its command is found (Pi: also the project's mise). */
-  async #checkFix(fix: Fix): Promise<void> {
+  async #fixAvailability(fix: Fix): Promise<{ executable: string | null; unavailable: FixUnavailable | null }> {
     try {
-      if (fix.folder && this.#place(fix.folder).distribution) return void (fix.unavailable = "wsl");
+      if (fix.folder && this.#place(fix.folder).distribution) return { executable: null, unavailable: "wsl" };
+      if (fix.log === null && !this.#deps.engineState) return { executable: null, unavailable: "signed-out" };
       const state = this.#deps.engineState ? await this.#deps.engineState(fix.engine) : "ready";
-      if (state !== null && state !== "ready") return void (fix.unavailable = state);
+      if (state !== null && state !== "ready") return { executable: null, unavailable: state };
       const path = await this.#deps.path();
       let executable = await findOnPath(fix.engine, path, this.#deps.platform);
       if (!executable && fix.engine === "pi" && fix.folder) executable = await (this.#deps.miseWhich ?? miseWhich)(this.#local(fix.folder), "pi", path).catch(() => null);
-      fix.executable = executable;
-      fix.unavailable = executable ? (state === null ? "signed-out" : null) : "not-found";
+      return { executable, unavailable: executable ? (state === null ? "signed-out" : null) : "not-found" };
     } catch (error) {
       console.error("fix check:", error);
-      fix.unavailable = "not-found";
+      return { executable: null, unavailable: "not-found" };
     }
   }
 
@@ -374,8 +421,6 @@ export class Creator {
 
   async command(command: CreateCommand): Promise<void> {
     const s = this.#state;
-    // While the agent works on the failure, the folder is its: no new install, resume or remove.
-    if (this.#fix?.run.kind === "running" && (command.kind === "start" || command.kind === "resume" || command.kind === "remove")) return;
     switch (command.kind) {
       case "choose-folder": {
         if (s.kind !== "form") return;
@@ -384,8 +429,23 @@ export class Creator {
         return this.#emit();
       }
       case "start":
-        if (s.kind === "form") await this.#start(command.form, command.origin);
+      case "resume":
+      case "remove": {
+        // Include preflight and confirmation before these operations change the visible state.
+        if (this.#changingInstall || this.busy) return;
+        this.#changingInstall = true;
+        try {
+          if (command.kind === "start" && s.kind === "form") await this.#start(command.form, command.origin);
+          if (command.kind === "resume" && s.kind === "partial" && this.#canResume(s)) {
+            if (s.pending.phase === "workflow") await this.#retryWorkflow(s.pending, command.chosenPassword);
+            else await this.#resume(s.pending, s.extensionInstalled);
+          }
+          if (command.kind === "remove" && s.kind === "partial") await this.#remove(s.pending);
+        } finally {
+          this.#changingInstall = false;
+        }
         return;
+      }
       case "cancel":
         if (s.kind === "running" && !s.cancelling) {
           s.cancelling = true;
@@ -393,18 +453,17 @@ export class Creator {
           s.run?.cancel();
         }
         return;
-      case "resume":
-        if (s.kind === "partial" && !s.busy && this.#canResume(s)) await this.#resume(s.pending, s.extensionInstalled);
-        return;
-      case "remove":
-        if (s.kind === "partial" && !s.busy) await this.#remove(s.pending);
-        return;
       case "reset":
-        if (s.kind === "done" || s.kind === "form") this.#set({ kind: "form", error: null });
+        if (!this.#changingInstall && !this.busy && (s.kind === "done" || s.kind === "form")) this.#set({ kind: "form", error: null });
         return;
-      case "fix-start":
-        if (this.#fix && this.#fix.run.kind !== "running") await this.#startFix(this.#fix);
+      case "fix-recheck":
+      case "fix-start": {
+        const fix = this.#fix;
+        if (!fix || this.#changingInstall || this.busy || fix.unavailable === "checking") return;
+        if (command.kind === "fix-recheck") await this.#checkFix(fix);
+        else await this.#startFix(fix);
         return;
+      }
       case "fix-cancel": {
         const f = this.#fix;
         if (f?.run.kind === "running" && !f.run.cancelling) {
@@ -438,10 +497,9 @@ export class Creator {
         return;
       }
       case "install-clt": {
-        const error = s.kind === "form" ? s.error : null;
-        if (error?.kind !== "prerequisites" || !error.missing.includes("clt") || !this.#deps.installCommandLineTools) return;
+        if (s.kind !== "form" || s.error?.kind !== "prerequisites" || !s.error.missing.includes("clt") || !this.#deps.installCommandLineTools) return;
         // Apple's dialog does the install; "It finished" sends the form again, which checks again.
-        this.#set({ kind: "form", error: { ...error, cltInstallStarted: true } });
+        this.#set({ ...s, error: { ...s.error, cltInstallStarted: true } });
         await this.#deps.installCommandLineTools().catch((e) => console.error("xcode-select --install:", e));
         return;
       }
@@ -464,8 +522,7 @@ export class Creator {
   /** Run the engine on the failure (D109) and read its report. */
   async #startFix(fix: Fix): Promise<void> {
     await this.#checkFix(fix);
-    if (fix.run.kind === "running") return;
-    if (fix.unavailable !== null || !fix.executable || this.#fix !== fix) return this.#emit();
+    if (this.#fix !== fix || this.#changingInstall || this.busy || fix.unavailable !== null || !fix.executable) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const runDir = join(this.#deps.dataDir, "fix", stamp);
     const report = join(runDir, REPORT_FILE);
@@ -482,21 +539,23 @@ export class Creator {
       await mkdir(runDir, { recursive: true, mode: 0o700 });
       const folder = fix.folder ? this.#local(fix.folder) : null;
       await writeFile(context, fixContext({
-        log: fix.log,
+        log: fix.log ?? "(none: preflight stopped before starting the installer)",
         failedStep: fix.failedStep,
+        ...(this.#state.kind === "partial" && this.#state.pending.phase === "workflow" && this.#canResume(this.#state)
+          ? { resumeFrom: this.#state.pending.checkpoint!.next } : {}),
         message: fix.message,
         checks: fix.checks,
         os: `${this.#deps.platform} ${arch()}`,
         appVersion: this.#deps.appVersion ?? "unknown",
-        source: this.#deps.source.source,
-        ref: this.#deps.source.ref,
+        source: fix.log === null ? "(unused at preflight)" : this.#deps.source.source,
+        ref: fix.log === null ? "(unused at preflight)" : this.#deps.source.ref,
         engine: fix.engine,
         folder,
         runDir,
         report,
       }), { mode: 0o600 });
       const path = await this.#deps.path();
-      const claudeToken = await this.#claudeToken();
+      const claudeToken = fix.engine === "claude" ? await this.#claudeToken() : null;
       const env: NodeJS.ProcessEnv = { ...withoutAppImage(process.env), PATH: path, ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) };
       fix.secrets = secretValues(env);
       const command = engineCommand(fix.engine, fix.executable, folder ?? runDir, runDir, shortPrompt(context));
@@ -563,21 +622,35 @@ export class Creator {
     this.#emit();
   }
 
-  async #start(raw: CreateForm, origin: "local" | "biz"): Promise<void> {
-    const parsed = parseForm(raw, this.#folder, origin);
+  async #retryWorkflow(p: PendingCreate, password?: string): Promise<void> {
+    if (!p.engine || !p.checkpoint || (p.requiresPassword && (!password || !validPanelPassword(password)))) return;
+    if (!await this.#compatible(p).catch(() => false)) return this.#set(await this.#partial(p));
+    await this.#start({
+      name: p.name, engine: p.engine, port: String(p.port),
+      ...(p.requiresPassword && password ? { chosenPassword: password } : {}),
+    }, "local", p);
+  }
+
+  async #start(raw: CreateForm, origin: "local" | "biz", retry?: PendingCreate): Promise<void> {
+    const folder = retry ? (this.#deps.distribution ? posix.dirname : dirname)(retry.folder) : this.#folder;
+    const parsed = parseForm(raw, folder, origin);
+    if (retry && !parsed.ok) return;
     if (!parsed.ok) return this.#set({ kind: "form", error: { kind: "invalid", fields: parsed.fields } });
     const path = await this.#deps.path();
     if (this.#deps.hostFacts) {
       const missing = missingPrerequisites(this.#deps.platform, await this.#deps.hostFacts(path));
       if (missing.length) {
+        if (retry) return this.#set(await this.#partial(retry, null, missing));
         // Still missing after Apple's installer was opened: say so instead of offering it as new.
         const before = formError(this.#state);
         const cltInstallStarted = missing.includes("clt") && before?.kind === "prerequisites" && before.cltInstallStarted === true;
         const error: CreateError = { kind: "prerequisites", missing, fix: prerequisitesFix(this.#deps.platform), ...(cltInstallStarted ? { cltInstallStarted } : {}) };
-        return this.#set({ kind: "form", error });
+        return this.#set({ kind: "form", error, prerequisiteEngine: parsed.form.engine });
       }
     }
-    const script = join(this.#deps.resources, this.#deps.nativeWindows ? "Install-FysoNativeDesktop.ps1" : "install.py");
+    const script = this.#script();
+    const installerDigest = await this.#installerDigest().catch(() => "");
+    if (retry && retry.installerDigest !== installerDigest) return this.#set(await this.#partial(retry));
     if (!(await access(script).then(() => true, () => false))) return this.#set({ kind: "form", error: { kind: "resources" } });
     // Taken last: from here on the creator owns the Biz grant and must hand it over or revoke it.
     const bring = origin === "biz" ? (this.#deps.takeBring?.() ?? null) : null;
@@ -586,10 +659,11 @@ export class Creator {
     const hostPorts = (await this.#deps.hostListeners?.().catch(() => [])) ?? [];
     const excludedPorts = [...reservedPortBlocks(registry).flatMap((b) => [b.first, b.last]), ...hostPorts];
     const command = await this.#installCommand(script);
+    if (retry && !command) return this.#set(await this.#partial(retry));
     if (!command) return this.#set({ kind: "form", error: { kind: "resources" } });
     const claudeToken = await this.#claudeToken();
     const startedAt = Date.now();
-    const log = join(this.#deps.dataDir, "logs", `create-${new Date(startedAt).toISOString().replace(/[:.]/g, "-")}.log`);
+    const log = retry?.log ?? join(this.#deps.dataDir, "logs", `create-${new Date(startedAt).toISOString().replace(/[:.]/g, "-")}.log`);
     const running: Running = {
       kind: "running",
       name: parsed.form.name,
@@ -597,11 +671,17 @@ export class Creator {
       log,
       bring,
       engine: parsed.form.engine,
-      stage: "preparing",
-      phase: "prepare",
+      installId: origin === "local" ? retry?.checkpoint?.id ?? randomUUID() : undefined,
+      installerDigest,
+      customPassword: parsed.form.chosenPassword !== undefined,
+      retry: !!retry,
+      verified: false,
+      startedServices: false,
+      stage: retry?.checkpoint ? (retry.checkpoint.next === "workflow" ? "generating" : stageOfStep(retry.checkpoint.next)) : "preparing",
+      phase: retry ? "workflow" : "prepare",
       cancelling: false,
-      target: null,
-      pending: null,
+      target: retry ?? null,
+      pending: retry ? { ...retry, outcome: "running", failedStep: null, message: null } : null,
       failedStep: null,
       message: null,
       run: null,
@@ -611,6 +691,7 @@ export class Creator {
     let finish!: () => void;
     this.#finished = new Promise((resolve) => (finish = resolve));
     try {
+      if (running.pending) await writePending(this.#deps.dataDir, running.pending);
       let bundle: string | null = null;
       if (this.#deps.prepareRuntime && !this.#deps.source.dev && !this.#deps.distribution) {
         const abort = new AbortController();
@@ -621,12 +702,25 @@ export class Creator {
         });
         if (running.cancelling) return await this.#finish(running, 130);
       }
+      if (retry?.checkpoint && retry.checkpoint.mode !== (this.#deps.nativeWindows ? "windows" : bundle ? "bundle" : "dagu")) {
+        return await this.#finish(running, 1);
+      }
       const frameworkDist = this.#deps.frameworkDist
         ?? (process.env.FYSO_FRAMEWORK_DIST === "archive" ? "archive" : "source");
       running.run = await runInstall({
         ...command,
         nativeWindows: this.#deps.nativeWindows === true,
-        request: requestLine(parsed.form, { folder: this.#folder, password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(), lang: this.#deps.lang, source: this.#deps.source, excludedPorts, wsl: Boolean(this.#deps.distribution), channel: this.#deps.installChannel ?? null }),
+        request: requestLine(parsed.form, {
+          ...(running.installId ? { installId: running.installId } : {}),
+          ...(retry?.checkpoint ? { resume: { ...retry.checkpoint, slug: retry.slug } } : {}),
+          folder,
+          password: parsed.form.chosenPassword ?? (this.#deps.password ?? generatePanelPassword)(),
+          lang: this.#deps.lang,
+          source: this.#deps.source,
+          excludedPorts,
+          wsl: Boolean(this.#deps.distribution),
+          channel: this.#deps.installChannel ?? null,
+        }),
         env: { ...withoutAppImage(process.env), PATH: path, ...(bundle ? { FYSO_RUNTIME_BUNDLE: bundle, FYSO_RUNTIME_HELPER: join(this.#deps.resources, "runtime.py"), FYSO_FRAMEWORK_DIST: frameworkDist } : {}), ...(claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } : {}) },
         log,
         onEvent: (event) => this.#onEvent(running, event),
@@ -637,7 +731,8 @@ export class Creator {
         ...(this.#deps.spawn ? { spawn: this.#deps.spawn } : {}),
       });
       if (running.cancelling) running.run.cancel(); // cancelled while it was being spawned
-      const code = await running.run.exited;
+      const exit = await running.run.exited;
+      const code = retry && exit === 0 && !running.verified ? 1 : exit;
       if (code === 0 && running.target && !running.cancelling) await this.#follow(this.#place(running.target.folder), log);
       const connected = code === 0 && running.target && bring && !running.cancelling ? await this.#connect(running, running.target, bring) : code;
       if (connected === 0 && running.target && claudeToken && !running.cancelling) await this.#giveClaude(running.target.folder, log, claudeToken);
@@ -740,8 +835,23 @@ export class Creator {
     s.stage = advance(s.stage, event);
     if (s.stage !== "preparing") delete s.runtime;
     switch (event.kind) {
+      case "checkpoint": {
+        const c = event.checkpoint;
+        if (s.pending && s.phase === "workflow" && c.id === s.installId && s.installerDigest) {
+          const requiresPassword = s.customPassword && !event.accessReady && c.next !== "git" && c.next !== "start";
+          this.#save((s.pending = { ...s.pending, checkpoint: c, requiresPassword, installerDigest: s.installerDigest }));
+        }
+        break;
+      }
       case "target": {
         const { folder, slug, port, url } = event;
+        if (s.retry) {
+          if (folder !== s.target?.folder || slug !== s.target.slug || port !== s.target.port) {
+            s.cancelling = true;
+            s.run?.cancel();
+          }
+          break;
+        }
         s.target = { folder, slug, port, url };
         s.pending = {
           version: 1,
@@ -770,9 +880,11 @@ export class Creator {
         s.failedStep ??= event.step;
         break;
       case "result":
+        s.verified = event.outcome === "done" && event.phase === "doctor" && s.phase === "doctor";
         s.message = event.message;
         break;
       case "step":
+        if (event.step === "start") s.startedServices = true;
         break;
     }
     this.#emitSoon();
@@ -787,13 +899,17 @@ export class Creator {
       await clearPending(this.#deps.dataDir);
       return this.#set({ kind: "form", error: s.cancelling ? null : { kind: "failed", message: s.message, log: s.log } });
     }
-    await this.#stopServices(s.target, s.log);
+    // A rejected retry may be pointing at a changed folder. Never execute project tasks there.
+    if (!s.retry || s.startedServices || s.phase === "doctor" || s.phase === "registered") {
+      await this.#stopServices(s.target, s.log);
+    }
     const checks = s.phase === "doctor" && !s.cancelling ? await doctorChecks(s.log) : [];
+    const next = s.phase === "workflow" ? s.pending.checkpoint?.next : null;
     const pending: PendingCreate = {
       ...s.pending,
       phase: s.phase,
       outcome: s.cancelling ? "cancelled" : "failed",
-      failedStep: s.failedStep,
+      failedStep: s.failedStep ?? (next === "workflow" ? null : next ?? null),
       message: s.message,
       ...(checks.length ? { checks } : {}),
     };

@@ -1,16 +1,17 @@
 // Packaged-app smoke check, the same on Linux, macOS and Windows (.github/workflows/desktop.yml):
-// open the package with fresh data folders, wait for the first-run choice, and check what a
-// person would notice first. Then quit and expect a clean exit.
+// Open the package with fresh data folders, check the engine and environment choices,
+// and expect a clean exit.
 //
 //   FYSO_LIVE_APP      the packaged executable (/opt/Fyso/fyso, Fyso.app/Contents/MacOS/Fyso, fyso.exe)
 //   FYSO_SMOKE_DIR     an empty folder for this run's data folders and its evidence
 //   FYSO_SMOKE_TRAY    "on" or "off": whether this desktop is expected to show a tray icon
 //
-// Evidence: <FYSO_SMOKE_DIR>/evidence/smoke.json and first-run.png (no machine paths in them).
+// Evidence: <FYSO_SMOKE_DIR>/evidence/smoke.json, first-run-engines.png and first-run.png (no machine paths in them).
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { _electron as electron } from "playwright-core";
+import { passEngineStep } from "./helpers.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -51,8 +52,8 @@ try {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   page.on("pageerror", (error) => consoleErrors.push(error.message));
-  await page.waitForSelector("#new-view:not([hidden]) #new-choice:not([hidden])", { timeout: 30_000 });
-  result.launchToChoiceMs = Math.round(performance.now() - t0);
+  await page.waitForSelector("#new-view:not([hidden]) #engine-step:not([hidden])", { timeout: 30_000 });
+  result.launchToEngineMs = Math.round(performance.now() - t0);
   // Every font face the page declares loads from the package, and every image decodes.
   result.fonts = await page.evaluate(async () => {
     const faces = [...document.fonts];
@@ -63,6 +64,11 @@ try {
     [...document.images].map((img) => ({ src: new URL(img.src).pathname, complete: img.complete, width: img.naturalWidth })),
   );
   result.title = await page.title();
+  await page.screenshot({ path: join(evidence, "first-run-engines.png") });
+  await passEngineStep(page);
+  result.launchToChoiceMs = Math.round(performance.now() - t0);
+  assert.ok(await page.locator("#choose-local").isVisible(), "local option is visible");
+  assert.ok(await page.locator("#choose-biz").isVisible(), "Biz option is visible");
   await page.screenshot({ path: join(evidence, "first-run.png") });
 
   // The main process says it is ready once the tray (or its absence) is settled and the window opened.
@@ -93,4 +99,4 @@ try {
   if (code === "timeout") await app.close().catch(() => {});
 }
 assert.equal(result.exitCode, 0, "the app did not quit cleanly");
-console.log(`smoke: ${process.platform}/${process.arch} first-run choice in ${String(result.launchToChoiceMs)} ms, ${String(result.ready)}, exit ${String(result.exitCode)}`);
+console.log(`smoke: ${process.platform}/${process.arch} first-run engine in ${String(result.launchToEngineMs)} ms, choice in ${String(result.launchToChoiceMs)} ms, ${String(result.ready)}, exit ${String(result.exitCode)}`);

@@ -123,14 +123,18 @@ export async function exists(path: string): Promise<boolean> {
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * The AI engine step before the create form (D100): pick `engine` once the app checked this
- * computer, and continue, with "Continuar sin conectarlo" where it is not connected (a CI runner).
+ * Continue after engine detection, using the signed-out option when the selected engine is unavailable.
+ * Changing the engine from an existing form returns to that form.
  */
-export async function passEngineStep(page: Page, engine: "claude" | "codex" | "pi" = "claude"): Promise<void> {
-  await page.waitForSelector('#engine-step:not([hidden]) .engine-row[data-engine="claude"]:not([data-state="checking"])', { timeout: 60_000 });
+export async function passEngineStep(
+  page: Page,
+  engine: "claude" | "codex" | "pi" = "claude",
+  next: "choice" | "form" = "choice",
+): Promise<void> {
+  await page.waitForSelector(`#engine-step:not([hidden]) .engine-row[data-engine="${engine}"]:not([data-state="checking"])`, { timeout: 60_000 });
   await page.check(`input[name="engine-pick"][value="${engine}"]`);
   await page.click((await page.locator("#engine-continue").isEnabled()) ? "#engine-continue" : "#engine-anyway");
-  await page.waitForSelector("#create-form:not([hidden])", { timeout: 5000 });
+  await page.waitForSelector(next === "choice" ? "#new-choice" : "#create-form", { timeout: 5000 });
 }
 
 export const row = (page: Page, id: string) => page.locator(`article[data-env-id="${id}"]`);

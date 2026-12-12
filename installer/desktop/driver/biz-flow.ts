@@ -546,7 +546,7 @@ export async function runBizFlow({
     await step("Sign in and choose the organization", async () => {
       await page.waitForSelector('#list[data-ready="true"]', { state: "attached", timeout: 30_000 });
       if (await page.locator("#new-view").isHidden()) await page.click("#new");
-      await page.waitForSelector("#new-choice:not([hidden])", { timeout: 15_000 });
+      await passEngineStep(page, usePi ? "pi" : "claude");
       await capture(page, "choice");
       await page.click("#choose-biz");
       const url = await opened(desktop);
@@ -564,8 +564,8 @@ export async function runBizFlow({
       await page.click("#biz-bring");
     });
     environment = await step("Create the environment and verify its grant", async () => {
-      // The AI engine step (D100) comes before the form, for Fyso Business creates too.
-      await passEngineStep(page, usePi ? "pi" : "claude");
+      await page.waitForSelector("#create-form", { timeout: 10_000 });
+      assert.equal(await page.locator('#create-form input[name="engine"]:checked').getAttribute("value"), usePi ? "pi" : "claude");
       await page.waitForSelector("#create-biz-project:not([hidden])", { timeout: 10_000 });
       result.banner = await page.locator("#create-biz-project-text").innerText();
       await page.click("#create-choose");
