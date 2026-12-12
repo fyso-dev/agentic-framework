@@ -3,6 +3,17 @@
     "logout": "Cerrar sesión",
     "unavailable": "No se pudo verificar la sesión"
   },
+  "devGate": {
+    "localOnlyTitle": "Acceso de desarrollo local denegado",
+    "localOnlyMessage": "Abre este servidor Vite con el nombre de panel configurado desde este equipo.",
+    "signInTitle": "Inicia sesión para continuar",
+    "signInMessage": "Inicia sesión en la puerta de enlace del proyecto y vuelve a cargar esta página de Vite.",
+    "gatewayLink": "Abrir la puerta de enlace del proyecto",
+    "forbiddenTitle": "Acceso al proyecto denegado",
+    "forbiddenMessage": "La puerta de enlace del proyecto denegó el acceso a este panel.",
+    "unavailableTitle": "Puerta de enlace del proyecto no disponible",
+    "unavailableMessage": "No se pudo comprobar la sesión del proyecto. Inicia o recupera la puerta de enlace y vuelve a cargar esta página de Vite."
+  },
   "common": {
     "accessDenied": "No tenés permiso para acceder a esta pantalla.",
     "newTab": "(se abre en una pestaña nueva)",

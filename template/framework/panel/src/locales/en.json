@@ -3,6 +3,17 @@
     "logout": "Sign out",
     "unavailable": "Could not verify the session"
   },
+  "devGate": {
+    "localOnlyTitle": "Local development access denied",
+    "localOnlyMessage": "Open this Vite server from the configured panel hostname on this computer.",
+    "signInTitle": "Sign in to continue",
+    "signInMessage": "Sign in through the project gateway, then reload this Vite page.",
+    "gatewayLink": "Open the project gateway",
+    "forbiddenTitle": "Project access denied",
+    "forbiddenMessage": "The project gateway denied access to this panel.",
+    "unavailableTitle": "Project gateway unavailable",
+    "unavailableMessage": "The project session could not be checked. Start or restore the project gateway, then reload this Vite page."
+  },
   "common": {
     "accessDenied": "You do not have access to this screen.",
     "newTab": "(opens in a new tab)",

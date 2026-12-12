@@ -81,6 +81,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Isolating XDG state in clean service execution | [spike](adr/spikes/clean-exec-xdg.md) |
 | Auth (subscription and API keys) and health checks | [PLAN §8](PLAN.md#8-auth-and-health-checks) |
 | Panel: customization layer over OMB, rules and i18n | [PLAN §9](PLAN.md#9-panel-customization-layer--launcher-the-only-real-custom-code) |
+| Panel frontend development with Vite HMR against a generated project's live gateway, plus isolated mock demo | [panel developer guide](../template/framework/panel/README.md#develop-against-a-live-project) |
 | Panel design spec v2 (for Claude Design) | [panel-spec.md](panel-spec.md) |
 | User-facing glossary: business terms instead of tool names in UI copy (es/en) | [ui-glossary.md](ui-glossary.md) |
 | Conversational Bot Architect: native CRUD, snapshots and target protection | [bot-architect.md](bot-architect.md) |
@@ -135,6 +136,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+- 2026-12-12. **Panel live development guide and session gate.** In isolated Playwright profiles, signed in through the normal gateway and verified Vite on the same panel host: the gateway and Vite returned 200, and `/config/project.json` through Vite returned 200. A temporary invisible CSS custom property arrived through HMR without a page reload (`performance.timeOrigin` stayed unchanged); the stylesheet was restored byte-for-byte. On port 5173, a fresh unauthenticated profile received a stable 401 `Sign in required` page without a redirect or reload. After gateway sign-in and revisiting Vite, the panel rendered (loading indicator gone; 11 buttons and 2 navigation regions) and its project/config API requests returned 200. The guide explains the gate and the required revisit, and uses a resolving sibling-project symlink sample.
 
 - 2026-12-12. **Herdr sub-agents in the parent's layout (#186).** Restored the hidden `subagents` block, per-parent read state and bounded `hc read`/`hc get` polling in the current Herdr runtime. It shows only direct Herdr child terminals in read-only cards; Claude/Codex internal agents, OpenMausBot teammates and Dagu phases are outside that runtime contract. Unit tests use Herdr API fixtures; a live Herdr window remains unverified. [Sub-agents](herdr-shell.md#sub-agents-in-the-parents-layout)
 
