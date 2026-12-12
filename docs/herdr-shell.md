@@ -602,6 +602,35 @@ bot sends the native entry as JSON to `fyso-bot-architect` (`OP=plan`, review mo
 draft model (edit `team.yaml` text, "N cambios sin aplicar", Descartar) is not reproduced; changes
 are planned and applied one bot at a time.
 
+## Sub-agents in the parent's layout
+
+The `fyso` layout can show direct Herdr child terminals below the active tab, in the same window.
+Each read-only card shows the child's name, remote machine when applicable, localized state and
+the last screen lines. Cards have no controls; mouse presses stop at the block. Whether native
+Herdr keeps keyboard focus on the parent pane still needs a live-window check.
+
+The parent is `focused().shown` when Herdr has replaced the visible terminal, otherwise
+`focused().terminal`. Its direct children come from `terminals()`'s `parent` field, including
+pane-less and machine-qualified remote terminals. Reads use `hc read <address> --json`; when a
+previously seen child leaves the list, `hc get` distinguishes a finished child from a removed one.
+Finished cards remain while the parent stays focused, with one final screen read. An unreachable
+machine keeps its last readable output and is retried.
+
+The layout's hidden `subagents` block sits below the active tab. The status part shows and hides it
+as the focused parent's child count changes. Screen reads run every 1.5 seconds while the window is
+visible, at most eight children per round. Each `hc` call has a two-second timeout. Per-parent
+records and generation checks discard stale responses after focus changes; screen text passes
+through the log redactor. Older layouts without the block are left alone.
+
+This view covers Herdr child terminals, such as `hc run` children. It does not infer Claude/Codex
+internal sub-agents, OpenMausBot teammates, or Dagu workflow phases: those do not appear as child
+terminals in Herdr's `terminals()` list.
+
+`tests/herdr-subagents.test.cjs` covers the pure helpers, parent switching, local and remote child
+addresses, finished/removed states, bounded reads, redaction behavior, layout visibility, locales,
+and the read-only UI contract. It uses fixtures for Herdr APIs. Native layout rendering and live
+Herdr behavior require a separate runtime check.
+
 ## Remote environments over SSH (D113, testable beta)
 
 Decision and evidence: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). This section is the
