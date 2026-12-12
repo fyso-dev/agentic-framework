@@ -227,7 +227,7 @@
   "wizard.detect_failed": "No pudimos comprobar qué opciones de IA están disponibles. Volvé a intentarlo.",
   "wizard.unknown": "Sin verificar",
   "wizard.recheck": "Comprobar la conexión de nuevo",
-  "wizard.progress": "Paso {{current}} de {{total}} · {{stage}}",
+  "wizard.progress": "Paso {{current}} de {{total}}",
   "wizard.team": "Conocé al equipo base",
   "wizard.previous": "Agente anterior",
   "wizard.next_agent": "Agente siguiente",

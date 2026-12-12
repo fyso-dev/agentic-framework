@@ -499,7 +499,11 @@ function renderCreate(view) {
     byId("create-running-title").textContent = t("create.running", { name: view.name });
     const at = view.stages.indexOf(view.stage);
     if (previous?.kind !== "running" || previous.stage !== view.stage || !byId("wizard-progress").textContent) {
-      byId("wizard-progress").textContent = t("wizard.progress", { current: at + 1, total: view.stages.length, stage: t(`stage.${view.stage}`) });
+      byId("wizard-progress").replaceChildren(
+        t("wizard.progress", { current: at + 1, total: view.stages.length }),
+        el("span", { class: "stage-announcement" }, ` · ${t(`stage.${view.stage}`)}`),
+        ...view.stages.map((_, i) => el("span", { class: "stage-segment", "aria-hidden": "true", "data-state": i < at ? "past" : i === at ? "now" : "next" })),
+      );
     }
     byId("create-stages").replaceChildren(
       ...view.stages.map((stage, i) => el("li", { class: i < at ? "past" : i === at ? "now" : "next", "data-stage": stage }, t(`stage.${stage}`))),

@@ -2,7 +2,21 @@
 // project's own port numbers in a server `url`: OpenMausBot validates that URL before
 // expanding anything, and rejects the server for bots with a tool selection.
 const fs = require('node:fs');
-function write() {
+
+// A native Windows agent cannot spawn the extension's Bash wrapper over stdio.
+// Use the same filtered environment and argument boundaries as the connection hook.
+function nativeServer(file, config) {
+  if (config?.command !== 'framework/scripts/run-ext.sh' || (config.type && config.type !== 'stdio')
+      || !Array.isArray(config.args) || !config.args.every(arg => typeof arg === 'string')) return config;
+  const [id, separator, program, script, ...extra] = config.args;
+  if (!id || file.replaceAll('\\', '/') !== `extensions/${id}/mcp.json`
+      || separator !== '--' || program !== 'node' || !script) return config;
+  const {launcher} = require('./extensions.cjs');
+  const [command, args] = launcher(id, program, script, true);
+  return {...config, command, args: [...args, ...extra]};
+}
+
+function write({windows = process.platform === 'win32'} = {}) {
   const servers = Object.create(null), owners = new Map();
   const files = ['framework/mcp.json','project/mcp.json', ...[...fs.globSync('extensions/*/mcp.json')].sort()];
   for (const file of files) {
@@ -11,9 +25,9 @@ function write() {
     if (!data.mcpServers || typeof data.mcpServers !== 'object' || Array.isArray(data.mcpServers)) throw Error(`${file}: expected mcpServers object`);
     for (const [name, config] of Object.entries(data.mcpServers)) {
       if (owners.has(name)) throw Error(`Duplicate MCP server ${name}: ${owners.get(name)} and ${file}`);
-      owners.set(name,file); servers[name] = config;
+      owners.set(name,file); servers[name] = windows ? nativeServer(file, config) : config;
       if (config && typeof config.url === 'string') {
-        servers[name] = {...config, url: config.url.replace(/\$\{(FYSO_[A-Z0-9_]*_PORT)\}/g,
+        servers[name] = {...servers[name], url: config.url.replace(/\$\{(FYSO_[A-Z0-9_]*_PORT)\}/g,
           (placeholder, variable) => /^\d+$/.test(process.env[variable] || '') ? process.env[variable] : placeholder)};
       }
     }

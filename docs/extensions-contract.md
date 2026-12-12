@@ -158,6 +158,8 @@ The wrapper remains the PID tracked by the supervisor. It starts the command in 
 
 A duplicate server name fails, naming both files. `${VAR}` placeholders are kept as they are (Claude Code expands them), with one exception (D55): in a server `url`, `${FYSO_…_PORT}` is replaced with the project's port number when that variable is set. OpenMausBot validates the URL before expanding placeholders and rejects the server for bots with a tool selection. Ports are not secrets; credentials such as `${DAGU_MCP_AUTH}` are never written. `.mcp.json` is in `.gitignore`; its sources are in git.
 
+On native Windows, a stdio server declared by `extensions/<id>/mcp.json` with command `framework/scripts/run-ext.sh` and arguments `<id> -- node <script> ...` uses the same Node launcher under mise as extension connection hooks. This keeps argument boundaries and the extension's environment filter without requiring Bash. The source manifest stays unchanged. Stop and start an existing environment after updating the framework to regenerate the file, then open a new agent session.
+
 ## 5. Panel data
 
 `GET /config/extensions.json`, written by `panel-data.cjs config` into `.data/panel/`, served read-only by Caddy like `apps.json`:

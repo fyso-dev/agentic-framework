@@ -158,6 +158,18 @@ async function writeStack(env, {reload = false} = {}) {
   base.FYSO_ROOT = root;
   base.FYSO_DATA = data;
   const omb = execFileSync('mise.exe', ['where', 'npm:openmausbot'], {encoding: 'utf8'}).trim().replaceAll('\\', '/');
+  // Capture the user's CLI locations before isolating the agent profile. The
+  // native agent adds OMB_EXTRA_PATH before its own profile-based fallbacks.
+  const home = env.USERPROFILE;
+  const roaming = env.APPDATA || (home && path.win32.join(home, 'AppData', 'Roaming'));
+  const local = env.LOCALAPPDATA || (home && path.win32.join(home, 'AppData', 'Local'));
+  const agentPath = [
+    env.OMB_EXTRA_PATH, env.PATH || env.Path,
+    home && path.win32.join(home, '.local', 'bin'), home && path.win32.join(home, '.claude', 'local'),
+    home && path.win32.join(home, '.codex', 'bin'), roaming && path.win32.join(roaming, 'npm'),
+    local && path.win32.join(local, 'Microsoft', 'WinGet', 'Links'),
+    local && path.win32.join(local, 'Microsoft', 'WindowsApps'),
+  ].filter(Boolean).join(';');
   const ombProfile = `${data}/omb-profile`;
   fs.mkdirSync(ombProfile, {recursive: true});
   const ombHome = Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'].map(name => [name, ombProfile]));
@@ -210,7 +222,7 @@ async function writeStack(env, {reload = false} = {}) {
   service('omb', [node, `${omb}/node_modules/openmausbot/cli.js`, 'serve', '--port', base.FYSO_OMB_PORT,
     '--data-dir', `${data}/omb`, '--no-pair', '--no-open'], {
     ...base, ...secretTools, ...ombHome, ...Object.fromEntries(Object.entries(env).filter(([name]) => /^BOT_/.test(name))),
-    OMB_WEBHOOK_PORT: base.FYSO_OMB_WEBHOOK_PORT, DAGU_MCP_AUTH: auth,
+    OMB_EXTRA_PATH: agentPath, OMB_WEBHOOK_PORT: base.FYSO_OMB_WEBHOOK_PORT, DAGU_MCP_AUTH: auth,
   }, probe(base.FYSO_OMB_WEBHOOK_PORT, '/health'));
   service('connector-setup', [node, 'framework/scripts/composio-setup.cjs'],
     {...base, ...admin, ...secretTools, FYSO_CONNECTOR_SETUP_PORT: connector}, probe(connector, '/health'));
