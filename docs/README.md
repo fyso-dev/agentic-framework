@@ -126,6 +126,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+- 2026-12-12. [Windows engine discovery](../installer/desktop/README.md#incremental-environment-creation). Desktop refreshes machine and user executable paths on recheck. The Windows supervisor gives the agent the original CLI directories through its native search option while keeping the isolated profile. Regression coverage includes late installation, redirected profile directories and MCP startup without Bash.
+
 - 2026-12-12. [Desktop onboarding](../installer/desktop/README.md#incremental-environment-creation) starts with a CLI before Local or Fyso Biz. Desktop and the embedded panel share language and theme controls. The reading pane explains the template team through everyday examples during installation. Setup uses the runtime roster and existing check. Rechecking CLI availability and starting a repair are separate actions.
 - 2026-12-12. [Incremental Local installation](../installer/desktop/README.md#incremental-environment-creation) implements D115. In an isolated macOS Desktop run, a forced start failure followed by quit and resume produced one setup, two start attempts, one successful doctor and one environment. Bundle and Windows coverage uses fixtures. Packaged acceptance remains open.
 - 2026-12-12. [Installation and recovery proposal](desktop-installation-recovery-prd.md) separates early registration from local readiness and engine verification from Biz discovery. The [offline demo](../artifacts/fyso-os.html) lets users explore the default team during installation and approve a simulated review with MausBot and Run Operator. Dot’s prototype results remain separate from packaged acceptance.
