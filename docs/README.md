@@ -87,6 +87,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Panel connectors and per-bot selection | [connectors.md](connectors.md) |
 | Historical Composio CLI trial (withdrawn; automatic setup failed) | [CLI spike](adr/spikes/composio-cli.md) |
 | Connector source recovery and validation limits | [connectors-recovery.md](connectors-recovery.md) |
+| Account pool: several Claude and Codex accounts with priorities and caps, routed for OMB bots and Dagu steps, per-account monitoring, Biz shared accounts | [accounts.md](accounts.md) · [design](account-pool-design.md) |
 | Bot observability: sources, accounting, correlation, advisory alerts; AI usage view and subscription percentage (D84); list-price table and subscription threshold (D88) | [observability.md](observability.md) |
 | Panel ↔ framework contract (files, Dagu API, action workflows) | [panel-contract.md](panel-contract.md) |
 | Extensibility: tools/services as Copier extensions; bot tools (MCP) and skills; NetBird as reference example | [PLAN §12](PLAN.md#12-extensibility-d17) |

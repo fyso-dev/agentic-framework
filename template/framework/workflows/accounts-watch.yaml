@@ -1,0 +1,12 @@
+name: fyso-accounts-watch
+description: Re-apply the account pool routing when an account crosses its cap, resets or signs in or out
+labels:
+  - fyso=system
+schedule: "*/5 * * * *"
+max_active_runs: 1
+env:
+  - ROOT: ${FYSO_ROOT}
+working_dir: ${ROOT}
+steps:
+  - id: watch
+    run: node framework/scripts/accounts-sync.cjs watch
