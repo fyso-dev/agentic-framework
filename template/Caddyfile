@@ -203,7 +203,6 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 	}
 	import fyso_brand
 	import fyso_framed
-	import fyso_browser_guard
 	@internal path /api/auth/*
 	respond @internal 404
 	# Remote MCP sign-in (D90): the login's discovery document, with the PKCE method
@@ -220,6 +219,16 @@ import "{$FYSO_ROOT}/framework/caddy/ext-{$FYSO_EXT_NETWORK:unix}.caddy"
 	@authorizationResponse path /authorize /api/oidc/authorize-complete
 	route @authorizationResponse {
 		import {$FYSO_MCP_AUTHORIZATION_RESPONSE:fyso_mcp_forward_authorization}
+	}
+	# Without a destination, Tinyauth's login can send an existing session to Logout.
+	route {
+		import fyso_browser_guard
+		@panelLanding {
+			method GET HEAD
+			path / /login /continue /logout
+			expression `{http.request.uri.query} == ""`
+		}
+		redir @panelLanding {$FYSO_WEB_SCHEME:http}://panel.{$FYSO_WEB_DOMAIN}{$FYSO_WEB_PORT_SUFFIX}/ 302
 	}
 	reverse_proxy {$FYSO_AUTH_UPSTREAM}
 }

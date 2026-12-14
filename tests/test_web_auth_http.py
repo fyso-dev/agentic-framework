@@ -361,6 +361,28 @@ class WebAuthHTTP(WebAuthFixture):
         self.assertIn(status, [302, 303], body); self.assertNotIn('"path"', body or '')
         self.assertEqual(self.request('auth', '/oauth/register', 'POST', {})[0], 502)
 
+    def test_01_destinationless_auth_navigation_lands_on_the_panel(self):
+        for cookie in [None, self.login()]:
+            for method in ['GET', 'HEAD']:
+                for path in ['/', '/login', '/continue', '/logout']:
+                    with self.subTest(method=method, path=path, signed_in=bool(cookie)):
+                        status, headers, _ = self.request('auth', path, method, cookie=cookie)
+                        self.assertEqual(status, 302)
+                        self.assertEqual(headers['Location'], self.origin('panel') + '/')
+
+    def test_01_auth_routes_with_destinations_or_other_methods_stay_with_tinyauth(self):
+        _, headers, _ = self.request('panel', '/', **{'User-Agent': 'Mozilla/5.0 Chrome/130.0.0.0'})
+        login = urlparse(headers['Location'])
+        self.assertEqual(login.path, '/login')
+        self.assertTrue(login.query)
+        for path in ['/', '/login', '/continue', '/logout']:
+            with self.subTest(path=path):
+                self.assertEqual(self.request('auth', f'{path}?{login.query}')[0], 200)
+                self.assertEqual(self.request('auth', path, Origin='https://foreign.invalid')[0], 403)
+                status, headers, _ = self.request('auth', path, 'POST', {}, Origin=self.origin('auth'))
+                self.assertNotEqual((status, headers.get('Location')), (302, self.origin('panel') + '/'))
+        self.assertEqual(self.request('auth', '/api/auth/forward')[0], 404)
+
     def test_01_pages_redirect_and_apis_deny_without_browser_popup(self):
         for app in ['panel','dagu','omb']:
             status, headers, _ = self.request(app, **{'User-Agent':'Mozilla/5.0 Chrome/130.0.0.0'})
