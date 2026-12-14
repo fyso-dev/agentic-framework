@@ -515,13 +515,17 @@ test('the defaults are explicit and match the generated mise.toml', () => {
   assert.match(mise, /^\[tasks\."telemetry:preview"\]\n[^\n]*\nrun = "node framework\/scripts\/telemetry-push\.cjs --preview"$/m);
 });
 
-test('the system workflow runs the Node-only script every 15 minutes, one run at a time', () => {
+test('the scheduled workflow reloads project telemetry configuration just for the sender', () => {
   const yaml = fs.readFileSync(path.join(repo, 'template/framework/workflows/telemetry-push.yaml'), 'utf8');
   assert.match(yaml, /^name: fyso-telemetry-push$/m);
   assert.match(yaml, /^labels:\n {2}- fyso=system$/m);
   assert.match(yaml, /^schedule: "\*\/15 \* \* \* \*"$/m);
   assert.match(yaml, /^max_active_runs: 1$/m);
-  assert.match(yaml, /run: node framework\/scripts\/telemetry-push\.cjs$/m);
+  assert.match(yaml, /^env:\n {2}- MISE_SOPS_AGE_KEY_FILE: \$\{FYSO_COMPOSIO_AGE_KEY_FILE\}$/m);
+  assert.match(yaml, /^working_dir: \$\{FYSO_ROOT\}$/m);
+  assert.match(yaml, /^ {4}run: mise exec -- node framework\/scripts\/telemetry-push\.cjs$/m);
+  const daguLauncher = fs.readFileSync(path.join(repo, 'template/framework/scripts/run-dagu.sh'), 'utf8');
+  assert.doesNotMatch(daguLauncher, /FYSO_TELEMETRY_KEY/);
   assert.equal(fs.readlinkSync(path.join(repo, 'template/project/workflows/fyso-telemetry-push.yaml')), '../../framework/workflows/telemetry-push.yaml');
   const source = fs.readFileSync(script, 'utf8');
   const requires = [...source.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map(m => m[1]);

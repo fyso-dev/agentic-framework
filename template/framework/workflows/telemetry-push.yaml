@@ -6,8 +6,11 @@ labels:
   - fyso=system
 schedule: "*/15 * * * *"
 max_active_runs: 1
+# Dagu starts with a cleared environment. Reload this project's settings in the sender.
+env:
+  - MISE_SOPS_AGE_KEY_FILE: ${FYSO_COMPOSIO_AGE_KEY_FILE}
 working_dir: ${FYSO_ROOT}
 steps:
   - id: push
-    run: node framework/scripts/telemetry-push.cjs
+    run: mise exec -- node framework/scripts/telemetry-push.cjs
     output: RESULT
