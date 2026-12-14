@@ -523,11 +523,53 @@ test('the scheduled workflow reloads project telemetry configuration just for th
   assert.match(yaml, /^max_active_runs: 1$/m);
   assert.match(yaml, /^env:\n {2}- MISE_SOPS_AGE_KEY_FILE: \$\{FYSO_COMPOSIO_AGE_KEY_FILE\}$/m);
   assert.match(yaml, /^working_dir: \$\{FYSO_ROOT\}$/m);
-  assert.match(yaml, /^ {4}run: mise exec -- node framework\/scripts\/telemetry-push\.cjs$/m);
+  assert.match(yaml, /^ {4}run: node framework\/scripts\/run-telemetry\.cjs$/m);
   const daguLauncher = fs.readFileSync(path.join(repo, 'template/framework/scripts/run-dagu.sh'), 'utf8');
   assert.doesNotMatch(daguLauncher, /FYSO_TELEMETRY_KEY/);
   assert.equal(fs.readlinkSync(path.join(repo, 'template/project/workflows/fyso-telemetry-push.yaml')), '../../framework/workflows/telemetry-push.yaml');
   const source = fs.readFileSync(script, 'utf8');
   const requires = [...source.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map(m => m[1]);
   assert.ok(requires.length && requires.every(r => r.startsWith('node:')), requires.join(', '));
+});
+
+test('the scheduled sender receives only the telemetry and local source settings it needs', () => {
+  const launcher = path.join(repo, 'template/framework/scripts/run-telemetry.cjs');
+  const root = project('scheduled-sender');
+  const childEnv = env(root, {FYSO_CONFINE: 'strict', FYSO_COMPOSIO_AGE_KEY_FILE: '/project-key',
+    FYSO_UNRELATED_SECRET: 'ambient-secret', MISE_SOPS_AGE_KEY_FILE: '/project-key', NODE_OPTIONS: '--trace-warnings'});
+  const settings = {FYSO_TELEMETRY_KEY: 'configured-key', FYSO_TELEMETRY_URL: childEnv.FYSO_TELEMETRY_URL,
+    FYSO_TELEMETRY_RESTARTS: '9', FYSO_TELEMETRY_OUTBOX_BYTES: '65536', FYSO_FRAMEWORK_ENGINE: 'pi',
+    FYSO_DAGU_PORT: '9999', FYSO_CONFINE: 'off', FYSO_UNRELATED_SECRET: 'configured-secret', NODE_OPTIONS: '--trace-warnings'};
+  const {runScheduled} = require(launcher);
+  const status = runScheduled(childEnv, (file, args, options) => {
+    assert.equal(file, 'mise');
+    assert.deepEqual(args, ['env', '--json']);
+    assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+    return JSON.stringify(settings);
+  }, (file, [sender], {env: supplied}) => {
+    assert.equal(file, process.execPath);
+    assert.equal(sender, script);
+    assert.equal(supplied.FYSO_DAGU_PORT, childEnv.FYSO_DAGU_PORT);
+    assert.equal(supplied.FYSO_ADMIN_PASSWORD, childEnv.FYSO_ADMIN_PASSWORD);
+    assert.equal(supplied.FYSO_TELEMETRY_KEY, 'configured-key');
+    assert.equal(supplied.FYSO_TELEMETRY_URL, childEnv.FYSO_TELEMETRY_URL);
+    assert.equal(supplied.FYSO_TELEMETRY_RESTARTS, '9');
+    assert.equal(supplied.FYSO_TELEMETRY_OUTBOX_BYTES, '65536');
+    assert.equal(supplied.FYSO_FRAMEWORK_ENGINE, 'pi');
+    assert.equal(supplied.FYSO_CONFINE, 'strict');
+    for (const name of ['FYSO_UNRELATED_SECRET', 'NODE_OPTIONS', 'FYSO_COMPOSIO_AGE_KEY_FILE', 'MISE_SOPS_AGE_KEY_FILE']) {
+      assert.equal(Object.hasOwn(supplied, name), false, name);
+    }
+    return {status: 0};
+  });
+  assert.equal(status, 0);
+});
+
+test('misconfigured mise cannot put its output into the workflow logs', () => {
+  const {runScheduled} = require(path.join(repo, 'template/framework/scripts/run-telemetry.cjs'));
+  const badConfig = () => { throw Error('mise stderr containing a synthetic secret'); };
+  const launch = () => assert.fail('sender must never run with unresolved configuration');
+  assert.throws(() => runScheduled({}, badConfig, launch), {
+    message: 'Unable to load project telemetry settings through mise. Check project setup and run Doctor.',
+  });
 });
