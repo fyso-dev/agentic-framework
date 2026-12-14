@@ -14,16 +14,23 @@ fs.mkdirSync(folder, {recursive:true});
     const page = await context.newPage(), errors = [], consoleErrors = [];
     page.on('console', message => { if (message.type() === 'error') consoleErrors.push('console error'); });
     page.on('pageerror', error => errors.push(error.name));
-    await page.goto(base + '/?lang=es');
+    const auth = new URL(base);
+    auth.hostname = auth.hostname.replace(/^panel\./, 'auth.');
+    await page.goto(new URL('/', auth).href);
     await page.locator('input[name="username"]').waitFor();
-    assert.equal(new URL(page.url()).hostname, new URL(base).hostname.replace(/^panel\./, 'auth.'));
+    assert.equal(new URL(page.url()).origin, auth.origin);
     await page.screenshot({path:path.join(folder,'local-login.png')});
     await page.locator('input[name="username"]').fill('admin');
     await page.locator('input[name="password"]').fill(password);
     const loginResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/user/login' && response.request().method() === 'POST');
     await page.locator('button[type="submit"]').click();
     assert.equal((await loginResponse).status(), 200);
-    await page.waitForURL(url => url.hostname === new URL(base).hostname);
+    await page.waitForURL(url => url.origin === new URL(base).origin);
+    for (const route of ['/', '/login', '/continue', '/logout']) {
+      await page.goto(new URL(route, auth).href);
+      assert.equal(new URL(page.url()).origin, new URL(base).origin);
+    }
+    await page.goto(base + '/?lang=es');
     await page.getByRole('button', {name:'Cerrar sesión',exact:true}).waitFor();
     await page.locator('.session-menu').getByText('Admin',{exact:true}).waitFor();
     assert.equal(await page.locator('.session-menu').getByText('Admin',{exact:true}).count(),1);
