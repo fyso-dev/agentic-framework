@@ -554,13 +554,14 @@ fieldset.form-sec legend { padding: 0 0 8px; font-size: 13px; font-weight: 700; 
 
 /* ---------- Dialog ---------- */
 dialog.modal {
-  width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 48px); margin: 96px auto auto; padding: 0;
+  --modal-top: 96px;
+  width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - var(--modal-top) - 24px); margin: var(--modal-top) auto auto; padding: 0;
   border: 1px solid var(--fy-edge); border-radius: var(--fy-radius-xl); background: var(--fy-surface); color: var(--fy-text);
   box-shadow: var(--fy-shadow-modal); display: flex; flex-direction: column;
 }
 dialog.modal:not([open]) { display: none; }
 dialog.modal::backdrop { background: var(--fy-scrim); }
-dialog.modal.small { width: min(440px, calc(100vw - 24px)); margin-top: 20vh; }
+dialog.modal.small { --modal-top: 20vh; width: min(440px, calc(100vw - 24px)); }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 18px 16px 14px 22px; }
 .modal-head h2 { flex-grow: 1; font-weight: 700; font-size: 17px; }
 .modal-body { display: flex; flex-direction: column; gap: 14px; padding: 0 22px 18px; overflow-y: auto; }
