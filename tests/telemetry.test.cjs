@@ -359,6 +359,34 @@ test('reads Dagu failures beyond the first 100 without skipping equal finish tim
   assert.equal(state.requests.length, 0);
 });
 
+test('different Dagu workflows can share a custom run ID, including at the cursor timestamp', async () => {
+  reset({processes: false});
+  const root = project('dagu-shared-run');
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const now = Date.now();
+  const run = (name, offset) => ({
+    name, dagRunId: 'shared-id', statusLabel: 'failed',
+    startedAt: new Date(now - 600_000 - offset).toISOString(),
+    finishedAt: new Date(now - 300_000 - offset).toISOString(),
+  });
+  const early = run('earlier', 1000);
+  state.runs = [run('first', 0), run('second', 0), early];
+  const cursor = path.join(root, '.data/telemetry/cursor');
+  fs.mkdirSync(path.dirname(cursor), {recursive: true});
+  fs.writeFileSync(cursor, JSON.stringify({since: early.finishedAt, seen: ['shared-id']}) + '\n');
+
+  const delivered = () => state.requests.flatMap(request =>
+    zlib.gunzipSync(request.body).toString().trim().split('\n').map(line => JSON.parse(line).dag));
+  assert.equal((await telemetry.push(env(root), now)).events, 3);
+  assert.deepEqual(delivered().sort(), ['earlier', 'first', 'second']);
+
+  state.requests = [];
+  state.runs.unshift(run('late-at-same-boundary', 0));
+  assert.equal((await telemetry.push(env(root), now + 1000)).events, 1);
+  assert.deepEqual(delivered(), ['late-at-same-boundary']);
+  assert.equal((await telemetry.push(env(root), now + 2000)).events, 0);
+});
+
 test('an incomplete Dagu page leaves the stored cursor frozen until a full retry', async () => {
   reset({processes: false});
   const root = project('dagu-cursor');

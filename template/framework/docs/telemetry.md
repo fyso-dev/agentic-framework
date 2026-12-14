@@ -20,7 +20,9 @@ Run `mise run telemetry:preview` to inspect queued reports and the reports
 currently available from local sources. The preview does not contact the
 collector or advance delivery cursors. The workflow reads all Dagu pages in its
 search window before advancing the saved cursor. An interrupted search retries
-from the previous cursor.
+from the previous cursor. The cursor distinguishes runs by workflow and run ID.
+When upgrading from a cursor that stored run IDs alone, runs at its saved
+timestamp may be reported once again.
 
 ## Delivery
 

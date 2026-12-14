@@ -191,7 +191,8 @@ async function daguFailures(env, p, now) {
     ? {Authorization: 'Basic ' + Buffer.from(`${env.FYSO_ADMIN_USER}:${env.FYSO_ADMIN_PASSWORD}`).toString('base64')} : {};
   const stored = readJson(p.cursor, null);
   const since = Date.parse(stored?.since) || now - DEFAULTS.lookbackMs;
-  const seen = new Set(Array.isArray(stored?.seen) ? stored.seen : []);
+  // Older cursors kept only run IDs, which can be shared by different workflows.
+  const seen = new Set(stored?.v === 2 && Array.isArray(stored.seen) ? stored.seen : []);
   // status=2 is "failed". fromDate filters by start: look a day before the cursor for long runs.
   const from = Math.floor((Math.max(since - DEFAULTS.lookbackMs, now - LIMITS.pastMs)) / 1000);
   const query = new URLSearchParams({status: '2', fromDate: String(from), toDate: String(Math.ceil(now / 1000)), limit: '100'});
@@ -202,20 +203,26 @@ async function daguFailures(env, p, now) {
     for (;;) {
       const {dagRuns, nextCursor} = await getJson(`${base}/dag-runs?${query}`, headers);
       if (!Array.isArray(dagRuns)) throw new Error('Invalid Dagu run list');
-      for (const run of dagRuns) candidates.set(run.dagRunId, run);
+      for (const run of dagRuns) {
+        if (run?.statusLabel !== 'failed') continue;
+        if (typeof run.name !== 'string' || !run.name || typeof run.dagRunId !== 'string' || !run.dagRunId) {
+          throw new Error('Invalid Dagu run identity');
+        }
+        candidates.set(JSON.stringify([run.name, run.dagRunId]), run);
+      }
       if (nextCursor === undefined) break;
       if (typeof nextCursor !== 'string' || !nextCursor || pages.has(nextCursor)) throw new Error('Invalid Dagu page cursor');
       pages.add(nextCursor);
       query.set('cursor', nextCursor);
     }
   } catch { return {events: [], cursor: null, available: false}; }
-  const runs = [...candidates.values()]
-    .filter(r => r.statusLabel === 'failed' && r.name && r.dagRunId)
-    .map(r => ({...r, finished: Date.parse(r.finishedAt) || Date.parse(r.startedAt) || 0}))
-    .filter(r => (r.finished > since || (r.finished === since && !seen.has(r.dagRunId))) && r.finished > now - LIMITS.pastMs && r.finished <= now)
+  const runs = Array.from(candidates, ([key, run]) => ({
+    ...run, key, finished: Date.parse(run.finishedAt) || Date.parse(run.startedAt) || 0,
+  }))
+    .filter(r => (r.finished > since || (r.finished === since && !seen.has(r.key))) && r.finished > now - LIMITS.pastMs && r.finished <= now)
     .sort((a, b) => a.finished - b.finished);
   const events = [];
-  let cursor = {since: new Date(since).toISOString(), seen: [...seen]};
+  let cursor = {v: 2, since: new Date(since).toISOString(), seen: [...seen]};
   for (const run of runs) {
     const id = `${encodeURIComponent(run.name)}/${encodeURIComponent(run.dagRunId)}`;
     let nodes = [];
@@ -229,7 +236,8 @@ async function daguFailures(env, p, now) {
         exitCode, message: exitCode === null ? 'Workflow step failed' : `Workflow step exited with code ${exitCode}`});
     }
     const ts = new Date(run.finished).toISOString();
-    cursor = ts === cursor.since ? {since: ts, seen: [...new Set([...cursor.seen, run.dagRunId])]} : {since: ts, seen: [run.dagRunId]};
+    if (ts !== cursor.since) cursor = {v: 2, since: ts, seen: []};
+    cursor.seen.push(run.key);
   }
   return {events, cursor, available: true};
 }
