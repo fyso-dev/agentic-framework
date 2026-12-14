@@ -27,6 +27,10 @@ on:
       ref:
         type: string
         default: ""
+      macos_only:
+        description: Limit the build to the two macOS runners
+        type: boolean
+        default: false
       # desktop-canary.yml, after it published the runtime of this commit: every system creates an
       # environment from the installed package through that runtime bundle, as a person would.
       runtime_bundle:
@@ -39,21 +43,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            name: linux-x64
-            tray: "off" # xvfb has no StatusNotifier host: the window-only path
-          - os: macos-15
-            name: mac-arm64
-            tray: "on"
-          - os: macos-15-intel
-            name: mac-x64
-            tray: "on"
-          - os: windows-2025
-            name: windows-x64
-            tray: "on"
+        name: ${{ fromJSON(inputs.macos_only && '["mac-arm64", "mac-x64"]' || '["linux-x64", "mac-arm64", "mac-x64", "windows-x64"]') }}
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ fromJSON('{"linux-x64":"ubuntu-24.04","mac-arm64":"macos-15","mac-x64":"macos-15-intel","windows-x64":"windows-2025"}')[matrix.name] }}
     # Windows: the native live creates download their tools and build the web login.
     timeout-minutes: ${{ matrix.name == 'windows-x64' && 150 || 60 }}
     defaults:
@@ -79,6 +72,7 @@ jobs:
           # The live create generates its project from this checkout (Copier needs its history).
           fetch-depth: ${{ (matrix.name == 'mac-arm64' || matrix.name == 'windows-x64' || matrix.name == 'linux-x64') && 0 || 1 }}
           ref: ${{ inputs.ref }}
+          persist-credentials: ${{ github.event_name != 'pull_request' }}
       # mise only for `mise generate install-script` (installer/qt/build.py); Node from setup-node,
       # the same pin as installer/desktop/mise.toml.
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
@@ -146,15 +140,19 @@ jobs:
         id: build
         if: ${{ !cancelled() }}
         env:
-          # Read only when the repository has them (installer/desktop/README.md, Signing).
-          MAC_CSC_LINK: ${{ secrets.DESKTOP_MAC_CSC_LINK }}
-          MAC_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_MAC_CSC_KEY_PASSWORD }}
+          # Pull request builds never receive the release signing or notarization credentials.
+          MAC_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_MAC_CSC_LINK || '' }}
+          MAC_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_MAC_CSC_KEY_PASSWORD || '' }}
           # App Store Connect API key (the .p8, base64) that notarizes the macOS app and disk image.
-          MAC_NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
-          MAC_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MAC_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          WIN_CSC_LINK: ${{ secrets.DESKTOP_WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
+          MAC_NOTARY_KEY_BASE64: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_KEY_BASE64 || '' }}
+          MAC_NOTARY_KEY_ID: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_KEY_ID || '' }}
+          MAC_NOTARY_ISSUER_ID: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_ISSUER_ID || '' }}
+          WIN_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_WIN_CSC_KEY_PASSWORD || '' }}
+          # Allow the ad hoc identity that package.ts selects for builds without credentials.
+          CSC_FOR_PULL_REQUEST: >-
+            ${{ github.event_name == 'pull_request' && inputs.macos_only &&
+                github.event.pull_request.head.repo.full_name == github.repository && 'true' || '' }}
           FYSO_DESKTOP_VERSION: ${{ inputs.version }}
           FYSO_CHANNEL: ${{ inputs.channel }}
         run: |
@@ -241,7 +239,7 @@ jobs:
               dmg=$(ls .data/dist/"$prefix"-*.dmg | head -1)
               hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$dmg"
               mkdir -p "$RUNNER_TEMP/Applications"
-              ditto "$RUNNER_TEMP/dmg/$product.app" "$RUNNER_TEMP/Applications/$product.app"
+              ditto "$RUNNER_TEMP/dmg/$executable.app" "$RUNNER_TEMP/Applications/$product.app"
               hdiutil detach "$RUNNER_TEMP/dmg"
               app="$RUNNER_TEMP/Applications/$product.app"
               # A broken seal makes a downloaded copy "damaged" with no way to open it.
@@ -276,7 +274,8 @@ jobs:
         timeout-minutes: 10
         env:
           FYSO_LIVE_APP: ${{ steps.installed.outputs.app }}
-          FYSO_SMOKE_TRAY: ${{ matrix.tray }}
+          # xvfb has no StatusNotifier host: the window-only path.
+          FYSO_SMOKE_TRAY: ${{ runner.os == 'Linux' && 'off' || 'on' }}
         run: |
           export FYSO_SMOKE_DIR="$RUNNER_TEMP/smoke"
           mkdir -p "$FYSO_SMOKE_DIR"
