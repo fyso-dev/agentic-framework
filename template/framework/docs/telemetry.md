@@ -18,7 +18,9 @@ It sanitizes workflow, step and process identifiers before queuing reports.
 
 Run `mise run telemetry:preview` to inspect queued reports and the reports
 currently available from local sources. The preview does not contact the
-collector or advance delivery cursors.
+collector or advance delivery cursors. The workflow reads all Dagu pages in its
+search window before advancing the saved cursor. An interrupted search retries
+from the previous cursor.
 
 ## Delivery
 
@@ -27,7 +29,9 @@ to the configured Fyso collector, `https://telemetry.fyso.dev/v1/events` by
 default. Configure an authorized `FYSO_TELEMETRY_KEY` through the project's
 secret configuration to enable delivery. With no key, reports stay in the
 local outbox. The outbox defaults to 1 MiB and drops the oldest batches as
-needed. A service counts as restarting once its reported restart count
+needed. The sender keeps incompatible batches as received in
+`.data/telemetry/quarantine`. That directory is local and excluded from preview
+and delivery. A service counts as restarting once its reported restart count
 increases by more than three between reports.
 
 | Result | Outbox behavior |

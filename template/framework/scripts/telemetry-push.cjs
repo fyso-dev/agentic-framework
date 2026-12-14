@@ -110,7 +110,7 @@ function paths(env) {
   const root = env.FYSO_ROOT || process.cwd();
   const data = env.FYSO_DATA || path.join(root, '.data');
   const dir = path.join(data, 'telemetry');
-  return {root, data, dir, outbox: path.join(dir, 'outbox'), cursor: path.join(dir, 'cursor'),
+  return {root, data, dir, outbox: path.join(dir, 'outbox'), quarantine: path.join(dir, 'quarantine'), cursor: path.join(dir, 'cursor'),
     installId: path.join(dir, 'install-id'), processes: path.join(dir, 'processes.json'),
     observability: path.join(dir, 'observability.json'), status: path.join(dir, 'status.json')};
 }
@@ -194,13 +194,25 @@ async function daguFailures(env, p, now) {
   const seen = new Set(Array.isArray(stored?.seen) ? stored.seen : []);
   // status=2 is "failed". fromDate filters by start: look a day before the cursor for long runs.
   const from = Math.floor((Math.max(since - DEFAULTS.lookbackMs, now - LIMITS.pastMs)) / 1000);
-  let list;
-  try { list = await getJson(`${base}/dag-runs?status=2&fromDate=${from}&limit=100`, headers); }
-  catch { return {events: [], cursor: null, available: false}; }
-  const runs = (Array.isArray(list.dagRuns) ? list.dagRuns : [])
+  const query = new URLSearchParams({status: '2', fromDate: String(from), toDate: String(Math.ceil(now / 1000)), limit: '100'});
+  const candidates = new Map();
+  const pages = new Set();
+  // The stored finish cursor advances only when all pages in this fixed search window were read.
+  try {
+    for (;;) {
+      const {dagRuns, nextCursor} = await getJson(`${base}/dag-runs?${query}`, headers);
+      if (!Array.isArray(dagRuns)) throw new Error('Invalid Dagu run list');
+      for (const run of dagRuns) candidates.set(run.dagRunId, run);
+      if (nextCursor === undefined) break;
+      if (typeof nextCursor !== 'string' || !nextCursor || pages.has(nextCursor)) throw new Error('Invalid Dagu page cursor');
+      pages.add(nextCursor);
+      query.set('cursor', nextCursor);
+    }
+  } catch { return {events: [], cursor: null, available: false}; }
+  const runs = [...candidates.values()]
     .filter(r => r.statusLabel === 'failed' && r.name && r.dagRunId)
     .map(r => ({...r, finished: Date.parse(r.finishedAt) || Date.parse(r.startedAt) || 0}))
-    .filter(r => (r.finished > since || (r.finished === since && !seen.has(r.dagRunId))) && r.finished > now - LIMITS.pastMs)
+    .filter(r => (r.finished > since || (r.finished === since && !seen.has(r.dagRunId))) && r.finished > now - LIMITS.pastMs && r.finished <= now)
     .sort((a, b) => a.finished - b.finished);
   const events = [];
   let cursor = {since: new Date(since).toISOString(), seen: [...seen]};
@@ -307,7 +319,83 @@ function observabilitySummary(p, now) {
 // Outbox: gzip JSONL batches, oldest first by name.
 const batchName = now => `${String(now).padStart(15, '0')}-${crypto.randomBytes(4).toString('hex')}.jsonl.gz`;
 const batches = p => { try { return fs.readdirSync(p.outbox).filter(f => f.endsWith('.jsonl.gz')).sort(); } catch { return []; } };
-const readBatch = (p, name) => zlib.gunzipSync(fs.readFileSync(path.join(p.outbox, name))).toString('utf8');
+const COMMON_FIELDS = ['v', 'kind', 'ts', 'installId', 'framework', 'extensions', 'env'];
+const EVENT_FIELDS = new Map([
+  ['dag_failure', ['dag', 'step', 'exitCode', 'message']],
+  ['process_crash', ['process', 'exitCode', 'message', 'restarts']],
+  ['observability', ['summary']],
+]);
+const ENV_IDENTIFIERS = ['osVersion', 'node', 'dagu', 'omb', 'engine'];
+const ENV_FIELDS = [...ENV_IDENTIFIERS, 'os', 'arch', 'container', 'cpus', 'ramGb', 'diskFreeGb', 'confine'];
+const record = (value, fields) => value !== null && typeof value === 'object' &&
+  !Array.isArray(value) && Object.keys(value).every(key => fields.includes(key));
+const isIdentifier = value => typeof value === 'string' && IDENTIFIER.test(value) && value.length <= LIMITS.identifier;
+const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+
+function structuredAlert(value) {
+  if (typeof value !== 'string') return false;
+  const [kind, counts, ...extra] = value.split(' ');
+  if (!OBSERVABILITY_ALERTS.has(kind) || extra.length) return false;
+  if (counts === undefined) return true;
+  const numbers = counts.split('/');
+  return numbers.length <= 2 && numbers.every(part => counter(Number(part)) && String(Number(part)) === part);
+}
+
+function structuredEnv(env) {
+  return record(env, ENV_FIELDS) && ['darwin', 'linux', 'win32'].includes(env.os) &&
+    ['arm64', 'x64'].includes(env.arch) && ['bare', 'docker', 'wsl', 'vm'].includes(env.container) &&
+    integer(env.cpus, 1, 1024) && RAM.some(([, range]) => range === env.ramGb) &&
+    (env.diskFreeGb === undefined || ['<5', '5-20', '>20'].includes(env.diskFreeGb)) &&
+    (env.confine === undefined || ['off', 'strict'].includes(env.confine)) &&
+    ENV_IDENTIFIERS.every(key => env[key] === null || isIdentifier(env[key]));
+}
+
+function structuredEvent(event, id) {
+  const fields = EVENT_FIELDS.get(event?.kind);
+  if (!fields || !record(event, [...COMMON_FIELDS, ...fields]) ||
+      event.v !== 1 || event.installId !== id || typeof event.ts !== 'string' ||
+      !Number.isFinite(Date.parse(event.ts)) || new Date(event.ts).toISOString() !== event.ts ||
+      !isIdentifier(event.framework) || !structuredEnv(event.env) ||
+      !Array.isArray(event.extensions) || event.extensions.length > LIMITS.extensions ||
+      !event.extensions.every(ext => record(ext, ['id', 'version']) && isIdentifier(ext.id) && isIdentifier(ext.version))) return false;
+  if (event.kind === 'observability') {
+    const summary = event.summary;
+    return record(summary, ['totals', 'alerts', 'warnings', 'invalidRows']) &&
+      record(summary.totals, OBSERVABILITY_TOTALS) && Object.values(summary.totals).every(v => v === null || counter(v)) &&
+      Array.isArray(summary.alerts) && summary.alerts.length <= LIMITS.summaryItems && summary.alerts.every(structuredAlert) &&
+      Array.isArray(summary.warnings) && summary.warnings.length <= LIMITS.summaryItems &&
+      summary.warnings.every(w => OBSERVABILITY_WARNINGS.has(w)) && integer(summary.invalidRows, 0, 1_000_000);
+  }
+  if (event.kind === 'dag_failure') {
+    return isIdentifier(event.dag) && isIdentifier(event.step) &&
+      (event.exitCode === null || integer(event.exitCode, -1024, 1024)) &&
+      event.message === (event.exitCode === null ? 'Workflow step failed' : `Workflow step exited with code ${event.exitCode}`);
+  }
+  if (!isIdentifier(event.process) || !integer(event.exitCode, -1024, 1024) || !integer(event.restarts, 0, 1_000_000)) return false;
+  if (typeof event.message !== 'string') return false;
+  const restart = /^Process restarted ([1-9]\d*) times$/.exec(event.message);
+  if (restart) return Number(restart[1]) <= event.restarts;
+  const exit = /^Process exited with code (-?\d+)$/.exec(event.message);
+  return Boolean(exit && Math.max(-1024, Math.min(1024, Number(exit[1]))) === event.exitCode);
+}
+
+/** A batch is publishable only if every event meets the structured policy. */
+function readBatch(p, name, id) {
+  try {
+    const text = zlib.gunzipSync(fs.readFileSync(path.join(p.outbox, name)), {maxOutputLength: LIMITS.batchBytes}).toString('utf8');
+    const lines = text.trimEnd().split('\n');
+    if (lines.length > LIMITS.lines) return null;
+    const events = lines.map(line => JSON.parse(line));
+    // The producer writes canonical JSON. Exact equality rejects ambiguous duplicate keys.
+    return events.every((event, i) => structuredEvent(event, id) && JSON.stringify(event) === lines[i]) ? lines : null;
+  } catch { return null; }
+}
+
+/** Keep the original bytes locally and remove incompatible batches from the active queue. */
+function quarantine(p, name) {
+  fs.mkdirSync(p.quarantine, {recursive: true, mode: 0o700});
+  fs.renameSync(path.join(p.outbox, name), path.join(p.quarantine, `${crypto.randomUUID()}-${name}`));
+}
 
 /** Split JSONL lines into batches within the collector's line and size limits. */
 function chunk(lines) {
@@ -357,11 +445,13 @@ async function send(p, id, env) {
   const result = {sent: 0, dropped: 0, kept: 0, status: 'idle'};
   const pending = batches(p);
   for (const [i, name] of pending.entries()) {
+    const lines = readBatch(p, name, id);
+    if (!lines) continue;
     const file = path.join(p.outbox, name);
     if (!key) { result.status = 'no_key'; result.kept = pending.length - i; break; }
     let status;
     try {
-      const body = fs.readFileSync(file);
+      const body = zlib.gzipSync(lines.join('\n') + '\n');
       const r = await fetch(url, {method: 'POST', body, signal: AbortSignal.timeout(20000), headers: {
         Authorization: `Bearer ${key}`, 'Content-Type': 'application/x-ndjson', 'Content-Encoding': 'gzip', 'X-Fyso-Install': id}});
       status = r.status;
@@ -406,18 +496,20 @@ async function collect(env = process.env, now = Date.now()) {
 
 /** The lines the next send would contain: queued batches, then the new events. */
 async function preview(env = process.env, now = Date.now()) {
-  const {p, events} = await collect(env, now);
-  const queued = batches(p).flatMap(name => { try { return readBatch(p, name).split('\n').filter(Boolean); } catch { return []; } });
+  const {p, id, events} = await collect(env, now);
+  const queued = batches(p).flatMap(name => readBatch(p, name, id) ?? []);
   return [...queued, ...events.map(e => JSON.stringify(e))];
 }
 
 async function push(env = process.env, now = Date.now()) {
   const c = await collect(env, now);
+  const incompatible = batches(c.p).filter(name => !readBatch(c.p, name, c.id));
+  for (const name of incompatible) quarantine(c.p, name);
   const queued = queue(c.p, c.events.map(e => JSON.stringify(e)), now, c.conf.outboxBytes);
   c.commit();
   const result = await send(c.p, c.id, env);
   enforceCap(c.p, c.conf.outboxBytes);
-  const report = {events: c.events.length, batches: queued.length, ...result, sources: c.sources};
+  const report = {events: c.events.length, batches: queued.length, quarantined: incompatible.length, ...result, sources: c.sources};
   writeAtomic(c.p.status, JSON.stringify({at: new Date(now).toISOString(), ...report}) + '\n');
   return report;
 }

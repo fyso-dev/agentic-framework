@@ -71,7 +71,14 @@ function fakeDagu(state) {
     const send = body => { res.writeHead(200, {'Content-Type': 'application/json'}); res.end(JSON.stringify(body)); };
     const url = new URL(req.url, 'http://x');
     state.calls.push(url.pathname + url.search);
-    if (url.pathname === '/api/v1/dag-runs') return send({dagRuns: state.runs});
+    if (url.pathname === '/api/v1/dag-runs') {
+      const offset = Number(url.searchParams.get('cursor') || 0);
+      if (offset && state.pageFailure === offset) return res.writeHead(503).end();
+      const limit = Number(url.searchParams.get('limit') || state.runs.length);
+      const end = offset + limit;
+      return send({dagRuns: state.runs.slice(offset, end),
+        ...(end < state.runs.length ? {nextCursor: String(end)} : {})});
+    }
     if (url.pathname === `/api/v1/dag-runs/boom/${RUN_ID}`) return send({dagRunDetails: {name: 'boom', dagRunId: RUN_ID, statusLabel: 'failed', nodes: [
       {statusLabel: 'succeeded', step: {id: 'prep', name: 'prep'}},
       {statusLabel: 'failed', error: `exit status 3: ${PROMPT_MARK}`, step: {id: 'fail', name: 'fail'}}]}});
@@ -149,7 +156,7 @@ function env(root, extra = {}) {
 
 function reset({runs = true, processes = true} = {}) {
   const now = Date.now();
-  state.calls = []; state.requests = []; state.statuses = []; state.rejections = []; state.redactions = 0;
+  state.calls = []; state.requests = []; state.statuses = []; state.rejections = []; state.redactions = 0; state.pageFailure = null;
   state.runs = runs ? [{dagRunId: RUN_ID, name: 'boom', statusLabel: 'failed', status: 2,
     startedAt: new Date(now - 60000).toISOString(), finishedAt: new Date(now - 30000).toISOString()}] : [];
   state.processes = processes ? [
@@ -291,6 +298,89 @@ test('preview prints the queued batches and the new events, and contacts no coll
   await telemetry.push(env(root));
   const posted = state.requests.flatMap(r => zlib.gunzipSync(r.body).toString('utf8').split('\n').filter(Boolean));
   assert.deepEqual(posted, lines);
+});
+
+test('older outbox batches cannot bypass structured preview or transmission', async () => {
+  reset({runs: false, processes: false});
+  const root = project('legacy-outbox');
+  const [line] = await telemetry.preview(env(root));
+  const event = JSON.parse(line);
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  fs.mkdirSync(outbox(root), {recursive: true});
+  const legacy = Buffer.from(zlib.gzipSync(JSON.stringify({...event,
+    summary: {...event.summary, warnings: [PROMPT_MARK]}}) + '\n'));
+  const {summary, ...common} = event;
+  const legacyFailure = {...common, kind: 'dag_failure', dag: 'fixture', step: 'work', exitCode: 1,
+    message: 'Workflow step exited with code 1', logTail: PROMPT_MARK};
+  const logs = zlib.gzipSync(line + '\n' + JSON.stringify(legacyFailure) + '\n');
+  const oldName = '000000000000001-legacy.jsonl.gz';
+  const logsName = '000000000000002-logs.jsonl.gz';
+  const safeName = '000000000000003-structured.jsonl.gz';
+  fs.writeFileSync(path.join(outbox(root), oldName), legacy);
+  fs.writeFileSync(path.join(outbox(root), logsName), logs);
+  fs.writeFileSync(path.join(outbox(root), safeName), zlib.gzipSync(line + '\n'));
+
+  assert.deepEqual(await telemetry.preview(env(root)), [line]);
+  assert.deepEqual(outboxFiles(root), [oldName, logsName, safeName], 'preview does not move or discard batches');
+  assert.equal(state.requests.length, 0);
+  const result = await telemetry.push(env(root));
+  assert.equal(result.sent, 1);
+  assert.equal(result.quarantined, 2);
+  assert.deepEqual(state.requests.map(request => zlib.gunzipSync(request.body).toString()), [line + '\n']);
+  const archived = path.join(root, '.data/telemetry/quarantine');
+  assert.deepEqual(fs.readdirSync(archived).map(name => fs.readFileSync(path.join(archived, name))).sort(Buffer.compare),
+    [legacy, logs].sort(Buffer.compare));
+  assert.deepEqual(outboxFiles(root), []);
+});
+
+function backlog(now, count) {
+  return Array.from({length: count}, (_, i) => ({
+    name: `fixture-${count - i}`, dagRunId: `run-${count - i}`, statusLabel: 'failed',
+    startedAt: new Date(now - 900_000 - i * 1000).toISOString(),
+    finishedAt: new Date(now - 600_000 - Math.floor((i + 2) / 5) * 1000).toISOString(),
+  }));
+}
+
+test('reads Dagu failures beyond the first 100 without skipping equal finish times', async () => {
+  reset({processes: false});
+  const root = project('dagu-backlog');
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const now = Date.now();
+  state.runs = backlog(now, 107);
+  const result = await telemetry.push(env(root), now);
+  const delivered = state.requests.flatMap(request => zlib.gunzipSync(request.body).toString().trim().split('\n').map(JSON.parse));
+  assert.equal(result.events, 107);
+  assert.deepEqual(new Set(delivered.map(event => event.dag)), new Set(state.runs.map(run => run.name)));
+  const listCalls = state.calls.filter(call => call.startsWith('/api/v1/dag-runs?')).map(call => new URL(call, 'http://x').searchParams);
+  assert.ok(listCalls.some(query => query.get('cursor') === '100'));
+  assert.ok(listCalls.every(query => query.get('toDate') === String(Math.ceil(now / 1000))));
+  state.requests = [];
+  assert.equal((await telemetry.push(env(root), now + 1000)).events, 0);
+  assert.equal(state.requests.length, 0);
+});
+
+test('an incomplete Dagu page leaves the stored cursor frozen until a full retry', async () => {
+  reset({processes: false});
+  const root = project('dagu-cursor');
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const now = Date.now();
+  state.runs = backlog(now, 115);
+  const cursor = path.join(root, '.data/telemetry/cursor');
+  const initial = JSON.stringify({since: new Date(now - 1_500_000).toISOString(), seen: ['last-known']}) + '\n';
+  fs.mkdirSync(path.dirname(cursor), {recursive: true});
+  fs.writeFileSync(cursor, initial);
+  state.pageFailure = 100;
+
+  const failed = await telemetry.push(env(root), now);
+  assert.equal(failed.sources.dagu, false);
+  assert.equal(failed.events, 0);
+  assert.equal(fs.readFileSync(cursor, 'utf8'), initial);
+  assert.equal(state.requests.length, 0);
+
+  state.pageFailure = null;
+  const retried = await telemetry.push(env(root), now + 1000);
+  assert.equal(retried.events, 115);
+  assert.notEqual(fs.readFileSync(cursor, 'utf8'), initial);
 });
 
 test('sends with the contract headers; 202 removes the batch and the cursor stops a resend', async () => {
