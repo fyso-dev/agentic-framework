@@ -201,6 +201,15 @@ Biz environment stays in local mode.
 5. The panel checks its identity on focus and periodically. A changed identity
    reloads the page instead of retaining the previous user's in-memory state.
 
+In local mode, visiting the auth host without a destination sends the browser to the
+configured panel origin. This applies to GET and HEAD on `/`, `/login`, `/continue` and
+`/logout` without a query string. Tinyauth handles requests with an application or OAuth
+destination, and the panel signs out through `POST /api/session/logout`.
+
+If your project added this redirect through `project/auth/landing.caddy`, remove the
+local rule and its Caddyfile import during the framework update. Restart the gateway
+to load the framework rule.
+
 New projects use a 30-day session expiry and maximum lifetime (2592000 seconds)
 in the native configuration. Sign out and credential changes still invalidate sessions.
 Existing projects keep their project-owned settings; to adopt these defaults, set
