@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   package:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     # Without inherited secrets or a release version, the package is signed ad hoc.
     uses: ./.github/workflows/desktop.yml
     with:

@@ -140,15 +140,19 @@ jobs:
         id: build
         if: ${{ !cancelled() }}
         env:
-          # Read only when the repository has them (installer/desktop/README.md, Signing).
-          MAC_CSC_LINK: ${{ secrets.DESKTOP_MAC_CSC_LINK }}
-          MAC_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_MAC_CSC_KEY_PASSWORD }}
+          # Pull request builds never receive the release signing or notarization credentials.
+          MAC_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_MAC_CSC_LINK || '' }}
+          MAC_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_MAC_CSC_KEY_PASSWORD || '' }}
           # App Store Connect API key (the .p8, base64) that notarizes the macOS app and disk image.
-          MAC_NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
-          MAC_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MAC_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          WIN_CSC_LINK: ${{ secrets.DESKTOP_WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
+          MAC_NOTARY_KEY_BASE64: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_KEY_BASE64 || '' }}
+          MAC_NOTARY_KEY_ID: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_KEY_ID || '' }}
+          MAC_NOTARY_ISSUER_ID: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_ISSUER_ID || '' }}
+          WIN_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.DESKTOP_WIN_CSC_KEY_PASSWORD || '' }}
+          # Allow the ad hoc identity that package.ts selects for builds without credentials.
+          CSC_FOR_PULL_REQUEST: >-
+            ${{ github.event_name == 'pull_request' && inputs.macos_only &&
+                github.event.pull_request.head.repo.full_name == github.repository && 'true' || '' }}
           FYSO_DESKTOP_VERSION: ${{ inputs.version }}
           FYSO_CHANNEL: ${{ inputs.channel }}
         run: |
