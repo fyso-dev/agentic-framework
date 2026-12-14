@@ -241,7 +241,7 @@ jobs:
               dmg=$(ls .data/dist/"$prefix"-*.dmg | head -1)
               hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$dmg"
               mkdir -p "$RUNNER_TEMP/Applications"
-              ditto "$RUNNER_TEMP/dmg/$product.app" "$RUNNER_TEMP/Applications/$product.app"
+              ditto "$RUNNER_TEMP/dmg/$executable.app" "$RUNNER_TEMP/Applications/$product.app"
               hdiutil detach "$RUNNER_TEMP/dmg"
               app="$RUNNER_TEMP/Applications/$product.app"
               # A broken seal makes a downloaded copy "damaged" with no way to open it.

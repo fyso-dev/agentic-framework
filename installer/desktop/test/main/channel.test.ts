@@ -110,3 +110,8 @@ test("stable packages from electron-builder.yml alone; canary extends it with a 
   assert.match(yml, /^productName: Fyso$/m);
   assert.match(yml, /releases\/download\/desktop-latest$/m);
 });
+
+test("macOS install copies the channel executable bundle and keeps the product name as destination", async () => {
+  const workflow = await readFile(join(root, "../../.github/workflows/desktop.yml"), "utf8");
+  assert.match(workflow, /ditto "\$RUNNER_TEMP\/dmg\/\$executable\.app" "\$RUNNER_TEMP\/Applications\/\$product\.app"/);
+});
