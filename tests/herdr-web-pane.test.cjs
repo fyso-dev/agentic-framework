@@ -24,7 +24,7 @@ test("the web bootstrap selects the original OMB bot without exposing a host bri
 
 for (const platform of ["macos", "darwin"]) test(`Conversar on ${platform} opens a pane in the owning space, never an external app`, async () => {
   const calls = [], notices = [], jobs = [];
-  const source = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(dir, name), "utf8")
+  const source = ["redactor.js", "remote-redactor.js", "lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(dir, name), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
   const Fyso = vm.runInNewContext(source.join("\n") + "\nFyso", {
     View: class {}, Map, Set,

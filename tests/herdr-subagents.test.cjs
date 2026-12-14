@@ -6,6 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
 const root = path.join(__dirname, "..", "installer", "herdr");
@@ -108,6 +109,22 @@ test("hc read: the last screen lines, trailing blanks trimmed, plain text accept
   assert.deepEqual(readLines(notFound("t2")), { error: "removed" });
   assert.deepEqual(readLines({ code: 1, stdout: "", stderr: "unreachable" }), { error: "unreadable" });
   assert.deepEqual(readLines(null), { error: "unreadable" });
+});
+
+test("hc screen reads redact when the native runtime prohibits dynamic code generation", () => {
+  const source = `
+    import { readLines } from ${JSON.stringify(pathToFileURL(path.join(modDir, "lib.js")).href)};
+    const stdout = JSON.stringify({ text: "provider ready\\nAuthorization: Bearer synthetic.fixture.secret" });
+    console.log(JSON.stringify(readLines({ code: 0, stdout })));
+  `;
+  const output = execFileSync(process.execPath, ["--disallow-code-generation-from-strings", "--input-type=module", "-e", source], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(output), { lines: ["provider ready", "Authorization: Bearer [redacted]"] });
+});
+
+test("redaction errors withhold the original value", async () => {
+  const { redactText } = await load();
+  const value = { toString() { throw Error("Synthetic conversion failure"); } };
+  assert.equal(redactText(value), null);
 });
 
 // A fake `hc(args)`: answers from a table, records calls, can hold a call until released.
