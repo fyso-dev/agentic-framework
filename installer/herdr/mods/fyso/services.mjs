@@ -7,7 +7,8 @@ import { basename, join, resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { loadRedactor, projectWorkflows, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteScript, workflowCanRun } from "./lib.js";
+import { projectWorkflows, REMOTE_PROCESS_LOG, REMOTE_SHELL, remoteScript, workflowCanRun } from "./lib.js";
+import { envSecrets, redactor } from "./redactor.js";
 import { clientFromEnv, forward } from "./gateway.mjs";
 
 const require = createRequire(import.meta.url);
@@ -30,8 +31,7 @@ async function dagu(path, method = "GET", body = {}) {
   return JSON.parse(answer.body);
 }
 
-// The shared filter (lib.js REDACTOR) with this environment's secret values.
-const { envSecrets, redactor } = loadRedactor();
+// The shared filter with this environment's secret values.
 const filter = redactor(envSecrets(env));
 const redact = (value) => filter.text(value);
 

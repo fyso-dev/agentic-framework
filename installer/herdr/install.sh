@@ -38,9 +38,9 @@ mkdir -p "$staging/fyso-github-project"
 cp "$here/mods/fyso-github-project/"{main.js,mod.json} "$staging/fyso-github-project/"
 # Shared page sources are canonical in fyso; each installed mod has its own sandboxed import tree.
 mkdir -p "$staging/fyso-github-project/shared/pages"
-cp "$here/mods/fyso/"{project.js,lib.js,conversation-groups.js,task-history.js,ui.js} "$staging/fyso-github-project/shared/"
+cp "$here/mods/fyso/"{project.js,lib.js,redactor.js,conversation-groups.js,task-history.js,ui.js} "$staging/fyso-github-project/shared/"
 cp "$here/mods/fyso/pages/"{github-project.js,github-project-data.js,github-project-state.js} "$staging/fyso-github-project/shared/pages/"
-files=(main.js lib.js conversation-groups.js task-history.js project.js dag.js github-project.mjs services.mjs gateway.mjs tunnel.mjs native-auth.mjs ext-host.mjs ext-views.mjs session.mjs ui.js mascot.js mod.json)
+files=(main.js lib.js redactor.js conversation-groups.js task-history.js project.js dag.js github-project.mjs services.mjs gateway.mjs tunnel.mjs native-auth.mjs ext-host.mjs ext-views.mjs session.mjs ui.js mascot.js mod.json)
 # The desktop app's own sign-in files (installer/desktop), copied rather than linked.
 shared=(panel-sign-in.ts panel-biz-session.ts loopback.ts)
 for file in "${files[@]}"; do
@@ -60,9 +60,11 @@ cp "$here/mods/fyso-toast/main.js" "$here/mods/fyso-toast/mod.json" "$staging/fy
 
 # Herdr reads palette titles from the static manifest. Select the same locale
 # as the window process and retain both locale files for the mod's own views.
-NODE_NO_WARNINGS=1 node --input-type=commonjs - "$staging/fyso" <<'JS'
-const fs = require("node:fs");
-const folder = process.argv[2];
+NODE_NO_WARNINGS=1 node --input-type=module - "$staging/fyso" "$here/mods/fyso/remote-redactor.js" <<'JS'
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const [folder, remoteRedactor] = process.argv.slice(2);
 const manifest = JSON.parse(fs.readFileSync(`${folder}/mod.json`, "utf8"));
 const locale = /^en(?:\b|[_-])/i.test(process.env.LANG ?? "") ? "en" : "es";
 const strings = JSON.parse(fs.readFileSync(`${folder}/locales/${locale}.json`, "utf8"));
@@ -70,7 +72,12 @@ manifest.palette = ["open", "start", "stop", "panel", "newAgent", "doctor", "cha
   title: strings[`palette.${action}`], command: `fyso.${action}`, words: "fyso",
 }));
 fs.writeFileSync(`${folder}/mod.json`, JSON.stringify(manifest, null, 2) + "\n");
+// Only the installer serializes the shared functions. The installed mod gets the literal.
+const { REDACTOR } = await import(pathToFileURL(remoteRedactor).href);
+fs.writeFileSync(`${folder}/remote-redactor.js`, `export const REDACTOR = ${JSON.stringify(REDACTOR)};\n`);
 JS
+files+=(remote-redactor.js)
+cp "$staging/fyso/remote-redactor.js" "$staging/fyso-github-project/shared/"
 
 mkdir -p "$target" "$app_home/themes" "$app_home/mods/fyso-toast"
 mkdir -p "$app_home/mods/fyso-github-project"
