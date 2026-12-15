@@ -898,7 +898,7 @@ test("a remote environment's log and message tabs run the local helper through t
       "const calls = [];\nexports.calls = calls;\nexports.appHome = () => '/srv/app-home';\n" +
       "exports.exec = async (command, argv, options) => { calls.push({ command, argv, options }); return { code: 0, stdout: '{}' }; };\n" +
       "exports.readTextFile = async () => null;\nexports.writeTextFile = async () => {};\n");
-    for (const file of ["project.js", "lib.js", "conversation-groups.js"]) fs.copyFileSync(path.join(modDir, file), path.join(dir, file));
+    for (const file of ["project.js", "lib.js", "redactor.js", "remote-redactor.js", "conversation-groups.js"]) fs.copyFileSync(path.join(modDir, file), path.join(dir, file));
     fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
     const mod = await import(pathToFileURL(path.join(dir, "project.js")).href);
     const stub = await import(pathToFileURL(path.join(dir, "node_modules", "herdr", "index.js")).href);
@@ -948,7 +948,7 @@ test("processLogs of a remote environment hands the remote script's lines to its
       "exports.exec = async (command, argv, options) => { calls.push({ command, argv, options }); " +
       "return { code: 0, stdout: 'motd\\n' + JSON.stringify({ lines: ['caddy started', 'token=abc'] }) + '\\n' }; };\n" +
       "exports.readTextFile = async () => null;\nexports.writeTextFile = async () => {};\n");
-    for (const file of ["project.js", "lib.js", "conversation-groups.js"]) fs.copyFileSync(path.join(modDir, file), path.join(dir, file));
+    for (const file of ["project.js", "lib.js", "redactor.js", "remote-redactor.js", "conversation-groups.js"]) fs.copyFileSync(path.join(modDir, file), path.join(dir, file));
     fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
     const mod = await import(pathToFileURL(path.join(dir, "project.js")).href);
     const remote = { id: "r-m-1", machine: "m", target: "u@h", port: 8500, folder: "/srv/skalo", panelUrl: "https://panel.skalo.example", socket: "/tmp/fyso-s-8500.sock" };
@@ -1130,12 +1130,12 @@ test("a remote process log masks the project's secret values on that machine, ev
   }
 });
 
-// ---- the shared secret filter (lib.js REDACTOR): one helper for the remote script, services.mjs and project.js --
+// ---- the canonical secret filter: shared by the remote script, services.mjs and project.js --
 
 const PEM = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIBAQC7leakleak01\n-----END PRIVATE KEY-----";
 
 test("the shared filter masks a multiline value whole, each of its lines, a value with no label and a JSON-escaped quote", async () => {
-  const { envSecrets, redactor } = (await load("lib.js")).loadRedactor();
+  const { envSecrets, redactor } = await load("redactor.js");
   const filter = redactor(envSecrets({ DEPLOY_KEY: PEM, FYSO_TOKEN: 'ab"cd-quoted', HOME: "/not/secret", PATH: "x" }));
   // The whole PEM, before any split into lines.
   assert.equal(filter.text(`key:\n${PEM}\nnext`), "key:\n[redacted]\nnext");
@@ -1152,7 +1152,7 @@ test("the shared filter masks a multiline value whole, each of its lines, a valu
 });
 
 test("the shared filter's stream masks a value split between chunks and emits whole lines", async () => {
-  const { redactor } = (await load("lib.js")).loadRedactor();
+  const { redactor } = await load("redactor.js");
   const text = `boot\nloaded ${PEM}\nready Adm1n-Pw-77\ndone\n`;
   for (const size of [1, 3, 7, 16, 40]) {
     const stream = redactor([PEM, "Adm1n-Pw-77"]).stream();
@@ -1164,7 +1164,7 @@ test("the shared filter's stream masks a value split between chunks and emits wh
 });
 
 test("the shared filter's stream emits each whole line while the stream is still open", async () => {
-  const { redactor } = (await load("lib.js")).loadRedactor();
+  const { redactor } = await load("redactor.js");
   const stream = redactor([PEM, "Adm1n-Pw-77"]).stream();
   // A short line with long known values: shown at once, not when more text arrives or the stream ends.
   assert.equal(stream.push("service ready\n"), "service ready\n");

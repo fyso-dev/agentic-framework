@@ -269,7 +269,7 @@ for (const installed of [true, false]) test(`Home actions open a focused tab in 
   const project = { id: "a", folder: "/fixture", name: "Fixture", state: "running", panelUrl: "http://panel.fixture-8434.localhost:8434" };
   const owner = { id: "owner", folder: project.folder, tabs: [] };
   const other = { id: "other", folder: project.folder, active: true, tabs: [] };
-  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+  const sources = ["redactor.js", "remote-redactor.js", "lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
   const Fyso = vm.runInNewContext(sources.join("\n") + "\nFyso", {
     View: class {},
@@ -341,7 +341,7 @@ for (const installed of [true, false]) test(`Home actions open a focused tab in 
 
 test("opening a new remote environment starts a terminal only with framework:shell; without it Home opens as a window", async () => {
   const vm = require("node:vm");
-  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+  const sources = ["redactor.js", "remote-redactor.js", "lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
   for (const capabilities of [["app:panel"], ["app:panel", "framework:shell"]]) {
     const commands = [];
@@ -401,7 +401,7 @@ test("opening a new remote environment starts a terminal only with framework:she
 
 test("without framework:shell a viewer opens in a space that starts with the viewer, never a shell", async () => {
   const vm = require("node:vm");
-  const sources = ["lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+  const sources = ["redactor.js", "remote-redactor.js", "lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
   for (const machine of [undefined, "box"]) {
     const commands = [];
@@ -571,7 +571,7 @@ test("layout: Fyso themes and toast mod exist, the sidebar keeps its id for layo
   for (const name of icons) assert.ok(fs.existsSync(path.join(root, "mods", "fyso", "icons", `${name}.svg`)), `icon ${name}`);
 });
 
-test("installer merges the layout keys without replacing an existing binding", () => {
+test("installer keeps existing keys and packages the prebuilt remote redactor for both mods", async () => {
   const { execFileSync } = require("node:child_process");
   const os = require("node:os");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-home-"));
@@ -591,6 +591,12 @@ test("installer merges the layout keys without replacing an existing binding", (
     for (const file of ["themes/fyso-dark.json", "themes/fyso-light.json", "layouts/fyso.json", "mods/fyso/icons/home.svg",
       "mods/fyso/ui.js", "mods/fyso/mascot.js", "mods/fyso-toast/main.js", "mods/fyso/LICENSES/lucide.txt"]) {
       assert.ok(fs.existsSync(path.join(home, file)), file);
+    }
+    const { REDACTOR } = await import(pathToFileURL(path.join(modDir, "remote-redactor.js")).href);
+    for (const folder of ["mods/fyso", "mods/fyso-github-project/shared"]) {
+      assert.equal(fs.readFileSync(path.join(home, folder, "remote-redactor.js"), "utf8"),
+        `export const REDACTOR = ${JSON.stringify(REDACTOR)};\n`);
+      assert.ok(fs.existsSync(path.join(home, folder, "redactor.js")));
     }
     const before = fs.readFileSync(path.join(home, "keys.json"), "utf8");
     run();
