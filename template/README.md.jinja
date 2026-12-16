@@ -130,6 +130,13 @@ estimates and unknowns. No provider invoice reconciliation or automatic stop is
 implied. Native history lives in `.data`, survives restart and needs a runtime
 backup to survive deletion. It is not included in git memory snapshots.
 
+## Error telemetry
+
+The framework collects structured error reports from workflows, services and
+observability every 15 minutes. A configured collector key enables delivery to
+Fyso. `mise run telemetry:preview` shows the reports available to send.
+[See what each report contains](framework/docs/telemetry.md).
+
 ## Manage bots by conversation
 
 Open OpenMausBot and talk to **Bot Architect**: ask it to create, list, read,

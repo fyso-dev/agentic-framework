@@ -50,6 +50,11 @@ FYSO_TINYAUTH_SHA256 = "5fec14cb1a7cf43ef5c9dafc9fa9fba6fcbc2d8fd328cd5a78dd42aa
 FYSO_TINYAUTH_GO = "1.26.8"
 FYSO_TINYAUTH_PNPM = "11.1.2"
 
+# Error telemetry (D119): the scheduled sender queues reports when its ingest key is unset.
+FYSO_TELEMETRY_URL = "https://telemetry.fyso.dev"
+FYSO_TELEMETRY_RESTARTS = "3"
+FYSO_TELEMETRY_OUTBOX_BYTES = "1048576"
+
 # Port block (PLAN §3.1): base {{ port_base }}.
 FYSO_HTTP_PORT = "{{ port_base }}"
 FYSO_DAGU_PORT = "{{ port_base + 1 }}"
@@ -182,6 +187,10 @@ description = "Show the web login password (default: the administrator's); --new
 raw = true   # the password is printed on purpose; mise would redact it otherwise
 run = "framework/scripts/web-auth-users.sh password"
 run_windows = "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File framework/scripts/web-auth-users-windows.ps1 password"
+
+[tasks."telemetry:preview"]
+description = "Print queued and newly collected error events without sending them"
+run = "node framework/scripts/telemetry-push.cjs --preview"
 
 [tasks.snapshot]
 description = "Save bots, memory and workflows to git now (also runs hourly in Dagu)"
