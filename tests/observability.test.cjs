@@ -307,6 +307,27 @@ test('accounts: per-account totals mix OMB rows and harness rows; an api-account
   } finally {global.fetch=original;fx.cleanup();}
 });
 
+test('accounts: a pooled bot is billed by its account kind, so API spend reaches the monthly budget alert',async()=>{
+  const {collect}=require('../template/framework/scripts/observability.cjs');
+  const fs=require('node:fs'),path=require('node:path');
+  const fx=poolFixture('fyso-observation-pool-billing-',`accounts:
+  - {id: work-claude, engine: claude, kind: subscription, priority: 1, credential: login}
+  - {id: api-claude, engine: claude, kind: api, priority: 2, credential: {secret: ANTHROPIC_KEY}, cap: {monthlyUsd: 10}}
+`,null);
+  fx.instances({'work-claude':'claude-sub','api-claude':'claude-key'});
+  fs.writeFileSync(path.join(fx.root,'project/observability.json'),JSON.stringify({monthlyApiUsd:2}));
+  const turn=(turnId,instanceId,costUsd)=>({at:'2026-11-06T00:10:00Z',botId:'b',botName:'A',threadId:'t',turnId,model:'claude-sonnet',instanceId,input:100,output:10,costUsd,costSource:'reported'});
+  fx.ledger([turn('1','claude-sub',0.5),turn('2','claude-key',3)]);
+  const original=global.fetch; global.fetch=poolFetch();
+  try {
+    const r=await collect(fx.env,new Date('2026-11-06T01:00:00Z'));
+    assert.equal(r.usage.byAccount['work-claude'].subscriptionEquivalentUsd,0.5);
+    assert.equal(r.usage.byAccount['api-claude'].apiReportedUsd,3);
+    assert.equal(r.usage.totals.unclassifiedUsd,null);
+    assert.deepEqual(r.alerts.filter(a=>a.kind==='budget'),[{kind:'budget',value:3,limit:2}]);
+  } finally {global.fetch=original;fx.cleanup();}
+});
+
 test('accounts: no state file gives unknown status; no accounts.yaml leaves output without accounts',async()=>{
   const {collect}=require('../template/framework/scripts/observability.cjs');
   const withFile=poolFixture('fyso-observation-pool-nostate-',poolYaml,null), without=poolFixture('fyso-observation-pool-none-',null,{checkedAt:'2026-11-06T00:55:00.000Z',usage:{x:{}},order:{claude:['x'],codex:[]},alerts:[]});

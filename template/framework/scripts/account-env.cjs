@@ -114,6 +114,13 @@ function forget(dataDir, id) {
   return true;
 }
 
+/** Ids of the accounts that have a secret directory on disk. */
+function secretAccounts(dataDir) {
+  let ids = [];
+  try { ids = fs.readdirSync(path.join(dataDir, 'accounts')); } catch { /* no pool yet */ }
+  return ids.filter(id => fs.existsSync(path.join(accountDir(dataDir, id), SECRET_MARK)));
+}
+
 /** The engine executable on PATH (not resolved through links, so a mise shim stays a shim), or null. */
 function findCli(command, env = process.env) {
   for (const dir of String(env.PATH || '').split(path.delimiter)) {
@@ -127,4 +134,4 @@ function findCli(command, env = process.env) {
   return null;
 }
 
-module.exports = {materialize, forget, accountDir, findCli, isDefault};
+module.exports = {materialize, forget, secretAccounts, accountDir, findCli, isDefault};

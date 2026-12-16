@@ -17,7 +17,7 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
 const pool_ = require('./accounts.cjs');
-const {materialize, forget, accountDir, findCli, isDefault} = require('./account-env.cjs');
+const {materialize, forget, secretAccounts, accountDir, findCli, isDefault} = require('./account-env.cjs');
 
 const ENGINES = ['claude', 'codex'];
 const DRIVER_ENGINE = {claudeAgent: 'claude', codex: 'codex'};
@@ -303,6 +303,32 @@ function signedOutInstances(state, accounts, pool, instances) {
   }
 }
 
+const IDLE = ['accounts: no changes', 'accounts: order unchanged', 'no project/accounts.yaml: nothing to sync'];
+
+/**
+ * Remove the credentials of withdrawn accounts that have no instance: workflow steps write them too, and
+ * Codex API accounts never get one. Local only, so it needs neither OpenMausBot nor the person's first sync.
+ * Skipped on load errors, like the instance removal. An account with an instance is left to syncOnce.
+ */
+function pruneSecrets({root, dataDir, secrets}) {
+  const map = readJson(mapFile(dataDir));
+  const ids = secretAccounts(dataDir).filter(id => !map[id]);
+  if (!ids.length) return [];
+  const {accounts, errors} = loadPool(root, secrets);
+  if (errors.length) return [];
+  return ids.filter(id => !accounts.some(a => a.id === id) && forget(dataDir, id))
+    .map(id => `removed the credential of ${id} (account withdrawn)`);
+}
+
+/** `run` after pruneSecrets, reporting what was removed. */
+async function withPrune(o, run) {
+  const removed = pruneSecrets(o);
+  const out = await run(o);
+  if (!removed.length) return out;
+  const {noop, ...rest} = out;
+  return {...rest, lines: [...removed, ...out.lines.filter(l => !IDLE.includes(l))]};
+}
+
 /**
  * Plan or apply the pool against OpenMausBot.
  *
@@ -316,6 +342,10 @@ function signedOutInstances(state, accounts, pool, instances) {
  *   and errors carry ids, names and HTTP statuses only, never a credential.
  */
 async function sync(o) {
+  return o.mode === 'apply' ? withPrune(o, syncPool) : syncPool(o);
+}
+
+async function syncPool(o) {
   if (!poolKind(o.root, o.dataDir)) return {noop: true, lines: ['no project/accounts.yaml: nothing to sync'], notes: [], errors: [], pending: []};
   if (o.mode !== 'apply') return syncOnce(o);
   if (o.authorize) authorize(o.dataDir);
@@ -440,15 +470,20 @@ const pendingFile = dataDir => path.join(dataDir, 'accounts', 'pending.json');  
 
 /**
  * One tick of the cap watcher: read the usage, and apply the routing only when the eligible order
- * differs from the one in the previous state.json, an earlier apply left something pending, the live
- * bots differ from the routing (a hand edit, a Biz resync) or a withdrawn instance is left. A state
+ * differs from the one in the previous state.json, an earlier apply left something pending, an account
+ * has no instance yet, the live bots differ from the routing (a hand edit, a Biz resync) or a withdrawn
+ * instance is left. Withdrawn accounts without an instance lose their credential on every tick. A state
  * built without usage data (`stale`) never applies and never replaces the last good state. Nothing
  * happens until a person ran `accounts:sync` once.
  *
  * @param {{root: string, dataDir: string, port: number|string, secrets?: object, cli?: object, now?: Date}} o
  * @returns {Promise<{lines: string[], notes: string[], errors: string[], pending: string[], noop?: true}>}
  */
-async function watch({root, dataDir, port, secrets, cli, now = new Date()}) {
+async function watch(o) {
+  return withPrune(o, watchPool);
+}
+
+async function watchPool({root, dataDir, port, secrets, cli, now = new Date()}) {
   if (!poolKind(root, dataDir)) return {noop: true, lines: [], notes: [], errors: [], pending: []};
   if (!isAuthorized(dataDir)) return {lines: [ENABLE], notes: [], errors: [], pending: [], unauthorized: true};
   const unchanged = {lines: ['accounts: order unchanged'], notes: [], errors: [], pending: []};
@@ -468,8 +503,9 @@ async function watch({root, dataDir, port, secrets, cli, now = new Date()}) {
   signedOutInstances(state, accounts, rec.pool, instances);
   const changed = !isObj(previous) || !same(previous, state.order);
   pool_.writeState(dataDir, state);
-  let drift = false;
-  if (!changed && !retry) {
+  // An instance still to create (busy or failed on a person-run sync, which leaves no pending marker).
+  let drift = rec.create.length > 0;
+  if (!changed && !retry && !drift) {
     try {
       const bots = (await omb.get('/api/bots?messages=0')).bots || [];
       drift = routing(bots, accounts, state, rec.pool).changes.length > 0 || (rec.withdrawn.length > 0 && !loadErrors.length);

@@ -188,8 +188,8 @@ test('materialize never puts a secret in its error; forget removes only secret d
 
 // ---- sync against a fake OpenMausBot ----
 
-function fakeOmb({bots, busy = new Set(), plan = {providers: []}}) {
-  const ctl = {down: false, instancesBudget: Infinity};
+function fakeOmb({bots, busy = new Set(), plan = {providers: []}, busyCreate = 0}) {
+  const ctl = {down: false, instancesBudget: Infinity, busyCreate};
   const instances = [
     {instanceId: 'claude', displayName: 'Claude', driverKind: 'claudeAgent'},
     {instanceId: 'codex', displayName: 'Codex', driverKind: 'codex'},
@@ -208,6 +208,7 @@ function fakeOmb({bots, busy = new Set(), plan = {providers: []}}) {
       if (req.method === 'GET' && url.pathname === '/api/instances') return ctl.instancesBudget-- <= 0 ? json(503, {error: 'blip'}) : json(200, {instances});
       if (req.method === 'GET' && url.pathname === '/api/bots') return json(200, {bots});
       if (req.method === 'GET' && url.pathname === '/api/plan-usage') { if (ctl.down) return json(503, {error: 'down'}); return json(200, plan); }
+      if (req.method === 'POST' && ctl.busyCreate > 0) { ctl.busyCreate--; return json(409, {error: 'busy'}); }
       if (req.method === 'POST' && url.pathname === '/api/instances/claude-accounts') {
         const id = `claude-${++n}`;
         instances.push({instanceId: id, displayName: data.displayName, driverKind: 'claudeAgent', configDir: data.configDir});
@@ -729,6 +730,61 @@ test('sync on stale usage keeps existing primaries and the last good state.json'
     assert.deepEqual(out.errors, []);
     assert.deepEqual(bots[0].modelSelection, {instanceId: 'claude', model: 'm'}, 'stale data never moves a bot back');
     assert.equal(fs.readFileSync(stateFile, 'utf8'), good);
+  } finally { omb.srv.close(); }
+});
+
+test('watch retries an instance that was busy to create on a person-run sync, with the order unchanged', async () => {
+  const omb = fakeOmb({bots: [], busyCreate: 1});
+  const port = await omb.listen();
+  const root = projectRoot(LOGIN_ONLY), dataDir = path.join(root, '.data');
+  const opts = WOPTS(root, dataDir, port);
+  try {
+    const first = await sync({...opts, mode: 'apply', now: new Date(T0)});
+    assert.deepEqual(first.pending, ['claude-main']);
+    assert.equal(fs.existsSync(path.join(dataDir, 'accounts', 'pending.json')), false);
+    const out = await watch({...opts, now: new Date(T0 + 6 * MIN)});
+    assert.ok(out.lines.some(l => /created instance acct-claude-main/.test(l)), out.lines.join('\n'));
+  } finally { omb.srv.close(); }
+});
+
+// A workflow step materializes a secret account without OpenMausBot ever having an instance for it.
+const CODEX_KEY = `version: 1
+accounts:
+  - {id: codex-api, engine: codex, kind: api, priority: 10, cap: {monthlyUsd: 5}, credential: {secret: OPENAI_KEY}}
+`;
+const KEYS = {get: () => 'sk-openai', names: () => ['OPENAI_KEY']};
+const materializedKey = () => {
+  const root = projectRoot(CODEX_KEY), dataDir = path.join(root, '.data');
+  const dir = materialize(acct('codex-api', 'codex', 10, {kind: 'api', credential: {type: 'secret', name: 'OPENAI_KEY'}}), {dataDir, secrets: KEYS}).dir;
+  return {root, dataDir, dir};
+};
+
+test('a withdrawn workflow-only account loses its credential: removed from the file, or the file removed', async () => {
+  for (const withdraw of [root => fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), 'version: 1\naccounts: []\n'),
+    root => fs.rmSync(path.join(root, 'project', 'accounts.yaml'))]) {
+    const {root, dataDir, dir} = materializedKey();
+    await watch({root, dataDir, port: 1, secrets: KEYS});
+    assert.ok(fs.existsSync(path.join(dir, 'auth.json')), 'a declared account keeps its credential');
+    withdraw(root);
+    const out = await watch({root, dataDir, port: 1, secrets: KEYS});
+    assert.equal(fs.existsSync(dir), false);
+    assert.ok(out.lines.some(l => /codex-api/.test(l)), out.lines.join('\n'));
+  }
+});
+
+test('a frozen Biz account loses its credential on an apply; load errors keep it', async () => {
+  const root = projectRoot('version: 1\naccounts: []\n'), dataDir = path.join(root, '.data');
+  const value = JSON.stringify({id: 'org-cx', engine: 'codex', kind: 'api', priority: 1, cap: {monthlyUsd: 5}, credential: 'sk-biz'});
+  const live = {get: () => value, names: () => ['ACCOUNT_SHARED_CX']}, frozen = {get: () => undefined, names: () => []};
+  const biz = {...acct('org-cx', 'codex', 100), kind: 'api', origin: 'biz', credential: {type: 'secret', name: 'ACCOUNT_SHARED_CX'}};
+  const dir = materialize(biz, {dataDir, secrets: live}).dir;
+  const omb = fakeOmb({bots: []});
+  const port = await omb.listen();
+  try {
+    await sync({root, dataDir, port, secrets: {get: () => 'not json', names: live.names}, mode: 'apply'});
+    assert.ok(fs.existsSync(dir), 'an unreadable account is not a withdrawn one');
+    await sync({root, dataDir, port, secrets: frozen, mode: 'apply'});
+    assert.equal(fs.existsSync(dir), false);
   } finally { omb.srv.close(); }
 });
 
