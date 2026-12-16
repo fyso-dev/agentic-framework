@@ -93,9 +93,29 @@ publish() {
   return 1
 }
 
+# complete <tag> <file>...: the draft of <tag> is found, as publish will look it up, and has every
+# file fully uploaded. Checked before anything is deleted (#275).
+complete() {
+  local next=$1-next out f
+  shift
+  if ! out=$(gh release view "$next" --json isDraft,assets --jq '.isDraft, (.assets[] | select(.state == "uploaded") | .name)'); then
+    echo "cannot read the draft $next: nothing was deleted" >&2
+    return 1
+  fi
+  case $out in true | true$'\n'*) ;; *) echo "$next is not a draft: nothing was deleted" >&2; return 1 ;; esac
+  for f in "$@"; do
+    case $out$'\n' in
+      *$'\n'"$(basename "$f")"$'\n'*) ;;
+      *) echo "the draft $next lacks $(basename "$f"): nothing was deleted" >&2; return 1 ;;
+    esac
+  done
+}
+
 # replace <tag> <gh release edit arguments>: swap the published release for the staged draft.
+# The draft must hold every file in the array `expected`.
 replace() {
   local t=$1 out
+  complete "$t" "${expected[@]}" || return 1
   gh release delete "$t" --cleanup-tag --yes 2>/dev/null || true
   # Go on only when GitHub says there is no published release: a tag deleted under one would
   # unpublish it, and the draft could not take its name.
@@ -114,6 +134,7 @@ replace() {
 if [ "$canary" = 1 ]; then
   # Never the repository's latest release, and no permanent copy (winget installs stable only).
   stage "$tag" --prerelease --latest=false --title "$title" --notes-file "$notes" "${files[@]}"
+  expected=("${files[@]}")
   replace "$tag" --prerelease --latest=false
   exit 0
 fi
@@ -123,7 +144,9 @@ stage "$tag" --latest=false --title "$title" --notes-file "$notes" "${files[@]}"
 # MIGRATION MIRROR (D115): the same files at the old address, so installs still reading it update.
 { echo "Moved: this release only keeps older installs updating. The newest build is [$tag](https://github.com/$GH_REPO/releases/tag/$tag)."; echo; cat "$notes"; } > "$notes.legacy"
 stage "$legacy" --prerelease --title "$title" --notes-file "$notes.legacy" "${files[@]}"
+expected=("${files[@]}" "$dist/install.ps1")
 replace "$tag" --latest=false
+expected=("${files[@]}")
 replace "$legacy" --prerelease
 # The permanent copy: created once per version and never replaced (a re-run of the same build
 # leaves it as it is). Not marked latest: the repository's latest release is the framework's.

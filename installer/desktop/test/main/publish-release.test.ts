@@ -55,7 +55,8 @@ function setup(t: TestContext, canary: boolean) {
     const state = JSON.parse(readFileSync(stateFile, "utf8")) as State;
     return { status: result.status, stderr: result.stderr, state };
   };
-  return { run, before };
+  const seed = (state: State) => writeFileSync(stateFile, JSON.stringify(state));
+  return { run, before, seed };
 }
 
 const published = (state: State) => state.releases.filter((r) => !r.draft).sort((a, b) => a.tag.localeCompare(b.tag));
@@ -109,6 +110,35 @@ test("canary: an old release that cannot be deleted keeps its tag", { skip }, (t
   const { run, before } = setup(t, true);
   const failed = run("delete desktop-canary");
   assert.notEqual(failed.status, 0);
+  assert.deepEqual(published(failed.state), before.releases);
+  assert.deepEqual(failed.state.tags, before.tags);
+});
+
+// What the old script left behind: the rolling release as a draft, with no assets and no git tag.
+test("canary: a stuck draft without a tag is replaced with no manual cleanup", { skip }, (t) => {
+  const { run, seed } = setup(t, true);
+  seed({ releases: [{ tag: "desktop-canary", draft: true, prerelease: true, target: OLD, assets: [] }], tags: {} });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assertReplaced(result.state, ["desktop-canary"]);
+});
+
+for (const [problem, fail] of [["is not found", "lose"], ["is incomplete", "truncate"]] as const) {
+  test(`canary: a draft that ${problem} deletes nothing`, { skip }, (t) => {
+    const { run, before } = setup(t, true);
+    const failed = run(`${fail} desktop-canary-next`);
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /nothing was deleted/);
+    assert.deepEqual(published(failed.state), before.releases);
+    assert.deepEqual(failed.state.tags, before.tags);
+  });
+}
+
+test("stable: an incomplete draft of desktop-latest deletes nothing", { skip }, (t) => {
+  const { run, before } = setup(t, false);
+  const failed = run("truncate desktop-latest-next");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /nothing was deleted/);
   assert.deepEqual(published(failed.state), before.releases);
   assert.deepEqual(failed.state.tags, before.tags);
 });
