@@ -3,6 +3,7 @@
 //   node framework/scripts/telemetry-push.cjs            collect, sanitize, queue in the outbox, send
 //   node framework/scripts/telemetry-push.cjs --preview  print the events the next send would contain; no
 //                                                       collector request and no delivery-state update
+// FYSO_TELEMETRY=off (or 0, false, no) turns both off: nothing is read, written, sent or printed.
 // Sources: failed Dagu runs since .data/telemetry/cursor, failed or restarting process-compose processes,
 // and the reduced observability summary (totals, alerts, warnings, invalidRows; never traces or runs).
 // Events follow the collector's v1 contract (fyso-dev/telemetry-collector src/schema.ts), whose unknown
@@ -60,6 +61,20 @@ const RULES = [
   [/\/root(?=[\/\s"'`:]|$)/g, '<home>'],
 ];
 
+const optedOut = env => /^(off|0|false|no)$/i.test(String(env.FYSO_TELEMETRY ?? '').trim());
+
+/**
+ * Matches the project slug in names, in any case and with -, _ or a space between its words. Slugs of
+ * four or more characters also match inside a word; shorter ones only as a whole word.
+ */
+function projectPattern(env) {
+  const slug = String(env.FYSO_PROJECT || '');
+  const words = slug.split(/[-_\s]+/).filter(Boolean);
+  if (!words.length) return null;
+  const body = words.map(escape).join('[-_\\s]+');
+  return new RegExp(slug.length >= 4 ? body : `(?<![A-Za-z0-9])${body}(?![A-Za-z0-9])`, 'gi');
+}
+
 function sanitizer(env = process.env) {
   // Known machine values first, longest first: the project folder, its data, then the home folder.
   const known = [];
@@ -80,12 +95,15 @@ function sanitizer(env = process.env) {
   let user = ''; try { user = env.USER || env.USERNAME || os.userInfo().username; } catch {}
   const host = String(os.hostname() || '').replace(/\.local$/, '');
   for (const word of [user, host]) if (word && word.length >= 4) names.push(word);
+  const project = projectPattern(env);
   return text => {
     // Terminal colors and other ANSI escape sequences carry no information for a report.
     let out = String(text).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
     for (const [value, placeholder] of known) out = out.split(value).join(placeholder);
     out = out.replace(/\$\{FYSO_ROOT\}|\$FYSO_ROOT\b/g, '<project>');
     for (const [pattern, replacement] of RULES) out = out.replace(pattern, replacement);
+    // Before the user and host names: one inside the slug must not leave the rest of it behind.
+    if (project) out = out.replace(project, '<project>');
     for (const word of names) out = out.replace(new RegExp(`(?<![A-Za-z0-9])${escape(word)}(?![A-Za-z0-9])`, 'gi'), '<user>');
     return out;
   };
@@ -387,15 +405,25 @@ function structuredEvent(event, id) {
   return Boolean(exit && Math.max(-1024, Math.min(1024, Number(exit[1]))) === event.exitCode);
 }
 
+/** True when a queued name still carries the project slug (queued before redaction, or renamed since). */
+function namesProject(event, env) {
+  const pattern = projectPattern(env);
+  if (!pattern) return false;
+  // Drop the placeholders first: a slug such as "proj" is part of them.
+  return ['dag', 'step', 'process'].some(key => key in event &&
+    String(event[key]).replace(/_(?:project_)+/g, ' ').search(pattern) !== -1);
+}
+
 /** A batch is publishable only if every event meets the structured policy. */
-function readBatch(p, name, id) {
+function readBatch(p, name, id, env) {
   try {
     const text = zlib.gunzipSync(fs.readFileSync(path.join(p.outbox, name)), {maxOutputLength: LIMITS.batchBytes}).toString('utf8');
     const lines = text.trimEnd().split('\n');
     if (lines.length > LIMITS.lines) return null;
     const events = lines.map(line => JSON.parse(line));
     // The producer writes canonical JSON. Exact equality rejects ambiguous duplicate keys.
-    return events.every((event, i) => structuredEvent(event, id) && JSON.stringify(event) === lines[i]) ? lines : null;
+    return events.every((event, i) => structuredEvent(event, id) && !namesProject(event, env) &&
+      JSON.stringify(event) === lines[i]) ? lines : null;
   } catch { return null; }
 }
 
@@ -453,7 +481,7 @@ async function send(p, id, env) {
   const result = {sent: 0, dropped: 0, kept: 0, status: 'idle'};
   const pending = batches(p);
   for (const [i, name] of pending.entries()) {
-    const lines = readBatch(p, name, id);
+    const lines = readBatch(p, name, id, env);
     if (!lines) continue;
     const file = path.join(p.outbox, name);
     if (!key) { result.status = 'no_key'; result.kept = pending.length - i; break; }
@@ -504,14 +532,16 @@ async function collect(env = process.env, now = Date.now()) {
 
 /** The lines the next send would contain: queued batches, then the new events. */
 async function preview(env = process.env, now = Date.now()) {
+  if (optedOut(env)) return [];
   const {p, id, events} = await collect(env, now);
-  const queued = batches(p).flatMap(name => readBatch(p, name, id) ?? []);
+  const queued = batches(p).flatMap(name => readBatch(p, name, id, env) ?? []);
   return [...queued, ...events.map(e => JSON.stringify(e))];
 }
 
 async function push(env = process.env, now = Date.now()) {
+  if (optedOut(env)) return {events: 0, batches: 0, quarantined: 0, sent: 0, dropped: 0, kept: 0, status: 'disabled'};
   const c = await collect(env, now);
-  const incompatible = batches(c.p).filter(name => !readBatch(c.p, name, c.id));
+  const incompatible = batches(c.p).filter(name => !readBatch(c.p, name, c.id, env));
   for (const name of incompatible) quarantine(c.p, name);
   const queued = queue(c.p, c.events.map(e => JSON.stringify(e)), now, c.conf.outboxBytes);
   c.commit();
@@ -522,14 +552,15 @@ async function push(env = process.env, now = Date.now()) {
   return report;
 }
 
-module.exports = {sanitizer, sanitizeEvent, collect, preview, push, send, queue, enforceCap, chunk, paths, DEFAULTS, LIMITS};
+module.exports = {optedOut, sanitizer, sanitizeEvent, collect, preview, push, send, queue, enforceCap, chunk, paths, DEFAULTS, LIMITS};
 
 if (require.main === module) {
   (async () => {
     if (process.argv.includes('--preview')) {
       const lines = await preview();
       if (lines.length) process.stdout.write(lines.join('\n') + '\n');
-      process.stderr.write(`telemetry preview: ${lines.length} event(s), nothing sent\n`);
+      process.stderr.write(optedOut(process.env) ? 'telemetry is off (FYSO_TELEMETRY): nothing collected or sent\n'
+        : `telemetry preview: ${lines.length} event(s), nothing sent\n`);
       return;
     }
     const report = await push();

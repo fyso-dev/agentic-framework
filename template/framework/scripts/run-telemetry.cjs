@@ -1,6 +1,7 @@
 // Dagu provides the local service context. Resolve only the sender's project settings.
 const {execFileSync, spawnSync} = require('node:child_process');
 const path = require('node:path');
+const {optedOut} = require('./telemetry-push.cjs');
 
 const RUNTIME_KEYS = [
   'HOME', 'USER', 'USERNAME', 'USERPROFILE', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot',
@@ -17,6 +18,8 @@ function pick(env, keys) {
 }
 
 function runScheduled(env = process.env, read = execFileSync, launch = spawnSync) {
+  // FYSO_TELEMETRY opts out from either place; neither can turn it back on for the other.
+  if (optedOut(env)) return 0;
   let config;
   try {
     // Keep mise's decrypted output and any error details out of Dagu logs and outputs.
@@ -27,6 +30,7 @@ function runScheduled(env = process.env, read = execFileSync, launch = spawnSync
   } catch {
     throw Error('Unable to load project telemetry settings through mise. Check project setup and run Doctor.');
   }
+  if (optedOut(config)) return 0;
   const result = launch(process.execPath, [path.join(__dirname, 'telemetry-push.cjs')], {
     env: {...pick(env, RUNTIME_KEYS), ...pick(config, CONFIG_KEYS)}, stdio: 'inherit', windowsHide: true,
   });

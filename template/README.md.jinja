@@ -134,7 +134,9 @@ backup to survive deletion. It is not included in git memory snapshots.
 
 The framework collects structured error reports from workflows, services and
 observability every 15 minutes. A configured collector key enables delivery to
-Fyso. `mise run telemetry:preview` shows the reports available to send.
+Fyso. `mise run telemetry:preview` shows the reports available to send. To turn
+telemetry off, set `FYSO_TELEMETRY = "off"` under `[env]` in `mise.toml` or
+`mise.local.toml`.
 [See what each report contains](framework/docs/telemetry.md).
 
 ## Manage bots by conversation
