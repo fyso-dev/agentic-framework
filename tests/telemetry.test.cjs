@@ -8,7 +8,7 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const http = require('node:http');
 const zlib = require('node:zlib');
-const {execFile} = require('node:child_process');
+const {execFile, execFileSync} = require('node:child_process');
 const run = (args, options) => new Promise((resolve, reject) =>
   execFile(process.execPath, args, options, (error, stdout) => (error ? reject(error) : resolve(stdout))));
 
@@ -616,6 +616,25 @@ test('the scheduled launcher honours the opt-out from the environment and from m
   }
 });
 
+test('run-dagu.sh hands an exported opt-out to the scheduled launcher', {skip: process.platform === 'win32'}, t => {
+  const {runScheduled} = require(path.join(repo, 'template/framework/scripts/run-telemetry.cjs'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-telemetry-dagu-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  // Dagu is replaced by a probe that prints the environment run-dagu.sh started it with.
+  fs.writeFileSync(path.join(dir, 'dagu'), `#!/bin/sh\nexec "${process.execPath}" -e 'process.stdout.write(JSON.stringify(process.env))'\n`, {mode: 0o755});
+  const required = Object.fromEntries(['ADMIN_USER', 'ADMIN_PASSWORD', 'DAGU_PORT', 'OMB_PORT', 'DAGU_SCHEDULER_PORT',
+    'DAGU_WORKER_HEALTH_PORT', 'DAGU_COORDINATOR_PORT', 'DAGU_COORDINATOR_HEALTH_PORT', 'PROJECT', 'HTTP_PORT']
+    .map(name => [`FYSO_${name}`, 'fixture']));
+  const start = extra => JSON.parse(execFileSync('bash', [path.join(repo, 'template/framework/scripts/run-dagu.sh')], {encoding: 'utf8',
+    env: {...required, OPENMAUSBOT_URL: 'fixture', HOME: dir, PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+      FYSO_DATA: path.join(dir, 'data'), FYSO_ROOT: path.join(repo, 'template'), ...extra}}));
+  const off = start({FYSO_TELEMETRY: 'off'});
+  assert.equal(off.FYSO_TELEMETRY, 'off');
+  assert.ok(off.DAGU_ENV_PASSTHROUGH_PREFIXES.split(',').includes('FYSO_'), 'Dagu passes it on to steps');
+  assert.equal(runScheduled(off, () => assert.fail('mise must not be read'), () => assert.fail('the sender must not start')), 0);
+  assert.equal(Object.hasOwn(start({}), 'FYSO_TELEMETRY'), false);
+});
+
 const nameOf = (slug, value, extra = {}) => telemetry.sanitizeEvent({process: value},
   telemetry.sanitizer({HOME: '/srv/home', FYSO_PROJECT: slug, ...extra})).process;
 
@@ -671,4 +690,38 @@ test('batches queued with the project name are quarantined, not sent', async () 
   const result = await telemetry.push(env(root, {FYSO_PROJECT: 'acme-shop'}));
   assert.equal(result.quarantined, 1);
   assert.equal(result.sent, 1);
+});
+
+test('a slug containing "project" is still found in queued names beside the placeholder', async () => {
+  reset({runs: false, processes: false});
+  const root = project('project-slug-outbox');
+  const [line] = await telemetry.preview(env(root));
+  const {summary, ...common} = JSON.parse(line);
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const failure = dag => JSON.stringify({...common, kind: 'dag_failure', dag, step: 'run', exitCode: 1,
+    message: 'Workflow step exited with code 1'});
+  const leaked = ['acme_project_sync', 'acme-project-sync', '_project__acme_project'];
+  const redacted = ['_project_-deploy', '_project__project_'];
+  fs.mkdirSync(outbox(root), {recursive: true});
+  [...leaked, ...redacted].forEach((dag, i) =>
+    fs.writeFileSync(path.join(outbox(root), `00000000000000${i}-x.jsonl.gz`), zlib.gzipSync(failure(dag) + '\n')));
+  assert.deepEqual(await telemetry.preview(env(root, {FYSO_PROJECT: 'acme-project'})), redacted.map(failure));
+  const result = await telemetry.push(env(root, {FYSO_PROJECT: 'acme-project'}));
+  assert.equal(result.quarantined, leaked.length);
+  assert.equal(result.sent, redacted.length);
+});
+
+test('extension ids do not carry the project slug, in new or queued reports', async () => {
+  reset({runs: false, processes: false});
+  const root = project('extension-slug');
+  fs.writeFileSync(path.join(root, '.copier-answers.ext-acme-shop-crm.yml'), '_commit: v1.0.0\n');
+  const named = env(root, {FYSO_PROJECT: 'acme-shop'});
+  const [line] = await telemetry.preview(named);
+  assert.ok(!line.includes('acme-shop'), line);
+  assert.ok(JSON.parse(line).extensions.some(ext => ext.id === '_project_-crm'), line);
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const queued = {...JSON.parse(line), extensions: [{id: 'acme-shop-crm', version: 'v1.0.0'}]};
+  fs.mkdirSync(outbox(root), {recursive: true});
+  fs.writeFileSync(path.join(outbox(root), '000000000000001-old.jsonl.gz'), zlib.gzipSync(JSON.stringify(queued) + '\n'));
+  assert.equal((await telemetry.push(named)).quarantined, 1);
 });

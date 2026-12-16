@@ -9,10 +9,14 @@ mkdir -p "$FYSO_DATA/dagu"
 claude_env=()
 claude_token=$(claude_token_env)
 [ -z "$claude_token" ] || claude_env+=("$claude_token")
+# An exported telemetry opt-out has to reach the scheduled sender: mise cannot recover it.
+telemetry_env=()
+[ -z "${FYSO_TELEMETRY:-}" ] || telemetry_env+=("FYSO_TELEMETRY=$FYSO_TELEMETRY")
 # Workflow steps and harness.run execute agent code: with FYSO_CONFINE=strict Dagu runs confined (D93, D103). Inside,
 # the age key paths below point at the project's own key.
 confined_exec \
   ${claude_env[@]+"${claude_env[@]}"} \
+  ${telemetry_env[@]+"${telemetry_env[@]}"} \
   DAGU_HOME="$FYSO_DATA/dagu" \
   DAGU_UI_NAVBAR_TITLE="$(node "$FYSO_ROOT/framework/scripts/brand.cjs" title)" \
   DAGU_DAGS_DIR="$FYSO_ROOT/project/workflows" \

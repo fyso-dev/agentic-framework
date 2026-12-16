@@ -211,7 +211,8 @@ async function writeStack(env, {reload = false} = {}) {
     DAGU_AUTH_MODE: 'basic', DAGU_AUTH_BASIC_USERNAME: admin.FYSO_ADMIN_USER, DAGU_AUTH_BASIC_PASSWORD: admin.FYSO_ADMIN_PASSWORD,
     // What a workflow step receives, as run-dagu.sh passes it on Linux and macOS (Bot Architect
     // needs FYSO_ROOT, FYSO_DATA and FYSO_OMB_PORT), plus what any Windows program needs.
-    ...use(['OPENMAUSBOT_URL', 'ALLOW_INSECURE_HTTP']),
+    // FYSO_TELEMETRY: an exported opt-out has to reach the scheduled sender.
+    ...use(['OPENMAUSBOT_URL', 'ALLOW_INSECURE_HTTP', 'FYSO_TELEMETRY']),
     // The key panel actions decrypt the project's settings with (ext-install.yaml, dist-update.yaml), as run-dagu.sh sets it.
     FYSO_COMPOSIO_AGE_KEY_FILE: env.MISE_SOPS_AGE_KEY_FILE || env.SOPS_AGE_KEY_FILE || path.join(env.USERPROFILE || '', '.config', 'mise', 'age.txt'),
     DAGU_ENV_PASSTHROUGH_PREFIXES: ['TMPDIR', 'CLAUDE_CODE_TMPDIR', 'FYSO_', 'OPENMAUSBOT_', 'ALLOW_INSECURE_HTTP', 'MISE_DATA_DIR',

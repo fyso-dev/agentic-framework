@@ -119,6 +119,8 @@ function sanitizeEvent(event, clean) {
   for (const key of ['dag', 'step', 'process']) {
     if (key in result) result[key] = identifier(result[key], clean);
   }
+  // A project's own extension can be named after the project.
+  if (result.extensions) result.extensions = result.extensions.map(ext => ({...ext, id: identifier(ext.id, clean)}));
   return result;
 }
 
@@ -409,9 +411,14 @@ function structuredEvent(event, id) {
 function namesProject(event, env) {
   const pattern = projectPattern(env);
   if (!pattern) return false;
-  // Drop the placeholders first: a slug such as "proj" is part of them.
-  return ['dag', 'step', 'process'].some(key => key in event &&
-    String(event[key]).replace(/_(?:project_)+/g, ' ').search(pattern) !== -1);
+  // Search the value as queued, and ignore only matches that lie inside a placeholder: a slug such as
+  // "proj" is part of it, while "acme-project" can be real text written with _.
+  const names = ['dag', 'step', 'process'].filter(key => key in event).map(key => String(event[key]));
+  return [...names, ...event.extensions.map(ext => ext.id)].some(name => {
+    const placeholders = [...name.matchAll(/_project_/g)].map(match => match.index);
+    return [...name.matchAll(pattern)].some(match => !placeholders.some(start =>
+      match.index >= start && match.index + match[0].length <= start + '_project_'.length));
+  });
 }
 
 /** A batch is publishable only if every event meets the structured policy. */
