@@ -43,6 +43,24 @@ test("project pagination retains stable item/content/field IDs and rejects a stu
   assert.equal(result.items[0].content.id, "content-one");
   assert.equal(result.items[0].fieldValues.nodes[0].field.id, "status-field");
   await assert.rejects(() => collectProject(projectConfig(config), async () => response([item("one", "plan")], "stuck")), { code: "pagination" });
+  const missing = response([item("one", "plan")]);
+  missing.organization.projectV2.items.pageInfo = { hasNextPage: true, endCursor: null };
+  await assert.rejects(() => collectProject(projectConfig(config), async () => missing), { code: "pagination" });
+});
+
+test("project pagination follows every cursor past 100 pages (5,001 items)", async () => {
+  const { collectProject, projectConfig } = await load("github-project.mjs");
+  const total = 5001, size = 50;
+  let requests = 0;
+  const result = await collectProject(projectConfig(config), async (_query, { after }) => {
+    requests += 1;
+    const start = after ? Number(after.slice(1)) : 0, end = Math.min(start + size, total);
+    const nodes = Array.from({ length: end - start }, (_, i) => item(`i${start + i}`, "plan"));
+    return response(nodes, end < total ? `c${end}` : null);
+  });
+  assert.equal(requests, Math.ceil(total / size));
+  assert.equal(result.items.length, total);
+  assert.equal(result.items.at(-1).id, `i${total - 1}`);
 });
 
 test("failed second-page download preserves a private last-good snapshot instead of caching partial data", async () => {
@@ -133,10 +151,14 @@ test("native page renders downloaded columns/cards and a card click opens its na
   assert.ok(cards.length > 0);
   cards[0].events.on_click({}, cx);
   assert.ok(context.page.modal(view, theme, project, { state }));
-  // Use the real dedicated view with its real formatter in a runtime without Intl.
-  const { formatNumber } = await load("lib.js");
+  // Use the real dedicated view with its real formatter, both evaluated inside a runtime without Intl:
+  // a formatter that reaches for Intl throws here instead of silently using Node's.
   Object.assign(context, { View: class {}, checking: () => true, props: () => ({ lang: "es", project }),
-    theme: () => theme, settings: () => ({}), formatNumber, Intl: undefined });
+    theme: () => theme, settings: () => ({}), Intl: undefined });
+  const lib = await Promise.all(["redactor.js", "remote-redactor.js", "lib.js"].map(async (name) =>
+    (await fs.readFile(path.join(modDir, name), "utf8")).replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "")));
+  vm.runInContext(`${lib.join("\n")}\nglobalThis.formatNumber = formatNumber;`, context);
+  assert.equal(vm.runInContext("typeof Intl", context), "undefined");
   const wrapper = (await fs.readFile(path.join(modDir, "../fyso-github-project/main.js"), "utf8"))
     .replace(/^import .*;$/gm, "").replace("export default class GithubProject", "globalThis.DedicatedView = class GithubProject");
   vm.runInContext(wrapper, context);
@@ -144,7 +166,9 @@ test("native page renders downloaded columns/cards and a card click opens its na
   dedicated.init({}, cx);
   dedicated.state = state; dedicated.strings = words;
   assert.ok(dedicated.render());
-
+  dedicated.lang = "es";
+  assert.equal(dedicated.n(12345), "12.345");
+  assert.equal(dedicated.n(1234.5), "1234,5");
 });
 
 test("native board page has complete English/Spanish copy and is wired without a web-page dispatch", async () => {
@@ -170,7 +194,7 @@ test("dedicated board tab is reused after rename and never replaces the Home tab
       if (name === "tab.new") { space.tabs.push({ id: "board", name: args.name }); paneList.push({ mod: args.mod, tab: "board" }); }
     } };
   vm.runInNewContext(`globalThis.methods = {${source.slice(start, end)}}`, scope);
-  const view = { projectSpaces: () => [space], projectSpace: async () => space, t: (key) => key, lang: "es",
+  const view = { projectSpaces: () => [space], paneSpace: async () => space, t: (key) => key, lang: "es",
     routeOf: () => ({ id: "github-project" }), goto(_project, page) { assert.equal(page, "home"); } };
   const cx = { spawn(fn) { pending.push(fn(cx)); }, sleep: async () => {} };
   scope.methods.openGithubProject.call(view, cx, project);

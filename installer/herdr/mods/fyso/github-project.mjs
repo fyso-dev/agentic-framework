@@ -85,7 +85,8 @@ export function requestGraphql(query, variables) {
 export async function collectProject(config, request = requestGraphql, now = () => new Date().toISOString()) {
   const items = new Map(), cursors = new Set();
   let after = null, metadata;
-  for (let page = 0; page < 100; page += 1) {
+  // Follow cursors until hasNextPage is false; a missing or repeated cursor is the only stop.
+  for (;;) {
     const data = await request(query.replace("OWNER(login:", `${config.kind}(login:`), { owner: config.owner, number: config.number, view: config.view, after });
     const project = data?.[config.kind]?.projectV2;
     if (!project?.id || !project.view?.id) throw failure("access");
@@ -103,7 +104,6 @@ export async function collectProject(config, request = requestGraphql, now = () 
     if (!after || cursors.has(after)) throw failure("pagination");
     cursors.add(after);
   }
-  throw failure("pagination");
 }
 
 /** Private, atomic local cache: a failed refresh returns the previous successful snapshot. */
