@@ -1,0 +1,16 @@
+name: fyso-telemetry-push
+# Send sanitized error events to the Fyso telemetry collector (D119, docs/telemetry.md).
+# Owned by the framework; project/workflows/fyso-telemetry-push.yaml links here.
+description: Send sanitized error events (failed workflows, crashed processes, observability alerts) to Fyso
+labels:
+  - fyso=system
+schedule: "*/15 * * * *"
+max_active_runs: 1
+# Dagu provides the project key path so the launcher can resolve the sender settings.
+env:
+  - MISE_SOPS_AGE_KEY_FILE: ${FYSO_COMPOSIO_AGE_KEY_FILE}
+working_dir: ${FYSO_ROOT}
+steps:
+  - id: push
+    run: node framework/scripts/run-telemetry.cjs
+    output: RESULT

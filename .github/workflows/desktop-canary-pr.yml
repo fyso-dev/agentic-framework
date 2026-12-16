@@ -1,0 +1,22 @@
+name: Canary macOS package check
+
+on:
+  pull_request:
+    branches: [canary]
+    paths:
+      - .github/workflows/desktop-canary-pr.yml
+      - .github/workflows/desktop.yml
+      - installer/desktop/**
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    # Without inherited secrets or a release version, the package is signed ad hoc.
+    uses: ./.github/workflows/desktop.yml
+    with:
+      channel: canary
+      ref: ${{ github.event.pull_request.head.sha }}
+      macos_only: true

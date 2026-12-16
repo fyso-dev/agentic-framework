@@ -35,7 +35,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/template/framework/panel/node_modules
         run: |
           export PATH="$PWD/template/framework/panel/node_modules/.bin:$PATH"
-          suites=(tests/project-mcp.test.cjs tests/connector-catalog.test.cjs tests/managed-mcp.test.cjs tests/connections.test.cjs tests/run-mcp-env.test.cjs)
+          suites=(tests/project-mcp.test.cjs tests/connector-catalog.test.cjs tests/managed-mcp.test.cjs tests/connections.test.cjs tests/run-mcp-env.test.cjs tests/telemetry.test.cjs)
           for suite in tests/owner-extensions.test.cjs tests/skills.test.cjs; do
             if [ -f "$suite" ]; then suites+=("$suite"); fi
           done

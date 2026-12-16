@@ -21,13 +21,14 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 
 | Topic | Where |
 |---|---|
-| Decisions log (D1–D118; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
+| Decisions log (D1–D119; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
 | Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) · [ADR 0009](adr/0009-panel-harness-terminal.md): panel agents menu and the open terminal decisions T1–T4 (D118, proposed) |
 | Windows test preview by PowerShell (D108) | [Try the Windows preview](../installer/desktop/README.md#try-the-windows-preview) |
 | "Que lo arregle {engine}": the AI engine fixes a failed environment creation (desktop) or a failed Setup step (panel) inside the project and writes a redacted report, published only on click (D109) | [Desktop](../installer/desktop/README.md#let-the-engine-fix-it) · [panel spec](panel-spec.md#2-puesta-a-punto-home-setup-checklist) · [panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109) |
 | Desktop canary channel: "Fyso Canary" next to the stable app, built from any ref (default `canary`) with `FYSO_CHANNEL=canary`, its own name everywhere, data, feed, runtime, template commit and port range; its environments' extensions follow `canary` (`ext:follow`); `canary-sync.yml` merges `main` into `canary` daily, tests and publishes it, and reports conflicts and failures as issues (D114) | [Canary channel](../installer/desktop/README.md#canary-channel) · [following a ref](extensions-contract.md#catalogs) |
 | Panel agents menu with live state and in-panel conversations; harness terminal pending decisions T1–T4 (D118, proposed) | [ADR 0009](adr/0009-panel-harness-terminal.md) · [panel spec](panel-spec.md#agents-in-the-menu-d118) |
 | One authority per environment: the local web login or a managed-access extension (D117) | [web-auth.md](web-auth.md#one-authority-per-environment-d117) · [panel contract](panel-contract.md) |
+| Framework error telemetry (D119): structured workflow, service and observability reports with a bounded local outbox | [Telemetry](../template/framework/docs/telemetry.md) |
 | Prebuilt framework archive (opt-in beta) | [ADR 0006](adr/0006-compiled-framework.md) |
 
 ## Layer 2 — Architecture
@@ -136,6 +137,8 @@ Development workflow: [Bounded delivery](bounded-delivery.md) — critical integ
 Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PLAN.md#11-risks).
 
 ## Layer 5 — Findings and log
+
+- 2026-12-14. **Structured error telemetry (#214).** Reproduced a synthetic prompt leaking from the earlier sender candidate. The revised sender omits raw logs and free-form observability text. Local tests exercise the collector schema, retries and sanitized preview. Live delivery still requires an authorized ingest key.
 
 - 2026-12-12. **[Project MCP connectors](agent-surface.md#project-connectors-in-openmausbot).** Reproduced closed initialization in isolated Codex when the engine dropped the project's mise paths. A registered command and even a passing manual probe can leave agents without tools while OpenMausBot caches a failed startup. The adapter passes explicit paths and requests a fresh check on startup for affected project registrations. Verified both read-only calls through the pinned OpenMausBot gate in an isolated Codex thread on macOS. Native Windows execution remains a CI check.
 
