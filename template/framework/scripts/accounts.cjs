@@ -102,9 +102,9 @@ function load({root, secrets} = {}) {
   if (!isObj(doc)) return {accounts: [], errors: ['project/accounts.yaml must be a mapping']};
   if (doc.accounts != null && !Array.isArray(doc.accounts)) errors.push('accounts must be a list');
   // A store that lists its names (secrets.enc.yaml) rejects a local secret it does not hold, so bots and
-  // workflow steps both skip the account. No store, or one listing nothing (monitoring), does not check.
+  // workflow steps both skip the account. An empty list counts; no store at all (monitoring) does not check.
   let listed = null;
-  try { if (secrets && typeof secrets.names === 'function') { const n = secrets.names(); if (Array.isArray(n) && n.length) listed = new Set(n); } }
+  try { if (secrets && typeof secrets.names === 'function') { const n = secrets.names(); if (Array.isArray(n)) listed = new Set(n); } }
   catch { /* unreadable store: the Biz pass below reports it */ }
 
   for (const raw of Array.isArray(doc.accounts) ? doc.accounts : []) {
@@ -333,7 +333,10 @@ async function readState({env = {}, accounts = [], now = new Date(), get, dataDi
       const id = p && map.accountOf(p.id);
       if (!id || !usage[id]) continue;
       const limited = p.ok === false && typeof p.error === 'string' && /limit/i.test(p.error);
-      usage[id].signedIn = p.ok !== false || limited;
+      // Only a sign-in error signs an account out; a lookup that failed otherwise (timeout, provider error)
+      // leaves usage unknown. OpenMausBot cannot read a secret account's token, so its error proves nothing.
+      const rejected = p.ok === false && !limited && typeof p.error === 'string' && /sign(ed)?[ -]?in/i.test(p.error);
+      usage[id].signedIn = !rejected || accounts.some(a => a.id === id && a.credential?.type === 'secret');
       if (limited) usage[id].held = true;
     }
     for (const r of rows) {
