@@ -72,6 +72,15 @@ test('every core service and the gateway of the Windows stack restarts as it doe
   assert.equal(windows['prepare-caddy'].availability, undefined);
 });
 
+test('Windows hands an exported telemetry opt-out to the scheduled launcher', async t => {
+  const {runScheduled} = require('../template/framework/scripts/run-telemetry.cjs');
+  const stack = await renderStack(t, {FYSO_TELEMETRY: 'off'});
+  const dagu = Object.fromEntries(stack.dagu.environment.map(line => line.split(/=(.*)/s).slice(0, 2)));
+  assert.equal(dagu.FYSO_TELEMETRY, 'off');
+  assert.ok(dagu.DAGU_ENV_PASSTHROUGH_PREFIXES.split(',').includes('FYSO_'), 'Dagu passes it on to steps');
+  assert.equal(runScheduled(dagu, () => assert.fail('mise must not be read'), () => assert.fail('the sender must not start')), 0);
+});
+
 test('Windows routes the optional Composio credential only to OMB', async t => {
   const stack = await renderStack(t, {FYSO_COMPOSIO_API_KEY:'fixture-app-key', COMPOSIO_API_KEY:'ambient'});
   assert.equal(JSON.stringify(stack).includes('ambient'), false);

@@ -1,7 +1,31 @@
 # Error telemetry
 
 The built-in `fyso-telemetry-push` workflow collects structured reports every 15
-minutes. Fyso uses these reports to find framework errors. See [decision D119](https://github.com/fyso-dev/agentic-framework/blob/main/docs/PLAN.md#2-decisions-log).
+minutes. Fyso uses these reports to find framework errors. It is on unless you
+turn it off. See [decision D119](https://github.com/fyso-dev/agentic-framework/blob/main/docs/PLAN.md#2-decisions-log).
+
+## Turning it off
+
+Set `FYSO_TELEMETRY` to `off`, `0`, `false` or `no` (any case), either in the
+environment or in the project's mise configuration:
+
+```toml
+# mise.local.toml (this machine) or mise.toml (the whole project)
+[env]
+FYSO_TELEMETRY = "off"
+```
+
+Keep the quotes: in mise, an unquoted `false` removes the variable, which
+leaves telemetry on.
+
+A value exported in the environment is read when the project stack starts, so
+restart the stack after you set or remove it.
+
+While it is off, the scheduled run and `mise run telemetry:preview` read no
+source, write no file and send nothing, and the preview prints no report.
+Reports queued earlier stay in `.data/telemetry`; delete that folder to discard
+them and the installation ID. After you turn telemetry on again, the next run
+reads recent failed workflows, which can include some from while it was off.
 
 | Report | Fields |
 |---|---|
@@ -14,7 +38,15 @@ and runtime information, CPU count, memory and disk ranges, and a random
 installation ID stored in `.data/telemetry/install-id`. Reports use known fields
 from the workflow and process APIs. The sender omits log tails, error text,
 prompts, replies, memory, traces, account names and conversation identifiers.
-It sanitizes workflow, step and process identifiers before queuing reports.
+It sanitizes workflow, step, process and extension identifiers before queuing
+reports.
+
+The project slug (`FYSO_PROJECT`) is replaced with `_project_` in those names,
+in any case and with `-`, `_` or a space between its words. A slug of four or
+more characters is replaced inside longer words too; a shorter one only as a
+whole word. Queued reports that still carry it are quarantined instead of sent.
+The display name (`FYSO_PROJECT_NAME`) and the slug written without separators
+are not redacted unless they also match the slug.
 
 Run `mise run telemetry:preview` to inspect queued reports and the reports
 currently available from local sources. The preview does not contact the

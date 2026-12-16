@@ -8,7 +8,7 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const http = require('node:http');
 const zlib = require('node:zlib');
-const {execFile} = require('node:child_process');
+const {execFile, execFileSync} = require('node:child_process');
 const run = (args, options) => new Promise((resolve, reject) =>
   execFile(process.execPath, args, options, (error, stdout) => (error ? reject(error) : resolve(stdout))));
 
@@ -82,6 +82,7 @@ function fakeDagu(state) {
     if (url.pathname === `/api/v1/dag-runs/boom/${RUN_ID}`) return send({dagRunDetails: {name: 'boom', dagRunId: RUN_ID, statusLabel: 'failed', nodes: [
       {statusLabel: 'succeeded', step: {id: 'prep', name: 'prep'}},
       {statusLabel: 'failed', error: `exit status 3: ${PROMPT_MARK}`, step: {id: 'fail', name: 'fail'}}]}});
+    if (state.details?.has(url.pathname)) return send({dagRunDetails: {nodes: state.details.get(url.pathname)}});
     if (url.pathname === '/api/v1/dag-runs/agentic/run-agent') return send({dagRunDetails: {name: 'agentic', dagRunId: 'run-agent', statusLabel: 'failed', nodes: [
       {statusLabel: 'failed', error: 'harness exited with exit status 1', step: {id: 'think', name: 'think', executorConfig: {type: 'harness'}}}]}});
     if (url.pathname.startsWith('/api/v1/dag-runs/agentic/run-agent/steps/')) return send({content: `PROMPT-MARK ${SEEDED.email}`});
@@ -156,7 +157,7 @@ function env(root, extra = {}) {
 
 function reset({runs = true, processes = true} = {}) {
   const now = Date.now();
-  state.calls = []; state.requests = []; state.statuses = []; state.rejections = []; state.redactions = 0; state.pageFailure = null;
+  state.calls = []; state.requests = []; state.statuses = []; state.rejections = []; state.redactions = 0; state.pageFailure = null; state.details = null;
   state.runs = runs ? [{dagRunId: RUN_ID, name: 'boom', statusLabel: 'failed', status: 2,
     startedAt: new Date(now - 60000).toISOString(), finishedAt: new Date(now - 30000).toISOString()}] : [];
   state.processes = processes ? [
@@ -572,4 +573,155 @@ test('misconfigured mise cannot put its output into the workflow logs', () => {
   assert.throws(() => runScheduled({}, badConfig, launch), {
     message: 'Unable to load project telemetry settings through mise. Check project setup and run Doctor.',
   });
+});
+
+const OPT_OUT = ['off', 'OFF', 'Off', '0', 'false', 'FALSE', 'no', 'No'];
+
+test('FYSO_TELEMETRY off, 0, false or no reads, writes, sends and previews nothing', async () => {
+  reset();
+  const root = project('opt-out');
+  for (const value of OPT_OUT) {
+    const off = env(root, {FYSO_TELEMETRY: value});
+    assert.equal((await telemetry.push(off)).status, 'disabled', value);
+    assert.deepEqual(await telemetry.preview(off), [], value);
+    assert.equal(await run([script, '--preview'], {env: off, encoding: 'utf8'}), '', value);
+    await run([script], {env: off, encoding: 'utf8'});
+  }
+  assert.deepEqual(state.calls, [], 'no source was read');
+  assert.equal(state.requests.length, 0);
+  assert.ok(!fs.existsSync(path.join(root, '.data/telemetry')), 'nothing was written');
+  // Queued batches stay as they are.
+  await telemetry.push(env(root, {FYSO_TELEMETRY_URL: 'http://127.0.0.1:9'}));
+  const queued = outboxFiles(root);
+  await telemetry.push(env(root, {FYSO_TELEMETRY: 'off'}));
+  assert.deepEqual(await telemetry.preview(env(root, {FYSO_TELEMETRY: 'off'})), []);
+  assert.deepEqual(outboxFiles(root), queued);
+  assert.equal(state.requests.length, 0);
+});
+
+test('other FYSO_TELEMETRY values leave telemetry on', async () => {
+  reset();
+  const root = project('opt-in');
+  for (const value of ['', 'on', '1', 'true']) assert.ok((await telemetry.preview(env(root, {FYSO_TELEMETRY: value}))).length, value);
+});
+
+test('the scheduled launcher honours the opt-out from the environment and from mise', () => {
+  const {runScheduled} = require(path.join(repo, 'template/framework/scripts/run-telemetry.cjs'));
+  const launch = () => assert.fail('the sender must not start');
+  for (const value of OPT_OUT) {
+    assert.equal(runScheduled({FYSO_TELEMETRY: value}, () => assert.fail('mise must not be read'), launch), 0, value);
+    assert.equal(runScheduled({}, () => JSON.stringify({FYSO_TELEMETRY: value}), launch), 0, value);
+    // Either source can turn it off; the other cannot turn it back on.
+    assert.equal(runScheduled({FYSO_TELEMETRY: 'on'}, () => JSON.stringify({FYSO_TELEMETRY: value}), launch), 0, value);
+  }
+});
+
+test('run-dagu.sh hands an exported opt-out to the scheduled launcher', {skip: process.platform === 'win32'}, t => {
+  const {runScheduled} = require(path.join(repo, 'template/framework/scripts/run-telemetry.cjs'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-telemetry-dagu-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  // Dagu is replaced by a probe that prints the environment run-dagu.sh started it with.
+  fs.writeFileSync(path.join(dir, 'dagu'), `#!/bin/sh\nexec "${process.execPath}" -e 'process.stdout.write(JSON.stringify(process.env))'\n`, {mode: 0o755});
+  const required = Object.fromEntries(['ADMIN_USER', 'ADMIN_PASSWORD', 'DAGU_PORT', 'OMB_PORT', 'DAGU_SCHEDULER_PORT',
+    'DAGU_WORKER_HEALTH_PORT', 'DAGU_COORDINATOR_PORT', 'DAGU_COORDINATOR_HEALTH_PORT', 'PROJECT', 'HTTP_PORT']
+    .map(name => [`FYSO_${name}`, 'fixture']));
+  const start = extra => JSON.parse(execFileSync('bash', [path.join(repo, 'template/framework/scripts/run-dagu.sh')], {encoding: 'utf8',
+    env: {...required, OPENMAUSBOT_URL: 'fixture', HOME: dir, PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+      FYSO_DATA: path.join(dir, 'data'), FYSO_ROOT: path.join(repo, 'template'), ...extra}}));
+  const off = start({FYSO_TELEMETRY: 'off'});
+  assert.equal(off.FYSO_TELEMETRY, 'off');
+  assert.ok(off.DAGU_ENV_PASSTHROUGH_PREFIXES.split(',').includes('FYSO_'), 'Dagu passes it on to steps');
+  assert.equal(runScheduled(off, () => assert.fail('mise must not be read'), () => assert.fail('the sender must not start')), 0);
+  assert.equal(Object.hasOwn(start({}), 'FYSO_TELEMETRY'), false);
+});
+
+const nameOf = (slug, value, extra = {}) => telemetry.sanitizeEvent({process: value},
+  telemetry.sanitizer({HOME: '/srv/home', FYSO_PROJECT: slug, ...extra})).process;
+
+test('the project slug is redacted from names, in any case and with - or _', () => {
+  for (const name of ['food-partners', 'food_partners', 'FOOD-PARTNERS', 'Food_Partners']) {
+    assert.equal(nameOf('food-partners', `${name}.sync`), '_project_.sync', name);
+    assert.equal(nameOf('food_partners', `sync${name}job`), 'sync_project_job', name);
+  }
+  assert.equal(nameOf('my-shop', 'Deploy My Shop'), 'Deploy_project_');
+  assert.equal(nameOf('acme', 'deployACMEprod'), 'deploy_project_prod');
+  // Under four characters: whole words only.
+  assert.equal(nameOf('api', 'API-sync'), '_project_-sync');
+  assert.equal(nameOf('api', 'run_api'), 'run__project_');
+  assert.equal(nameOf('api', 'rapid-apiary'), 'rapid-apiary');
+  // A user name inside the slug must not leave the rest of the slug behind.
+  assert.equal(nameOf('fixture-shop', 'fixture-shop', {USER: 'fixture'}), '_project_');
+});
+
+test('workflow, step and process names never carry the project slug', async () => {
+  reset();
+  const root = project('redacted-names');
+  const slug = `telemetry-test-${process.pid}`;
+  const other = slug.replace(/-/g, '_').toUpperCase();
+  const now = Date.now();
+  state.runs = [{dagRunId: 'r1', name: `${slug}-deploy`, statusLabel: 'failed', status: 2,
+    startedAt: new Date(now - 60000).toISOString(), finishedAt: new Date(now - 30000).toISOString()}];
+  state.details = new Map([[`/api/v1/dag-runs/${slug}-deploy/r1`,
+    [{statusLabel: 'failed', error: 'exit status 1', step: {id: `build${other}`}}]]]);
+  state.processes = [{name: `${other}-web`, status: 'Completed', restarts: 0, exit_code: 2, is_running: false}];
+  await telemetry.push(env(root));
+  const sent = state.requests.map(r => zlib.gunzipSync(r.body).toString()).join('');
+  assert.ok(!sent.toLowerCase().replace(/_/g, '-').includes(slug), sent);
+  const events = sent.trim().split('\n').map(line => JSON.parse(line));
+  const dag = events.find(e => e.kind === 'dag_failure');
+  assert.equal(dag.dag, '_project_-deploy'); assert.equal(dag.step, 'build_project_');
+  assert.equal(events.find(e => e.kind === 'process_crash').process, '_project_-web');
+});
+
+test('batches queued with the project name are quarantined, not sent', async () => {
+  reset({runs: false, processes: false});
+  const root = project('unredacted-outbox');
+  const [line] = await telemetry.preview(env(root));
+  const {summary, ...common} = JSON.parse(line);
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const failure = dag => JSON.stringify({...common, kind: 'dag_failure', dag, step: 'run', exitCode: 1,
+    message: 'Workflow step exited with code 1'});
+  fs.mkdirSync(outbox(root), {recursive: true});
+  fs.writeFileSync(path.join(outbox(root), '000000000000001-old.jsonl.gz'), zlib.gzipSync(failure('Acme_Shop-deploy') + '\n'));
+  fs.writeFileSync(path.join(outbox(root), '000000000000002-new.jsonl.gz'), zlib.gzipSync(failure('_project_-deploy') + '\n'));
+  assert.deepEqual(await telemetry.preview(env(root, {FYSO_PROJECT: 'acme-shop'})), [failure('_project_-deploy')]);
+  // "proj" is also part of the placeholder, which must not count as the project name.
+  assert.ok((await telemetry.preview(env(root, {FYSO_PROJECT: 'proj'}))).includes(failure('_project_-deploy')));
+  const result = await telemetry.push(env(root, {FYSO_PROJECT: 'acme-shop'}));
+  assert.equal(result.quarantined, 1);
+  assert.equal(result.sent, 1);
+});
+
+test('a slug containing "project" is still found in queued names beside the placeholder', async () => {
+  reset({runs: false, processes: false});
+  const root = project('project-slug-outbox');
+  const [line] = await telemetry.preview(env(root));
+  const {summary, ...common} = JSON.parse(line);
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const failure = dag => JSON.stringify({...common, kind: 'dag_failure', dag, step: 'run', exitCode: 1,
+    message: 'Workflow step exited with code 1'});
+  const leaked = ['acme_project_sync', 'acme-project-sync', '_project__acme_project'];
+  const redacted = ['_project_-deploy', '_project__project_'];
+  fs.mkdirSync(outbox(root), {recursive: true});
+  [...leaked, ...redacted].forEach((dag, i) =>
+    fs.writeFileSync(path.join(outbox(root), `00000000000000${i}-x.jsonl.gz`), zlib.gzipSync(failure(dag) + '\n')));
+  assert.deepEqual(await telemetry.preview(env(root, {FYSO_PROJECT: 'acme-project'})), redacted.map(failure));
+  const result = await telemetry.push(env(root, {FYSO_PROJECT: 'acme-project'}));
+  assert.equal(result.quarantined, leaked.length);
+  assert.equal(result.sent, redacted.length);
+});
+
+test('extension ids do not carry the project slug, in new or queued reports', async () => {
+  reset({runs: false, processes: false});
+  const root = project('extension-slug');
+  fs.writeFileSync(path.join(root, '.copier-answers.ext-acme-shop-crm.yml'), '_commit: v1.0.0\n');
+  const named = env(root, {FYSO_PROJECT: 'acme-shop'});
+  const [line] = await telemetry.preview(named);
+  assert.ok(!line.includes('acme-shop'), line);
+  assert.ok(JSON.parse(line).extensions.some(ext => ext.id === '_project_-crm'), line);
+  fs.rmSync(path.join(root, '.data/panel/observability.json'));
+  const queued = {...JSON.parse(line), extensions: [{id: 'acme-shop-crm', version: 'v1.0.0'}]};
+  fs.mkdirSync(outbox(root), {recursive: true});
+  fs.writeFileSync(path.join(outbox(root), '000000000000001-old.jsonl.gz'), zlib.gzipSync(JSON.stringify(queued) + '\n'));
+  assert.equal((await telemetry.push(named)).quarantined, 1);
 });
