@@ -71,7 +71,8 @@ name the account (or the secret) and never echo a value:
 - `account <id> credential must be login or {secret: NAME}`
 - `duplicate account id <id>`, `accounts must be a list`
 - `account <id>: secret <NAME> is not in secrets.enc.yaml` (the account is skipped by bots and
-  workflow steps alike; the next account in the order is used)
+  workflow steps alike; the next account in the order is used). An empty secrets file counts:
+  every local secret account is skipped. A run with no secrets store (monitoring) does not check.
 
 Implicit default accounts: each engine gets `<engine>-default` (`claude-default`,
 `codex-default`), a subscription at priority 0 that uses the login already in place.
@@ -102,6 +103,11 @@ in, not held by OMB's own limit takeover, and under its cap:
 - Subscription accounts compare the provider-reported `usedPercent` of each window
   against the cap of that window (`cap.fiveHour`, `cap.weekly`, default 100). An unknown
   percent counts as under the cap.
+- An account is signed out when OMB reports its instance as not signed in, or when its plan usage
+  lookup fails with a sign-in error. Any other failed lookup (timeout, provider error) leaves the
+  account signed in with unknown windows, so an account that was over its cap can be picked again
+  until a lookup succeeds, unless OMB's limit takeover holds it. A sign-in error from plan usage
+  never signs out a secret account: OMB 0.1.141 cannot read its token there.
 - `api` accounts are eligible while the month's cost is below `cap.monthlyUsd`. The month's cost
   is the account's bot turns (OMB's usage ledger) plus its workflow steps (Dagu artifacts
   `accounts/<step>.json`, see "Workflows"), reported amounts first, else list-price estimates.
@@ -120,8 +126,9 @@ After writing `project/accounts.yaml`, check the result with `mise run accounts:
 always available), then run `mise run accounts:sync` yourself once. That run applies the pool
 and records `${FYSO_DATA}/accounts/authorized`. Until it exists, the automatic runs (the hook
 after `bots:apply`, the one `up` runs through `framework/scripts/bots.sh repair`, and the
-watcher) change nothing and print one line:
+watcher) do not touch OMB's instances or bots and print one line:
 `accounts: run 'mise run accounts:sync' once to enable`. `accounts:status` says the same.
+Those runs still remove leftover credentials (see "Leftover credentials").
 Later reorderings by the watcher stay within the declared pool.
 
 ### What a sync does
@@ -149,6 +156,12 @@ watcher) makes OMB follow the pool:
   bots moved off, then its instance, wrapper and credential directory are removed (login
   directories are kept). Nothing is deleted while any bot could not be moved, while the
   file has load errors, or when the secrets file cannot be read.
+- Leftover credentials: workflow steps write a credential folder for a secret account even when it
+  has no instance (Codex API accounts never get one). Every apply and every watcher run removes
+  the folder of a withdrawn account that has no instance, even before the first sync. It asks OMB
+  for its instances first: a folder with an `acct-<id>` instance is left to the removal above,
+  even if `instances.json` is lost. If OMB does not answer, or the file has load errors,
+  everything is kept for a later run.
 - `bots:apply` and `up` re-apply the routing, because replaying the team file resets a
   routed bot to the engine's own instance.
 - When OMB's plan usage cannot be read (stale data), a sync keeps every bot on the account
@@ -174,7 +187,8 @@ runs `accounts-sync.cjs watch` (once the pool is enabled, see above). It always 
 fresh usage, compares the order with the last one saved in `${FYSO_DATA}/accounts/state.json`
 and re-applies the routing when it changed (an account crossed a cap, reset, signed in or
 out, or a Biz account appeared or was withdrawn), when a live bot no longer matches the
-routing (a hand edit in OMB, a Biz resync) or when a withdrawn instance is still there. If
+routing (a hand edit in OMB, a Biz resync), when an account still has no instance (busy or
+failed on an earlier sync) or when a withdrawn instance is still there. If
 usage or OMB is unreachable it never reorders: stale data
 alone changes nothing. Work that could not be done (busy bots, a failed apply) is kept in
 `accounts/pending.json` and retried on every run until clean.
