@@ -763,13 +763,59 @@ test('a withdrawn workflow-only account loses its credential: removed from the f
   for (const withdraw of [root => fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), 'version: 1\naccounts: []\n'),
     root => fs.rmSync(path.join(root, 'project', 'accounts.yaml'))]) {
     const {root, dataDir, dir} = materializedKey();
-    await watch({root, dataDir, port: 1, secrets: KEYS});
-    assert.ok(fs.existsSync(path.join(dir, 'auth.json')), 'a declared account keeps its credential');
-    withdraw(root);
-    const out = await watch({root, dataDir, port: 1, secrets: KEYS});
-    assert.equal(fs.existsSync(dir), false);
-    assert.ok(out.lines.some(l => /codex-api/.test(l)), out.lines.join('\n'));
+    const omb = fakeOmb({bots: []});
+    const port = await omb.listen();
+    try {
+      await watch({root, dataDir, port, secrets: KEYS});
+      assert.ok(fs.existsSync(path.join(dir, 'auth.json')), 'a declared account keeps its credential');
+      withdraw(root);
+      const out = await watch({root, dataDir, port, secrets: KEYS});
+      assert.equal(fs.existsSync(dir), false);
+      assert.ok(out.lines.some(l => /codex-api/.test(l)), out.lines.join('\n'));
+    } finally { omb.srv.close(); }
   }
+});
+
+test('a withdrawn credential is kept while OpenMausBot cannot list its instances', async () => {
+  const {root, dataDir, dir} = materializedKey();
+  fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), 'version: 1\naccounts: []\n');
+  const omb = fakeOmb({bots: []});
+  const port = await omb.listen();
+  try {
+    omb.ctl.instancesBudget = 0;
+    await watch({root, dataDir, port, secrets: KEYS});
+    assert.ok(fs.existsSync(dir), 'no instance list, no proof that there is no instance');
+    omb.ctl.instancesBudget = Infinity;
+    await watch({root, dataDir, port, secrets: KEYS});
+    assert.equal(fs.existsSync(dir), false);
+  } finally { omb.srv.close(); }
+});
+
+test('a lost instances.json does not delete the credential of a live instance whose bot is busy', async () => {
+  const bots = [bot('Helper', 'claude', 'm')], busy = new Set();
+  const omb = fakeOmb({bots, busy});
+  const port = await omb.listen();
+  const root = projectRoot(`version: 1
+accounts:
+  - {id: claude-default, engine: claude, kind: subscription, priority: 50, credential: login}
+  - {id: claude-team, engine: claude, kind: subscription, priority: 20, credential: {secret: TEAM_TOKEN}}
+`);
+  const dataDir = path.join(root, '.data'), dir = path.join(dataDir, 'accounts', 'claude-team');
+  const opts = {root, dataDir, port, secrets: SECRETS, cli: {claude: '/usr/bin/true'}, mode: 'apply'};
+  try {
+    await sync(opts);
+    assert.equal(bots[0].modelSelection.instanceId, 'claude-1');
+    fs.rmSync(path.join(dataDir, 'accounts', 'instances.json'));
+    fs.writeFileSync(path.join(root, 'project', 'accounts.yaml'), 'version: 1\naccounts: []\n');
+    busy.add('b-helper');
+    const out = await sync(opts);
+    assert.deepEqual(out.pending, ['Helper']);
+    assert.ok(fs.existsSync(path.join(dir, 'bin', 'claude')), 'the instance still runs through this wrapper');
+    assert.ok(fs.existsSync(path.join(dir, 'credential')));
+    busy.clear();
+    await sync(opts);
+    assert.equal(fs.existsSync(dir), false);
+  } finally { omb.srv.close(); }
 });
 
 test('a frozen Biz account loses its credential on an apply; load errors keep it', async () => {

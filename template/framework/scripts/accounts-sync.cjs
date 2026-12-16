@@ -307,22 +307,29 @@ const IDLE = ['accounts: no changes', 'accounts: order unchanged', 'no project/a
 
 /**
  * Remove the credentials of withdrawn accounts that have no instance: workflow steps write them too, and
- * Codex API accounts never get one. Local only, so it needs neither OpenMausBot nor the person's first sync.
+ * Codex API accounts never get one. It does not wait for the person's first sync, but it needs
+ * OpenMausBot's instance list: a lost instances.json does not prove there is no instance (reconcile finds
+ * it by its `acct-<id>` name), so without an answer everything is kept for a later run.
  * Skipped on load errors, like the instance removal. An account with an instance is left to syncOnce.
  */
-function pruneSecrets({root, dataDir, secrets}) {
-  const map = readJson(mapFile(dataDir));
-  const ids = secretAccounts(dataDir).filter(id => !map[id]);
-  if (!ids.length) return [];
+async function pruneSecrets({root, dataDir, port, secrets}) {
+  const onDisk = secretAccounts(dataDir);
+  if (!onDisk.length) return [];
   const {accounts, errors} = loadPool(root, secrets);
   if (errors.length) return [];
-  return ids.filter(id => !accounts.some(a => a.id === id) && forget(dataDir, id))
+  const gone = onDisk.filter(id => !accounts.some(a => a.id === id));
+  if (!gone.length) return [];
+  let instances;
+  try { instances = (await client(port).get('/api/instances')).instances; } catch { return []; }
+  if (!Array.isArray(instances)) return [];
+  const {map} = reconcile(accounts, readJson(mapFile(dataDir)), instances);
+  return gone.filter(id => !map[id] && forget(dataDir, id))
     .map(id => `removed the credential of ${id} (account withdrawn)`);
 }
 
 /** `run` after pruneSecrets, reporting what was removed. */
 async function withPrune(o, run) {
-  const removed = pruneSecrets(o);
+  const removed = await pruneSecrets(o);
   const out = await run(o);
   if (!removed.length) return out;
   const {noop, ...rest} = out;
@@ -472,7 +479,8 @@ const pendingFile = dataDir => path.join(dataDir, 'accounts', 'pending.json');  
  * One tick of the cap watcher: read the usage, and apply the routing only when the eligible order
  * differs from the one in the previous state.json, an earlier apply left something pending, an account
  * has no instance yet, the live bots differ from the routing (a hand edit, a Biz resync) or a withdrawn
- * instance is left. Withdrawn accounts without an instance lose their credential on every tick. A state
+ * instance is left. Withdrawn accounts without an instance lose their credential on any tick where
+ * OpenMausBot lists its instances. A state
  * built without usage data (`stale`) never applies and never replaces the last good state. Nothing
  * happens until a person ran `accounts:sync` once.
  *

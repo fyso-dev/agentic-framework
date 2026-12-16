@@ -316,7 +316,8 @@ test('accounts: a pooled bot is billed by its account kind, so API spend reaches
 `,null);
   fx.instances({'work-claude':'claude-sub','api-claude':'claude-key'});
   fs.writeFileSync(path.join(fx.root,'project/observability.json'),JSON.stringify({monthlyApiUsd:2}));
-  const turn=(turnId,instanceId,costUsd)=>({at:'2026-11-06T00:10:00Z',botId:'b',botName:'A',threadId:'t',turnId,model:'claude-sonnet',instanceId,input:100,output:10,costUsd,costSource:'reported'});
+  // Distinct `at`: the ledger identity is at + thread + bot, so equal times would count only one turn in totals.
+  const turn=(turnId,instanceId,costUsd)=>({at:`2026-11-06T00:1${turnId}:00Z`,botId:'b',botName:'A',threadId:'t',turnId,model:'claude-sonnet',instanceId,input:100,output:10,costUsd,costSource:'reported'});
   fx.ledger([turn('1','claude-sub',0.5),turn('2','claude-key',3)]);
   const original=global.fetch; global.fetch=poolFetch();
   try {
