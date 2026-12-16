@@ -174,6 +174,8 @@ accounts plus Biz accounts that `${FYSO_DATA}/accounts/state.json` mentions (ori
 - `usage.byAccount`: `{[accountId]: totals}` with the `usage.totals` shape. OMB rows map through
   `instances.json`; harness rows through the artifact `accounts/<step>.json` next to `usage/<step>.jsonl`
   (the legacy `agent.txt` uses step `agent`). Rows without an account are not counted there.
+- An OMB row from a pool instance (generated id) is billed by its account's `kind`. A built-in
+  engine instance or a `billingKinds` entry for that instance id takes priority.
 - A harness row whose account is `api` is billed as `api` (list-price estimate when no amount is reported).
 - Alerts: `subscription` uses the account's own `cap.fiveHour`/`cap.weekly` for a mapped window (and
   carries `account`; it fires even when `subscriptionPercent` is null), else `subscriptionPercent`; `accountApiBudget` `{account, value, limit}` when an api

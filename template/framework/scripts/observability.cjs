@@ -282,8 +282,11 @@ async function collect(env = process.env, now = new Date()) {
         const r = JSON.parse(line);
         if (!r.botId || !r.threadId || !r.at || !r.model || numeric(r.input) === null || numeric(r.output) === null) throw new Error('invalid row');
         if (r.at.slice(0,7) !== month || Date.parse(r.at) > now.getTime()) continue;
+        // Pool instances have generated ids, unknown to `billing`: their account's kind classifies them.
+        const account = pooled ? map.accountOf(r.instanceId) : null;
+        const kind = billing[r.instanceId] ?? accountById.get(account)?.kind;
         records.push({id:`omb:${r.at}|${r.threadId}|${r.botId}`,source:'omb',day:r.at.slice(0,10),engine:typeof r.instanceId === 'string' ? r.instanceId : 'unknown',reasoning:numeric(r.reasoning),threadId:r.threadId,turnId:r.turnId,parent:r.parent,bot:r.botName || r.botId,model:r.model,
-          billingKind:['api','subscription'].includes(billing[r.instanceId]) ? billing[r.instanceId] : 'unknown',account:pooled ? map.accountOf(r.instanceId) : null,
+          billingKind:['api','subscription'].includes(kind) ? kind : 'unknown',account,
           input:(r.usageStatus==='unavailable'||(!r.usageStatus&&!r.input&&!r.output))?null:numeric(r.input),output:(r.usageStatus==='unavailable'||(!r.usageStatus&&!r.input&&!r.output))?null:numeric(r.output),cachedInput:numeric(r.cachedInput),costUsd:numeric(r.costUsd),costSource:r.costSource || 'reported'});
       } catch {invalidRows++;}
     }

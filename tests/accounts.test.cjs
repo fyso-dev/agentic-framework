@@ -45,7 +45,7 @@ test('no file gives no accounts and no errors', () => {
 });
 
 test('parses the spec sample: 3 local accounts, defaults only where not declared', () => {
-  const r = load({root: project(SAMPLE), secrets: none});
+  const r = load({root: project(SAMPLE), secrets: bizStore({})});
   assert.deepEqual(r.errors, []);
   const a = byId(r);
   assert.deepEqual(a['claude-main'], {id: 'claude-main', engine: 'claude', kind: 'subscription', origin: 'local', priority: 10, cap: {fiveHour: 90, weekly: 80}, credential: {type: 'login'}});
@@ -282,6 +282,24 @@ test('readState maps provider windows to accounts and flags signed out / held', 
   assert.deepEqual(s.order.claude, ['claude-main']);
 });
 
+test('a usage lookup that fails without an authentication error leaves usage unknown and the account selectable', async () => {
+  for (const error of ['Could not reach Claude', 'Claude returned an unexpected usage response']) {
+    const rep = {fetchedAt: REPORT.fetchedAt, providers: [{id: 'claude-u1', driver: 'claude', ok: false, error}]};
+    const s = await readState(base(dataDir(), {get: async () => rep}));
+    assert.deepEqual(s.usage['claude-main'], {signedIn: true, held: false, monthUsd: null}, error);
+    assert.ok(s.order.claude.includes('claude-main'), error);
+    assert.equal(s.alerts.some(a => a.kind === 'signedOut'), false, error);
+  }
+});
+
+test('a token account is not signed out by plan usage, which cannot see its token', async () => {
+  const token = {...mkAcct('claude-main', 'claude'), credential: {type: 'secret', name: 'T'}};
+  const rep = {fetchedAt: REPORT.fetchedAt, providers: [{id: 'claude-u1', driver: 'claude', ok: false, error: 'Sign in again in Claude'}]};
+  const s = await readState({...base(dataDir(), {get: async () => rep}), accounts: [token]});
+  assert.equal(s.usage['claude-main'].signedIn, true);
+  assert.deepEqual(s.order.claude, ['claude-main']);
+});
+
 test('usage-limit error keeps the account signed in but held; no row means unknown', async () => {
   const rep = {fetchedAt: REPORT.fetchedAt, providers: [{id: 'claude-u1', driver: 'claude', ok: false, error: 'Usage limit reached'}]};
   const s = await readState(base(dataDir(), {get: async () => rep}));
@@ -413,10 +431,16 @@ test('a local secret account whose secret is not in the store is rejected, namin
   assert.ok(r.errors.some(e => /claude-team/.test(e) && /ACCOUNT_CLAUDE_TEAM_TOKEN/.test(e)), r.errors.join('\n'));
   assert.doesNotMatch(r.errors.join('\n'), /VALUE/);
   assert.ok(byId(r)['claude-main'], 'the other accounts still load');
-  // A store that lists the secret keeps it; a provider listing no names (or none at all) does not validate.
+  // A store that lists the secret keeps it; no provider at all (monitoring) does not validate.
   assert.ok(byId(load({root, secrets: store({ACCOUNT_CLAUDE_TEAM_TOKEN: 'x'})}))['claude-team']);
-  assert.ok(byId(load({root, secrets: none}))['claude-team']);
   assert.ok(byId(load({root}))['claude-team']);
+});
+
+test('an empty list of secret names is authoritative: no local secret account is selectable', () => {
+  const r = load({root: project(SAMPLE), secrets: none});
+  assert.equal(byId(r)['claude-team'], undefined);
+  assert.ok(r.errors.some(e => /claude-team.*ACCOUNT_CLAUDE_TEAM_TOKEN/.test(e)), r.errors.join('\n'));
+  assert.ok(byId(r)['claude-main'], 'login accounts still load');
 });
 
 test('monthUsd adds this month workflow-step spend attributed by accounts/<step>.json: a workflow-only API key reaches its cap', async () => {
