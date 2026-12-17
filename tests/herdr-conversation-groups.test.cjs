@@ -75,8 +75,8 @@ test('opening a child in the native web pane targets its thread and keeps other 
   const source=fs.readFileSync(path.join(dir,'main.js'),'utf8');
   const method=source.slice(source.indexOf('  openBotChat(cx,'),source.indexOf('\n  /** A terminal or coding agent',source.indexOf('  openBotChat(cx,')));
   const calls=[],jobs=[];
-  const view=new Function('commands','botWebPane','run','sessionJar','notify','closeOverlay','randomUUID',`return {${method}}`)(()=>[{name:'web.open'}],botWebPane,(name,args)=>calls.push([name,args]),()=>'/fixture/session.cookies',()=>{},()=>{},(()=>{let id=0;return ()=>String(++id);})());
-  view.platform='macos';view.allows=()=>true;view.markAgentUsed=()=>{};view.projectSpace=async()=>({id:'space'});view.t=key=>key;
+  const view=new Function('commands','botWebPane','run','sessionJar','notify','closeOverlay','randomUUID','botWebChatsOpening',`return {${method}}`)(()=>[{name:'web.open'}],botWebPane,(name,args)=>calls.push([name,args]),()=>'/fixture/session.cookies',()=>{},()=>{},(()=>{let id=0;return ()=>String(++id);})(),new Set());
+  view.platform='macos';view.allows=()=>true;view.markAgentUsed=()=>{};view.paneSpace=async()=>({id:'space'});view.t=key=>key;
   const cx={spawn:f=>jobs.push(f(cx))};
   const project={id:'project',panelUrl:'https://panel.example.test'};
   view.openBotChat(cx,project,{id:'bot',name:'Builder'},'thread-1');
