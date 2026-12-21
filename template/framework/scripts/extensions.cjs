@@ -172,7 +172,8 @@ function run(id, command) {
   const absent = missing(id);
   if (absent.length) throw Error(`${id}: required secret(s) empty: ${absent.join(', ')}`);
   const windows = process.platform === 'win32';
-  const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE',...secrets(id).map(s => s.name),
+  // The engine's limit on MCP instructions (run-omb.sh): an extension's MCP server sizes its own by it.
+  const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE','CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH',...secrets(id).map(s => s.name),
     // What any program needs to start on Windows (variable names are case-insensitive there).
     ...(windows ? WINDOWS_BASICS : [])].map(name => windows ? name.toUpperCase() : name));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FYSO_AUTH_') && (names.has(windows ? k.toUpperCase() : k) || k.startsWith('FYSO_'))));
