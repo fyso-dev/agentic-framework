@@ -7,6 +7,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Changed
 
+- Bots can receive up to 10,000 characters of `instructions` from each MCP server instead of 4,096:
+  `run-omb.sh` sets `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` and extensions can read it (D121).
 - **One sign-in authority per environment (D115).** An environment uses either its local web
   login (Tinyauth, the default) or a managed-access extension such as Fyso Biz, never both. The
   mode is `FYSO_AUTH_MODE` (`local` or `managed`) from the environment's trusted configuration,

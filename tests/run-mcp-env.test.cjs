@@ -22,6 +22,11 @@ test('OMB passes the configured mise key path to MCP launchers without sharing s
     assert.equal(result.status,0,result.stderr);
     assert.ok(result.stdout.split('\n').includes('MISE_SOPS_AGE_KEY_FILE='+env.MISE_SOPS_AGE_KEY_FILE));
     assert.doesNotMatch(result.stdout,/^(SOPS_AGE_KEY|SOPS_AGE_KEY_FILE|FYSO_ADMIN_PASSWORD)=/m);
+    // The engine's limit on MCP instructions (D121): raised by default, an operator's own value kept.
+    const limit = output => output.split('\n').find(line => line.startsWith('CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH='));
+    assert.equal(limit(result.stdout), 'CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=10000');
+    const own = spawnSync('/bin/bash', [path.join(scripts,'run-omb.sh')], {env:{...env, CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH:'6000'}, encoding:'utf8'});
+    assert.equal(limit(own.stdout), 'CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=6000');
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 });
 

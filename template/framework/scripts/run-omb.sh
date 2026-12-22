@@ -19,6 +19,9 @@ fi
 while IFS='=' read -r name _; do
   [[ $name == BOT_* || $name == FYSO_EXT_*_PORT ]] && bot_env+=("$name=${!name}")
 done < <(env)
+# Claude Code cuts each MCP server's instructions at 4,096 characters by default. A server that
+# hands its bot a longer starting context needs more, and learns the size from this variable (D121).
+bot_env+=("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=${CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH:-10000}")
 claude_token=$(claude_token_env)
 [ -z "$claude_token" ] || bot_env+=("$claude_token")
 # Self-hosted connected apps use OMB's native Composio support. The encrypted
