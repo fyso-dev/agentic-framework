@@ -14,8 +14,9 @@ Both pinned binaries came from mise (`aqua:dagucloud/dagu@<version>`), without c
 |---|---|
 | `tests/*dagu*` (8 Node files, 3 Python files) | All run and pass, none skipped |
 | Installer retry with a real run (`test_qt_installer`) | Passes; the run files `install.py` reads keep their layout |
-| Workflows of a generated project (32, 8 bundled extensions) | Server loads all without errors, same as 2.24.0 |
-| `dagu validate` on the same files | Same on both: 11 valid; the 21 `fyso-*` files are refused for declaring `name`, as before |
+| Workflows of a generated project (32, 8 of 11 bundled extensions, listed below) | Server loads all without errors, same as 2.24.0 |
+| `dagu validate` on the same files | Same on both: 11 valid; 21 of the 22 `fyso-*` files are refused for declaring `name`, as before |
+| `dagu validate` on the static workflow files of the bundled extensions (7), including `ext-cloudflare-renew.yaml` | All valid, same on both |
 | Workspaces (`workspace=` labels, label filter, REST workspace) | Same |
 | Basic auth on REST and `/mcp` | Same: 401 without, 200 with |
 | MCP tools `dagu_read`, `dagu_change`, `dagu_execute` and their arguments | Identical |
@@ -26,6 +27,11 @@ Both pinned binaries came from mise (`aqua:dagucloud/dagu@<version>`), without c
 | `catchup_window: "0s"` | Refused on both. The default window was not measured again |
 | `xlsx.write` then `xlsx.read` | Identical outputs |
 | Unix socket | Same name pattern; the socket code is unchanged |
+
+The 32 workflows are the 22 `fyso-*` files, `hello.yaml` and 9 `ext-*` files; the 11 valid ones are the `ext-*` files, `hello.yaml` and `fyso-app-access.yaml`.
+
+- In the generated project (8): `deliverables`, `human-requests`, `knowledge-skills`, `office-docs`, `ops-assistant`, `owner-loop`, `pack-accounting`, `pack-software-production`.
+- Not in it (3): `cloudflare`, `hub`, `silverbullet`. The static check covers `cloudflare`'s workflow; `silverbullet`'s is a template that was not rendered; `hub` ships none.
 
 ## Existing data and rollback
 
