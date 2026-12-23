@@ -38,6 +38,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
   `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)
 - `mise run doctor` checks that a managed environment has exactly one session slot and that the
   running gateway enforces the configured mode.
+- `mise run doctor` warns when Claude Code ignores the project's `permissions.allow` rules because
+  nobody accepted its trust dialog for the folder. It only reads; accepting stays with the person.
 - Tests: `tests/auth-mode.test.cjs` (direct requests to a real Caddy in both modes) and
   `tests/auth-mode-clients.test.cjs` (the Herdr session helper and the Desktop sign-in modules
   against that gateway), `tests/auth-mode-desktop-window.test.cjs` (the Desktop panel window in
