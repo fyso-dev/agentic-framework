@@ -8,6 +8,8 @@ const digest = contents => createHash('sha256').update(contents.replace(/\r\n/g,
 // Dagu 2.24.0 on Windows does not expand a variable in `working_dir` (a run of fyso-bot-architect
 // started in `<project>\${FYSO_ROOT}`) and resolves a relative one from the workflow file's folder
 // (`.` ran in `project\workflows`), so the Windows copy names the project root `../..`.
+// 2.25.2 changes how path fields are expanded (upstream #3464) and was not run on Windows (D122):
+// keep the workaround until a Windows run shows it is unneeded.
 // Steps run in PowerShell, which cannot start a Bash script: the ones with a Node form use it.
 const forWindows = contents => contents
   .replace(/^working_dir: \$\{(?:FYSO_ROOT|ROOT)\}[ \t]*$/m, 'working_dir: ../..')

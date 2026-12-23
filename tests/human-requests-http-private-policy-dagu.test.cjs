@@ -5,7 +5,7 @@ const {spawnSync}=require('node:child_process');
 
 test('run parameters do not replace the workflow private-address opt-in', t=>{
   const dagu=process.env.FYSO_TEST_DAGU;
-  if(!dagu)return t.skip('Set FYSO_TEST_DAGU to pinned Dagu 2.24.0');
+  if(!dagu)return t.skip('Set FYSO_TEST_DAGU to pinned Dagu 2.25.2');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-hr-policy-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const file=path.join(root,'policy.yaml'),output=path.join(root,'output');
   const node=process.execPath;

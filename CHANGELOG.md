@@ -7,6 +7,9 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Changed
 
+- Dagu moves from 2.24.0 to 2.25.2 in the template and both installers; it brings a redesigned
+  Dagu web UI. Existing run history opens as it is. After updating a project, run `mise install`
+  and restart the stack. [Checks and rollback](docs/adr/spikes/dagu-2.25.md) (D122).
 - Bots can receive up to 10,000 characters of `instructions` from each MCP server instead of 4,096:
   `run-omb.sh` sets `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` and extensions can read it (D121).
 - **One sign-in authority per environment (D115).** An environment uses either its local web

@@ -30,7 +30,7 @@
   (literal (param "CONNECTORS_SOCKET"))
   (literal (param "MCP_SOCKET")))
 
-;; Dagu 2.24 hard-codes /tmp/@dagu_<name>_<md5(name+runID)[:6]>.sock and
+;; Dagu (2.24 and 2.25) hard-codes /tmp/@dagu_<name>_<md5(name+runID)[:6]>.sock and
 ;; removes the path before binding. Run IDs of scheduled runs are not known in
 ;; advance, so this allows only the framework/extension DAG name prefixes.
 ;; Safety relies on controller.py: no other Dagu process may exist on the host

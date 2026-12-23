@@ -356,7 +356,7 @@ if action == 'copy':
     @unittest.skipUnless(os.environ.get('FYSO_TEST_DAGU'), 'pinned Dagu and private Unix sockets required')
     def test_real_dagu_retries_same_run_and_password_path_without_regeneration(self):
         dagu = os.environ['FYSO_TEST_DAGU']
-        self.assertEqual(subprocess.check_output([dagu, 'version'], text=True).strip(), '2.24.0')
+        self.assertEqual(subprocess.check_output([dagu, 'version'], text=True).strip(), '2.25.2')
         self.env.update(FYSO_TEST_DAGU=dagu, DAGU_ENV_PASSTHROUGH_PREFIXES='FYSO_TEST_',
                         FYSO_TEST_EXPECT='corrected fixture password')
         self.request.update(install_id=str(uuid.uuid4()), port=12000)

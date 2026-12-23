@@ -1,4 +1,4 @@
-// Real Dagu 2.24.0 integration: synthetic credentials, loopback ports, isolated data.
+// Real Dagu 2.25.2 integration: synthetic credentials, loopback ports, isolated data.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), net = require('node:net');
@@ -6,7 +6,7 @@ const {spawn} = require('node:child_process');
 
 test('direct human-task API rejects invalid answers and responders before delivery', {timeout:90000}, async t => {
   const dagu = process.env.FYSO_TEST_DAGU;
-  if (!dagu) return t.skip('Set FYSO_TEST_DAGU to the pinned Dagu 2.24.0 binary');
+  if (!dagu) return t.skip('Set FYSO_TEST_DAGU to the pinned Dagu 2.25.2 binary');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fyso-hr-answer-dagu-'));
   const port = async () => new Promise((resolve,reject) => {
     const s=net.createServer(); s.once('error',reject); s.listen(0,'127.0.0.1',()=>{const n=s.address().port;s.close(()=>resolve(n));});
