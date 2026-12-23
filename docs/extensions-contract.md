@@ -45,7 +45,7 @@ Multiple extensions sharing a need justifies evaluating a shared primitive; it d
 | List | `mise run ext:list` | id, source, version (`_commit`) from each answers file |
 | Search | `mise run ext:search [text]` | catalog entries with their latest tag and install state (§8) |
 | Follow a ref | `mise run ext:follow <ref>` | every catalog of `project/marketplaces.yaml` follows the branch or tag `<ref>` (§8); one commit of that file only (`ext: follow <ref>`) |
-| Remove | `mise run ext:remove <ext>`, or the panel's Uninstall (`fyso-ext-remove`, §8, D83) | deletes the slot files of §2 and the answers file. Copier has no uninstall |
+| Remove | `mise run ext:remove <ext>`, or the panel's Uninstall (`fyso-ext-remove`, §8, D83) | deletes the slot files of §2 and the answers file. Copier has no uninstall. With the stack running it also runs `process-compose project update`, which stops the extension's processes, and restarts Caddy, which drops its routes (and `web-auth` first when the extension declared login providers); no connection hook runs |
 
 - Each extension's `copier.yml` sets `_answers_file: .copier-answers.ext-<ext>.yml`. The answers files **are** the list of installed extensions, versioned in git. There is no registry.
 - `src` is anything Copier accepts: `gh:org/fyso-ext-foo`, a git URL, or a local path. Pin with `--vcs-ref <tag>`. Copier saves it in the answers file, which `check-paths` scans before every snapshot: a path inside the project is stored relative, and an absolute path outside it is refused by the panel and warned about by `ext:add` (publish the extension to git instead).
