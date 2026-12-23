@@ -38,6 +38,8 @@ Ports {{ port_base }}–{{ port_base + 9 }} belong to this project, and {{ port_
 
 OpenMausBot and Dagu, where bots and workflows run, are not confined by default: they run with your user's access. To confine them to this folder (macOS and Linux), set `FYSO_CONFINE = "strict"` in `mise.toml` or `mise.local.toml`: they then cannot read the rest of your home folder, other projects or your age key, and use only the credential file of each engine login. With it on, `mise run up` gives the project its own age key (commit `.sops.yaml` and `secrets.enc.yaml` after the next start), `mise run doctor` proves the confinement, and `FYSO_CONFINE_ALLOW_READ` / `FYSO_CONFINE_ALLOW_WRITE` open more folders. Details: the framework's `docs/confinement.md`.
 
+Claude Code's folder trust is separate from that confinement: until a person runs `claude` once in this folder and accepts its dialog, Claude Code ignores the `permissions.allow` rules of `.claude/settings.json`; `mise run doctor` warns about it (the framework never accepts it for you).
+
 ## Build a change
 
 Ask the Builder bot in OpenMausBot, or start `fyso-dev-task` in Dagu with:
