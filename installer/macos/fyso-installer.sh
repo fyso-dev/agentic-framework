@@ -16,7 +16,7 @@ LOG="$WORK/installer.log"
 CMD="$WORK/dialog.cmd"
 SOURCE="${FYSO_SOURCE:-gh:fyso-dev/agentic-framework}"   # overridable for tests
 REF="${FYSO_REF:-main}"
-DAGU_TOOL="aqua:dagucloud/dagu@2.24.0"
+DAGU_TOOL="aqua:dagucloud/dagu@2.25.2"
 GH_TOOL="aqua:cli/cli@2.95.0"
 # Apps start with a minimal PATH: take the person's login-shell PATH (Homebrew, npm, where
 # claude/codex/mise live) instead of guessing install prefixes.

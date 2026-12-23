@@ -7,7 +7,7 @@ external telemetry service, or copy of conversation bodies is introduced.
 
 - OMB 0.1.140: native monthly `usage/*.jsonl` records and `/api/usage/traces`.
   The ledger is authoritative for settled OMB turns, not trace-root aggregate costs.
-- Dagu 2.24.0: native `/api/v1/dag-runs` for recent run state and artifacts for
+- Pinned Dagu: native `/api/v1/dag-runs` for recent run state and artifacts for
   structured harness usage: `usage/<step>.jsonl` from any workflow, or Claude/Codex
   `agent.txt` output. One artifact attempt (or usage line) is counted once.
 - `fyso-observability` runs every two minutes and on startup/manual refresh. It

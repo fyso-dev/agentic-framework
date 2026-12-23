@@ -201,9 +201,9 @@ class OwnerExtensions(unittest.TestCase):
         digest = self.yaml(self.project / 'project/workflows/ext-ops-assistant-digest.yaml')
         self.assertEqual(digest['schedule'], '0 8 * * 1')
         self.assertEqual(next(p['LANG_UI'] for p in digest['params'] if 'LANG_UI' in p), 'es')
-        dagu = pinned('aqua:dagucloud/dagu@2.24.0', 'dagu')
+        dagu = pinned('aqua:dagucloud/dagu@2.25.2', 'dagu')
         if not dagu:
-            self.skipTest('the pinned Dagu 2.24.0 is not installed (mise install in a generated project)')
+            self.skipTest('the pinned Dagu 2.25.2 is not installed (mise install in a generated project)')
         # An isolated Dagu home: never the user's Dagu.
         home = Path(self.tmp.name) / 'dagu-home'
         home.mkdir(exist_ok=True)

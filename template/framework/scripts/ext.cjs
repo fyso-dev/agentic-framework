@@ -286,7 +286,10 @@ function update(argv) {
   if (!process.env.EXT_APPLY) activate(files.flatMap(file => extensionProcesses(file.slice('.copier-answers.ext-'.length, -4))));
 }
 
-/** `mise run ext:remove <id>`: the extension's slots go; a running login reloads its providers. */
+/**
+ * `mise run ext:remove <id>`: the extension's slots go; a running supervisor drops its processes
+ * and the gateway its routes (and a login with its providers reloads). No connection hook runs.
+ */
 function remove(argv) {
   const [id] = argv;
   const login = ID.test(id || '') && fs.existsSync(`extensions/${id}/tinyauth.providers.yaml`);
@@ -294,7 +297,11 @@ function remove(argv) {
   refresh();
   if (!stackRunning()) return;
   if (windows) reloadWindows({login});
-  else if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
+  else {
+    pc(['project', 'update'], {out: 2});
+    if (login) pc(['process', 'restart', 'web-auth'], {out: 2});
+    pc(['process', 'restart', 'caddy'], {out: 2});
+  }
   node(['framework/scripts/project-mcp.cjs'], {out: 2, check: false});
 }
 

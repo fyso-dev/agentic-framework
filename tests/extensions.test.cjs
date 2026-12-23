@@ -169,6 +169,45 @@ test('remove keeps workflows of an installed extension whose id extends the remo
   assert.ok(!fs.existsSync(path.join(root,'project/workflows/ext-sample-check.yaml')));
   assert.ok(fs.existsSync(path.join(root,'project/workflows/ext-sample-other-check.yaml')));
 }));
+// `ext:remove` in a terminal: a fake process-compose records what the running supervisor is asked.
+async function removal({running,providers},check) {
+  await fixture(async({root,put,env})=>{
+    const project=`remove-test-${process.pid}`,socket=`/tmp/fyso-${project}-19400.sock`;
+    for(const file of ['.copier-answers.ext-sample.yml','.config/mise/conf.d/ext-sample.toml','extensions/other/app.yaml'])put(file,'_src_path: x\n');
+    put('extensions/sample/process.yaml','version: "0.5"\nprocesses:\n  ext-sample: {command: "true"}\n');
+    if(providers)put('extensions/sample/tinyauth.providers.yaml','providers: []\n');
+    put('framework/scripts/connect-extensions.cjs','require("fs").writeFileSync("connected","");\n');
+    put('bin/process-compose','#!/bin/sh\nmkdir -p .data; echo "$*" >> .data/pc.log\n');fs.chmodSync(path.join(root,'bin/process-compose'),0o755);
+    const server=require('node:net').createServer();
+    fs.rmSync(socket,{force:true});
+    if(running)await new Promise(resolve=>server.listen(socket,resolve));
+    try {
+      const result=spawnSync(process.execPath,['framework/scripts/ext.cjs','remove','sample'],{cwd:root,env:{...env,FYSO_PROJECT:project},encoding:'utf8'});
+      assert.equal(result.status,0,result.stderr);
+      assert.ok(!fs.existsSync(path.join(root,'extensions/sample')));
+      const log=path.join(root,'.data/pc.log');
+      const raw=fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n'):[];
+      // What it was asked, without the configuration files and the socket.
+      check(raw.map(line=>line.replace(/-f \S+ /g,'').replace(` --unix-socket ${socket}`,'')),raw);
+      assert.ok(!fs.existsSync(path.join(root,'connected')),'no connection hook runs on removal');
+    } finally {
+      if(running)await new Promise(resolve=>server.close(resolve));
+      fs.rmSync(socket,{force:true});
+    }
+  });
+}
+const unix={skip:process.platform==='win32'};
+test('ext:remove with the stack running drops the extension processes and its gateway routes',unix,()=>removal({running:true},(calls,raw)=>{
+  assert.deepEqual(calls,['process list','project update','process restart caddy']);
+  assert.doesNotMatch(raw[1],/extensions\/sample\//,'the removed extension is not loaded again');
+}));
+test('ext:remove of an extension with login providers restarts the login before the gateway',unix,()=>removal({running:true,providers:true},calls=>{
+  assert.deepEqual(calls,['process list','project update','process restart web-auth','process restart caddy']);
+}));
+test('ext:remove with the stack stopped leaves the supervisor alone',unix,()=>removal({running:false,providers:true},calls=>{
+  assert.deepEqual(calls,[]);
+}));
+
 test('process-compose startup merges all fragments and clients address the same socket',()=>fixture(({root,put,run})=>{
   put('project/apps/test/process.yaml','');put('extensions/sample/process.yaml','');
   put('bin/process-compose','#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n');fs.chmodSync(path.join(root,'bin/process-compose'),0o755);
