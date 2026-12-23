@@ -21,7 +21,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 
 | Topic | Where |
 |---|---|
-| Decisions log (D1–D118, D120 and D121, D119 is taken on `canary`; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
+| Decisions log (D1–D118 and D120–D122, D119 is taken on `canary`; D6, D9, D22 superseded; D16 resolved by D20; D82's two-way sync amended by D89) | [PLAN §2](PLAN.md#2-decisions-log) |
 | Architecture decision records | [adr/0001-spikes.md](adr/0001-spikes.md): Phase 0 results and D19–D21 · [adr/0002-extension-marketplace.md](adr/0002-extension-marketplace.md): marketplace, Devbox and Composio alternatives compared (D31) · [ADR 0004](adr/0004-biz-publication-relay.md): managed Biz publication relay · [ADR 0005](adr/0005-desktop-app-electron.md): one Electron desktop app for every OS (D98, proposed) · [ADR 0009](adr/0009-panel-harness-terminal.md): panel agents menu and the open terminal decisions T1–T4 (D118, proposed) |
 | Windows test preview by PowerShell (D108) | [Try the Windows preview](../installer/desktop/README.md#try-the-windows-preview) |
 | "Que lo arregle {engine}": the AI engine fixes a failed environment creation (desktop) or a failed Setup step (panel) inside the project and writes a redacted report, published only on click (D109) | [Desktop](../installer/desktop/README.md#let-the-engine-fix-it) · [panel spec](panel-spec.md#2-puesta-a-punto-home-setup-checklist) · [panel contract](panel-contract.md#fyso-setup-fix-and-fyso-setup-fix-publish--que-lo-arregle-engine-d109) |
