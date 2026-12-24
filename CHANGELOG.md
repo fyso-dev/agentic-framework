@@ -31,6 +31,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- Extension commands started by a workflow open the project's secrets when the age key is not at
+  its default path (`run-ext.sh`).
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
 

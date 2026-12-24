@@ -273,3 +273,19 @@ test('the panel\'s team apply runs the hook after releasing the lock',()=>{
   const source=fs.readFileSync(path.join(SCRIPTS,'panel-actions.cjs'),'utf8');
   assert.match(source,/fs\.rmdirSync\(lock\)[\s\S]*botHooks\(\)/);
 });
+
+// A Dagu step carries the path of this installation's age key only as FYSO_COMPOSIO_AGE_KEY_FILE
+// (run-dagu.sh): the launcher hands it to `mise`, or a key outside the default path opens nothing.
+test('the extension launcher gives mise the age key a Dagu step knows, without overriding an explicit one',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-run-ext-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(root,'framework/scripts'),{recursive:true});fs.mkdirSync(path.join(root,'bin'));
+  for(const file of ['run-ext.sh','lib.sh'])fs.copyFileSync(path.join(SCRIPTS,file),path.join(root,'framework/scripts',file));
+  fs.writeFileSync(path.join(root,'bin/mise'),'#!/bin/sh\nprintf "%s|%s" "${MISE_SOPS_AGE_KEY_FILE-}" "${SOPS_AGE_KEY_FILE-}"\n',{mode:0o755});
+  const seen=env=>execFileSync('bash',['framework/scripts/run-ext.sh','alpha','--','true'],
+    {cwd:root,encoding:'utf8',env:{PATH:`${path.join(root,'bin')}:/usr/bin:/bin`,HOME:root,...env}});
+  assert.equal(seen({FYSO_COMPOSIO_AGE_KEY_FILE:'/keys/age.txt'}),'/keys/age.txt|');
+  assert.equal(seen({FYSO_COMPOSIO_AGE_KEY_FILE:'/keys/age.txt',MISE_SOPS_AGE_KEY_FILE:'/mine'}),'/mine|');
+  assert.equal(seen({FYSO_COMPOSIO_AGE_KEY_FILE:'/keys/age.txt',SOPS_AGE_KEY_FILE:'/sops'}),'|/sops');
+  assert.equal(seen({}),'|');
+});
