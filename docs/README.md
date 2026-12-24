@@ -86,6 +86,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Panel design spec v2 (for Claude Design) | [panel-spec.md](panel-spec.md) |
 | User-facing glossary: business terms instead of tool names in UI copy (es/en) | [ui-glossary.md](ui-glossary.md) |
 | Conversational Bot Architect: native CRUD, snapshots and target protection | [bot-architect.md](bot-architect.md) |
+| Shared bots: roster and per-bot revision for other tools, commit origin, `bots.cjs` hook (D123) | [bot-architect.md](bot-architect.md#shared-bots-d123) · [hook](extensions-contract.md#shared-bots-d123) |
 | Panel connectors and per-bot selection | [connectors.md](connectors.md) |
 | Historical Composio CLI trial (withdrawn; automatic setup failed) | [CLI spike](adr/spikes/composio-cli.md) |
 | Connector source recovery and validation limits | [connectors-recovery.md](connectors-recovery.md) |

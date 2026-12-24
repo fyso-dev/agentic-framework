@@ -120,6 +120,12 @@ Same shape as `project/apps/*/app.yaml` (panel-contract §1). `url` is required 
 
 The project block (`port_base`…`+8`) is full. Extensions use the **extension block** `port_base + 10` … `port_base + 19`. Each extension asks for its port in its `copier.yml` as the question **`extension_port`**, with a default read from the project's answers (`_external_data`), and writes it as `FYSO_EXT_<EXT>_PORT` in its conf.d file. `ext:add` passes the first port of the block that no installed extension uses as `-d extension_port=…`, so a second extension does not collide with the first (`<EXT>` = id in upper case, `-` → `_`). `doctor` fails when two `FYSO_EXT_*_PORT` values collide or fall outside the extension block.
 
+### Shared bots (D123)
+
+An extension that shows or edits the project's bots in another tool uses
+`fyso-bot-architect`: `OP=roster`, `BOT_REVISION`, `ORIGIN` and `ACTOR`
+([Bot Architect](bot-architect.md#shared-bots-d123)). It never edits `team.yaml` itself.
+
 ## 3. Processes and secrets
 
 Every framework process starts from a cleared environment (Phase 1). Extensions follow the same rule through one wrapper:

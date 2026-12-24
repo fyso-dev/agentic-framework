@@ -58,26 +58,50 @@ async function main(env=process.env) {
   async function bots() {const res=await request(`http://127.0.0.1:${port}/api/bots`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('native bot list unavailable');return (await res.json()).bots;}
   async function state() {
     const live=await bots();
-    const dir=path.join(base,'current');fs.mkdirSync(dir,{recursive:true});
-    const exported=path.join(dir,'team.yaml');cli(['team','export','--out',exported]);
-    const native=yaml.parse(fs.readFileSync(exported,'utf8'));
-    return {live,native,digest:sha(canonical(native)+fs.readFileSync(projectFile,'utf8')+canonical(live.map(b=>[b.id,b.name]).sort()))};
+    // A folder of its own: a read-only `roster` may run beside the Dagu run (an extension's bots hook).
+    const dir=fs.mkdtempSync(path.join(base,'export.'));
+    try {
+      const exported=path.join(dir,'team.yaml');cli(['team','export','--out',exported]);
+      const native=yaml.parse(fs.readFileSync(exported,'utf8'));
+      const projectText=fs.readFileSync(projectFile,'utf8');
+      const profiles=require('./bot-roster.cjs').inlineExport(native,{root,base:dir});
+      // Accounts run bots on generated instances: a bot's account is not a change of its profile.
+      const accounts=require('./accounts-sync.cjs');accounts.portableTeam(profiles,accounts.readInstanceMap(data));
+      return {live,native,profiles,projectText,digest:sha(canonical(native)+projectText+canonical(live.map(b=>[b.id,b.name]).sort()))};
+    } finally {fs.rmSync(dir,{recursive:true,force:true});}
   }
+  const roster=current=>require('./bot-roster.cjs').roster({root,live:current.live,native:current.profiles,projectText:current.projectText,protectedNames});
   const op=env.OP||'list';
   if(op==='connections')return require('./connections.cjs').inventory(env);
   if(op==='import')return require('./import-bot.cjs').importBot(env);
   if(op.startsWith('team-'))return teamTemplate(op,env,{root,base,port}).catch(error=>{throw new Error(error.detail?`${error.message}: ${error.detail}`:error.message);});
-  if(op==='list') return {bots:(await bots()).map(b=>({id:b.id,name:b.name,team:b.section||'',title:b.title,model:b.modelSelection,busy:b.busy,activity:b.activity}))};
+  if(op==='list') {
+    // The list stays usable when the export or team.yaml cannot be read; revisions are then unknown.
+    let live,revisions=new Map();
+    try {const current=await state();live=current.live;revisions=new Map(roster(current).bots.map(b=>[b.id,b.botRevision]));}
+    catch {live=await bots();}
+    return {bots:live.map(b=>({id:b.id,name:b.name,team:b.section||'',title:b.title,model:b.modelSelection,busy:b.busy,activity:b.activity,botRevision:revisions.get(b.id)??null}))};
+  }
+  if(op==='roster') return roster(await state());
   if(op==='read') {
     const current=await state(),bot=current.live.find(b=>b.id===env.BOT_ID);
     if(!bot)throw new Error('exact bot ID was not found');
     if(current.live.filter(b=>key(b.name)===key(bot.name)).length!==1)throw new Error('native team name is ambiguous across teams');
-    return {id:bot.id,bot:current.native.bots?.find(b=>key(b.name)===key(bot.name)),mcpServers:bot.mcpServers??null,revision:current.digest};
+    return {id:bot.id,bot:current.native.bots?.find(b=>key(b.name)===key(bot.name)),mcpServers:bot.mcpServers??null,revision:current.digest,botRevision:roster(current).bots.find(b=>b.id===bot.id)?.botRevision??null};
   }
   if(op==='plan') {
     const action=env.ACTION;
     if(!['create','update','delete'].includes(action))throw new Error('ACTION must be create, update or delete');
+    const origin=env.ORIGIN||'',actor=env.ACTOR||'',expected=env.BOT_REVISION||'';
+    if(origin && !/^[a-z][a-z0-9-]{0,31}$/.test(origin))throw new Error('ORIGIN must be a short lowercase name');
+    if(actor && !/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]{1,80}$/u.test(actor))throw new Error('ACTOR must be one printable line of at most 80 characters');
+    if(expected && !/^[a-f0-9]{64}$/.test(expected))throw new Error('invalid BOT_REVISION');
+    if(expected && action==='create')throw new Error('BOT_REVISION applies to update and delete');
     const current=await state();
+    if(expected) {
+      const now=roster(current).bots.find(b=>b.id===env.BOT_ID);
+      if(now?.botRevision!==expected)throw new Error(`bot changed: ${now?.name??'it'} is not as it was opened; read it again`);
+    }
     let patch={};
     if(action!=='delete') {
       if(!env.BOT_B64 || env.BOT_B64.length>90000)throw new Error('BOT_B64 must encode one small native bot entry');
@@ -99,7 +123,7 @@ async function main(env=process.env) {
     }
     let connectionsRevision;
     if(patch.tools) connectionsRevision=await require('./connections.cjs').checkSelection(patch.tools,env,target,request);
-    const plan={...(connectionsRevision ? {connectionsRevision} : {}),action,targetId:target?.id||null,targetName:target?.name||null,patch,base:current.digest};
+    const plan={...(connectionsRevision ? {connectionsRevision} : {}),action,targetId:target?.id||null,targetName:target?.name||null,patch,base:current.digest,...(origin&&{origin}),...(actor&&{actor})};
     const planId=sha(canonical(plan)),dir=path.join(base,'plans',planId);
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
     fs.writeFileSync(path.join(dir,'plan.json'),canonical(plan),{mode:0o600});
@@ -116,7 +140,7 @@ async function main(env=process.env) {
     }
     return {planId,action,botId:target?.id||null,preview};
   }
-  if(op!=='apply')throw new Error('OP must be list, read, plan or apply');
+  if(op!=='apply')throw new Error('OP must be list, roster, read, plan or apply');
   if(!/^[a-f0-9]{64}$/.test(env.PLAN_ID||''))throw new Error('invalid PLAN_ID');
   const dir=path.join(base,'plans',env.PLAN_ID),receipt=path.join(dir,'receipt.json');
   if(fs.existsSync(receipt))return {...JSON.parse(fs.readFileSync(receipt,'utf8')),replayed:true};
@@ -163,7 +187,10 @@ async function main(env=process.env) {
     // Only the file committed here, as the snapshot does (D88): a template source saved elsewhere must not block it.
     execFileSync(process.execPath,['framework/scripts/check-paths.cjs','project/bots/team.yaml'],{stdio:['ignore','pipe','pipe'],windowsHide:true});
     try{execFileSync('git',['diff','--cached','--quiet','--','project/bots/team.yaml']);}
-    catch{execFileSync('git',['commit','-q','-m',`bots: ${plan.action} through Bot Architect`,'--','project/bots/team.yaml']);}
+    catch{
+      const trailers=[plan.origin&&`Fyso-Origin: ${plan.origin}`,plan.actor&&`Fyso-Actor: ${plan.actor}`].filter(Boolean).join('\n');
+      execFileSync('git',['commit','-q','-m',`bots: ${plan.action} through Bot Architect`,...(trailers?['-m',trailers]:[]),'--','project/bots/team.yaml']);
+    }
     snapshot();
     const live=await bots(),name=plan.patch.name||plan.targetName;
     const result={action:plan.action,planId:env.PLAN_ID,botId:plan.action==='delete'?plan.targetId:live.find(b=>key(b.name)===key(name))?.id,name,beforeCommit:before,commit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),native};

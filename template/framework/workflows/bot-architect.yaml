@@ -15,6 +15,9 @@ params:
   - PACKAGE_REF: ""
   - SOURCE: ""
   - SLUG: ""
+  - BOT_REVISION: ""
+  - ORIGIN: ""
+  - ACTOR: ""
 working_dir: ${FYSO_ROOT}
 steps:
   - id: operate
