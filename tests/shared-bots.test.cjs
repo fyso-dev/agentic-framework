@@ -261,6 +261,12 @@ test('bots.sh apply runs the hook and a failing one does not fail it; plan and c
   assert.equal(applied.status,0,applied.stderr);
   assert.match(applied.stderr,/alpha: bots hook failed/);
   assert.equal(fs.readFileSync(path.join(root,'hook.log'),'utf8'),'x');
+  // The repair of every start runs it only when it replaced a model.
+  assert.equal(run('repair').status,0);
+  assert.equal(fs.readFileSync(path.join(root,'hook.log'),'utf8'),'x');
+  put('framework/scripts/team-models.cjs',"if(process.argv[2]!=='runtime')console.log('bot A: old → new');");
+  assert.equal(run('repair').status,0);
+  assert.equal(fs.readFileSync(path.join(root,'hook.log'),'utf8'),'xx');
 });
 
 test('the panel\'s team apply runs the hook after releasing the lock',()=>{
