@@ -32,9 +32,14 @@ function restore(value) {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, restore(v)]));
 }
 
-/** The declared bots of a team file, with `${FYSO_ROOT}` kept as written. */
+/** A team file as declared, with `${FYSO_ROOT}` kept as written. */
+function declaredTeam(teamText) {
+  return restore(yamlModule().parse(String(teamText).replaceAll(ROOT_VAR, MARKER)) || {});
+}
+
+/** The declared bots of a team file. */
 function declaredBots(teamText) {
-  const team = restore(yamlModule().parse(String(teamText).replaceAll(ROOT_VAR, MARKER)) || {});
+  const team = declaredTeam(teamText);
   return Array.isArray(team.bots) ? team.bots : [];
 }
 
@@ -144,7 +149,7 @@ function record({root, owner, teamYaml, departments = [], bots = [], git = (...a
   catch { git('commit', '-q', '-m', `bots: record ${owner} managed bots`, '--', FILE); return git('rev-parse', 'HEAD').trim(); }
 }
 
-module.exports = {FILE, entryDigest, read, ownerOfBot, ownerOfDepartment, guardBot, guardDepartment, checkTeam, record};
+module.exports = {FILE, declaredTeam, sorted, entryDigest, read, ownerOfBot, ownerOfDepartment, guardBot, guardDepartment, checkTeam, record};
 
 // CLI for the panel's shell actions: `managed-bots.cjs check <team.yaml>`.
 if (require.main === module) {

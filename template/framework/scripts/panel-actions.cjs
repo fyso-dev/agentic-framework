@@ -138,7 +138,11 @@ async function panelActions(op, env = process.env) {
     const applied = JSON.parse(fs.readFileSync(applyFile, 'utf8'));
     const removed = JSON.parse(fs.readFileSync(path.join(tmp, 'removals.json'), 'utf8')).length;
     const commit = spawnSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8', windowsHide: true}).stdout.trim();
-    console.log(JSON.stringify({created: applied.created, changed: applied.changed, deleted: applied.deleted + removed, commit}));
+    // Extensions' bots.cjs hooks (D123), once the lock is free.
+    fs.rmdirSync(lock);
+    lock = null;
+    const warnings = fs.globSync('extensions/*/bots.cjs').length ? require('./connect-extensions.cjs').botHooks() : [];
+    console.log(JSON.stringify({created: applied.created, changed: applied.changed, deleted: applied.deleted + removed, commit, ...(warnings.length && {warnings})}));
   } finally {
     if (lock) fs.rmdirSync(lock);
     fs.rmSync(tmp, {recursive: true, force: true});

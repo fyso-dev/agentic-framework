@@ -86,6 +86,7 @@ Keep this index current: when a doc is added, a decision is taken or a phase cha
 | Panel design spec v2 (for Claude Design) | [panel-spec.md](panel-spec.md) |
 | User-facing glossary: business terms instead of tool names in UI copy (es/en) | [ui-glossary.md](ui-glossary.md) |
 | Conversational Bot Architect: native CRUD, snapshots and target protection | [bot-architect.md](bot-architect.md) |
+| Shared bots: roster and per-bot revision for other tools, commit origin, `bots.cjs` hook (D123) | [bot-architect.md](bot-architect.md#shared-bots-d123) · [hook](extensions-contract.md#shared-bots-d123) |
 | Panel connectors and per-bot selection | [connectors.md](connectors.md) |
 | Historical Composio CLI trial (withdrawn; automatic setup failed) | [CLI spike](adr/spikes/composio-cli.md) |
 | Connector source recovery and validation limits | [connectors-recovery.md](connectors-recovery.md) |
@@ -138,6 +139,7 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+- 2026-12-24. **Bots hook from a confined Dagu step (D123).** In a disposable project with an isolated Dagu 2.25.2 under `FYSO_CONFINE=strict` (macOS), the hook ran confined, got its sops secret and could not write in the home folder. The step's own environment does not hold extension secrets (Dagu passes only its listed prefixes), so whether they are empty is decided by the launcher (exit 75), not by the caller. Not verified: Linux, and a generated project's full stack. That probe passed the key path to the step by hand: through the real `run-dagu.sh`, an unconfined step has it only as `FYSO_COMPOSIO_AGE_KEY_FILE`, so a key outside the default path failed to decrypt until `run-ext.sh` handed it to mise (reproduced and re-checked unconfined and strict). Against a real isolated OpenMausBot 0.1.141, the hook read the roster with the launcher's filtered environment (brief and soul files included) after `bots:apply` and after two panel applies in a row.
 - 2026-12-22. **[Dagu 2.24.0 to 2.25.2](adr/spikes/dagu-2.25.md) (D122).** Every `*dagu*` test ran against the pinned 2.25.2 binary. Workspaces, auth, MCP tools, discovery, queue timing and XLSX actions behave as on 2.24.0, and a 2.24.0 data directory upgrades and rolls back. macOS only; the web UI and a full stack were not exercised.
 
 - 2026-12-23. **Claude Code folder trust.** Observed with Claude Code 2.1.357 in temporary folders and a fake config dir: `permissions.allow` of `.claude/settings.json` is ignored until the folder is trusted; `settings.local.json` needs trust only when git tracks it. Trust is keyed by the repository root (the main one from a linked worktree), else the resolved folder; a trusted parent does not cover it, and interactive `claude` still shows the dialog there. It is read from `$CLAUDE_CONFIG_DIR/.claude.json` (else `~/.claude.json`), replaced by a `.config.json` in the config dir when present. `mise run doctor` warns (`claude-trust.cjs`). Not verified: Windows key format.

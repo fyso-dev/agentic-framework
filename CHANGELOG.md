@@ -31,11 +31,16 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- Extension commands started by a workflow open the project's secrets when the age key is not at
+  its default path (`run-ext.sh`).
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
 
 ### Added
 
+- Shared bots (D123): Bot Architect `OP=roster`, a per-bot `botRevision` that `plan` can require,
+  `ORIGIN`/`ACTOR` commit trailers, and the optional extension hook `bots.cjs`, run after the
+  project's bots change. [Extensions contract](docs/extensions-contract.md#shared-bots-d123)
 - Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
   `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and
   `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)
