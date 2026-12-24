@@ -164,13 +164,15 @@ function extensionSocket(id, port = process.env.FYSO_HTTP_PORT) {
   if (!validId(id) || !/^[0-9]+$/.test(String(port || ''))) throw Error('extension socket needs a valid id and FYSO_HTTP_PORT');
   return `/tmp/fyso-ext-${id}-${port}.sock`;
 }
+const PENDING_SECRETS = 75;
 const WINDOWS_BASICS = ['SystemRoot','SystemDrive','ComSpec','PATHEXT','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA',
   'HOMEDRIVE','HOMEPATH','ProgramData','ProgramFiles','windir','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE',
   'MISE_DATA_DIR','MISE_CACHE_DIR','MISE_STATE_DIR','MISE_SOPS_ROPS'];
 function run(id, command) {
   if (!validId(id) || command.shift() !== '--' || !command.length) throw Error('Usage: run-ext.sh <ext> -- <cmd…>');
   const absent = missing(id);
-  if (absent.length) throw Error(`${id}: required secret(s) empty: ${absent.join(', ')}`);
+  // A bots hook's caller may lack the secrets itself (a Dagu step), so it learns this from the exit code.
+  if (absent.length) throw Object.assign(Error(`${id}: required secret(s) empty: ${absent.join(', ')}`), {exitCode: process.env.FYSO_BOTS_HOOK ? PENDING_SECRETS : 1});
   const windows = process.platform === 'win32';
   // The engine's limit on MCP instructions (run-omb.sh): an extension's MCP server sizes its own by it.
   const names = new Set(['PATH','HOME','SOPS_AGE_KEY_FILE','MISE_SOPS_AGE_KEY_FILE','CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH',...secrets(id).map(s => s.name),
@@ -227,7 +229,7 @@ function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', s
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
 }
-module.exports = {read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, waitingProcesses, waitingOverride, extensionSocket, launcher, doctorScript, doctor};
+module.exports = {PENDING_SECRETS, read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, waitingProcesses, waitingOverride, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));
@@ -249,5 +251,5 @@ if (require.main === module) {
         if (state === 'failed') process.exitCode = 1;
       }
     } else throw Error('Unknown extension operation');
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error) { console.error(error.message); process.exitCode = error.exitCode || 1; }
 }

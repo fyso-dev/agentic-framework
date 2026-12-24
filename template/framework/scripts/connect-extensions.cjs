@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {glob, missing, launcher} = require('./extensions.cjs');
+const {glob, missing, launcher, PENDING_SECRETS} = require('./extensions.cjs');
 const ready = require('./extension-ready.cjs');
 
 /** The hooks to run, in extension order: [id, program, file]. */
@@ -18,6 +18,36 @@ function hooks({root = process.cwd(), windows = process.platform === 'win32'} = 
     if (fs.existsSync(path.join(root, node))) return [id, 'node', node];
     return [id, windows ? null : 'bash', `extensions/${id}/connect.sh`];
   });
+}
+
+/**
+ * Optional `extensions/<id>/bots.cjs`, after the project's bots changed (D123), through the same
+ * launcher. The change is already made: a hook never fails it, it only returns warnings. No
+ * process gating, so the change does not wait on a service; a hook copes with its own being
+ * down. Its output goes to stderr (stdout is the caller's result), and a change it makes itself
+ * does not run the hooks again.
+ */
+function botHooks({env = process.env, timeoutMs = 60000, log = console.error} = {}) {
+  if (env.FYSO_BOTS_HOOK) return [];
+  const warnings = [];
+  for (const file of glob('extensions/*/bots.cjs')) {
+    const id = file.split('/')[1];
+    let failure;
+    try {
+      const [command, args] = launcher(id, 'node', file);
+      const result = spawnSync(command, args, {stdio: ['ignore', 2, 2], timeout: timeoutMs, windowsHide: true, env: {...env, FYSO_BOTS_HOOK: '1'}});
+      if (result.error?.code === 'ETIMEDOUT') failure = 'timed out';
+      else if (result.error) failure = `could not start (${result.error.code})`;
+      // The caller's environment need not hold the secrets; the launcher reads them and says so.
+      else if (result.status === PENDING_SECRETS) log(`${id}: bots hook pending required secrets`);
+      else if (result.status !== 0) failure = `failed (${result.signal ?? `exit ${result.status}`})`;
+    } catch (error) { failure = `failed (${error.message})`; }
+    if (failure) {
+      warnings.push(`${id}: bots hook ${failure}; it runs again after the next bot change`);
+      log(warnings.at(-1));
+    }
+  }
+  return warnings;
 }
 
 async function main() {
@@ -47,5 +77,8 @@ async function main() {
   }
 }
 
-module.exports = {hooks, launcher};
-if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports = {hooks, launcher, botHooks};
+if (require.main === module) {
+  if (process.argv[2] === 'bots') botHooks();
+  else main().catch(error => { console.error(error.message); process.exitCode = 1; });
+}

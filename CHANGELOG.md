@@ -36,6 +36,9 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Added
 
+- Shared bots (D123): Bot Architect `OP=roster`, a per-bot `botRevision` that `plan` can require,
+  `ORIGIN`/`ACTOR` commit trailers, and the optional extension hook `bots.cjs`, run after the
+  project's bots change. [Extensions contract](docs/extensions-contract.md#shared-bots-d123)
 - Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
   `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and
   `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)

@@ -175,3 +175,95 @@ test('the workflow passes the new parameters with empty defaults and no shell li
   for(const name of ['BOT_REVISION','ORIGIN','ACTOR'])assert.ok(dag.params.some(param=>param[name]===''),name);
   assert.deepEqual(dag.steps.map(s=>s.run),['node framework/scripts/bot-architect.cjs']);
 });
+
+// The extension hook. The launcher is faked: it drops `<id> --` and runs the command.
+function hooked(p,id,body='') {
+  p.put('framework/scripts/run-ext.sh',`#!/bin/sh\nexec node ${path.join(SCRIPTS,'extensions.cjs')} run "$@"\n`,0o755);
+  p.put(`extensions/${id}/bots.cjs`,`const fs=require('node:fs'),{execFileSync}=require('node:child_process');
+const git=a=>execFileSync('git',a,{encoding:'utf8'}).trim();
+fs.appendFileSync('hook.log',JSON.stringify({id:${JSON.stringify(id)},commit:git(['log','-1','--format=%s']),nested:process.env.FYSO_BOTS_HOOK,
+  locked:fs.existsSync('.data/bot-architect/.lock')})+'\\n');
+console.log('hook output');
+${body}`);
+}
+const ran=p=>fs.existsSync(path.join(p.root,'hook.log'))?fs.readFileSync(path.join(p.root,'hook.log'),'utf8').trim().split('\n').map(JSON.parse):[];
+async function retitle(p,title) {
+  const {planId}=await p.architect({OP:'plan',ACTION:'update',BOT_ID:'sell',BOT_B64:b64({title})});
+  return p.architect({OP:'apply',PLAN_ID:planId});
+}
+
+test('bots hook: runs after an applied change, outside the lock, and never for reads or previews',async t=>{
+  const p=await project(t);hooked(p,'alpha');hooked(p,'beta');
+  await p.architect({OP:'list'});await p.architect({OP:'roster'});await p.architect({OP:'read',BOT_ID:'sell'});
+  await p.architect({OP:'plan',ACTION:'update',BOT_ID:'sell',BOT_B64:b64({title:'Draft'})});
+  assert.deepEqual(ran(p),[]);
+  const result=await retitle(p,'Closes');
+  assert.equal(result.warnings,undefined);
+  assert.deepEqual(ran(p),['alpha','beta'].map(id=>({id,commit:'bots: update through Bot Architect',nested:'1',locked:false})));
+  // A retried apply runs them again: they are idempotent, and the first run may have been cut.
+  await p.architect({OP:'apply',PLAN_ID:result.planId});
+  assert.equal(ran(p).length,4);
+});
+
+test('bots hook: a failing or hanging hook is a warning and the change stays',async t=>{
+  const p=await project(t);hooked(p,'alpha','process.exit(3);');hooked(p,'beta');
+  const result=await retitle(p,'Closes');
+  assert.equal(result.action,'update');
+  assert.deepEqual(result.warnings,['alpha: bots hook failed (exit 3); it runs again after the next bot change']);
+  assert.equal(ran(p).length,2);
+  assert.match(p.git('show','HEAD:project/bots/team.yaml'),/title: Closes/);
+
+  const {botHooks}=require(path.join(SCRIPTS,'connect-extensions.cjs'));
+  hooked(p,'alpha','setTimeout(()=>{},60000);');fs.rmSync(path.join(p.root,'extensions/beta'),{recursive:true});
+  const cwd=process.cwd();process.chdir(p.root);t.after(()=>process.chdir(cwd));
+  const env={...p.env};delete env.FYSO_BOTS_HOOK;
+  assert.deepEqual(botHooks({env,timeoutMs:300,log:()=>{}}),['alpha: bots hook timed out; it runs again after the next bot change']);
+});
+
+test('bots hook: skipped without its secrets, and never from inside a hook',async t=>{
+  const p=await project(t);hooked(p,'alpha');
+  p.put('extensions/alpha/secrets.yaml','- name: ALPHA_TOKEN\n  required: true\n');
+  const result=await retitle(p,'Closes');
+  assert.equal(result.warnings,undefined);
+  assert.deepEqual(ran(p),[]);
+  fs.rmSync(path.join(p.root,'extensions/alpha/secrets.yaml'));
+  p.env.FYSO_BOTS_HOOK='1';
+  await retitle(p,'Again');
+  assert.deepEqual(ran(p),[]);
+});
+
+test('bots hook: import and team-import run it too',async t=>{
+  const p=await project(t);hooked(p,'alpha');
+  const pkg={formato:'omb-team/1',departamento:'Ops',team:'version: 1\nteams:\n  - name: Ops\nbots:\n  - name: Op\n    team: Ops\n    model: claude/sonnet\n',skills:[]};
+  await p.architect({OP:'team-import',PACKAGE_B64:b64(pkg)});
+  assert.equal(ran(p).length,1);
+  // Importing an already declared bot is a successful replay.
+  p.put('framework/scripts/export-bots.cjs','');
+  await p.architect({OP:'import',BOT_ID:'sell'}).catch(()=>{});
+});
+
+test('bots.sh apply runs the hook and a failing one does not fail it; plan and check do not run it',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-bots-sh-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const put=(file,content,mode)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),content,mode&&{mode});};
+  for(const file of ['bots.sh','lib.sh','connect-extensions.cjs','extensions.cjs','extension-ready.cjs','which.cjs'])put(`framework/scripts/${file}`,fs.readFileSync(path.join(SCRIPTS,file)),0o755);
+  for(const file of ['team-models.cjs','render-team.cjs','accounts-sync.cjs','bot-appearance.cjs'])put(`framework/scripts/${file}`,'');
+  put('framework/scripts/run-ext.sh','#!/bin/sh\nexec node framework/scripts/extensions.cjs run "$@"\n',0o755);
+  put('extensions/alpha/bots.cjs',"require('fs').appendFileSync('hook.log','x');process.exit(1);");
+  put('bin/openmausbot','#!/bin/sh\nexit 0\n',0o755);
+  const env={...process.env,PATH:path.join(root,'bin')+path.delimiter+process.env.PATH,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_OMB_PORT:'1'};
+  delete env.FYSO_BOTS_HOOK;
+  fs.mkdirSync(path.join(root,'.data'));
+  const run=mode=>require('node:child_process').spawnSync('bash',['framework/scripts/bots.sh',mode],{cwd:root,env,encoding:'utf8'});
+  for(const mode of ['plan','check'])assert.equal(run(mode).status,0);
+  assert.equal(fs.existsSync(path.join(root,'hook.log')),false);
+  const applied=run('apply');
+  assert.equal(applied.status,0,applied.stderr);
+  assert.match(applied.stderr,/alpha: bots hook failed/);
+  assert.equal(fs.readFileSync(path.join(root,'hook.log'),'utf8'),'x');
+});
+
+test('the panel\'s team apply runs the hook after releasing the lock',()=>{
+  const source=fs.readFileSync(path.join(SCRIPTS,'panel-actions.cjs'),'utf8');
+  assert.match(source,/fs\.rmdirSync\(lock\)[\s\S]*botHooks\(\)/);
+});

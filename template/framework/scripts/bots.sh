@@ -31,7 +31,8 @@ case "$mode" in
   apply) omb team apply "$rendered"
     # The team file names engines (claude/…); put the bots back on their accounts (no-op without project/accounts.yaml).
     node framework/scripts/accounts-sync.cjs apply --quiet || true
-    node framework/scripts/bot-appearance.cjs team "$source_file" ;;
+    node framework/scripts/bot-appearance.cjs team "$source_file"
+    node framework/scripts/connect-extensions.cjs bots || true ;;  # extensions' bots.cjs (D123)
   check) omb team apply "$rendered" --check || { code=$?; [ $code -eq 6 ] && fail "bots differ from project/bots/team.yaml (run 'mise run bots:plan')"; exit $code; } ;;
   repair)  # used by up.sh on every start: never replays the whole declaration
     out="$FYSO_DATA/team-repair"

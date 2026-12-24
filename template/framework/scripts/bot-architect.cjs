@@ -37,7 +37,15 @@ function guardTarget(bot,action,patch={}) {
 }
 function yamlLib() {return require('./which.cjs').yaml();}
 
+// After a change of the project's bots, the extensions' `bots.cjs` hooks (D123), outside the lock.
 async function main(env=process.env) {
+  const result=await operate(env);
+  if(!['apply','import','team-import'].includes(env.OP) || !require('node:fs').globSync('extensions/*/bots.cjs').length) return result;
+  const warnings=require('./connect-extensions.cjs').botHooks({env});
+  return warnings.length?{...result,warnings}:result;
+}
+
+async function operate(env) {
   const root=env.FYSO_ROOT,data=env.FYSO_DATA,port=env.FYSO_OMB_PORT;
   if(!root||!data||!port) throw new Error('run through mise with project environment');
   process.chdir(root);

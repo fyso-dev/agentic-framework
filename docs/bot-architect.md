@@ -95,6 +95,12 @@ as the `Fyso-Origin` and `Fyso-Actor` trailers of the `team.yaml` commit. A plan
 changes nothing in `team.yaml` makes no commit. They record what the caller says; they
 authorize nothing.
 
+### Extensions
+
+After a successful `apply`, `import` or `team-import`, each extension's
+[`bots.cjs` hook](extensions-contract.md#shared-bots-d123) runs. A hook that fails adds
+`warnings` to the result; the change stays.
+
 ## Conversation entry point
 
 Bot Architect uses this explicit project client:

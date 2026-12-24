@@ -73,6 +73,7 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Public page assets | `extensions/<ext>/panel/**` | Authenticated Caddy static file server (§9) |
 | Panel tile | `extensions/<ext>/app.yaml` | `panel-data.cjs` → `apps.json`, with `group: "extension"` |
 | Connection hook (optional) | `extensions/<ext>/connect.cjs` (Node) or `connect.sh` (Bash) | `connect.cjs` wins when both exist and is the only form native Windows runs (it has no Bash; a `.sh`-only hook is skipped there with a notice). Runs through `run-ext.sh` (its Node entry under `mise exec` on Windows) after tools, processes and routes are loaded on install/update when running, and on `up`; native process-compose readiness probes gate the hook; missing secrets defer it. A failing hook is reported as a warning and never fails `up`, an install or an update: the change is applied, the hook runs again on the next start, and signing in again (Fyso Biz) is asked for separately. Must be idempotent and preserve unrelated project state |
+| Bots hook (optional) | `extensions/<ext>/bots.cjs` | Runs through the same launcher after the project's bots were changed successfully: `mise run bots:apply` (`bots.sh apply`), Bot Architect `apply`, `import` and `team-import`, and the panel's team apply. See [shared bots](#shared-bots-d123). |
 | Health check | `extensions/<ext>/doctor.cjs` (Node) or `doctor.sh` (Bash) | `doctor.cjs` wins when both exist and is the only form native Windows runs (as connection hooks). Run through the launcher (`run-ext.sh`, its Node entry under `mise exec` on Windows) by `mise run doctor`, the panel's setup check and after the panel saves the extension's secrets |
 | Secret names | `extensions/<ext>/secrets.yaml` | `run-ext.sh`, doctor, panel |
 | Setup step (optional) | `extensions/<ext>/setup.yaml` | Panel Setup checklist, `fyso-setup-check` (D51) |
@@ -125,6 +126,26 @@ The project block (`port_base`…`+8`) is full. Extensions use the **extension b
 An extension that shows or edits the project's bots in another tool uses
 `fyso-bot-architect`: `OP=roster`, `BOT_REVISION`, `ORIGIN` and `ACTOR`
 ([Bot Architect](bot-architect.md#shared-bots-d123)). It never edits `team.yaml` itself.
+
+It learns of a change through `extensions/<ext>/bots.cjs`:
+
+- **Idempotent.** It takes no arguments and converges on the current bots; a retried
+  apply runs it again.
+- **Never part of the change.** The change is already made. A failure, or running
+  longer than 60 seconds, is a warning (`warnings` in the Bot Architect or panel
+  result, a line on stderr for `bots:apply`); it runs again after the next change.
+  Empty required secrets defer it with a notice.
+- **No process gating.** Unlike a connection hook it does not wait for readiness. It
+  copes with its own service being down; `connect.cjs` converges it on start.
+- **Environment.** As any extension command: `FYSO_*`, its declared secrets, `PATH`,
+  `HOME` (not `OPENMAUSBOT_URL`; use `FYSO_OMB_PORT`). Stdout goes to stderr. Bot
+  changes made from inside a hook do not run the hooks again.
+- **Reading the bots.** It runs inside the `fyso-bot-architect` run, which allows one
+  run at a time, so asking Dagu for the roster from a hook deadlocks. Run
+  `OP=roster node framework/scripts/bot-architect.cjs` instead.
+- **Under confinement** (D93) a hook started by a Dagu step is confined like the step:
+  it reads and writes the project only, reaches this project's Unix sockets and no
+  others, and cannot install tools. Its secrets are read with the project's age key.
 
 ## 3. Processes and secrets
 
