@@ -7,7 +7,7 @@ export type BadgeState = { count: number; warn: boolean };
 type Declared = { key: string; badge?: ExtensionPageBadge; counter?: ExtensionPageCounter };
 
 const STATUS = { waiting: "7" } as const;
-const PAGE = 100, MAX_PAGES = 5, EVERY_MS = 30000, COUNTER_TIMEOUT_MS = 10000;
+const PAGE = 100, MAX_PAGES = 5, EVERY_MS = 30000, TIMEOUT_MS = 10000;
 export const REFRESH_EVENT = "fyso-extension-badges-refresh";
 
 let declared: Declared[] = [];
@@ -25,7 +25,7 @@ async function countRuns(badge: ExtensionPageBadge): Promise<BadgeState> {
   for (let page = 0; page < MAX_PAGES; page++) {
     const query = new URLSearchParams({ status: STATUS[badge.dagu_runs.status], labels: first, limit: String(PAGE) });
     if (cursor) query.set("cursor", cursor);
-    const response = await fetch(`/api/dagu/dag-runs?${query}`, { credentials: "same-origin", cache: "no-store" });
+    const response = await fetch(`/api/dagu/dag-runs?${query}`, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = (await response.json()) as { dagRuns?: { labels?: string[] }[]; nextCursor?: string };
     for (const run of data.dagRuns ?? []) {
@@ -43,7 +43,7 @@ async function countRuns(badge: ExtensionPageBadge): Promise<BadgeState> {
 /** The number the extension's API answers; undefined for anything but a whole number from zero up. */
 export async function readCounter({ url, field }: ExtensionPageCounter): Promise<BadgeState | undefined> {
   // Bounded: one slow extension must not hold back every other counter.
-  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(COUNTER_TIMEOUT_MS) });
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) return undefined;
   const data = (await response.json()) as Record<string, unknown> | null;
   const value = data !== null && typeof data === "object" ? data[field] : undefined;

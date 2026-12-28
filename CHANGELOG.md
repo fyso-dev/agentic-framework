@@ -33,6 +33,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 - A page that its extension keeps out of the menus (`visible`) no longer leaves its counter's notice
   in the top bar, and a counter refreshed while another read is under way is read again.
+- On a phone, the top bar notice of a page's counter no longer covers the project name: the bottom
+  menu already shows the count. A Dagu count that never answers no longer holds back the others.
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
 

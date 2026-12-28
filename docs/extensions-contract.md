@@ -347,7 +347,7 @@ badge:
 | `dagu_runs.status` | The run state to count. Only `waiting` is accepted |
 | `dagu_runs.labels` | 1 to 5 labels a run must carry, all of them |
 | `warn_labels` | 1 to 5 labels; when a counted run carries all of them, the counter uses the warning color |
-| `attention` | `true` adds a notice to the top bar, "<page name>: <count>", linking to the page while the count is above zero |
+| `attention` | `true` adds a notice to the top bar, "<page name>: <count>", linking to the page while the count is above zero. On a phone the bottom menu already carries the count, so only a `topbar` page gets the notice |
 
 The declaration is data. The panel runs the query itself against Dagu's run list through the existing gateway (`/api/dagu/dag-runs?status=7&labels=<first label>`, the remaining labels matched on each run), every 30 seconds while the tab is visible and when the person changes screen, at most 500 runs. No extension code is evaluated by the host, and a counter that cannot be read is not shown. A count is for the project, not for a person: a shared login does not tell the panel who is looking. Labels match `[A-Za-z0-9][A-Za-z0-9_.=-]{0,63}`; anything else fails configuration generation, as an invalid page does.
 
@@ -370,7 +370,7 @@ counter: {api: inbox/state, field: pending, attention: true}   # GET /api/ext/ex
 | `counter.field` | A top-level field of that JSON answer: a whole number, shown while it is above zero |
 | `counter.attention` | Optional. `true` adds the same top bar notice as `badge.attention` |
 
-It appears in the same places as `badge` and is read at the same times: every 30 seconds while the tab is visible, when the person changes screen, and when a page calls `refreshBadges()`. A failed request, an answer that takes over 10 seconds, or anything other than a whole number from zero up shows no counter. The request carries the person's own session, so the extension can answer each person differently. Keep that answer cheap: every open panel asks for it.
+In the web panel it appears in the same places as `badge`; the Herdr shell shows `badge` only for now. It is read at the same times: every 30 seconds while the tab is visible, when the person changes screen, and when a page calls `refreshBadges()`. A failed request, an answer that takes over 10 seconds, or anything other than a whole number from zero up shows no counter. The request carries the person's own session, so the extension can answer each person differently. Keep that answer cheap: every open panel asks for it.
 
 A page declares `badge` or `counter`; both together, or an invalid `counter`, fail configuration generation. A page that `visible` keeps out of the menus gives no top bar notice, whichever counter it declares. There is no new panel API version: an older framework ignores the field and shows the page without a counter.
 
