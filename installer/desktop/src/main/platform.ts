@@ -32,9 +32,9 @@ const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
     sandboxGuard: false,
     freedesktopNotifications: false,
   },
-  // The notification area is light or dark: the coloured mark reads on both.
+  // The notification area is light or dark: the coloured mark reads on both. Windows shrinks it to the screen's scale.
   win32: {
-    trayIcon: { file: "fyso-mark.png", height: 16, template: false },
+    trayIcon: { file: "fyso-mark.png", height: 32, template: false },
     appMenu: false,
     desktopEntry: false,
     sandboxGuard: false,
