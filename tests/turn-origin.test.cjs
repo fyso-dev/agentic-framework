@@ -84,6 +84,20 @@ test('Pi resolves only from OMB_MCP_CONFIG',t=>{
   assert.equal(resolve(cli,{OMB_MCP_CONFIG:write('pi-bad.json','{broken')}),null);
 });
 
+test('a Claude bot without the agents mount resolves from its session in this project',t=>{
+  const write=fixture(t),FYSO_DATA=path.dirname(write('mcp.json',{mcpServers:{dagu:{env:{}}}})),file=path.join(FYSO_DATA,'mcp.json');
+  fs.mkdirSync(path.join(FYSO_DATA,'omb'));
+  const bots=[{id:'bot-one',tasks:[{threadId:'old',resumeCursors:{}},{threadId:'thread_one',resumeCursors:{claude:'s-1'}}]},{id:'bot-two',tasks:[{threadId:'bad thread',resumeCursors:{claude:'s-2'}}]},{id:'bot-three'}];
+  write('omb/bots.json',bots);
+  assertOnlyIds(resolve(['claude','--mcp-config',file,'--session-id','s-1'],{FYSO_DATA}),'bot-one','thread_one');
+  assertOnlyIds(resolve(['claude','--mcp-config','/gone.json','--resume','s-1'],{FYSO_DATA}),'bot-one','thread_one');
+  for(const id of ['s-2','s-9',''])assert.equal(resolve(['claude','--mcp-config',file,'--session-id',id],{FYSO_DATA}),null,id);
+  assert.equal(resolve(['claude','--mcp-config',file],{FYSO_DATA}),null);
+  assert.equal(resolve(['claude','--mcp-config',file,'--session-id','s-1']),null);
+  write('omb/bots.json','{broken');
+  assert.equal(resolve(['claude','--mcp-config',file,'--session-id','s-1'],{FYSO_DATA}),null);
+});
+
 test('Codex-style flattened env ids are not trusted',()=>{
   assert.equal(resolve(['codex','app-server'],ids),null);
 });
