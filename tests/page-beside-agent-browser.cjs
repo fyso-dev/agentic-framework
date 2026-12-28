@@ -57,6 +57,10 @@ const shot = (page, name) => process.env.SCREENSHOTS ? page.screenshot({path: pa
     // Wide: open by default, one at a time, remembered, and the chat never reloads.
     {
       const {page, state, context, button, column} = await open(browser, {extensions: both});
+      await column('Tasks').waitFor();
+      await button('Notes').waitFor();
+      assert.equal(await button('Tasks').getAttribute('aria-expanded'), 'true', 'a page that appears later does not replace the open one');
+      await button('Notes').click();
       await column('Notes').waitFor();
       await page.frameLocator('iframe[title="Notes"]').getByRole('heading', {name: 'notes en'}).waitFor();
       const draft = page.frameLocator('iframe.agent-frame').getByLabel('Message');

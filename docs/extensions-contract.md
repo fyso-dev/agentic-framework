@@ -394,8 +394,9 @@ lists it as `pages[].beside`.
 - The column follows the same rules as the menu entry: while `visible` is not true, or the person
   may not open the extension's pages, there is neither a button nor a column.
 - With several such pages there is one button each and at most one is open. On a wide screen (over
-  1100 px) the first one starts open; on a narrow one all start closed, and an open page covers the
-  chat. The browser remembers the person's choice for each page.
+  1100 px) the first one available starts open, and one that becomes visible later does not replace
+  it; on a narrow one all start closed, and an open page covers the chat. The browser remembers the
+  person's choice for each page.
 - Opening or closing the column never reloads the chat. Closing it unloads the page, so a page
   saves its own drafts. Design it for a width of 340 px.
 - The page gets the usual `lang`, `theme` and `page` parameters. It is not told which agent is
