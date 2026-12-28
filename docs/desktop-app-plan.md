@@ -156,6 +156,15 @@ Status: built and verified live on Linux against a local Fyso Business, unpackag
 - [x] Perf: launch to the rendered list with two running environments: 492 to 542 ms. A switch from the window, measured while switching existed: median 50 ms, max 60 ms over ten (budget 1 s).
 - Not run: the panel after the server's 8-hour panel session ends.
 
+### F5a. Notifications (D126)
+
+Status: built and verified live on Linux against a stand-in environment and a stand-in desktop (`mise -C installer/desktop run live:notifications`); not run on macOS, Windows or WSL, nor against a real Fyso Business. [How it works](../installer/desktop/README.md#notifications).
+
+- [x] Files: `installer/desktop/src/notices/**`, `src/main/notifications.ts`, `driver/notifications.ts`.
+- [x] Unit: every rule on the reducer without Electron, the extension's answer read as untrusted input, the texts in both languages, the poller.
+- [x] Verify (live): a notification reached the desktop over D-Bus; its click brought the hidden window forward and opened the signed-in panel on its thread, with a second one moving the open page without loading it; a quiet replacement, closing on read, the icon's number, the tray checkbox, and a click after the environment stopped.
+- Not covered: a desktop without a tray has no checkbox (the system's own notification settings remain); Windows has no number on the icon.
+
 ### F6. Packaging and updates
 
 Status: the Linux packages are built and proven against the packaged AppImage on Ubuntu 24.04, and the .deb is installed and opened in CI. macOS and Windows (F6a) are built, installed and opened in CI; see the design below. Updates (F6c) have not started. Evidence: [f6-linux.md](../artifacts/delivery-evidence/desktop-app/f6-linux.md). Build with `mise -C installer/desktop run package`; the output goes to `installer/desktop/.data/dist/`.
@@ -217,6 +226,7 @@ The framework repo has no project verification skill. The app has scripted drive
 ## Unproven
 
 - macOS and Windows on a person's machine: a downloaded copy through Gatekeeper and SmartScreen, the menu bar and notification-area icons as drawn, the panel in a Windows browser through WSL's localhost forwarding. Signing and notarization need certificates that do not exist.
+- Notifications on macOS (an unsigned build is refused by the system: one line in the log), on Windows and through WSL.
 - Production fyso.biz and the published extension catalog. Beta acceptance used a local Fyso Business.
 - A bot turn through a model under confinement: the confined runs started no model session.
 - The `fyso-hub` panel switcher is out of scope; it switches between environments on one server, not on a person's machine.

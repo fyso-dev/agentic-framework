@@ -4,7 +4,7 @@
 // process is ever addressed, never another app's icon.
 import { run, sleep } from "./helpers.ts";
 
-export type Tray = { readonly bus: string; readonly menu: string };
+export type Tray = { readonly bus: string; readonly item: string; readonly menu: string };
 
 export type MenuEntry = {
   readonly id: number;
@@ -27,7 +27,7 @@ export async function trayItem(pid: number): Promise<Tray> {
       const owner = await gdbus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.GetConnectionUnixProcessID", bus!);
       if (Number(/uint32 (\d+)/.exec(owner)?.[1]) !== pid) continue;
       const menu = await gdbus(bus!, path!, "org.freedesktop.DBus.Properties.Get", "org.kde.StatusNotifierItem", "Menu");
-      return { bus: bus!, menu: /'([^']+)'/.exec(menu)![1]! };
+      return { bus: bus!, item: path!, menu: /'([^']+)'/.exec(menu)![1]! };
     }
     await sleep(250);
   }
@@ -47,6 +47,12 @@ function entry([id, props, children]: Node): MenuEntry | null {
     enabled: props.enabled?.data !== false,
     children: children.map((c) => entry(c.data as Node)).filter((e): e is MenuEntry => e !== null),
   };
+}
+
+/** The icon as the desktop is given it: a name or pixels, whichever this item uses. */
+export async function trayIcon({ bus, item }: Tray): Promise<string> {
+  const one = (name: string) => gdbus(bus, item, "org.freedesktop.DBus.Properties.Get", "org.kde.StatusNotifierItem", name).catch(() => "");
+  return (await Promise.all([one("IconName"), one("IconPixmap")])).join();
 }
 
 /** The whole menu as a tree, read with busctl's JSON output so submenus keep their nesting. */

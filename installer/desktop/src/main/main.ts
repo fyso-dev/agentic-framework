@@ -27,6 +27,9 @@ import { findById } from "../registry/model.ts";
 import { appDataDir, readRegistry } from "../registry/store.ts";
 import { readBuild } from "../shared/channel.ts";
 import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type UpdateCommand, type UpdateView, type View, UPDATE_COMMANDS } from "../shared/api.ts";
+import type { Destination } from "../notices/reducer.ts";
+import { noticeHash } from "../notices/text.ts";
+import { withBadge } from "../tray/badge.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import electronUpdater from "electron-updater";
 import { downloadPage, macSigned, Updates, updateMode } from "./updates.ts";
@@ -37,6 +40,7 @@ import { desktopTraits } from "./platform.ts";
 import { traySupported } from "./tray-support.ts";
 import { CLEAR_AFTER_MS, ClipboardClear } from "./clipboard-clear.ts";
 import { signInReturned, viewOnShow } from "./window-view.ts";
+import { Notifications } from "./notifications.ts";
 import { PanelWindows } from "./panel-windows.ts";
 import { latestSwitch } from "./panel-toolbar.ts";
 
@@ -259,7 +263,7 @@ async function main(): Promise<void> {
     dataDir,
     hasTray,
     {
-      panel: async (environment, name, panelUrl, signIn, latest) => {
+      panel: async (environment, name, panelUrl, signIn, latest, hash) => {
         const user = answers((await readOptional(join(localFolder(environment), ".copier-answers.yml"))) ?? "").get("admin_user") || "admin";
         // A switch checks again after the reads above: a later choice may have started meanwhile.
         if (latest && !latest()) return;
@@ -268,7 +272,7 @@ async function main(): Promise<void> {
         const fromBiz = environment.origin.kind === "biz" ? environment.origin.bizUrl : null;
         const biz = signIn === "biz" || fromBiz ? { bizUrl: fromBiz } : undefined;
         await panels.open({ id: environment.id, name, panelUrl, user, password: () => readPanelPassword(environment),
-          claimSecret: () => readPanelGrantClaimSecret(localFolder(environment)), biz });
+          claimSecret: () => readPanelGrantClaimSecret(localFolder(environment)), biz, hash });
       },
       folder: async (folder) => {
         await shell.openPath(folder);
@@ -296,6 +300,15 @@ async function main(): Promise<void> {
       claudeLogin: () => stat(credentialFiles(process.env).claude).then((s) => s.isFile(), () => false),
     },
   );
+
+  const notifications = new Notifications({
+    file: join(app.getPath("userData"), "notifications.json"),
+    t,
+    freedesktop: traits.freedesktopNotifications,
+    places: () => environments.bizPlaces(),
+    open: (to) => void openNotice(to).catch((error) => console.error(`notification ${to.environment}:`, (error as Error).message)),
+    counted: (number) => countOnTray(number),
+  });
 
   // Development only: a folder put first on the person's PATH, where a workbench case keeps fake
   // engine and gh commands (workbench/fix.spec.ts). Never in a package.
@@ -511,6 +524,11 @@ async function main(): Promise<void> {
           return { label: item.label, click: () => showWindow("new") };
         case "show":
           return { label: item.label, click: () => showWindow("list") };
+        case "notifications":
+          return { type: "checkbox", label: item.label, checked: item.checked, click: () => {
+            notifications.choose(!item.checked);
+            renderTray(environments.snapshot);
+          } };
         case "update":
           return { label: item.label, click: () => update(item.command) };
         case "quit":
@@ -521,11 +539,28 @@ async function main(): Promise<void> {
 
   function renderTray(snapshot: Snapshot): void {
     if (!tray) return;
-    const items = trayMenuModel(snapshot, t, updateView());
+    const items = trayMenuModel(snapshot, t, updateView(), notifications.choice);
     const serialized = JSON.stringify(items);
     if (serialized === trayModel) return;
     trayModel = serialized;
     tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(items)));
+  }
+
+  function trayImage(count: number): Electron.NativeImage {
+    const { file, height, template } = traits.trayIcon;
+    const icon = nativeImage.createFromPath(join(brandAssets, "brand", file)).resize({ height });
+    icon.setTemplateImage(template);
+    if (template || !count) return icon;
+    const { data, ...size } = withBadge({ ...icon.getSize(), data: icon.toBitmap() }, count);
+    return nativeImage.createFromBitmap(Buffer.from(data), size);
+  }
+
+  /** What waits for the person, on the tray icon. macOS draws a template image in one colour, so there it goes beside it. */
+  function countOnTray(count: number): void {
+    if (!tray) return;
+    if (traits.trayIcon.template) tray.setTitle(count ? String(count) : "");
+    else tray.setImage(trayImage(count));
+    tray.setToolTip(count ? `${t("app.title")} (${count})` : t("app.title"));
   }
 
   function createWindow(): void {
@@ -574,12 +609,22 @@ async function main(): Promise<void> {
     snapshot: () => environments.snapshot,
     start: (id) => environments.act("start", id),
     refresh: () => environments.refresh(),
-    openPanel: (id, latest) => environments.act("open-panel", id, latest),
+    openPanel: (id, latest, hash) => environments.act("open-panel", id, latest, hash),
     // Reload and the browser (the floating buttons) act on the environment a switch is opening.
     onPending: (id) => {
       panels.pending = id;
     },
   });
+  /**
+   * A clicked notification: the window comes forward and opens its environment's panel there, as
+   * any switch does. One that stopped or is gone by then is not started again: the list shows.
+   */
+  async function openNotice({ environment, thread }: Destination): Promise<void> {
+    const running = () => environments.snapshot.environments.some((e) => e.id === environment && e.state === "running");
+    showWindow(running() ? undefined : "list", { steal: true });
+    // False also when a later choice won, which then keeps the window.
+    if (running() && !(await switchTo(environment, noticeHash(thread))) && !running()) showWindow("list");
+  }
   ipcMain.handle("fyso-panel:environments", (event) => {
     if (!fromPanel(event)) return null;
     const current = panels.current;
@@ -677,6 +722,7 @@ async function main(): Promise<void> {
   app.on("before-quit", (event) => {
     quitting = true;
     environments.stop();
+    notifications.stop();
     claude.stop();
     // A copied password does not outlive the app that promised to clear it.
     if (clipboardClear.pending) {
@@ -703,9 +749,7 @@ async function main(): Promise<void> {
 
   await environments.refresh();
   if (hasTray) {
-    const icon = nativeImage.createFromPath(join(brandAssets, "brand", traits.trayIcon.file)).resize({ height: traits.trayIcon.height });
-    icon.setTemplateImage(traits.trayIcon.template);
-    tray = new Tray(icon);
+    tray = new Tray(trayImage(0));
     tray.setToolTip(t("app.title"));
     tray.on("click", () => showWindow());
     renderTray(environments.snapshot);
@@ -714,6 +758,7 @@ async function main(): Promise<void> {
   // macOS: clicking the Dock icon brings the window back (after the first window, never a second one).
   app.on("activate", () => showWindow());
   environments.start();
+  notifications.start();
   void claude.check();
   const ready = `fyso: ready in ${Math.round(performance.now() - t0)} ms, tray ${hasTray ? "on" : "off"}, ${environments.snapshot.environments.length} environments`;
   console.log(ready);
