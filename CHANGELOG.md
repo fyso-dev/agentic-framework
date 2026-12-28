@@ -7,6 +7,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Changed
 
+- Clicking an agent in the panel's menu opens the chat on that agent. It used to open on the last
+  one used and ask the person to pick it (D127).
 - Dagu moves from 2.24.0 to 2.25.2 in the template and both installers; it brings a redesigned
   Dagu web UI. Existing run history opens as it is. After updating a project, run `mise install`
   and restart the stack. [Checks and rollback](docs/adr/spikes/dagu-2.25.md) (D122).

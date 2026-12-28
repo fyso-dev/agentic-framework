@@ -493,9 +493,18 @@ http://omb.{$FYSO_WEB_DOMAIN}:{$FYSO_HTTP_PORT} {
 	import fyso_brand
 	import fyso_framed
 	import fyso_login
-	reverse_proxy 127.0.0.1:{$FYSO_OMB_PORT} {
-		header_up Authorization "Bearer {$FYSO_OMB_TOKEN}"
-		flush_interval -1
+	# Opens the chat on the agent the panel asks for: a static page on this same address.
+	handle /_fyso/open-agent.html {
+		rewrite * /open-agent.html
+		root * "{$FYSO_ROOT}/framework/caddy"
+		header Cache-Control no-cache
+		file_server
+	}
+	handle {
+		reverse_proxy 127.0.0.1:{$FYSO_OMB_PORT} {
+			header_up Authorization "Bearer {$FYSO_OMB_TOKEN}"
+			flush_interval -1
+		}
 	}
 }
 

@@ -152,8 +152,8 @@ circle when that is what the bot has) and its name.
   nor the route render.
 - **Click:** opens `#/agents/<bot id>` inside the panel (reload keeps it): a header with mascot,
   name, state, role and **Configuración** (the bot's detail), above the project's embedded chat app
-  (`apps.json` `omb`). OpenMausBot does not yet accept a URL that selects a bot, so a line under the
-  header asks the person to pick the agent in the chat's list.
+  (`apps.json` `omb`). OpenMausBot does not yet accept a URL that selects a bot, so the
+  frame loads a page of the gateway that names it and goes to the chat (D127).
 - **Extension pages (D124):** a page that declares `beside: agent` has a button with its name in the
   header, before **Configuración**, and opens as a column next to the chat (over the chat below
   1100 px). [Contract](extensions-contract.md#pages-beside-an-agents-conversation-d124).

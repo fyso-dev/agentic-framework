@@ -1186,7 +1186,6 @@
     },
     "missing": "This agent is no longer in the project or you have no access to it.",
     "settings": "Settings",
-    "pickHint": "The project's agent chat is open. Pick {{name}} in its list to continue the conversation.",
     "frameTitle": "Conversation with {{name}}",
     "noEmbed": "This project's agent chat cannot open inside the panel.",
     "showBeside": "Show {{name}} beside the conversation",

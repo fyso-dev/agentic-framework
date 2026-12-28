@@ -26,7 +26,7 @@ async function open(browser, {width = 1440, height = 900, lang = 'en', extension
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin === OMB) {
-      if (url.pathname === '/' && route.request().isNavigationRequest()) state.chatLoads++;
+      if (url.pathname === '/_fyso/open-agent.html' && route.request().isNavigationRequest()) state.chatLoads++;
       return route.fulfill({contentType: 'text/html', body: '<!doctype html><textarea aria-label="Message"></textarea>'});
     }
     if (url.origin !== PANEL) return route.abort();

@@ -18,8 +18,8 @@ import { ExtensionPage } from "./ExtensionPage";
  * the gateway, the only origin the gateway lets the panel frame. The header's live state comes
  * from the roster the store re-reads from /api/omb/bots.
  *
- * OpenMausBot 0.1.141 has no URL that selects a bot in its web app, so the frame opens the app
- * and the header names the agent to pick; when OMB adds one, only `src` changes here.
+ * OpenMausBot 0.1.141 has no URL that selects a bot in its web app, so the frame opens a page of the
+ * gateway on the same address that names the bot and goes to the app; when OMB adds one, only `src` changes here.
  *
  * Extension pages with `beside: agent` (D124) get a button in the header and open as a column
  * next to the conversation, under the same visibility and permission as their menu entries.
@@ -47,7 +47,7 @@ export function AgentFrame({ id, theme }: Readonly<{ id: string; theme: Theme }>
     );
   }
   const app = s.apps.data?.find((item) => item.id === "omb" && item.enabled && item.embed);
-  const src = agentFrameUrl(app?.url);
+  const src = agentFrameUrl(app?.url, id);
   const { bot, state } = entry;
   const open = pages.find((page) => page.key === beside.open);
   return (
@@ -67,7 +67,6 @@ export function AgentFrame({ id, theme }: Readonly<{ id: string; theme: Theme }>
         <a className="btn btn-sm btn-soft" href={href.nativeBot(bot.id)}>{t("agents.settings")}</a>
       </header>
       {src ? <>
-        <p className="agent-hint">{t("agents.pickHint", { name: bot.name })}</p>
         {/* The wrapper is always there: moving the chat's iframe in the tree would reload it. */}
         <div className={open && "agent-split"}>
           <iframe className="app-frame agent-frame" title={t("agents.frameTitle", { name: bot.name })} src={src}

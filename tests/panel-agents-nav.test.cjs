@@ -73,19 +73,19 @@ test('an agent has a deep link that a reload parses back to the same agent', asy
 
 test('the conversation embed uses the project OMB from its configuration, never a desktop OMB port', async () => {
   const {agentFrameUrl, DESKTOP_OMB_PORTS} = await agents();
-  assert.equal(agentFrameUrl('http://omb.localhost:8430'), 'http://omb.localhost:8430/');
-  assert.equal(agentFrameUrl('https://omb.acme.example'), 'https://omb.acme.example/');
+  assert.equal(agentFrameUrl('http://omb.localhost:8430', 'ana'), 'http://omb.localhost:8430/_fyso/open-agent.html?bot=ana');
+  assert.equal(agentFrameUrl('https://omb.acme.example', 'a&b'), 'https://omb.acme.example/_fyso/open-agent.html?bot=a%26b');
   assert.deepEqual([...DESKTOP_OMB_PORTS], ['8799', '18799', '28799']);
   for (const port of DESKTOP_OMB_PORTS) {
-    assert.equal(agentFrameUrl(`http://127.0.0.1:${port}`), null);
-    assert.equal(agentFrameUrl(`http://localhost:${port}/`), null);
+    assert.equal(agentFrameUrl(`http://127.0.0.1:${port}`, 'ana'), null);
+    assert.equal(agentFrameUrl(`http://localhost:${port}/`, 'ana'), null);
   }
   for (const bad of [undefined, null, '', 'not a url', 'javascript:alert(1)', 'http://user:pw@omb.localhost:8430']) {
-    assert.equal(agentFrameUrl(bad), null);
+    assert.equal(agentFrameUrl(bad, 'ana'), null);
   }
   const frame = read('screens/AgentFrame.tsx');
   assert.match(frame, /item\.id === "omb" && item\.enabled && item\.embed/, 'the frame is the configured omb app (apps.json)');
-  assert.match(frame, /agentFrameUrl\(app\?\.url\)/);
+  assert.match(frame, /agentFrameUrl\(app\?\.url, id\)/);
   const omb = fs.readFileSync(path.join(__dirname, '../template/framework/apps/omb.yaml'), 'utf8');
   assert.match(omb, /^embed: true$/m);
 });

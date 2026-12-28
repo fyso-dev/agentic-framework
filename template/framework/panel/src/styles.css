@@ -1245,8 +1245,8 @@ a.ap-tile:hover .ap-go, a.ap-tile:focus-visible .ap-go { opacity: 1; }
 .agent-name { margin: 0; font-size: 18px; line-height: 24px; }
 .agent-title { color: var(--fy-mute); font-size: 13px; }
 .agent-hint { margin: 0 16px 8px 0; font-size: 12px; color: var(--fy-mute); }
-.agent-frame { height: calc(100dvh - 57px - 24px - 80px); }
-@media (max-width: 720px) { .agent-head, .agent-hint { padding-left: 12px; } .agent-frame { height: calc(100dvh - 57px - 64px - 96px); } }
+.agent-frame { height: calc(100dvh - 57px - 24px - 54px); }
+@media (max-width: 720px) { .agent-head, .agent-hint { padding-left: 12px; } .agent-frame { height: calc(100dvh - 57px - 64px - 70px); } }
 /* An extension page beside the conversation (D124). On a narrow screen it covers the chat, which
    stays laid out underneath and does not reload. Same breakpoint as lib/besidePages.ts. */
 .agent-beside-toggle[aria-expanded="true"] { background: var(--fy-accent-soft, var(--fy-surface-2)); color: var(--fy-accent-text); }
