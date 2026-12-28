@@ -105,6 +105,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.15.0
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        if: runner.os == 'Windows'
+        with:
+          version: 2026.11.2
+          install: false
       - run: npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund openmausbot@0.1.141 @anthropic-ai/claude-code@2.1.358 yaml@2.8.1
       - name: Tell conversations apart on this system
         run: |

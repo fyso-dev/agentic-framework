@@ -1,9 +1,9 @@
 // The real path of D120 on this OS: OpenMausBot starts Claude Code, which starts an extension's MCP server through
 // extensions.cjs run, and that server must name its own bot and conversation. No account: the model is a fake API.
-// `yaml` must be on PATH, as in the other framework tests.
+// `yaml` must be on PATH, as in the other framework tests; on Windows, mise instead, which is how extensions start there.
 //   OPENMAUSBOT_CLI=<openmausbot/cli.js> CLAUDE_DIR=<folder with claude> node tests/turn-origin-live.cjs
 const assert = require('node:assert/strict');
-const {spawn, execFile} = require('node:child_process');
+const {spawn, execFile, execFileSync} = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -48,11 +48,17 @@ const model = http.createServer(async (request, response) => {
 fs.appendFileSync(path.join(process.env.FYSO_DATA,'seen.jsonl'),JSON.stringify({value,leaked:Object.keys(process.env).filter(k=>/^OMB_/i.test(k))})+'\\n');
 require('readline').createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);if(m.id===undefined)return;
 const result=m.method==='initialize'?{protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'demo',version:'1'}}:m.method==='tools/list'?{tools:[]}:{};console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result}));});`);
-    write('.mcp.json', JSON.stringify({mcpServers: {demo: {command: process.execPath, args: ['framework/scripts/extensions.cjs', 'run', 'demo', '--', process.execPath, 'extensions/demo/server.cjs']}}}));
+    const start = ['framework/scripts/extensions.cjs', 'run', 'demo', '--', process.execPath, 'extensions/demo/server.cjs'], windows = process.platform === 'win32';
+    write('.mcp.json', JSON.stringify({mcpServers: {demo: windows ? {command: 'mise', args: ['exec', '--', 'node', ...start]} : {command: process.execPath, args: start}}}));
     fs.mkdirSync(home); fs.mkdirSync(data);
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(OMB_|OPENMAUSBOT_|CLAUDE|ANTHROPIC_|FYSO_)/i.test(name)));
     Object.assign(env, {HOME: home, USERPROFILE: home, FYSO_ROOT: root, FYSO_DATA: data, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(webhook), OMB_EXTRA_PATH: CLAUDE_DIR, OMB_TEST_SEALED_PATH: '1',
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${model.address().port}`, CLAUDE_CODE_OAUTH_TOKEN: 'fake-token', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'});
+    if (windows) {
+      write('mise.toml', '[tools]\n"npm:yaml" = "2.8.1"\n');
+      env.MISE_TRUSTED_CONFIG_PATHS = root;
+      execFileSync('mise', ['install'], {cwd: root, env, stdio: 'inherit', windowsHide: true});
+    }
     server = spawn(process.execPath, [CLI, 'serve', '--port', String(port), '--data-dir', path.join(data, 'omb'), '--no-pair', '--no-open'], {cwd: root, env, windowsHide: true});
     for (const stream of [server.stdout, server.stderr]) stream.on('data', chunk => { log += chunk; });
     const api = async (method, url, body) => {
