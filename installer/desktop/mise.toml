@@ -70,3 +70,11 @@ run = [
   "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
   "node driver/return.ts",
 ]
+
+[tasks."live:notifications"]
+description = "Scripted live check of the system notifications on Linux, on a private session bus and a virtual screen (see driver/notifications.ts)"
+run = [
+  "[ -d node_modules ] || npm ci --no-audit --no-fund",
+  "[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js",
+  "XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- xvfb-run -a node driver/notifications.ts",
+]

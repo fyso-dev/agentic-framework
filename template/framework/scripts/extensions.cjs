@@ -41,13 +41,24 @@ function badge(file, data) {
     (data.attention!==undefined && typeof data.attention!=='boolean'))throw new Error(`${file}: invalid page badge`);
   return {dagu_runs:{status:'waiting',labels:runs.labels},...(data.warn_labels&&{warn_labels:data.warn_labels}),...(data.attention===true&&{attention:true})};
 }
-// A page may be listed only while its own extension API says so: `visible: {api, field}`
-// is GET /api/ext/<ext>/<api>, shown when that JSON field is true (D95). Data only.
-function visibility(file, id, data) {
-  const extra = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data).filter(key => !['api','field'].includes(key)) : ['?'];
-  if (extra.length || typeof data.api !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,40}(\/[a-z0-9][a-z0-9_-]{0,40}){0,3}$/.test(data.api) ||
-    typeof data.field !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(data.field)) throw new Error(`${file}: invalid page visibility`);
+// `{api, field}` names one top-level field of GET /api/ext/<ext>/<api>, the extension's own API (D79). Data only.
+function apiField(id, data, options = []) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).some(key => !['api','field',...options].includes(key)) ||
+    typeof data.api !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,40}(\/[a-z0-9][a-z0-9_-]{0,40}){0,3}$/.test(data.api) ||
+    typeof data.field !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(data.field)) return null;
   return {url:`/api/ext/${id}/${data.api}`, field:data.field};
+}
+// A page may be listed only while its own extension API says so: shown when that field is true (D95).
+function visibility(file, id, data) {
+  const source = apiField(id, data);
+  if (!source) throw new Error(`${file}: invalid page visibility`);
+  return source;
+}
+// A page may count what its own extension API says: a whole number, shown while above zero (D125).
+function counter(file, id, data) {
+  const source = apiField(id, data, ['attention']);
+  if (!source || (data.attention !== undefined && typeof data.attention !== 'boolean')) throw new Error(`${file}: invalid page counter`);
+  return {...source, ...(data.attention === true && {attention:true})};
 }
 function pages(id) {
   return glob(`extensions/${id}/pages/*.yaml`).map(file=>{
@@ -63,7 +74,9 @@ function pages(id) {
     }
     if(data.herdr!==undefined && (data.herdr!==`herdr/${pageId}` || !fs.existsSync(`extensions/${id}/${data.herdr}/mod.json`) || !fs.existsSync(`extensions/${id}/${data.herdr}/main.js`)))throw new Error(`${file}: invalid herdr view`);
     if(data.topbar!==undefined && (data.topbar!==true || !data.visible))throw new Error(`${file}: a topbar page requires visibility`);
-    return {id:pageId,...name,url:data.url,icon,...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.topbar===true&&{topbar:true}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
+    if(data.badge!==undefined && data.counter!==undefined)throw new Error(`${file}: a page declares badge or counter, not both`);
+    if(data.beside!==undefined && data.beside!=='agent')throw new Error(`${file}: invalid page placement: beside accepts only agent`);
+    return {id:pageId,...name,url:data.url,icon,...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.topbar===true&&{topbar:true}),...(data.beside!==undefined&&{beside:data.beside}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.counter!==undefined&&{counter:counter(file,id,data.counter)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
   });
 }
 /** Optional Setup step an extension adds (D51): `extensions/<ext>/setup.yaml` with a title and description. */

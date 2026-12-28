@@ -69,7 +69,7 @@ export function App() {
       screen = <AppFrame id={route.id} />;
       break;
     case "agent":
-      screen = <AgentFrame id={route.id} />;
+      screen = <AgentFrame id={route.id} theme={theme} />;
       break;
     default:
       screen = <Setup />;
