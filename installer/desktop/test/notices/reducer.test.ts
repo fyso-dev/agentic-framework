@@ -13,7 +13,7 @@ function world(enabled = true) {
   const step = (event: NoticesEvent) => {
     const { state: next, effects } = reduceNotices(state, event);
     state = next;
-    return effects.map((e) => (e.kind === "close" ? `close ${name(e.id)}` : e.content.kind === "summary" ? `summary ${e.content.count}` : `show ${name(e.id)} ${e.content.notice.mark}${e.silent ? " ~" : ""}`));
+    return effects.map((e) => (e.kind === "close" ? `close ${name(e.id)}` : e.content.kind === "summary" ? `summary ${e.content.count}${e.silent ? " ~" : ""}` : `show ${name(e.id)} ${e.content.notice.mark}${e.silent ? " ~" : ""}`));
   };
   return {
     read: (environment: string, value: Reading | null) => step({ kind: "reading", environment, reading: value }),
@@ -100,6 +100,15 @@ test("many at once after the first reading are one summary too", () => {
   assert.equal(v.read("a", reading(...many.slice(1))).length, BURST);
 });
 
+test("more in the matters a summary already told replaces it without a sound; one more matter sounds", () => {
+  const w = world().ready("a");
+  const many = (mark: string, n = BURST + 1) => reading(...Array.from({ length: n }, (_, i) => notice(`k${i}`, mark)));
+  const steady = (value: Reading) => [...w.read("a", value), ...w.read("a", value)];
+  assert.deepEqual(steady(many("1")), [`summary ${BURST + 1}`]);
+  assert.deepEqual(steady(many("2")), [`summary ${BURST + 1} ~`]);
+  assert.deepEqual(steady(many("3", BURST + 2)), [`summary ${BURST + 2}`]);
+});
+
 test("the same notice in two environments is told once, and opens in one that still has it", () => {
   const w = world().ready("a", "b");
   w.read("a", reading(notice("k")));
@@ -108,6 +117,14 @@ test("the same notice in two environments is told once, and opens in one that st
   assert.deepEqual(w.running("b"), []);
   assert.deepEqual(w.open("k"), { environment: "b", thread: "t-k" });
   assert.deepEqual(w.running(), ["close k"]);
+});
+
+test("two environments that say different marks of the same notice do not take turns showing it", () => {
+  const w = world().ready("a", "b");
+  const round = () => [...w.read("a", reading(notice("k", "1"))), ...w.read("b", reading(notice("k", "2")))];
+  round();
+  assert.deepEqual(round(), ["show k 1", "show k 2 ~"]);
+  assert.deepEqual(Array.from({ length: 20 }, round).flat(), []);
 });
 
 test("a second environment of the same person adds nothing on its first reading", () => {

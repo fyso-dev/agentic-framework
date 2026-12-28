@@ -39,7 +39,7 @@ const HILO = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const OTHER = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
 // The desktop.
-type Shown = { kind: "shown"; id: number; title: string; body: string; silent: boolean };
+type Shown = { kind: "shown"; id: number; title: string; body: string; urgency: number | null };
 type Said = Shown | { kind: "closed"; id: number } | { kind: "badge"; properties: unknown } | { kind: "ready" };
 const said: Said[] = [];
 const desktop = spawn("python3", [join(import.meta.dirname, "fake-notification-daemon.py")], { stdio: ["pipe", "pipe", "inherit"] });
@@ -142,7 +142,7 @@ try {
   await window.waitForSelector('#list[data-ready="true"]', { state: "attached" });
 
   const summary = await next("the summary of the first reading");
-  assert.deepEqual([summary.title, summary.silent], ["Tenés 2 avisos en Colaboración", false]);
+  assert.equal(summary.title, "Tenés 2 avisos en Colaboración");
   assert.equal(await app.evaluate(({ app: a }) => a.getBadgeCount()), 2);
 
   // Someone else's words arrive as text: no markup for the desktop to read, and no content of messages.
@@ -183,10 +183,10 @@ try {
   await until("the panel's page", () => app.evaluate(({ webContents }, origin) => webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin))!.getTitle() === "Panel", panel));
   assert.equal(loads, 3);
 
-  // More under the same key takes its place without a sound; something else is another one.
+  // More under the same key takes its place; something else is another one.
   avisos = [aviso("cuatro", { hilo: OTHER, tipo: "sala", marca: "2", cuantos: 2 })];
   const more = await next("the room again");
-  assert.deepEqual([more.title, more.silent], ["2 mensajes nuevos en una sala, el último de Bruno", true]);
+  assert.deepEqual([more.title, more.urgency === 0], ["2 mensajes nuevos en una sala, el último de Bruno", false], "GNOME shows no banner for low urgency");
   avisos = [aviso("cuatro", { hilo: OTHER, tipo: "sala", marca: "3", cuantos: 3 })];
   const replaced = await next("the room replaced");
   assert.ok(closed(more.id));
@@ -224,7 +224,7 @@ try {
   assert.doesNotMatch(output, /Unhandled|TypeError|notification .*:/);
   assert.equal(loads, 3);
 
-  evidence.notifications = shown().map(({ title, body, silent }) => ({ title, body, silent }));
+  evidence.notifications = shown().map(({ title, body }) => ({ title, body }));
   evidence.launcherSignals = said.filter((s) => s.kind === "badge").length;
   failed = false;
 } finally {

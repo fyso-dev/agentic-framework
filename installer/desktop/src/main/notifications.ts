@@ -77,7 +77,7 @@ export class Notifications {
     this.#close(id);
     const at = destination(this.#state, id);
     const { t, freedesktop } = this.#options;
-    const notification = new Notification({ ...noticeText(content, t, freedesktop), silent, ...(freedesktop && silent ? { urgency: "low" } : {}) });
+    const notification = new Notification({ ...noticeText(content, t, freedesktop), silent });
     notification.on("click", () => {
       // It may have moved to another environment since; read meanwhile, it still opens where it was.
       const to = destination(this.#state, id) ?? at;

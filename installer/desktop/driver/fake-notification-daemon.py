@@ -61,7 +61,7 @@ def notifications(_bus, _sender, _path, _interface, method, parameters, invocati
         last = replaces or last + 1
         open_ids.add(last)
         invocation.return_value(GLib.Variant("(u)", (last,)))
-        say(kind="shown", id=last, title=title, body=body, actions=actions, silent=bool(hints.get("suppress-sound")) or hints.get("urgency") == 0)
+        say(kind="shown", id=last, title=title, body=body, actions=actions, urgency=hints.get("urgency"))
     elif method == "CloseNotification":
         invocation.return_value(None)
         if values[0] in open_ids:

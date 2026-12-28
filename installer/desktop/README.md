@@ -148,12 +148,12 @@ Every 5 seconds the app asks the extension of each live Fyso Business environmen
 
 - A notice shows when two readings in a row carry it, so what an open page reads at once never shows. A room that never stops for two readings shows at its fourth.
 - An environment's first reading, for each person it is connected as, is one summary; so are more than five new ones at once. A single one says what it is.
-- News on the same matter takes the place of its notification without a sound. What was read, here or anywhere else, closes.
-- The same notice in two environments of one person shows once. The number on the icon is each person's highest, added up.
+- News on the same matter, also in a summary, takes the place of its notification without a sound (on Linux the desktop decides about the sound). What was read, here or anywhere else, closes.
+- The same notice in two environments of one person shows once, and what was told once is not told again when the two disagree. The number on the icon is each person's highest, added up.
 - Two failed readings change nothing; at the third the environment has nothing to say until it answers again.
 - What arrives while notifications are off does not come back when they are turned on.
 
-What other people wrote is checked and cleaned where it comes in (`src/notices/reading.ts`): short, one line, no control characters, and only a UUID ever reaches the panel's address. A Linux desktop may read a notification's body as markup, so `<` and `>` are replaced there. Linux gets a replacement with low urgency, because Electron does not pass `silent` on. macOS refuses the notifications of an unsigned build; the app logs that once.
+What other people wrote is checked and cleaned where it comes in (`src/notices/reading.ts`): short, one line, no control characters, and only a UUID ever reaches the panel's address. A Linux desktop may read a notification's body as markup, so `<` and `>` are replaced there. Electron does not pass `silent` on to Linux; low urgency would be quiet too, but GNOME shows no banner for it, so the later messages of a room would go unseen. macOS refuses the notifications of an unsigned build; the app logs that once.
 
 `mise -C installer/desktop run live:notifications` proves the path on Linux with a stand-in environment and desktop on a private session bus and a virtual screen (`driver/notifications.ts`; needs `python3-gi`, `xvfb` and `dbus-run-session`).
 

@@ -17,6 +17,7 @@ export class NoticePoller {
   readonly #asked = new Map<string, number>();
   readonly #asking = new Set<string>();
   #timer: NodeJS.Timeout | null = null;
+  #stopped = false;
 
   constructor(options: {
     places: () => readonly NoticePlace[];
@@ -47,17 +48,19 @@ export class NoticePoller {
     this.#asked.set(place.id, now);
     const reading = await this.#read(place).catch(() => null);
     this.#asking.delete(place.id);
-    // Stopped while it was answering: what it said then no longer counts.
-    if (this.#places().some((p) => p.id === place.id)) this.#tell({ kind: "reading", environment: place.id, reading });
+    // The app or the environment stopped while it was answering: what it said then no longer counts.
+    if (!this.#stopped && this.#places().some((p) => p.id === place.id)) this.#tell({ kind: "reading", environment: place.id, reading });
   }
 
   start(): void {
     if (this.#timer) return;
+    this.#stopped = false;
     this.#timer = setInterval(() => void this.tick(), EVERY_MS);
     void this.tick();
   }
 
   stop(): void {
+    this.#stopped = true;
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
   }

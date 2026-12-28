@@ -11,6 +11,8 @@ export const BURST = 5;
 export const RESTLESS = 4;
 /** How many keys already told are remembered; the oldest are forgotten first. */
 const MEMORY = 5000;
+/** How many marks of each. */
+const MARKS = 20;
 
 /** One matter of one person: two environments of the same person share it, two people never do. */
 type Key = string;
@@ -36,8 +38,8 @@ export type NoticesState = {
   readonly environments: ReadonlyMap<string, EnvironmentNotices>;
   /** Whose first reading each environment already had while the app runs. */
   readonly greeted: ReadonlyMap<string, string>;
-  /** The last mark told, or let pass, for each key. */
-  readonly told: ReadonlyMap<Key, string>;
+  /** The last marks told, or let pass, for each key: two environments of a person may say different ones. */
+  readonly told: ReadonlyMap<Key, readonly string[]>;
   readonly live: ReadonlyMap<string, Live>;
 };
 
@@ -102,12 +104,13 @@ function read(state: NoticesState, environment: string, { person, pending, notic
   }
   const first = person !== null && state.greeted.get(environment) !== person;
   // Told on the second reading in a row, so what an open page reads at once never shows.
-  const news = [...present].filter(([key, p]) => state.told.get(key) !== p.notice.mark && (first || p.steady || p.streak >= RESTLESS));
+  const news = [...present].filter(([key, p]) => !state.told.get(key)?.includes(p.notice.mark) && (first || p.steady || p.streak >= RESTLESS));
 
   const told = new Map(state.told);
   for (const [key, p] of news) {
+    const marks = told.get(key) ?? [];
     told.delete(key);
-    told.set(key, p.notice.mark);
+    told.set(key, [...marks, p.notice.mark].slice(-MARKS));
     present.set(key, { ...p, streak: 0 });
   }
   for (const key of told.keys()) {
@@ -134,9 +137,10 @@ function read(state: NoticesState, environment: string, { person, pending, notic
   if (added.length > BURST || (first && added.length > 1)) {
     // No person's id is empty, so this never is another notification's.
     const id = `\n${environment}`;
-    const covers = [...new Set([...(live.get(id)?.covers ?? []).filter((key) => present.has(key)), ...added.map(([key]) => key)])];
+    const before = live.get(id)?.covers ?? [];
+    const covers = [...new Set([...before.filter((key) => present.has(key)), ...added.map(([key]) => key)])];
     live.set(id, { environment, thread: null, covers });
-    effects.push({ kind: "show", id, content: { kind: "summary", count: covers.length }, silent: false });
+    effects.push({ kind: "show", id, content: { kind: "summary", count: covers.length }, silent: added.every(([key]) => before.includes(key)) });
   } else {
     for (const [key, p] of added) show(key, p, false);
   }

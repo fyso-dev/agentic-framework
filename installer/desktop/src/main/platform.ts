@@ -11,8 +11,7 @@ export type DesktopTraits = {
   /** Refuse to run a package without Chromium's sandbox: only the AppImage launcher adds --no-sandbox. */
   readonly sandboxGuard: boolean;
   /**
-   * Notifications follow the freedesktop specification: the body is read as markup, and Electron
-   * (45.4.1) does not pass `silent` on, so a quiet one is of low urgency instead.
+   * Notifications follow the freedesktop specification: the body may be read as markup.
    */
   readonly freedesktopNotifications: boolean;
 };

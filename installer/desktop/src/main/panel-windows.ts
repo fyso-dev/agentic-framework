@@ -359,7 +359,7 @@ export class PanelWindows {
     const result = await this.#signInToBiz(view, target, true);
     if (this.#view !== view || this.#target !== target || view.webContents.isDestroyed() || !this.#shown) return;
     if (result === "already" || result === "claimed" || result === "signed-in") {
-      await view.webContents.loadURL(target.panelUrl).catch(() => console.warn("Fyso Business: could not reload the signed-in panel"));
+      await view.webContents.loadURL(new URL(target.hash ?? "", target.panelUrl).href).catch(() => console.warn("Fyso Business: could not reload the signed-in panel"));
       return;
     }
     console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);

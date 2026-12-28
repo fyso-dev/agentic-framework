@@ -45,3 +45,14 @@ test("a slow environment is not asked twice at once and holds back no other", as
   await first;
   assert.ok(!w.told.includes("slow"));
 });
+
+test("what is answered after the app stopped asking is not told", async () => {
+  let release = (_: Reading | null) => {};
+  const w = world(() => new Promise((resolve) => (release = resolve)));
+  w.set(place("a"));
+  const round = w.tick();
+  w.poller.stop();
+  release(nothing);
+  await round;
+  assert.deepEqual(w.told, []);
+});
