@@ -138,6 +138,8 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+- 2026-12-28. **[Desktop sign-in in a managed environment](../artifacts/delivery-evidence/desktop-app/af-283/README.md) (#283).** On the original build, a return destination or a consent request kept the Biz login inside the panel. The plain form opened the system browser.
+
 - 2026-12-22. **[Dagu 2.24.0 to 2.25.2](adr/spikes/dagu-2.25.md) (D122).** Every `*dagu*` test ran against the pinned 2.25.2 binary. Workspaces, auth, MCP tools, discovery, queue timing and XLSX actions behave as on 2.24.0, and a 2.24.0 data directory upgrades and rolls back. macOS only; the web UI and a full stack were not exercised.
 
 - 2026-12-23. **Claude Code folder trust.** Observed with Claude Code 2.1.357 in temporary folders and a fake config dir: `permissions.allow` of `.claude/settings.json` is ignored until the folder is trusted; `settings.local.json` needs trust only when git tracks it. Trust is keyed by the repository root (the main one from a linked worktree), else the resolved folder; a trusted parent does not cover it, and interactive `claude` still shows the dialog there. It is read from `$CLAUDE_CONFIG_DIR/.claude.json` (else `~/.claude.json`), replaced by a `.config.json` in the config dir when present. `mise run doctor` warns (`claude-trust.cjs`). Not verified: Windows key format.
