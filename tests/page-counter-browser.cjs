@@ -90,8 +90,9 @@ const has = (entry, n) => until(`counter ${n}`, async () => (await entry.locator
       await context.close();
     }
     {
-      const {context, entry} = await open(browser, {width: 390, height: 844});
+      const {context, entry, notice} = await open(browser, {width: 390, height: 844});
       await has(entry('Inbox'), '3');
+      assert.equal(await notice.isVisible(), false, 'no room for the notice on a phone: the bottom menu has the count');
       await context.close();
     }
     console.log('page counter: passed');
