@@ -31,11 +31,15 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- A page that its extension keeps out of the menus (`visible`) no longer leaves its counter's notice
+  in the top bar, and a counter refreshed while another read is under way is read again.
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
 
 ### Added
 
+- An extension page can show a counter from its own API: `counter: {api, field, attention}` in the
+  page file. [Contract](docs/extensions-contract.md#counters-from-the-extensions-own-api-d125) (D125).
 - Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
   `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and
   `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)

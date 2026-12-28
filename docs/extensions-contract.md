@@ -321,7 +321,7 @@ icon: apps
 url: /extensions/example/panel/index.html
 ```
 
-The file stem is its page ID and follows the extension ID naming rule. The entry must be an existing `.html` file strictly below the same extension's `panel/` directory. Invalid paths, private slots and missing entries fail configuration generation. Labels may be strings or language maps. The extension inventory adds `pages: {id, name, name_i18n?, icon?, url}[]`; old inventories without this property contribute no pages.
+The file stem is its page ID and follows the extension ID naming rule. The entry must be an existing `.html` file strictly below the same extension's `panel/` directory. Invalid paths, private slots and missing entries fail configuration generation. Labels may be strings or language maps. The extension inventory adds `pages: {id, name, name_i18n?, icon?, url, counter?}[]`; old inventories without this property contribute no pages.
 
 A page icon can be a generic icon name or the path of an existing PNG or WebP in the same extension's `panel/` directory, such as `/extensions/example/panel/icon.png`. The panel displays that image beside the page label in navigation.
 
@@ -352,6 +352,27 @@ badge:
 The declaration is data. The panel runs the query itself against Dagu's run list through the existing gateway (`/api/dagu/dag-runs?status=7&labels=<first label>`, the remaining labels matched on each run), every 30 seconds while the tab is visible and when the person changes screen, at most 500 runs. No extension code is evaluated by the host, and a counter that cannot be read is not shown. A count is for the project, not for a person: a shared login does not tell the panel who is looking. Labels match `[A-Za-z0-9][A-Za-z0-9_.=-]{0,63}`; anything else fails configuration generation, as an invalid page does.
 
 A page that changes the runs it counts calls the SDK's `refreshBadges()` so the menu does not wait for the next poll. Old inventories without `badge` show no counter.
+
+### Counters from the extension's own API (D125)
+
+A page may instead count something only its extension knows, such as what is waiting for the person signed in:
+
+```yaml
+# extensions/example/pages/inbox.yaml
+name: {es: Pendientes, en: Pending}
+url: /extensions/example/panel/index.html
+counter: {api: inbox/state, field: pending, attention: true}   # GET /api/ext/example/inbox/state → {"pending": 3}
+```
+
+| Field | Meaning |
+|---|---|
+| `counter.api` | A path of the extension's own same-origin API (D79), with the same rules as `visible.api` |
+| `counter.field` | A top-level field of that JSON answer: a whole number, shown while it is above zero |
+| `counter.attention` | Optional. `true` adds the same top bar notice as `badge.attention` |
+
+It appears in the same places as `badge` and is read at the same times: every 30 seconds while the tab is visible, when the person changes screen, and when a page calls `refreshBadges()`. A failed request, an answer that takes over 10 seconds, or anything other than a whole number from zero up shows no counter. The request carries the person's own session, so the extension can answer each person differently. Keep that answer cheap: every open panel asks for it.
+
+A page declares `badge` or `counter`; both together, or an invalid `counter`, fail configuration generation. A page that `visible` keeps out of the menus gives no top bar notice, whichever counter it declares. There is no new panel API version: an older framework ignores the field and shows the page without a counter.
 
 ### Conditional pages (panel API 5, D95)
 
