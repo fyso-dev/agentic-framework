@@ -321,7 +321,7 @@ icon: apps
 url: /extensions/example/panel/index.html
 ```
 
-The file stem is its page ID and follows the extension ID naming rule. The entry must be an existing `.html` file strictly below the same extension's `panel/` directory. Invalid paths, private slots and missing entries fail configuration generation. Labels may be strings or language maps. The extension inventory adds `pages: {id, name, name_i18n?, icon?, url}[]`; old inventories without this property contribute no pages.
+The file stem is its page ID and follows the extension ID naming rule. The entry must be an existing `.html` file strictly below the same extension's `panel/` directory. Invalid paths, private slots and missing entries fail configuration generation. Labels may be strings or language maps. The extension inventory adds `pages: {id, name, name_i18n?, icon?, url, beside?}[]`; old inventories without this property contribute no pages.
 
 A page icon can be a generic icon name or the path of an existing PNG or WebP in the same extension's `panel/` directory, such as `/extensions/example/panel/icon.png`. The panel displays that image beside the page label in navigation.
 
@@ -374,6 +374,35 @@ entry. Use it for a pending action that opens a page for review.
 | `visible.field` | A top-level field of that JSON answer; the page is listed only while it is exactly `true` |
 
 The panel reads it with the counters' cadence (every 30 seconds while visible, on navigation, and when a page calls `refreshBadges()`). Until the answer is `true`, and on any error, the page stays out of the side and bottom menus; its URL still opens it, so the page keeps its own access checks. Frameworks before API 5 ignore the field and always list the page.
+
+### Pages beside an agent's conversation (D124)
+
+A page may also open as a column next to an agent's conversation (`#/agents/<bot id>`):
+
+```yaml
+# extensions/example/pages/notes.yaml
+name: {es: Notas, en: Notes}
+url: /extensions/example/panel/notes.html
+beside: agent
+```
+
+`agent` is the only accepted value; anything else fails configuration generation. The inventory
+lists it as `pages[].beside`.
+
+- The page keeps its menu entry and its own URL. `beside` adds a button with the page's localized
+  name to the agent's header.
+- The column follows the same rules as the menu entry: while `visible` is not true, or the person
+  may not open the extension's pages, there is neither a button nor a column.
+- With several such pages there is one button each and at most one is open. On a wide screen (over
+  1100 px) the first one starts open; on a narrow one all start closed, and an open page covers the
+  chat. The browser remembers the person's choice for each page.
+- Opening or closing the column never reloads the chat. Closing it unloads the page, so a page
+  saves its own drafts. Design it for a width of 340 px.
+- The page gets the usual `lang`, `theme` and `page` parameters. It is not told which agent is
+  open: OpenMausBot does not tell the panel which conversation the person picked.
+
+There is no new panel API version. An older framework ignores the field and shows the page only in
+the menus.
 
 ### Instance switcher (panel API 3)
 

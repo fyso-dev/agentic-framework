@@ -154,6 +154,9 @@ circle when that is what the bot has) and its name.
   name, state, role and **Configuración** (the bot's detail), above the project's embedded chat app
   (`apps.json` `omb`). OpenMausBot does not yet accept a URL that selects a bot, so a line under the
   header asks the person to pick the agent in the chat's list.
+- **Extension pages (D124):** a page that declares `beside: agent` has a button with its name in the
+  header, before **Configuración**, and opens as a column next to the chat (over the chat below
+  1100 px). [Contract](extensions-contract.md#pages-beside-an-agents-conversation-d124).
 - **Terminal:** there is no **Abrir terminal** action until [ADR 0009](adr/0009-panel-harness-terminal.md)
   decides its transport, authorization, scope and environment (T1–T4).
 
