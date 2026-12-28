@@ -1250,14 +1250,21 @@ a.ap-tile:hover .ap-go, a.ap-tile:focus-visible .ap-go { opacity: 1; }
 /* An extension page beside the conversation (D124). On a narrow screen it covers the chat, which
    stays laid out underneath and does not reload. Same breakpoint as lib/besidePages.ts. */
 .agent-beside-toggle[aria-expanded="true"] { background: var(--fy-accent-soft, var(--fy-surface-2)); color: var(--fy-accent-text); }
-.agent-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); gap: 12px; padding-right: 16px; }
+.agent-split { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(340px, 400px); padding-right: 16px; }
+.agent-split.is-collapsed { grid-template-columns: minmax(0, 1fr) 24px; padding-right: 0; }
+/* The edge between both: a click anywhere on it collapses the column or brings it back. */
+.agent-beside-edge { display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--fy-mute); cursor: pointer; }
+.agent-beside-edge:hover { background: var(--fy-surface-2); color: var(--fy-text); }
+.agent-beside-edge:focus-visible { outline: 2px solid var(--fy-accent); outline-offset: -2px; }
+.agent-beside-edge[aria-expanded="true"] svg { transform: scaleX(-1); }
 .agent-split .agent-frame { border-right: 1px solid var(--fy-line); border-top-right-radius: var(--fy-radius-panel, 12px); }
 .agent-beside { min-width: 0; border: 1px solid var(--fy-line); border-bottom: 0; border-radius: var(--fy-radius-panel, 12px) var(--fy-radius-panel, 12px) 0 0; overflow: hidden; }
 .agent-beside .extension-frame { height: 100%; }
 @media (max-width: 1100px) {
-  .agent-split { grid-template-columns: minmax(0, 1fr); padding-right: 0; }
+  .agent-split, .agent-split.is-collapsed { grid-template-columns: minmax(0, 1fr); padding-right: 0; }
   .agent-split > * { grid-area: 1 / 1; }
-  .agent-split .agent-frame { visibility: hidden; }
+  .agent-split:not(.is-collapsed) .agent-frame { visibility: hidden; }
+  .agent-beside-edge { display: none; }
 }
 /* Account pool (Observability): same card, pill and meter language as the plan windows above. */
 .plan-meter { position: relative; }

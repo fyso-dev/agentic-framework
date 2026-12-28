@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { AgentStatus } from "../components/AgentNav";
+import { IconBack } from "../components/Icons";
 import { Avatar } from "../components/ui";
 import { usePageAccess } from "../lib/access";
 import { agentEntries, agentFrameUrl, type LiveBot } from "../lib/agents";
@@ -50,6 +51,8 @@ export function AgentFrame({ id, theme }: Readonly<{ id: string; theme: Theme }>
   const src = agentFrameUrl(app?.url, id);
   const { bot, state } = entry;
   const open = pages.find((page) => page.key === beside.open);
+  const edge = pages.find((page) => page.key === beside.edge);
+  const edgeLabel = edge && t(open ? "agents.hideBeside" : "agents.showBeside", { name: edge.name });
   return (
     <main className="app-page agent-page">
       <header className={desktopHost() ? "agent-head in-desktop-app" : "agent-head"}>
@@ -68,9 +71,11 @@ export function AgentFrame({ id, theme }: Readonly<{ id: string; theme: Theme }>
       </header>
       {src ? <>
         {/* The wrapper is always there: moving the chat's iframe in the tree would reload it. */}
-        <div className={open && "agent-split"}>
+        <div className={edge && (open ? "agent-split" : "agent-split is-collapsed")}>
           <iframe className="app-frame agent-frame" title={t("agents.frameTitle", { name: bot.name })} src={src}
                   allow="clipboard-read; clipboard-write; microphone" />
+          {edge && <button type="button" className="agent-beside-edge" aria-expanded={!!open} aria-label={edgeLabel} title={edgeLabel}
+                           onClick={() => beside.toggle(edge.key)}><IconBack /></button>}
           {open && <ExtensionPage key={open.key} extensionId={open.extensionId} pageId={open.pageId} theme={theme} beside />}
         </div>
       </> : <p role="alert" className="agent-hint">{t("agents.noEmbed")}</p>}

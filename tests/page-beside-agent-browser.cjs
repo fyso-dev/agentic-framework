@@ -79,6 +79,17 @@ const shot = (page, name) => process.env.SCREENSHOTS ? page.screenshot({path: pa
       await column('Tasks').waitFor({state: 'detached'});
       assert.equal(await column('Notes').count(), 0, 'closing one page does not open another');
       assert.equal(await draft.inputValue(), 'half a message');
+      // The edge of the column brings back the last page and collapses it, giving the chat its room.
+      const edge = label => page.locator('.agent-split').getByRole('button', {name: label, exact: true});
+      const width = async () => (await page.locator('iframe.agent-frame').boundingBox()).width, wide = await width();
+      await edge('Show Tasks beside the conversation').click();
+      await column('Tasks').waitFor();
+      assert.ok(await width() < wide - 300);
+      await shot(page, 'wide-edge');
+      await edge('Hide Tasks').click();
+      await column('Tasks').waitFor({state: 'detached'});
+      assert.equal(await width(), wide);
+      assert.equal(await draft.inputValue(), 'half a message');
       assert.equal(state.chatLoads, 1, 'the chat did not reload');
       await shot(page, 'wide-closed');
       for (const name of ['Notes', 'Tasks', 'Plain']) await page.getByRole('navigation').getByRole('link', {name, exact: true}).first().waitFor();
@@ -106,6 +117,7 @@ const shot = (page, name) => process.env.SCREENSHOTS ? page.screenshot({path: pa
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const box = await column('Notas').boundingBox();
       assert.ok(box.y < 400 && box.height > 300, 'the page is on screen, not below the chat');
+      assert.equal(await page.locator('.agent-beside-edge').isVisible(), false, 'the header button is the only control on a narrow screen');
       await shot(page, 'narrow-open');
       await button('Notas').click();
       assert.equal(await page.locator('iframe.agent-frame').isVisible(), true);
