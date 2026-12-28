@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { STAGES } from "../../src/create/events.ts";
+import { KNOWN_TYPES } from "../../src/notices/text.ts";
 import { createI18n, LANGUAGES, loadResources, pickLanguage } from "../../src/main/i18n.ts";
 import { channelTraits } from "../../src/shared/channel.ts";
 
@@ -56,6 +57,12 @@ test("both locales have the same keys, and every key the app uses exists", async
   for (const u of ["checking", "missing", "signed_out", "keychain", "not_found", "wsl"]) used.add(`fix.unavailable_${u}`);
   for (const r of ["no_report", "spawn", "cancelled"]) used.add(`fix.failed_${r}`);
   for (const r of ["no_gh", "unauthenticated"]) used.add(`report.reason_${r}`);
+  // System notifications (src/notices/text.ts); the ones with a count have one text for one and one for more.
+  for (const type of [...KNOWN_TYPES, "other"]) {
+    if (["respuesta", "sala", "other"].includes(type)) for (const n of ["one", "other"]) used.add(`notice.${type}_${n}`);
+    else used.add(`notice.${type}`);
+  }
+  used.delete("notice.other");
   const missing = [...used].filter((key) => !(key in es));
   assert.deepEqual(missing, []);
 });
