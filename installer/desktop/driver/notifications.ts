@@ -24,7 +24,7 @@ import { canonicalFolder } from "../src/registry/legacy.ts";
 import { addEnvironment, type Environment, type PortBase } from "../src/registry/model.ts";
 import { newEnvironmentId, updateRegistry } from "../src/registry/store.ts";
 import { appLaunch, exists, log, sandboxFlags, sleep } from "./helpers.ts";
-import { menuText, trayClick, trayItem, trayMenu } from "./tray.ts";
+import { menuText, trayClick, trayIcon, trayItem, trayMenu } from "./tray.ts";
 
 assert.equal(process.platform, "linux", "this driver stands in for a Linux desktop");
 const home = await realpath(await mkdtemp(join(tmpdir(), "fyso-notifications-")));
@@ -198,6 +198,7 @@ try {
   const tray = await trayItem(app.process().pid!);
   const box = (label: string) => label === "Mostrar notificaciones";
   evidence.tray = menuText(await trayMenu(tray));
+  const plain = await trayIcon(tray);
   await trayClick(tray, box);
   await until("the choice to be kept", async () => (await readFile(join(home, "chromium", "notifications.json"), "utf8").catch(() => "")) === '{"enabled":false}');
   assert.equal(await until("the menu", async () => (await trayMenu(tray)).find((e) => box(e.label) && !e.checked)).then((e) => e.checked), false);
@@ -206,6 +207,7 @@ try {
   await rounds(3);
   assert.equal(shown().length, seen, "switched off, nothing shows");
   assert.equal(await app.evaluate(({ app: a }) => a.getBadgeCount()), 1, "the number goes on");
+  assert.notEqual(await trayIcon(tray), plain, "the tray icon carries the number");
   await trayClick(tray, box);
   await rounds(2);
   assert.equal(shown().length, seen, "what passed while it was off does not come back");

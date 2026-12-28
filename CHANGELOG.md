@@ -37,7 +37,7 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 ### Added
 
 - Fyso Desktop shows what is waiting for you in Fyso Business collaboration as system notifications,
-  with a number on its icon; a click opens that thread. The tray menu turns them off. Needs a version
+  with a number on its icon and on the tray icon; a click opens that thread. The tray menu turns them off. Needs a version
   of fyso-ext-biz that offers it. [How it works](installer/desktop/README.md#notifications) (D126).
 - Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
   `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and

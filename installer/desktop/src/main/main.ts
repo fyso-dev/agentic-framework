@@ -29,6 +29,7 @@ import { readBuild } from "../shared/channel.ts";
 import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type UpdateCommand, type UpdateView, type View, UPDATE_COMMANDS } from "../shared/api.ts";
 import type { Destination } from "../notices/reducer.ts";
 import { noticeHash } from "../notices/text.ts";
+import { withBadge } from "../tray/badge.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import electronUpdater from "electron-updater";
 import { downloadPage, macSigned, Updates, updateMode } from "./updates.ts";
@@ -306,6 +307,7 @@ async function main(): Promise<void> {
     freedesktop: traits.freedesktopNotifications,
     places: () => environments.bizPlaces(),
     open: (to) => void openNotice(to).catch((error) => console.error(`notification ${to.environment}:`, (error as Error).message)),
+    counted: (number) => countOnTray(number),
   });
 
   // Development only: a folder put first on the person's PATH, where a workbench case keeps fake
@@ -544,6 +546,23 @@ async function main(): Promise<void> {
     tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(items)));
   }
 
+  function trayImage(count: number): Electron.NativeImage {
+    const { file, height, template } = traits.trayIcon;
+    const icon = nativeImage.createFromPath(join(brandAssets, "brand", file)).resize({ height });
+    icon.setTemplateImage(template);
+    if (template || !count) return icon;
+    const { data, ...size } = withBadge({ ...icon.getSize(), data: icon.toBitmap() }, count);
+    return nativeImage.createFromBitmap(Buffer.from(data), size);
+  }
+
+  /** What waits for the person, on the tray icon. macOS draws a template image in one colour, so there it goes beside it. */
+  function countOnTray(count: number): void {
+    if (!tray) return;
+    if (traits.trayIcon.template) tray.setTitle(count ? String(count) : "");
+    else tray.setImage(trayImage(count));
+    tray.setToolTip(count ? `${t("app.title")} (${count})` : t("app.title"));
+  }
+
   function createWindow(): void {
     window = new BrowserWindow({
       width: 880,
@@ -730,9 +749,7 @@ async function main(): Promise<void> {
 
   await environments.refresh();
   if (hasTray) {
-    const icon = nativeImage.createFromPath(join(brandAssets, "brand", traits.trayIcon.file)).resize({ height: traits.trayIcon.height });
-    icon.setTemplateImage(traits.trayIcon.template);
-    tray = new Tray(icon);
+    tray = new Tray(trayImage(0));
     tray.setToolTip(t("app.title"));
     tray.on("click", () => showWindow());
     renderTray(environments.snapshot);

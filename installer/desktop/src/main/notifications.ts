@@ -11,7 +11,7 @@ import type { Translate } from "../tray/menu-model.ts";
 export class Notifications {
   /** Notifications on screen. Kept here because one that is garbage collected loses its click. */
   readonly #shown = new Map<string, Notification>();
-  readonly #options: { readonly file: string; readonly t: Translate; readonly freedesktop: boolean; readonly open: (to: Destination) => void };
+  readonly #options: { readonly file: string; readonly t: Translate; readonly freedesktop: boolean; readonly open: (to: Destination) => void; readonly counted: (number: number) => void };
   readonly #poller: NoticePoller;
   /** False where the desktop has no notifications: then there is nothing to switch on or off. */
   readonly supported = Notification.isSupported();
@@ -28,6 +28,8 @@ export class Notifications {
     freedesktop: boolean;
     places: () => readonly NoticePlace[];
     open: (to: Destination) => void;
+    /** The number changed: the tray icon shows it too. */
+    counted: (number: number) => void;
   }) {
     this.#options = options;
     this.#wanted = readChoice(options.file);
@@ -68,9 +70,12 @@ export class Notifications {
       else this.#show(effect);
     }
     const number = badge(state);
-    // Windows has no such number. Set only on a change: on macOS it can ask for permission.
-    if (number !== this.#badge && process.platform !== "win32") app.setBadgeCount(number);
+    // Only on a change: on macOS the icon's number can ask for permission.
+    if (number === this.#badge) return;
     this.#badge = number;
+    // Windows has no such number.
+    if (process.platform !== "win32") app.setBadgeCount(number);
+    this.#options.counted(number);
   }
 
   #show({ id, content, silent }: Extract<Effect, { kind: "show" }>): void {
