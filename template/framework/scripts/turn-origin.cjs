@@ -1,14 +1,13 @@
-// Which OpenMausBot 0.1.141 bot and task the current process works for.
-// Pi: the descriptor named by OMB_MCP_CONFIG. Claude: the nearest ancestor whose argv has
-// `--mcp-config <file>` (Linux /proc only). Codex, macOS and Windows are unproven and resolve to null.
-// The Claude descriptor names them only for a bot with an `agents` tool, and is deleted when the first turn settles:
-// otherwise the session in that same argv is looked up in this project's OMB data. Resolve once at startup and pin it.
-// The descriptor also holds a bearer token; only the two ids leave this module.
+// Which OpenMausBot 0.1.141 bot and task the current process works for, the same on every OS.
+// Pi: the descriptor named by OMB_MCP_CONFIG, which also holds a bearer token; only the two ids leave this module.
+// Claude: OMB names each conversation's hook token file after a digest of its bot and thread, and Claude Code hands
+// that variable to its MCP servers. The digest is looked up in this project's OMB data; the token is never read.
+// Codex gets neither and resolves to null. Resolve once at startup and pin it.
+const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
-const MAX_HOPS = 8;
 const valid = x => typeof x === 'string' && ID.test(x);
 
 function descriptor(file) {
@@ -25,43 +24,25 @@ function descriptor(file) {
   } catch { return null; }
 }
 
-const read = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
-const linuxProc = {
-  argv: pid => read(`/proc/${pid}/cmdline`)?.split('\0').filter(Boolean) ?? null,
-  ppid: pid => {
-    const stat = read(`/proc/${pid}/stat`);
-    return stat ? Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]) : 0;
-  },
-};
+/** The conversation's digest, for a child whose environment is filtered (extensions.cjs run): not a secret. */
+const turnKey = (env = process.env) => /[\\/]hook-tokens[\\/]([a-f0-9]{24})[\\/]token$/.exec(env.OMB_HOOK_TOKEN_FILE ?? '')?.[1];
 
-function claudeArgv(pid, proc) {
-  for (let hop = 0; hop < MAX_HOPS && pid > 1; hop++) {
-    const argv = proc.argv(pid);
-    if (!argv) return null;
-    if (argv.includes('--mcp-config')) return argv;
-    pid = proc.ppid(pid);
+function conversation(key, env) {
+  const list = name => { try { const all = JSON.parse(fs.readFileSync(path.join(env.FYSO_DATA, 'omb', name), 'utf8')); return Array.isArray(all) ? all : []; } catch { return []; } };
+  if (!/^[a-f0-9]{24}$/.test(key ?? '') || !env.FYSO_DATA) return null;
+  const threads = owner => [owner, ...(Array.isArray(owner?.tasks) ? owner.tasks : [])].map(item => item?.threadId).filter(valid);
+  const rooms = list('groups.json').flatMap(threads);
+  for (const bot of list('bots.json')) {
+    if (!valid(bot?.id)) continue;
+    const task = [...threads(bot), ...rooms].find(id => createHash('sha256').update(`${bot.id}\0${id}`).digest('hex').startsWith(key));
+    if (task) return {bot: bot.id, task};
   }
   return null;
 }
 
-/** OMB records each conversation's engine session before its CLI can start a tool server. */
-function session(id, env) {
-  if (!valid(id) || !env.FYSO_DATA) return null;
-  try {
-    for (const bot of JSON.parse(fs.readFileSync(path.join(env.FYSO_DATA, 'omb', 'bots.json'), 'utf8'))) {
-      const task = bot.tasks?.find(item => item.resumeCursors?.claude === id)?.threadId;
-      if (task) return valid(bot.id) && valid(task) ? {bot: bot.id, task} : null;
-    }
-  } catch { /* another OMB version */ }
-  return null;
-}
-
-function origin({env = process.env, pid = process.pid, proc = linuxProc} = {}) {
+function origin({env = process.env} = {}) {
   if (env.OMB_MCP_CONFIG) return descriptor(env.OMB_MCP_CONFIG);
-  const argv = claudeArgv(pid, proc);
-  if (!argv) return null;
-  const option = name => argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
-  return descriptor(option('--mcp-config')) ?? session(option('--session-id') ?? option('--resume'), env);
+  return conversation(turnKey(env) ?? env.FYSO_TURN_KEY, env);
 }
 
-module.exports = {origin};
+module.exports = {origin, turnKey};

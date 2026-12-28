@@ -141,6 +141,7 @@ Details and exit criteria: [PLAN §10](PLAN.md#10-phases). Risks: [PLAN §11](PL
 
 ## Layer 5 — Findings and log
 
+- 2026-12-28. **OpenMausBot names a conversation's hook token file after its bot and thread (D120).** On OMB 0.1.141 the folder in `OMB_HOOK_TOKEN_FILE` is the first 24 hex digits of `sha256(bot + NUL + thread)`, and Claude Code 2.1.358 hands that variable to its stdio MCP servers. That identifies the conversation on every OS without looking at processes. `tests/turn-origin-live.cjs` checks it with the real programs and a fake model.
 - 2026-12-28. **Electron 45.4.1 notifications on Linux (D126).** Measured on a private session bus: `silent` is not passed to the notification server (no `suppress-sound` hint), so a replacement may sound where the desktop has a sound for every notification. Low urgency is no way out: GNOME Shell 46 shows no banner for it (read in its source); `app.setBadgeCount` still emits the launcher's `com.canonical.Unity.LauncherEntry` signal, although the 44.0 breaking changes list it as macOS only. The body goes out as written, and servers that support markup would read a tag in it. Check: `mise -C installer/desktop run live:notifications`.
 - 2026-12-22. **[Dagu 2.24.0 to 2.25.2](adr/spikes/dagu-2.25.md) (D122).** Every `*dagu*` test ran against the pinned 2.25.2 binary. Workspaces, auth, MCP tools, discovery, queue timing and XLSX actions behave as on 2.24.0, and a 2.24.0 data directory upgrades and rolls back. macOS only; the web UI and a full stack were not exercised.
 
