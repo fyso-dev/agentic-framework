@@ -34,6 +34,8 @@ export type PanelTarget = {
    * origin the environment was brought from, when the app knows it.
    */
   readonly biz?: { readonly bizUrl: string | null } | undefined;
+  /** Where in the panel to go once it is open (`#/…`), when it was opened for something in it. */
+  readonly hash?: string | undefined;
 };
 
 /** How long the browser sign-in may take, as the Biz sign-in of the create form. */
@@ -47,6 +49,12 @@ const external = (url: string) => {
 
 function panelOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
+}
+
+/** Whether a page is the panel itself, wherever its own hash routing is; not a sign-in or an embedded app. */
+function atPanel(url: string, panelUrl: string): boolean {
+  if (!panelOrigin(url, panelUrl)) return false;
+  return new URL(url).pathname === new URL(panelUrl).pathname;
 }
 
 /** An opening environment's load after signing in; `fresh` once a reload replaced it. */
@@ -197,8 +205,11 @@ export class PanelWindows {
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
     const stale = () => view.webContents.isDestroyed() || this.#target !== target || this.#view !== view;
     if (stale()) return result;
+    // A page still loading, or that is not the panel's own, cannot be told where to go.
+    if (target.hash && (view.webContents.isLoadingMainFrame() || !atPanel(view.webContents.getURL(), target.panelUrl))) reload = true;
     const loaded = await this.#loadOpening(view, target, reload, stale);
     if (loaded === "stale") return result;
+    if (target.hash) this.#goTo(view, target, target.hash);
     this.#show();
     return loaded === "loaded" ? result : "shown";
   }
@@ -214,7 +225,12 @@ export class PanelWindows {
     this.#load = load;
     try {
       if (this.#reloadOpening === target) this.#loadFresh(view, load);
-      else if (reload) load.promise = this.#loading(view.webContents.loadURL(target.panelUrl), target);
+      else if (reload) {
+        // An address that differs only in its hash moves the page without loading it: the panel's
+        // plain address loads then, and #goTo does the rest.
+        const at = target.hash && !atPanel(view.webContents.getURL(), target.panelUrl) ? new URL(target.hash, target.panelUrl).href : target.panelUrl;
+        load.promise = this.#loading(view.webContents.loadURL(at), target);
+      }
       while (load.promise) {
         const current = load.promise;
         await current;
@@ -225,6 +241,13 @@ export class PanelWindows {
       if (this.#load === load) this.#load = null;
     }
     return reload || load.fresh ? "loaded" : "kept";
+  }
+
+  /** Move the loaded panel to one of its own pages, without loading it again. */
+  #goTo(view: WebContentsView, target: PanelTarget, hash: string): void {
+    const url = view.webContents.getURL();
+    if (!atPanel(url, target.panelUrl) || new URL(url).hash === hash) return;
+    view.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}; undefined`).catch((error) => console.error(`panel ${target.id}: ${(error as Error).message}`));
   }
 
   /** Load the opening environment's address without any cache now (panel-toolbar.ts), replacing its load. */
