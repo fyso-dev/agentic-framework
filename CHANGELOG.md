@@ -37,6 +37,9 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
   in the top bar, and a counter refreshed while another read is under way is read again.
 - On a phone, the top bar notice of a page's counter no longer covers the project name: the bottom
   menu already shows the count. A Dagu count that never answers no longer holds back the others.
+- `health.sh caddy` accepts the managed gateway's `303` redirect to the extension's sign-in; before,
+  process-compose saw a healthy managed gateway as down and kept restarting it. Local mode still
+  requires `401`.
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
 
