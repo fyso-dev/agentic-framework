@@ -331,6 +331,21 @@ test('a page may count a number of its own extension API; anything else is refus
   const result=invoke();assert.equal(result.status,1);assert.match(result.stderr,/badge or counter, not both/);
 }));
 
+test('a page may ask for a place beside the agent conversation; any other placement is refused',()=>fixture(({put,run})=>{
+  put('.copier-answers.ext-alpha.yml','_src_path: fixture\n');
+  put('extensions/alpha/panel/notes.html','<!doctype html>');
+  const page=text=>put('extensions/alpha/pages/notes.yaml',`name: Notes\nurl: /extensions/alpha/panel/notes.html\n${text}`);
+  const invoke=()=>run(['node','-e','console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").inventory([])))']);
+  page('beside: agent\nvisible: {api: status, field: ready}\n');
+  let result=invoke();assert.equal(result.status,0,result.stderr);
+  const [listed]=JSON.parse(result.stdout)[0].pages;
+  assert.equal(listed.beside,'agent');assert.deepEqual(listed.visible,{url:'/api/ext/alpha/status',field:'ready'});
+  page('');result=invoke();assert.equal(result.status,0,result.stderr);assert.equal('beside' in JSON.parse(result.stdout)[0].pages[0],false);
+  for (const invalid of ['beside: bots\n','beside: true\n','beside: [agent]\n','beside: ""\n','beside:\n']) {
+    page(invalid);result=invoke();assert.equal(result.status,1,invalid);assert.match(result.stderr,/invalid page placement/);
+  }
+}));
+
 test('a confined extension apply explains an older connector service; other errors are unchanged',()=>fixture(async({root,env})=>{
   const port=String(20000+(process.pid+7)%20000),socket=`/tmp/fyso-connectors-${port}.sock`;
   let answer;

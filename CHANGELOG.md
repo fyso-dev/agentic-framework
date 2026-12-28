@@ -7,6 +7,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Changed
 
+- Clicking an agent in the panel's menu opens the chat on that agent. It used to open on the last
+  one used and ask the person to pick it (D127).
 - Dagu moves from 2.24.0 to 2.25.2 in the template and both installers; it brings a redesigned
   Dagu web UI. Existing run history opens as it is. After updating a project, run `mise install`
   and restart the stack. [Checks and rollback](docs/adr/spikes/dagu-2.25.md) (D122).
@@ -42,6 +44,9 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 - An extension page can show a counter from its own API: `counter: {api, field, attention}` in the
   page file. [Contract](docs/extensions-contract.md#counters-from-the-extensions-own-api-d125) (D125).
+- Extension pages can open beside an agent's conversation: `beside: agent` in the page file adds a
+  button to the agent's header and a column next to the chat, which collapses from its edge, under the
+  page's own visibility and permission. [Contract](docs/extensions-contract.md#pages-beside-an-agents-conversation-d124) (D124).
 - Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
   `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and
   `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)
