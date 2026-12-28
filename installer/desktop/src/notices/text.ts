@@ -4,7 +4,7 @@ import type { Translate } from "../tray/menu-model.ts";
 import type { Content } from "./reducer.ts";
 
 /** The kinds with words of their own; any other reads as `notice.other`. */
-export const KNOWN_TYPES = ["consulta", "posta", "pedido", "sumada", "resultado", "respuesta", "sala", "revisar"] as const;
+export const KNOWN_TYPES = ["consulta", "posta", "sumada", "resultado", "respuesta", "sala", "revisar"] as const;
 const known = (type: string): type is (typeof KNOWN_TYPES)[number] => (KNOWN_TYPES as readonly string[]).includes(type);
 
 /** `markup`: this desktop reads the body as markup (Linux), so nothing in it may look like a tag. */
