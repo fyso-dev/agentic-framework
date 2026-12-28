@@ -31,6 +31,9 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- `health.sh caddy` accepts the managed gateway's `303` redirect to the extension's sign-in; before,
+  process-compose saw a healthy managed gateway as down and kept restarting it. Local mode still
+  requires `401`.
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
 
