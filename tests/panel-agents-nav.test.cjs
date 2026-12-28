@@ -103,6 +103,27 @@ test('agent data comes only through the gateway: no new fetch, OMB port or Dagu 
   assert.match(caddy, /handle \/api\/omb\/bots \{\s*@rosterRead method GET[\s\S]*?rewrite \* \/api\/bots\?messages=0/);
 });
 
+test('one page at most opens beside the conversation: the choice wins, else the first page on a wide screen', async () => {
+  const {openBeside, toggleBeside} = await import('../template/framework/panel/src/lib/besidePages.ts');
+  let saved = {};
+  const keys = ['alpha', 'beta'], choice = key => saved[key] ?? null;
+  const click = (key, wide) => Object.assign(saved, toggleBeside(keys, key, openBeside(keys, choice, wide)));
+  assert.equal(openBeside([], choice, true), undefined);
+  assert.equal(openBeside(keys, choice, true), 'alpha');
+  assert.equal(openBeside(keys, choice, false), undefined, 'closed by default on a narrow screen');
+  click('beta', true);
+  assert.equal(openBeside(keys, choice, true), 'beta');
+  click('beta', true);
+  assert.equal(openBeside(keys, choice, true), undefined, 'closing one never opens another');
+  saved = {};
+  click('alpha', true);
+  assert.equal(openBeside(keys, choice, true), undefined, 'closing the default is remembered');
+  saved = {};
+  click('alpha', false);
+  assert.equal(openBeside(keys, choice, false), 'alpha', 'opening on a narrow screen is remembered');
+  assert.equal(openBeside(['beta'], choice, true), undefined, 'a page that is no longer shown does not come back');
+});
+
 test('no browser terminal ships until ADR 0009 decides T1-T4', () => {
   const sources = fs.readdirSync(panel, {recursive: true}).filter(f => /\.(tsx?|json)$/.test(f)).map(f => read(f)).join('\n');
   assert.doesNotMatch(sources, /Abrir terminal|Open terminal|framework:terminal/);

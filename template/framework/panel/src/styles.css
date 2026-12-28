@@ -1245,6 +1245,18 @@ a.ap-tile:hover .ap-go, a.ap-tile:focus-visible .ap-go { opacity: 1; }
 .agent-hint { margin: 0 16px 8px 0; font-size: 12px; color: var(--fy-mute); }
 .agent-frame { height: calc(100dvh - 57px - 24px - 80px); }
 @media (max-width: 720px) { .agent-head, .agent-hint { padding-left: 12px; } .agent-frame { height: calc(100dvh - 57px - 64px - 96px); } }
+/* An extension page beside the conversation (D124). On a narrow screen it covers the chat, which
+   stays laid out underneath and does not reload. Same breakpoint as lib/besidePages.ts. */
+.agent-beside-toggle[aria-expanded="true"] { background: var(--fy-accent-soft, var(--fy-surface-2)); color: var(--fy-accent-text); }
+.agent-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); gap: 12px; padding-right: 16px; }
+.agent-split .agent-frame { border-right: 1px solid var(--fy-line); border-top-right-radius: var(--fy-radius-panel, 12px); }
+.agent-beside { min-width: 0; border: 1px solid var(--fy-line); border-bottom: 0; border-radius: var(--fy-radius-panel, 12px) var(--fy-radius-panel, 12px) 0 0; overflow: hidden; }
+.agent-beside .extension-frame { height: 100%; }
+@media (max-width: 1100px) {
+  .agent-split { grid-template-columns: minmax(0, 1fr); padding-right: 0; }
+  .agent-split > * { grid-area: 1 / 1; }
+  .agent-split .agent-frame { visibility: hidden; }
+}
 /* Account pool (Observability): same card, pill and meter language as the plan windows above. */
 .plan-meter { position: relative; }
 .plan-cap { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--fy-text); }
