@@ -129,10 +129,11 @@ function Attention({ visible }: { visible: (id: string) => boolean }) {
   const s = useStore();
   const extensions = s.extensions.data ?? [];
   const badges = useExtensionBadges(extensions, !s.mock);
+  const shown = useExtensionVisibility(extensions, !s.mock);
   return (
     <>
       {extensions.flatMap((ext) =>
-        (ext.pages ?? []).filter((page) => page.badge?.attention && visible(`extension:${ext.id}:${page.id}`)).map((page) => {
+        (ext.pages ?? []).filter((page) => (page.badge ?? page.counter)?.attention && visible(`extension:${ext.id}:${page.id}`) && shown(ext.id, page.id, !!page.visible)).map((page) => {
           const badge = badges[`extension:${ext.id}:${page.id}`];
           if (!badge || badge.count === 0) return null;
           return (

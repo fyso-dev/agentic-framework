@@ -311,6 +311,26 @@ test('a page may be listed only while its own extension API says so; anything el
   ]) { page(invalid); result=invoke(); assert.equal(result.status,1,invalid); assert.match(result.stderr,/invalid page visibility/); }
 }));
 
+test('a page may count a number of its own extension API; anything else is refused',()=>fixture(({put,run})=>{
+  put('.copier-answers.ext-alpha.yml','_src_path: fixture\n');
+  put('extensions/alpha/panel/inbox.html','<!doctype html>');
+  const page=text=>put('extensions/alpha/pages/inbox.yaml',`name: Inbox\nurl: /extensions/alpha/panel/inbox.html\n${text}`);
+  const invoke=()=>run(['node','-e','console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").inventory([])))']);
+  const listed=()=>{const result=invoke();assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout)[0].pages[0];};
+  page('counter: {api: inbox/state, field: pending, attention: true}\nvisible: {api: status, field: ready}\n');
+  assert.deepEqual(listed().counter,{url:'/api/ext/alpha/inbox/state',field:'pending',attention:true});
+  assert.deepEqual(listed().visible,{url:'/api/ext/alpha/status',field:'ready'});
+  page('counter: {api: state, field: pending, attention: false}\n');assert.deepEqual(listed().counter,{url:'/api/ext/alpha/state',field:'pending'});
+  page('');assert.equal('counter' in listed(),false);
+  for (const invalid of [
+    'counter: {api: ../other/state, field: x}\n','counter: {api: /state, field: x}\n','counter: {api: "https://evil.test/x", field: x}\n',
+    'counter: {api: "state?x=1", field: x}\n','counter: {api: state, field: "a.b"}\n','counter: {api: state}\n','counter: {field: x}\n',
+    'counter: {api: state, field: x, attention: "yes"}\n','counter: {api: state, field: x, warn: true}\n','counter: 3\n','counter: [state, x]\n','counter:\n',
+  ]) { page(invalid);const result=invoke();assert.equal(result.status,1,invalid);assert.match(result.stderr,/invalid page counter/); }
+  page('counter: {api: state, field: x}\nbadge:\n  dagu_runs: {status: waiting, labels: [x]}\n');
+  const result=invoke();assert.equal(result.status,1);assert.match(result.stderr,/badge or counter, not both/);
+}));
+
 test('a confined extension apply explains an older connector service; other errors are unchanged',()=>fixture(async({root,env})=>{
   const port=String(20000+(process.pid+7)%20000),socket=`/tmp/fyso-connectors-${port}.sock`;
   let answer;
