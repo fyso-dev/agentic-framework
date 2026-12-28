@@ -4,6 +4,7 @@ import { Avatar } from "../components/ui";
 import { usePageAccess } from "../lib/access";
 import { agentEntries, agentFrameUrl, type LiveBot } from "../lib/agents";
 import { useBeside } from "../lib/besidePages";
+import { desktopHost } from "../lib/desktopHost";
 import { pageKey, useExtensionVisibility } from "../lib/extensionVisibility";
 import { localized } from "../lib/i18n";
 import { href } from "../lib/router";
@@ -51,7 +52,7 @@ export function AgentFrame({ id, theme }: Readonly<{ id: string; theme: Theme }>
   const open = pages.find((page) => page.key === beside.open);
   return (
     <main className="app-page agent-page">
-      <header className="agent-head">
+      <header className={desktopHost() ? "agent-head in-desktop-app" : "agent-head"}>
         <span className="nav-agent-ava"><Avatar name={bot.name} omb={s.project.data?.urls.omb} appearance={bot} /></span>
         <h1 className="agent-name">{bot.name}</h1>
         <AgentStatus state={state} />

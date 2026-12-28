@@ -1239,6 +1239,8 @@ a.ap-tile:hover .ap-go, a.ap-tile:focus-visible .ap-go { opacity: 1; }
 /* One agent's conversation: a header with its identity and state above the embedded chat. */
 .agent-page { display: flex; flex-direction: column; }
 .agent-head { display: flex; align-items: center; gap: 10px; padding: 0 16px 10px 0; flex-wrap: wrap; }
+/* Room for the buttons the desktop app floats over the panel's upper right corner (its panel-overlay.ts). */
+.agent-head.in-desktop-app { padding-right: 98px; }
 .agent-head .avatar { width: 32px; height: 32px; }
 .agent-name { margin: 0; font-size: 18px; line-height: 24px; }
 .agent-title { color: var(--fy-mute); font-size: 13px; }
