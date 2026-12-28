@@ -53,3 +53,25 @@ test("a socket that answers something else is no answer", { skip: process.platfo
     server.close();
   }
 });
+
+test("a reply cut before its end, or endless, is no answer instead of waiting forever", { skip: process.platform === "win32" && "a Unix socket of this machine; on Windows the sockets are inside WSL (wsl.test.ts)" }, async () => {
+  for (const endless of [false, true]) {
+    const socket = join(await scratch(), "pc.sock");
+    const server = createServer((_req, res) => {
+      res.write('{"data":[');
+      if (!endless) return void setTimeout(() => res.destroy(), 20);
+      const more = () => {
+        while (!res.destroyed && res.write(" ".repeat(64 * 1024)));
+      };
+      res.on("drain", more);
+      more();
+    });
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    try {
+      assert.deepEqual(await probe(socket), { kind: "no-answer" });
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+});

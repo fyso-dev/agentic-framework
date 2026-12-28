@@ -7,6 +7,8 @@ import { parseProcesses, type Probe } from "./state.ts";
 import { askSocketsInWsl, type Place } from "./wsl.ts";
 
 const TIMEOUT_MS = 2000;
+/** No reply the app asks for comes near this; more than it is no answer. */
+const MAX_REPLY = 4 * 1024 * 1024;
 
 export type Asked = { readonly kind: "absent" | "refused" | "no-answer" } | { readonly kind: "json"; readonly body: unknown };
 
@@ -25,7 +27,12 @@ function ask(options: RequestOptions): Promise<Asked> {
     const req = request(options, (res) => {
       let body = "";
       res.setEncoding("utf8");
-      res.on("data", (chunk: string) => (body += chunk));
+      res.on("data", (chunk: string) => {
+        body += chunk;
+        if (body.length > MAX_REPLY) res.destroy();
+      });
+      // Cut before its end (the process stopped, or too long): "end" never comes. Harmless after it.
+      res.on("close", () => resolve({ kind: "no-answer" }));
       res.on("end", () => {
         try {
           resolve(res.statusCode === 200 ? { kind: "json", body: JSON.parse(body) } : { kind: "no-answer" });
