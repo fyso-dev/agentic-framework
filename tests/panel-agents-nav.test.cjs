@@ -110,6 +110,7 @@ test('one page at most opens beside the conversation: the choice wins, else the 
   const click = (key, wide) => Object.assign(saved, toggleBeside(keys, key, openBeside(keys, choice, wide)));
   assert.equal(openBeside([], choice, true), undefined);
   assert.equal(openBeside(keys, choice, true), 'alpha');
+  assert.equal(openBeside(keys, choice, true, 'beta'), 'beta', 'a page that appears later does not replace the one in use');
   assert.equal(openBeside(keys, choice, false), undefined, 'closed by default on a narrow screen');
   click('beta', true);
   assert.equal(openBeside(keys, choice, true), 'beta');

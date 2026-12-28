@@ -1,11 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 type Choice = (key: string) => boolean | null;
 
-/** The page left open, else the first page on a wide screen unless the person closed it. */
-export function openBeside(keys: readonly string[], choice: Choice, wide: boolean): string | undefined {
+/**
+ * The page left open, else the first page on a wide screen unless the person closed it. `shown` is the one that opened
+ * by itself before: it stays while the person has not closed it, even if a page that goes first appears.
+ */
+export function openBeside(keys: readonly string[], choice: Choice, wide: boolean, shown?: string): string | undefined {
   const chosen = keys.find((key) => choice(key) === true);
   if (chosen !== undefined) return chosen;
+  if (shown !== undefined && keys.includes(shown) && choice(shown) === null) return shown;
   return wide && keys.length > 0 && choice(keys[0]) === null ? keys[0] : undefined;
 }
 
@@ -27,7 +31,9 @@ export function useBeside(keys: readonly string[]) {
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   // Read once, so resizing never closes a page in use. Same breakpoint as .agent-split in styles.css.
   const [wide] = useState(() => window.matchMedia("(min-width: 1101px)").matches);
-  const open = openBeside(keys, (key) => choices[key] ?? saved(key), wide);
+  const shown = useRef<string | undefined>(undefined);
+  const open = openBeside(keys, (key) => choices[key] ?? saved(key), wide, shown.current);
+  shown.current = open;
   const toggle = (key: string) => {
     const next = toggleBeside(keys, key, open);
     setChoices((current) => ({ ...current, ...next }));
