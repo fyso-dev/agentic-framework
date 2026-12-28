@@ -63,7 +63,8 @@ function pages(id) {
     }
     if(data.herdr!==undefined && (data.herdr!==`herdr/${pageId}` || !fs.existsSync(`extensions/${id}/${data.herdr}/mod.json`) || !fs.existsSync(`extensions/${id}/${data.herdr}/main.js`)))throw new Error(`${file}: invalid herdr view`);
     if(data.topbar!==undefined && (data.topbar!==true || !data.visible))throw new Error(`${file}: a topbar page requires visibility`);
-    return {id:pageId,...name,url:data.url,icon,...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.topbar===true&&{topbar:true}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
+    if(data.beside!==undefined && data.beside!=='agent')throw new Error(`${file}: invalid page placement: beside accepts only agent`);
+    return {id:pageId,...name,url:data.url,icon,...(data.herdr!==undefined&&{herdr:data.herdr}),...(data.topbar===true&&{topbar:true}),...(data.beside!==undefined&&{beside:data.beside}),...(data.badge!==undefined&&{badge:badge(file,data.badge)}),...(data.visible!==undefined&&{visible:visibility(file,id,data.visible)})};
   });
 }
 /** Optional Setup step an extension adds (D51): `extensions/<ext>/setup.yaml` with a title and description. */

@@ -84,7 +84,8 @@ list with `mise run ext:list` and uninstall with `mise run ext:remove [[ extensi
 `extensions/<id>/pages/<page>.yaml` registers a localized navigation entry. Its
 `url` names a static HTML file under `extensions/<id>/panel/`. The framework reads
 installed registrations; it never imports extension-specific screens. Multiple
-pages and extensions work without changing the core router. The included native
+pages and extensions work without changing the core router. Add `beside: agent` to
+also open the page as a column beside an agent's conversation. The included native
 HTML example uses the project's theme/language query parameters and its own
 locale files. A React page may optionally import the v1 SDK from
 `/assets/extension-sdk.js`; plain static pages need no JavaScript framework.
