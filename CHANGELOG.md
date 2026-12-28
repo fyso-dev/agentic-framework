@@ -37,8 +37,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 ### Added
 
 - Extension pages can open beside an agent's conversation: `beside: agent` in the page file adds a
-  button to the agent's header and a column next to the chat, under the page's own visibility and
-  permission. [Contract](docs/extensions-contract.md#pages-beside-an-agents-conversation-d124) (D124).
+  button to the agent's header and a column next to the chat, which collapses from its edge, under the
+  page's own visibility and permission. [Contract](docs/extensions-contract.md#pages-beside-an-agents-conversation-d124) (D124).
 - Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
   `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and
   `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)

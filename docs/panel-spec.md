@@ -156,7 +156,8 @@ circle when that is what the bot has) and its name.
   header asks the person to pick the agent in the chat's list.
 - **Extension pages (D124):** a page that declares `beside: agent` has a button with its name in the
   header, before **Configuración**, and opens as a column next to the chat (over the chat below
-  1100 px). [Contract](extensions-contract.md#pages-beside-an-agents-conversation-d124).
+  1100 px). There, the edge between both collapses the column and brings it back.
+  [Contract](extensions-contract.md#pages-beside-an-agents-conversation-d124).
 - **Terminal:** there is no **Abrir terminal** action until [ADR 0009](adr/0009-panel-harness-terminal.md)
   decides its transport, authorization, scope and environment (T1–T4).
 

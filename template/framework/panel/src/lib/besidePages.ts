@@ -34,6 +34,8 @@ export function useBeside(keys: readonly string[]) {
   const shown = useRef<string | undefined>(undefined);
   const open = openBeside(keys, (key) => choices[key] ?? saved(key), wide, shown.current);
   shown.current = open;
+  const last = useRef<string | undefined>(undefined);
+  if (open !== undefined) last.current = open;
   const toggle = (key: string) => {
     const next = toggleBeside(keys, key, open);
     setChoices((current) => ({ ...current, ...next }));
@@ -41,5 +43,7 @@ export function useBeside(keys: readonly string[]) {
       for (const [page, value] of Object.entries(next)) localStorage.setItem(storageKey(page), value ? "1" : "0");
     } catch { /* the choice lasts this visit */ }
   };
-  return { open, toggle };
+  /** What the edge between the chat and the column shows or hides: the open page, else the last one that was. */
+  const edge = open ?? (last.current !== undefined && keys.includes(last.current) ? last.current : keys[0]);
+  return { open, edge, toggle };
 }

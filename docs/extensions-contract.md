@@ -397,6 +397,8 @@ lists it as `pages[].beside`.
   1100 px) the first one available starts open, and one that becomes visible later does not replace
   it; on a narrow one all start closed, and an open page covers the chat. The browser remembers the
   person's choice for each page.
+- On a wide screen the edge between the chat and the column has an arrow that collapses the column. It
+  stays at the right of the chat to bring back the last open page.
 - Opening or closing the column never reloads the chat. Closing it unloads the page, so a page
   saves its own drafts. Design it for a width of 340 px.
 - The page gets the usual `lang`, `theme` and `page` parameters. It is not told which agent is
