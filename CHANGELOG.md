@@ -33,6 +33,10 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- Fyso Desktop on Windows shows how many things wait as a number, on the tray icon and on the taskbar
+  button, like on macOS and Linux; it was a red dot (D126).
+- Extensions know which bot and conversation they serve on macOS and Windows too, not only on Linux,
+  so an answer returns to the conversation that asked (D120).
 - A page that its extension keeps out of the menus (`visible`) no longer leaves its counter's notice
   in the top bar, and a counter refreshed while another read is under way is read again.
 - On a phone, the top bar notice of a page's counter no longer covers the project name: the bottom

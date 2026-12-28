@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { withBadge, type Pixels } from "../../src/tray/badge.ts";
+import { badgeAlone, withBadge, type Pixels } from "../../src/tray/badge.ts";
 
 const blank = (width: number, height: number): Pixels => ({ width, height, data: new Uint8Array(width * height * 4) });
 /** One character per pixel: # white, o red, . untouched or an edge. */
@@ -29,8 +29,13 @@ test("each number up to nine looks different, and more than nine is 9+", () => {
   assert.equal(drawn(withBadge(blank(29, 22), 250)).join("\n"), looks[9]);
 });
 
-test("a small icon gets a dot without a number", () => {
-  const rows = drawn(withBadge(blank(21, 16), 4)).join("");
-  assert.match(rows, /o/);
-  assert.doesNotMatch(rows, /#/);
+test("the bigger icon Windows shrinks carries a readable number too, and so does the taskbar badge", () => {
+  for (const look of [(count: number) => withBadge(blank(42, 32), count), badgeAlone]) {
+    const looks = Array.from({ length: 10 }, (_, i) => drawn(look(i + 1)).join("\n"));
+    assert.equal(new Set(looks).size, 10);
+    assert.ok(looks.every((one) => /#/.test(one) && /o/.test(one)));
+    assert.equal(drawn(look(250)).join("\n"), looks[9]);
+  }
+  const { width, height } = badgeAlone(12);
+  assert.equal(width, height);
 });

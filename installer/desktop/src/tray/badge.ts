@@ -7,27 +7,35 @@ export interface Pixels { readonly width: number; readonly height: number; reado
 const RED = [0x2f, 0x2f, 0xd3], WHITE = [0xff, 0xff, 0xff];
 /** Three by five, each row three bits. */
 const DIGITS = [0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71111, 0o75757, 0o75717];
-/** From here down a digit is not readable: the badge is a plain dot. */
-const SMALLEST_WITH_NUMBER = 20;
+/** The size of one of a digit's dots. Windows shrinks a 32 pixel icon, so there it is bigger. */
+const dotFor = (height: number) => (height >= 28 ? 3 : 2);
 
 /** The icon with its badge in the lower right corner, which the Fyso mark leaves empty; the same icon when there is nothing to count. */
-export function withBadge(icon: Pixels, count: number): Pixels {
+export function withBadge(icon: Pixels, count: number, dot = dotFor(icon.height)): Pixels {
   if (count <= 0) return icon;
-  const number = icon.height >= SMALLEST_WITH_NUMBER, more = count > 9;
-  const high = number ? 14 : 8, wide = number && more ? 18 : high;
+  const more = count > 9, high = 7 * dot, wide = more ? 9 * dot : high;
   const out = { width: Math.max(icon.width, wide), height: icon.height, data: new Uint8Array(Math.max(icon.width, wide) * icon.height * 4) };
   for (let y = 0; y < icon.height; y++) out.data.set(icon.data.subarray(y * icon.width * 4, (y + 1) * icon.width * 4), y * out.width * 4);
 
   const left = out.width - wide, top = out.height - high;
   for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) paint(out, left + x, top + y, RED, cover(x, y, wide, high));
-  if (!number) return out;
-  const digit = DIGITS[Math.min(count, 9)]!, from = left + (more ? 3 : 4);
+  const white = (x: number, y: number, w: number, h: number) => { for (let i = 0; i < w; i++) for (let k = 0; k < h; k++) paint(out, left + x + i, top + y + k, WHITE, 1); };
+  const digit = DIGITS[Math.min(count, 9)]!, from = more ? Math.round(1.5 * dot) : 2 * dot;
   for (let row = 0; row < 5; row++) for (let column = 0; column < 3; column++) {
-    if (!((digit >> ((4 - row) * 3 + (2 - column))) & 1)) continue;
-    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) paint(out, from + column * 2 + dx, top + 2 + row * 2 + dy, WHITE, 1);
+    if ((digit >> ((4 - row) * 3 + (2 - column))) & 1) white(from + column * dot, (1 + row) * dot, dot, dot);
   }
-  if (more) for (let i = 0; i < 5; i++) { paint(out, from + 7 + i, top + 7, WHITE, 1); paint(out, from + 9, top + 5 + i, WHITE, 1); }
+  if (more) {
+    const thin = dot - 1, long = 4 * thin + (thin % 2), at = from + Math.floor(3.5 * dot), middle = Math.floor((high - thin) / 2) + (dot === 2 ? 1 : 0);
+    white(at, middle, long, thin);
+    white(at + (long - thin) / 2, middle - (long - thin) / 2, thin, long);
+  }
   return out;
+}
+
+/** The badge by itself, for the taskbar button on Windows. */
+export function badgeAlone(count: number): Pixels {
+  const side = count > 9 ? 36 : 28;
+  return withBadge({ width: side, height: side, data: new Uint8Array(side * side * 4) }, count, 4);
 }
 
 /** How much of a pixel the rounded shape covers, from 0 to 1. */

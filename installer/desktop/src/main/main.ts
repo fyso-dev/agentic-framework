@@ -29,7 +29,7 @@ import { readBuild } from "../shared/channel.ts";
 import { ACTION_KINDS, CREATE_COMMANDS, ENGINES_COMMANDS, type ActionKind, type CreateCommand, type EnginesCommand, type PasswordCopy, type Snapshot, type UpdateCommand, type UpdateView, type View, UPDATE_COMMANDS } from "../shared/api.ts";
 import type { Destination } from "../notices/reducer.ts";
 import { noticeHash } from "../notices/text.ts";
-import { withBadge } from "../tray/badge.ts";
+import { badgeAlone, withBadge, type Pixels } from "../tray/badge.ts";
 import { trayMenuModel, type TrayItem } from "../tray/menu-model.ts";
 import electronUpdater from "electron-updater";
 import { downloadPage, macSigned, Updates, updateMode } from "./updates.ts";
@@ -215,6 +215,8 @@ async function main(): Promise<void> {
   const hasTray = await traySupported();
   let window: BrowserWindow | null = null;
   let tray: Tray | null = null;
+  /** How many things wait for the person (notifications.ts). */
+  let waiting = 0;
   let quitting = false;
   // The app's own updates (D105): only an installed package has a version and a feed to read.
   const signed = process.platform === "darwin" && app.isPackaged ? await macSigned(process.execPath) : false;
@@ -307,7 +309,11 @@ async function main(): Promise<void> {
     freedesktop: traits.freedesktopNotifications,
     places: () => environments.bizPlaces(),
     open: (to) => void openNotice(to).catch((error) => console.error(`notification ${to.environment}:`, (error as Error).message)),
-    counted: (number) => countOnTray(number),
+    counted: (number) => {
+      waiting = number;
+      countOnTray(number);
+      countOnTaskbar();
+    },
   });
 
   // Development only: a folder put first on the person's PATH, where a workbench case keeps fake
@@ -551,8 +557,15 @@ async function main(): Promise<void> {
     const icon = nativeImage.createFromPath(join(brandAssets, "brand", file)).resize({ height });
     icon.setTemplateImage(template);
     if (template || !count) return icon;
-    const { data, ...size } = withBadge({ ...icon.getSize(), data: icon.toBitmap() }, count);
-    return nativeImage.createFromBitmap(Buffer.from(data), size);
+    return drawn(withBadge({ ...icon.getSize(), data: icon.toBitmap() }, count));
+  }
+
+  const drawn = ({ data, ...size }: Pixels) => nativeImage.createFromBitmap(Buffer.from(data), size);
+
+  /** What waits for the person, on the taskbar button: Windows has no number of its own for an app's icon. */
+  function countOnTaskbar(): void {
+    if (process.platform !== "win32" || !window || window.isDestroyed()) return;
+    window.setOverlayIcon(waiting ? drawn(badgeAlone(waiting)) : null, waiting ? String(waiting) : "");
   }
 
   /** What waits for the person, on the tray icon. macOS draws a template image in one colour, so there it goes beside it. */
@@ -597,6 +610,8 @@ async function main(): Promise<void> {
       }
     });
     window.on("closed", () => (window = null));
+    // Windows makes a new taskbar button each time the window comes back, without the number.
+    window.on("show", countOnTaskbar);
     window.once("ready-to-show", () => window?.show());
     void window.loadURL(`${ORIGIN}/`);
   }

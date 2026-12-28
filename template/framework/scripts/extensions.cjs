@@ -190,6 +190,10 @@ function run(id, command) {
     // What any program needs to start on Windows (variable names are case-insensitive there).
     ...(windows ? WINDOWS_BASICS : [])].map(name => windows ? name.toUpperCase() : name));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FYSO_AUTH_') && (names.has(windows ? k.toUpperCase() : k) || k.startsWith('FYSO_'))));
+  // Which conversation this server works for (turn-origin.cjs), without the token file's path.
+  delete env.FYSO_TURN_KEY;
+  const key = require('./turn-origin.cjs').turnKey();
+  if (key) env.FYSO_TURN_KEY = key;
   // The private socket behind /api/ext/<id>/ (D79); the extension creates it with mode 0600.
   // Native Windows has none: its supervisor gives the extension FYSO_EXT_LISTEN and FYSO_EXT_TOKEN.
   if (!windows && /^[0-9]+$/.test(process.env.FYSO_HTTP_PORT || '')) env.FYSO_EXT_SOCKET = extensionSocket(id);
