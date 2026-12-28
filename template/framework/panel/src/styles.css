@@ -1253,8 +1253,9 @@ a.ap-tile:hover .ap-go, a.ap-tile:focus-visible .ap-go { opacity: 1; }
 .agent-split { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(340px, 400px); padding-right: 16px; }
 .agent-split.is-collapsed { grid-template-columns: minmax(0, 1fr) 24px; padding-right: 0; }
 /* The edge between both: a click anywhere on it collapses the column or brings it back. */
-.agent-beside-edge { display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--fy-mute); cursor: pointer; }
-.agent-beside-edge:hover { background: var(--fy-surface-2); color: var(--fy-text); }
+.agent-beside-edge { display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--fy-text); cursor: pointer; }
+.agent-beside-edge svg { box-sizing: border-box; width: 22px; height: 22px; padding: 4px; border: 1px solid var(--fy-line); border-radius: var(--fy-radius-pill); background: var(--fy-surface); }
+.agent-beside-edge:hover { background: var(--fy-surface-2); }
 .agent-beside-edge:focus-visible { outline: 2px solid var(--fy-accent); outline-offset: -2px; }
 .agent-beside-edge[aria-expanded="true"] svg { transform: scaleX(-1); }
 .agent-split .agent-frame { border-right: 1px solid var(--fy-line); border-top-right-radius: var(--fy-radius-panel, 12px); }
