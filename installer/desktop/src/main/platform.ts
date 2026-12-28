@@ -10,6 +10,11 @@ export type DesktopTraits = {
   readonly desktopEntry: boolean;
   /** Refuse to run a package without Chromium's sandbox: only the AppImage launcher adds --no-sandbox. */
   readonly sandboxGuard: boolean;
+  /**
+   * Notifications follow the freedesktop specification: the body is read as markup, and Electron
+   * (45.4.1) does not pass `silent` on, so a quiet one is of low urgency instead.
+   */
+  readonly freedesktopNotifications: boolean;
 };
 
 const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
@@ -18,6 +23,7 @@ const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
     appMenu: false,
     desktopEntry: true,
     sandboxGuard: true,
+    freedesktopNotifications: true,
   },
   // A menu bar item: a template image (macOS takes its shape and draws it for the bar's colour), no title.
   darwin: {
@@ -25,6 +31,7 @@ const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
     appMenu: true,
     desktopEntry: false,
     sandboxGuard: false,
+    freedesktopNotifications: false,
   },
   // The notification area is light or dark: the coloured mark reads on both.
   win32: {
@@ -32,6 +39,7 @@ const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
     appMenu: false,
     desktopEntry: false,
     sandboxGuard: false,
+    freedesktopNotifications: false,
   },
 };
 
