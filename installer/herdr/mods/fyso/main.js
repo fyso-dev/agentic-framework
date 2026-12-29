@@ -10,7 +10,7 @@ import os from "os";
 import { randomUUID } from "crypto";
 import {
   agentSummary, spaceAgentGroups, persistentBotAgents, bindingFor, botRole, clockLabel, durationSeconds, elapsed, filterEntries, format, formatNumber, formatShortcut,
-  inFolder, initials, json, language, parseRegistry, processes, processState, projectInfo, projectWorkflows,
+  inFolder, initials, json, language, otherSpaces, parseRegistry, processes, processState, projectInfo, projectWorkflows,
   recentDays, registryPath, setupStep, stackState, stoppedProcesses, switcherState, withProjectEnv,
   botWebPane, botRoster, mergeBots, metricSummary, monthlyUsage, workflowStatus, allowed, hostAllowed, navAllowed,
   addRemote, expandHome, parseMachines, parseRemoteList, projectKey, remoteEnvironments, remoteFolder, remoteId, removeRemote, resolveRemoteList, sameSite, serializeRemoteList, serialized,
@@ -1621,6 +1621,26 @@ export default class Fyso extends View {
     }
     }
     list.child(spaceList);
+
+    // Standard hc sessions that match no registered Fyso environment: this layout replaces the
+    // usual switcher, so without this they would stay open but become unreachable.
+    const others = otherSpaces(spaces(), this.projects);
+    if (others.length) {
+      const otherHeader = this.sidebarSection(t, "other-spaces", this.t("otherSpaces"), others.length);
+      const otherList = v_flex().gap(4).child(otherHeader);
+      for (const space of this.sidebarFolded.has("other-spaces") ? [] : others) {
+        const tone = space.status === "working" ? t.working : space.status === "blocked" ? t.blocked
+          : space.status === "done" ? t.done : space.active ? t.ansi4 : t.idle;
+        otherList.child(h_flex().id(`other-space-${space.id}`).h(spaceH).px(10).gap(10).rounded(8).items_center().flex_none()
+          .bg(space.active && !onHome ? t.hover : "#00000000").cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click(() => run("space.select", { id: space.id }))
+          .child(h_flex().size(18).flex_none().items_center().justify_center().rounded(5).bg(t.raised).child(icon("terminal", 12, t.muted)))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(space.name))
+          .when(space.status === "working", (el) => el.child(icon("rotate-ccw", 11, t.working).spin(900)))
+          .child(dot(tone, 6)));
+      }
+      list.child(otherList);
+    }
 
     const viewport = v_flex().id("sidebar-list").flex_1().min_h(0).overflow_y_scrollbar().child(list);
 

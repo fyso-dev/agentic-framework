@@ -122,6 +122,91 @@ test("spaces and agents are grouped by environment folder", async () => {
   assert.deepEqual(agentSummary(agents, new Set(["s1"])), { blocked: 1, working: 1, done: 1, idle: 0 });
 });
 
+test("Herdr sessions outside every registered environment are listed apart", async () => {
+  const { otherSpaces } = await load();
+  const projects = [
+    { folder: "/p/env" },
+    { folder: "/r/env", machine: "box" },
+    { folder: "/w/env", distribution: "Ubuntu" },
+  ];
+  const spaces = [
+    { id: "owned", folder: "/p/env/project" },
+    { id: "remote-owned", folder: "/r/env", machine: "box" },
+    { id: "sibling", folder: "/p/env-2" },
+    { id: "same-path-elsewhere", folder: "/p/env", machine: "box" },
+    { id: "wsl", folder: "/w/env" },
+    { id: "no-folder" },
+  ];
+  assert.deepEqual(otherSpaces(spaces, projects).map(({ id }) => id), ["sibling", "same-path-elsewhere", "wsl", "no-folder"]);
+  assert.deepEqual(otherSpaces(spaces.slice(0, 2), projects), []);
+});
+
+test("sidebar: other Herdr sessions show in their own section, select on click, and fold", () => {
+  const vm = require("node:vm");
+  const strings = JSON.parse(fs.readFileSync(path.join(modDir, "locales", "es.json"), "utf8"));
+  // A chainable stand-in for Herdr's elements that records ids, children and click handlers.
+  const element = () => {
+    const node = { children: [], id: null, click: null };
+    const proxy = new Proxy(node, { get: (_node, name) => {
+      if (name === "node") return node;
+      return (...args) => {
+        if (name === "id") node.id = args[0];
+        else if (name === "on_click") node.click = args[0];
+        else if (name === "child") node.children.push(args[0]?.node ?? args[0]);
+        else if (name === "children") node.children.push(...args[0].map((child) => child?.node ?? child));
+        else if (name === "when" && args[0]) args[1](proxy);
+        return proxy;
+      };
+    } });
+    return proxy;
+  };
+  const text = (node) => typeof node === "object" ? node.children.map(text).join("|") : String(node);
+  const find = (node, id) => typeof node !== "object" ? null : node.id === id ? node
+    : node.children.map((child) => find(child, id)).find(Boolean) ?? null;
+  const owned = { id: "owned", name: "Owned", folder: "/fixture", tabs: [] };
+  const outside = { id: "outside", name: "Outside", folder: "/elsewhere", status: "working", tabs: [] };
+  let open = [owned, outside];
+  const commands = [];
+  const sources = ["redactor.js", "remote-redactor.js", "lib.js", "project.js", "main.js"].map((name) => fs.readFileSync(path.join(modDir, name), "utf8")
+    .replace(/^import[\s\S]*?from "[^"]+";\n/gm, "").replace(/^export /gm, "").replace("default class", "class"));
+  const Fyso = vm.runInNewContext(sources.join("\n") + "\nFyso", {
+    View: class {}, Map, Set, PAGES: [], pageById: () => null, sidebarEntries: () => [],
+    shared: () => ({}), setShared() {}, localStorage: { getItem: () => null, setItem() {} },
+    ...Object.fromEntries(["div", "h_flex", "v_flex", "image", "svg", "icon", "dot", "kbd", "mascot", "chip"].map((name) => [name, element])),
+    mono: (el) => el, eyebrow: (_t, label) => element().child(label),
+    agents: () => [], panes: () => [], spaces: () => open,
+    run: (name, args) => commands.push({ name, args }),
+  });
+  const project = { id: "a", name: "Fixture", folder: "/fixture", port: 8400 };
+  const view = Object.assign(new Fyso(), {
+    projects: [project], sidebarFolded: new Set(), t: (key) => strings[key] ?? key, n: String,
+    selectedProject: () => project, compact: () => false, botsOf: () => [], homeTab: () => null, routeOf: () => ({ id: "home" }),
+    open: () => false, can: () => false, stateOf: () => "running", hostAllows: () => true, identity: element, shortcutLabel: () => "",
+  });
+  const render = () => view.sidebar({}, element()).node;
+
+  let tree = render();
+  assert.equal(text(find(tree, "sidebar-section-other-spaces")).includes("Otras sesiones de Herdr"), true);
+  assert.equal(text(find(tree, "other-space-outside")).includes("Outside"), true);
+  assert.equal(find(tree, "other-space-owned"), null);
+  find(tree, "other-space-outside").click();
+  assert.equal(JSON.stringify(commands), JSON.stringify([{ name: "space.select", args: { id: "outside" } }]));
+
+  find(tree, "sidebar-section-other-spaces").click({}, { notify() {} });
+  tree = render();
+  assert.ok(find(tree, "sidebar-section-other-spaces"));
+  assert.equal(find(tree, "other-space-outside"), null);
+
+  open = [owned];
+  assert.equal(find(render(), "sidebar-section-other-spaces"), null);
+});
+
+test("strings: the agent groups of the sidebar are in Spanish", () => {
+  const es = JSON.parse(fs.readFileSync(path.join(modDir, "locales", "es.json"), "utf8"));
+  assert.deepEqual(["blocked", "done", "working", "idle", "unknown"].map((status) => es[`agentGroup.${status}`]),
+    ["En espera", "Terminados", "En curso", "Inactivos", "Sin datos"]);
+});
+
 test("strings: es by default, en for English locales, same keys in both", async () => {
   const { language, format } = await load();
   assert.equal(language("es_AR.UTF-8"), "es");

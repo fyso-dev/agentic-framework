@@ -133,6 +133,13 @@ export function inFolder(spaceFolder, folder) {
   return f === folder || f.startsWith(`${folder}/`);
 }
 
+/** Herdr spaces matching no registered Fyso environment: the fyso layout's sidebar hides these
+ *  unless it lists them on its own, so a standard hc session can otherwise disappear from view. */
+export function otherSpaces(allSpaces, projects) {
+  return allSpaces.filter((space) => !projects.some((project) =>
+    !project.distribution && (project.machine ?? null) === (space.machine || null) && inFolder(space.folder, project.folder)));
+}
+
 /** Agent statuses of the environment's spaces, most urgent first. */
 export function agentSummary(agents, spaceIds) {
   const counts = { blocked: 0, working: 0, done: 0, idle: 0 };
