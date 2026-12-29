@@ -496,7 +496,8 @@ esac
         run(COPIER + ['copy', '--trust', '--defaults', '-d', 'project_name=Mine', str(source), '.'])
         scripts = project / 'framework/scripts'
         scripts.mkdir(parents=True)
-        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs', 'framework-replace.py']:
+        for name in ['update.sh', 'lib.sh', 'extensions.cjs', 'github-auth.cjs', 'which.cjs', 'framework-replace.py',
+                     'framework-root.py']:
             shutil.copy2(ROOT / 'template/framework/scripts' / name, scripts)
         for name in ['mcp-config.cjs', 'panel-data.cjs']:
             (scripts / name).write_text('')
