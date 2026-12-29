@@ -18,6 +18,7 @@ import { finishBizCallback } from "../environments/panel-biz-session.ts";
 import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 import { overlayBounds, overlayPage, type OverlayLabels } from "./panel-overlay.ts";
+import { signInRequests } from "./panel-requests.ts";
 import { browserUrl, forceReload, loadFresh, type PanelToolbar } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
@@ -311,17 +312,8 @@ export class PanelWindows {
   async #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
     const ses = view.webContents.session;
     const result = await signInToPanel(target.panelUrl, target.user, {
-      read: async (url) => {
-        const response = await ses.fetch(url, { credentials: "include", redirect: "manual", bypassCustomProtocolHandlers: true });
-        return { status: response.status, body: await response.text() };
-      },
-      check: async (url) => {
-        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
-        return { status: response.status, url: response.url };
-      },
+      ...signInRequests(ses),
       password: () => this.#target === target ? target.password() : Promise.resolve({ kind: "failed" }),
-      login: async (url, body) =>
-        (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
     });
     if (result === "managed") this.#managed.add(target.panelUrl);
     else if (result !== "unreachable") this.#managed.delete(target.panelUrl);

@@ -50,6 +50,9 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
   requires `401`.
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
+- Fyso Desktop signs in again to the panel of an environment whose framework predates D115. Since
+  0.1.34 it took that environment for one that does not answer and showed its web login, which
+  could lead to the Fyso Business sign-in inside the window.
 
 ### Added
 
