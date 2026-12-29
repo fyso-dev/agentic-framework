@@ -33,6 +33,10 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- A framework update from a project that had recorded a tag that moves (`desktop-latest`,
+  `desktop-preview`) reported success and left `Caddyfile`, `mise.toml` and `README.md` as they
+  were. Projects now record the exact commit, and the next update completes the ones left halfway,
+  whatever their update script. The panel shows the first 12 digits of that commit (D128).
 - Fyso Desktop on Windows shows how many things wait as a number, on the tray icon and on the taskbar
   button, like on macOS and Linux; it was a red dot (D126).
 - Extensions know which bot and conversation they serve on macOS and Windows too, not only on Linux,
