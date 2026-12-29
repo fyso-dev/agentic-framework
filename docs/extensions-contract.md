@@ -321,7 +321,7 @@ icon: apps
 url: /extensions/example/panel/index.html
 ```
 
-The file stem is its page ID and follows the extension ID naming rule. The entry must be an existing `.html` file strictly below the same extension's `panel/` directory. Invalid paths, private slots and missing entries fail configuration generation. Labels may be strings or language maps. The extension inventory adds `pages: {id, name, name_i18n?, icon?, url}[]`; old inventories without this property contribute no pages.
+The file stem is its page ID and follows the extension ID naming rule. The entry must be an existing `.html` file strictly below the same extension's `panel/` directory. Invalid paths, private slots and missing entries fail configuration generation. Labels may be strings or language maps. The extension inventory adds `pages: {id, name, name_i18n?, icon?, url, counter?, beside?}[]`; old inventories without this property contribute no pages.
 
 A page icon can be a generic icon name or the path of an existing PNG or WebP in the same extension's `panel/` directory, such as `/extensions/example/panel/icon.png`. The panel displays that image beside the page label in navigation.
 
@@ -347,11 +347,32 @@ badge:
 | `dagu_runs.status` | The run state to count. Only `waiting` is accepted |
 | `dagu_runs.labels` | 1 to 5 labels a run must carry, all of them |
 | `warn_labels` | 1 to 5 labels; when a counted run carries all of them, the counter uses the warning color |
-| `attention` | `true` adds a notice to the top bar, "<page name>: <count>", linking to the page while the count is above zero |
+| `attention` | `true` adds a notice to the top bar, "<page name>: <count>", linking to the page while the count is above zero. On a phone the bottom menu already carries the count, so only a `topbar` page gets the notice |
 
 The declaration is data. The panel runs the query itself against Dagu's run list through the existing gateway (`/api/dagu/dag-runs?status=7&labels=<first label>`, the remaining labels matched on each run), every 30 seconds while the tab is visible and when the person changes screen, at most 500 runs. No extension code is evaluated by the host, and a counter that cannot be read is not shown. A count is for the project, not for a person: a shared login does not tell the panel who is looking. Labels match `[A-Za-z0-9][A-Za-z0-9_.=-]{0,63}`; anything else fails configuration generation, as an invalid page does.
 
 A page that changes the runs it counts calls the SDK's `refreshBadges()` so the menu does not wait for the next poll. Old inventories without `badge` show no counter.
+
+### Counters from the extension's own API (D125)
+
+A page may instead count something only its extension knows, such as what is waiting for the person signed in:
+
+```yaml
+# extensions/example/pages/inbox.yaml
+name: {es: Pendientes, en: Pending}
+url: /extensions/example/panel/index.html
+counter: {api: inbox/state, field: pending, attention: true}   # GET /api/ext/example/inbox/state → {"pending": 3}
+```
+
+| Field | Meaning |
+|---|---|
+| `counter.api` | A path of the extension's own same-origin API (D79), with the same rules as `visible.api` |
+| `counter.field` | A top-level field of that JSON answer: a whole number, shown while it is above zero |
+| `counter.attention` | Optional. `true` adds the same top bar notice as `badge.attention` |
+
+In the web panel it appears in the same places as `badge`; the Herdr shell shows `badge` only for now. It is read at the same times: every 30 seconds while the tab is visible, when the person changes screen, and when a page calls `refreshBadges()`. A failed request, an answer that takes over 10 seconds, or anything other than a whole number from zero up shows no counter. The request carries the person's own session, so the extension can answer each person differently. Keep that answer cheap: every open panel asks for it.
+
+A page declares `badge` or `counter`; both together, or an invalid `counter`, fail configuration generation. A page that `visible` keeps out of the menus gives no top bar notice, whichever counter it declares. There is no new panel API version: an older framework ignores the field and shows the page without a counter.
 
 ### Conditional pages (panel API 5, D95)
 
@@ -374,6 +395,38 @@ entry. Use it for a pending action that opens a page for review.
 | `visible.field` | A top-level field of that JSON answer; the page is listed only while it is exactly `true` |
 
 The panel reads it with the counters' cadence (every 30 seconds while visible, on navigation, and when a page calls `refreshBadges()`). Until the answer is `true`, and on any error, the page stays out of the side and bottom menus; its URL still opens it, so the page keeps its own access checks. Frameworks before API 5 ignore the field and always list the page.
+
+### Pages beside an agent's conversation (D124)
+
+A page may also open as a column next to an agent's conversation (`#/agents/<bot id>`):
+
+```yaml
+# extensions/example/pages/notes.yaml
+name: {es: Notas, en: Notes}
+url: /extensions/example/panel/notes.html
+beside: agent
+```
+
+`agent` is the only accepted value; anything else fails configuration generation. The inventory
+lists it as `pages[].beside`.
+
+- The page keeps its menu entry and its own URL. `beside` adds a button with the page's localized
+  name to the agent's header.
+- The column follows the same rules as the menu entry: while `visible` is not true, or the person
+  may not open the extension's pages, there is neither a button nor a column.
+- With several such pages there is one button each and at most one is open. On a wide screen (over
+  1100 px) the first one available starts open, and one that becomes visible later does not replace
+  it; on a narrow one all start closed, and an open page covers the chat. The browser remembers the
+  person's choice for each page.
+- On a wide screen the edge between the chat and the column has an arrow that collapses the column. It
+  stays at the right of the chat to bring back the last open page.
+- Opening or closing the column never reloads the chat. Closing it unloads the page, so a page
+  saves its own drafts. Design it for a width of 340 px.
+- The page gets the usual `lang`, `theme` and `page` parameters. It is not told which agent is
+  open: OpenMausBot does not tell the panel which conversation the person picked.
+
+There is no new panel API version. An older framework ignores the field and shows the page only in
+the menus.
 
 ### Instance switcher (panel API 3)
 

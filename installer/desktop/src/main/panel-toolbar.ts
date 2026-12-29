@@ -130,7 +130,8 @@ export async function openEnvironment(id: unknown, deps: OpenEnvironment): Promi
 }
 
 export type LatestSwitch = {
-  (id: unknown): Promise<boolean>;
+  /** `hash`: the panel's own address to show once it is open. */
+  (id: unknown, hash?: string): Promise<boolean>;
   /**
    * The environment chosen last while its switch is under way (the selector already names it),
    * else null: the toolbar's reload and browser act on it, not on the panel still on screen.
@@ -143,7 +144,8 @@ export type LatestSwitch = {
  * latest choice wins even when an earlier one is still starting its environment.
  */
 export function latestSwitch(
-  deps: Omit<OpenEnvironment, "latest"> & {
+  deps: Omit<OpenEnvironment, "latest" | "openPanel"> & {
+    openPanel(id: string, latest: () => boolean, hash?: string): Promise<void>;
     /** Told every time the pending environment changes, so the toolbar can publish it. */
     onPending?: (id: string | null) => void;
   },
@@ -154,11 +156,11 @@ export function latestSwitch(
     pending = id;
     deps.onPending?.(id);
   };
-  const switchTo = async (id: unknown) => {
+  const switchTo = async (id: unknown, hash?: string) => {
     const mine = ++turn;
     publish(typeof id === "string" ? id : null);
     try {
-      return await openEnvironment(id, { ...deps, latest: () => mine === turn });
+      return await openEnvironment(id, { ...deps, openPanel: (which, latest) => deps.openPanel(which, latest, hash), latest: () => mine === turn });
     } finally {
       if (mine === turn) publish(null);
     }

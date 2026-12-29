@@ -6,6 +6,7 @@ paths, bytes, executable bit and symlinks. Copier's three-way merge alone does n
 this: a file that diverged locally but did not change between the two template revisions
 is kept as it is, so a rebuilt bundle can end up half old, half new (#231).
 """
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -287,6 +288,125 @@ class FrameworkUpdateConsistency(unittest.TestCase):
                      tree(fx.project), fx.run(['git', 'branch', '--list']).stdout)
             self.assertEqual(after, before)
             self.assertEqual(len(fx.run(['git', 'worktree', 'list']).stdout.splitlines()), 1)
+
+
+class RootFiles(unittest.TestCase):
+    """The files outside framework/ after an update of a project that recorded a moving tag.
+
+    Oracle: what Copier gives a project that recorded an exact commit, which for a project
+    without local edits is a clean render of the target.
+    """
+    OLD_ANSWERS = '{{ _copier_answers | to_nice_yaml -}}\n'
+    ANSWERS = (ROOT / 'template/{{_copier_conf.answers_file}}.jinja').read_text()
+    CADDY = ''.join(f'line {n}\n' for n in range(1, 21))
+
+    @contextlib.contextmanager
+    def fixture(self, updater=None):
+        """A project whose template recorded `latest`, before this repair existed."""
+        with tempfile.TemporaryDirectory(prefix='update-root-') as tmp:
+            fx = Fixture(self, Path(tmp))
+            fx.init_template()
+            with open(fx.source / 'copier.yml', 'a') as config:
+                config.write('port:\n  type: int\n  default: 8400\n')
+            if updater:
+                shutil.copy2(updater, fx.template / 'framework/scripts/update.sh')
+            fx.write(fx.template, 'Caddyfile', self.CADDY)
+            fx.write(fx.template, 'mise.toml.jinja', '# {{ project_name }}\nport = {{ port }}\n\n\ndagu = 1\n')
+            fx.write(fx.template, 'dropped.txt', 'dropped\n')
+            fx.commit(fx.source)
+            fx.tag('latest')
+            fx.create_project('latest')
+            self.assertEqual(fx.answers()['_commit'], 'latest')
+            yield fx
+
+    def release(self, fx, repair=True):
+        """The next release, with a middle one that only changed mise.toml."""
+        fx.write(fx.template, 'mise.toml.jinja', '# {{ project_name }}\nport = {{ port }}\n\n\ndagu = 2\n')
+        fx.commit(fx.source)
+        fx.write(fx.template, 'Caddyfile', self.CADDY.replace('line 3\n', 'line 3\nroute\n'))
+        (fx.template / 'dropped.txt').unlink(missing_ok=True)
+        if repair:
+            for name in ['framework-replace.py', 'framework-root.py', 'update.sh']:
+                shutil.copy2(ROOT / 'template/framework/scripts' / name, fx.template / 'framework/scripts' / name)
+            fx.write(fx.template, '.copier-answers.yml.jinja', self.ANSWERS)
+            text = (fx.source / 'copier.yml').read_text()
+            real = (ROOT / 'copier.yml').read_text()
+            if '_migrations' not in text:
+                (fx.source / 'copier.yml').write_text(text + real[real.index('_migrations:'):real.index('# Files owned')])
+        fx.commit(fx.source)
+        fx.tag('latest', force=True)
+
+    def root(self, fx, folder=None):
+        return {p.name: p.read_text() for p in (folder or fx.project).iterdir()
+                if p.is_file() and p.name not in ('.copier-answers.yml', '.git')}
+
+    def assertCurrent(self, fx):
+        fx.oracle('latest')
+        self.assertEqual(self.root(fx), self.root(fx, fx.base / 'render-latest'))
+        self.assertEqual(fx.run(['git', 'status', '--porcelain']).stdout, '')
+        head = fx.run(['git', 'rev-parse', 'latest^{commit}'], fx.source).stdout.strip()
+        self.assertEqual(fx.answers()['_commit'], head, 'the exact commit, never the tag')
+
+    def test_an_update_from_a_moving_tag_brings_the_root_files(self):
+        for updater in [None, ROOT / 'tests/fixtures/update-before-226.sh']:
+            with self.subTest(updater=updater), self.fixture(updater) as fx:
+                self.release(fx)
+                fx.update('latest')
+                self.assertCurrent(fx)
+
+    def test_one_left_halfway_is_completed_and_later_updates_compare_commits(self):
+        with self.fixture() as fx:
+            self.release(fx, repair=False)
+            fx.update('latest')
+            self.assertEqual(self.root(fx)['Caddyfile'], self.CADDY, 'the defect: the update succeeds and leaves it old')
+            fx.write(fx.template, 'framework/docs/a.md', 'a v3\n')
+            self.release(fx)
+            fx.update('latest')
+            self.assertCurrent(fx)
+            fx.write(fx.template, 'Caddyfile', 'last\n')
+            fx.commit(fx.source)
+            fx.tag('latest', force=True)
+            result = json.loads(fx.update('latest').stdout)
+            self.assertRegex(result['from'] + result['to'], '^[0-9a-f]{24}$')
+            self.assertCurrent(fx)
+
+    def test_a_tag_that_moved_elsewhere_is_not_a_base_either(self):
+        # Copier compares with a revision the project never had, and leaves conflicts of its own.
+        with self.fixture(ROOT / 'tests/fixtures/update-before-226.sh') as fx:
+            fx.write(fx.template, 'Caddyfile', self.CADDY.replace('line 3\n', 'line 3\nelsewhere\n'))
+            fx.commit(fx.source)
+            fx.tag('latest', force=True)
+            self.release(fx)
+            fx.run(['git', 'tag', '-f', 'latest', 'latest~2'], fx.source)
+            fx.run(['git', 'tag', 'next'], fx.source)
+            fx.update('next')
+            fx.tag('latest', force=True)
+            self.assertCurrent(fx)
+
+    def test_local_edits_stay(self):
+        with self.fixture() as fx:
+            edited = self.CADDY.replace('line 15\n', 'line 15\nmine\n')
+            fx.write(fx.project, 'Caddyfile', edited)
+            fx.write(fx.project, 'dropped.txt', 'mine\n')
+            fx.write(fx.project, 'own.txt', 'own\n')
+            fx.commit()
+            self.release(fx)
+            fx.update('latest')
+            files = self.root(fx)
+            self.assertEqual(files['Caddyfile'], edited.replace('line 3\n', 'line 3\nroute\n'))
+            self.assertIn('dagu = 2', files['mise.toml'])
+            self.assertEqual((files['dropped.txt'], files['own.txt']), ('mine\n', 'own\n'))
+
+    def test_an_edit_to_the_same_lines_is_a_conflict_and_changes_nothing(self):
+        with self.fixture() as fx:
+            fx.write(fx.project, 'Caddyfile', self.CADDY.replace('line 3\n', 'line 3\nmine\n'))
+            fx.commit()
+            self.release(fx)
+            before = self.root(fx), fx.run(['git', 'rev-parse', 'HEAD']).stdout
+            result = fx.update('latest', check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Caddyfile', json.loads(result.stdout)['files'][0])
+            self.assertEqual((self.root(fx), fx.run(['git', 'rev-parse', 'HEAD']).stdout), before)
 
 
 if __name__ == '__main__':

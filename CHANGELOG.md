@@ -7,6 +7,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Changed
 
+- Clicking an agent in the panel's menu opens the chat on that agent. It used to open on the last
+  one used and ask the person to pick it (D127).
 - Dagu moves from 2.24.0 to 2.25.2 in the template and both installers; it brings a redesigned
   Dagu web UI. Existing run history opens as it is. After updating a project, run `mise install`
   and restart the stack. [Checks and rollback](docs/adr/spikes/dagu-2.25.md) (D122).
@@ -31,11 +33,37 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- A framework update from a project that had recorded a tag that moves (`desktop-latest`,
+  `desktop-preview`) reported success and left `Caddyfile`, `mise.toml` and `README.md` as they
+  were. Projects now record the exact commit, and the next update completes the ones left halfway,
+  whatever their update script. The panel shows the first 12 digits of that commit (D128).
+- Fyso Desktop on Windows shows how many things wait as a number, on the tray icon and on the taskbar
+  button, like on macOS and Linux; it was a red dot (D126).
+- Extensions know which bot and conversation they serve on macOS and Windows too, not only on Linux,
+  so an answer returns to the conversation that asked (D120).
+- A page that its extension keeps out of the menus (`visible`) no longer leaves its counter's notice
+  in the top bar, and a counter refreshed while another read is under way is read again.
+- On a phone, the top bar notice of a page's counter no longer covers the project name: the bottom
+  menu already shows the count. A Dagu count that never answers no longer holds back the others.
+- `health.sh caddy` accepts the managed gateway's `303` redirect to the extension's sign-in; before,
+  process-compose saw a healthy managed gateway as down and kept restarting it. Local mode still
+  requires `401`.
 - The Windows start and `mise run doctor` accept the managed gateway's `303` redirect to the Biz
   sign-in; before, a healthy managed gateway timed out the Windows start.
+- Fyso Desktop signs in again to the panel of an environment whose framework predates D115. Since
+  0.1.34 it took that environment for one that does not answer and showed its web login, which
+  could lead to the Fyso Business sign-in inside the window.
 
 ### Added
 
+- An extension page can show a counter from its own API: `counter: {api, field, attention}` in the
+  page file. [Contract](docs/extensions-contract.md#counters-from-the-extensions-own-api-d125) (D125).
+- Extension pages can open beside an agent's conversation: `beside: agent` in the page file adds a
+  button to the agent's header and a column next to the chat, which collapses from its edge, under the
+  page's own visibility and permission. [Contract](docs/extensions-contract.md#pages-beside-an-agents-conversation-d124) (D124).
+- Fyso Desktop shows what is waiting for you in Fyso Business collaboration as system notifications,
+  with a number on its icon and on the tray icon; a click opens that thread. The tray menu turns them off. Needs a version
+  of fyso-ext-biz that offers it. [How it works](installer/desktop/README.md#notifications) (D126).
 - Extension slots `session.caddy` and `session-end.caddy` for managed access, the public
   `X-Fyso-Session-Public` grant limited to the extension's own sign-in routes, and
   `access-api.json` version 4. [Extensions contract](docs/extensions-contract.md#managed-session-slots-d115)

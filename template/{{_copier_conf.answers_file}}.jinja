@@ -1,2 +1,4 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-{{ _copier_answers|to_nice_yaml -}}
+{# The exact commit, never a tag: desktop-latest moves, and Copier could not tell what changed since. -#}
+{% set commit = _copier_conf.vcs_ref_hash -%}
+{{ dict(_copier_answers, **({'_commit': commit} if commit else {}))|to_nice_yaml -}}

@@ -1186,8 +1186,9 @@
     },
     "missing": "Este agente ya no está en el proyecto o no tienes acceso a él.",
     "settings": "Configuración",
-    "pickHint": "Se abrió el chat de agentes del proyecto. Elige a {{name}} en su lista para seguir la conversación.",
     "frameTitle": "Conversación con {{name}}",
-    "noEmbed": "El chat de agentes de este proyecto no se puede abrir dentro del panel."
+    "noEmbed": "El chat de agentes de este proyecto no se puede abrir dentro del panel.",
+    "showBeside": "Mostrar {{name}} junto a la conversación",
+    "hideBeside": "Ocultar {{name}}"
   }
 }

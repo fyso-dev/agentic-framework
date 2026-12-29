@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- Opens OpenMausBot on one agent: /_fyso/open-agent.html?bot=<id>, served by the gateway on the chat's own address.
+     OpenMausBot 0.1.141 has no URL for it, but opens on the bot this key names (docs/adr/0009). If a later version
+     stops reading it, the chat still opens, on the last agent used. -->
+<html lang="es">
+<meta charset="utf-8">
+<title>OpenMausBot</title>
+<script>
+  const bot = new URLSearchParams(location.search).get('bot') ?? '';
+  try { if (/^[A-Za-z0-9_-]{1,128}$/.test(bot)) localStorage.setItem('openmausbot.lastConversation.v1', bot); } catch { /* opens on the last one */ }
+  location.replace('/');
+</script>
+</html>

@@ -39,7 +39,7 @@ jobs:
           for suite in tests/owner-extensions.test.cjs tests/skills.test.cjs; do
             if [ -f "$suite" ]; then suites+=("$suite"); fi
           done
-          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/ext-apply-add.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/auth-mode.test.cjs tests/auth-mode-clients.test.cjs tests/auth-mode-desktop-window.test.cjs tests/auth-mode-herdr-flow.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/app-access.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs tests/redact-memory-logs.test.cjs tests/render-team.test.cjs tests/app-pins.test.cjs tests/panel-agents-nav.test.cjs tests/panel-chat-menu.test.cjs tests/accounts.test.cjs tests/accounts-sync.test.cjs tests/account-exec.test.cjs tests/panel-accounts.test.cjs tests/workflow-links.test.cjs tests/observability.test.cjs tests/herdr-pages-usage.test.cjs tests/turn-origin.test.cjs
+          node --test "${suites[@]}" tests/github-auth.test.cjs tests/fyso-mcp.test.cjs tests/extensions.test.cjs tests/ext-apply-add.test.cjs tests/up-connect.test.cjs tests/marketplace.test.cjs tests/bot-form-connectors.test.cjs tests/panel-bot-removal.test.cjs tests/bot-architect.test.cjs tests/team-models.test.cjs tests/bot-roster.test.cjs tests/team-template.test.cjs tests/pack-software-production.test.cjs tests/which.test.cjs tests/confine.test.cjs tests/doctor.test.cjs tests/auth-mode.test.cjs tests/auth-mode-clients.test.cjs tests/auth-mode-desktop-window.test.cjs tests/auth-mode-herdr-flow.test.cjs tests/gateway-probe.test.cjs tests/composio-setup.test.cjs tests/app-access.test.cjs tests/windows-extensions.test.cjs tests/windows-workflows.test.cjs tests/windows-stack.test.cjs tests/extension-ready.test.cjs tests/setup-fix.test.cjs tests/setup-fix-panel.test.cjs tests/dev-smoke-publication.test.cjs tests/biz-setup-scope.test.cjs tests/bot-appearance.test.cjs tests/canary-sync.test.cjs tests/redact-memory-logs.test.cjs tests/render-team.test.cjs tests/app-pins.test.cjs tests/panel-agents-nav.test.cjs tests/panel-chat-menu.test.cjs tests/accounts.test.cjs tests/accounts-sync.test.cjs tests/account-exec.test.cjs tests/panel-accounts.test.cjs tests/workflow-links.test.cjs tests/observability.test.cjs tests/herdr-pages-usage.test.cjs tests/turn-origin.test.cjs tests/page-counter.test.cjs
       - name: Check the Workbench launcher
         run: node --test installer/desktop/test/workbench/launcher.test.ts
       - name: Test Herdr shell
@@ -87,3 +87,33 @@ jobs:
           install: false
       - name: Resolve Windows engines and start an extension MCP over stdio
         run: node --test --test-name-pattern="Windows engine" installer/desktop/test/environments/mise.test.ts installer/desktop/test/engines/engines.test.ts tests/windows-mcp-native.test.cjs
+  # An extension's MCP server names its own conversation through the real OpenMausBot and Claude Code (D120).
+  turn-origin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.15.0
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        if: runner.os == 'Windows'
+        with:
+          version: 2026.11.2
+          install: false
+      - run: npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund openmausbot@0.1.141 @anthropic-ai/claude-code@2.1.358 yaml@2.8.1
+      - name: Tell conversations apart on this system
+        run: |
+          tools="$RUNNER_TEMP/tools/node_modules"
+          export PATH="$(cd "$tools/.bin" && pwd):$PATH"
+          node --test tests/turn-origin.test.cjs
+          OPENMAUSBOT_CLI="$tools/openmausbot/cli.js" CLAUDE_DIR="$tools/.bin" node tests/turn-origin-live.cjs

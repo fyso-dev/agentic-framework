@@ -29,7 +29,7 @@ if (process.argv[2] === 'config') {
   });
   fs.mkdirSync('.data/panel', {recursive:true});
   const answers = fs.existsSync('.copier-answers.yml') ? read('.copier-answers.yml') : {};
-  const framework = {commit:answers._commit ? String(answers._commit) : null, src:answers._src_path || null};
+  const framework = {commit:answers._commit ? String(answers._commit).replace(/^([0-9a-f]{12})[0-9a-f]{28}$/, '$1') : null, src:answers._src_path || null};
   const brandLib = require('./brand.cjs'), brand = brandLib.panel(brandLib.resolve(env), env);
   fs.writeFileSync('.data/panel/project.json', JSON.stringify({name:env.FYSO_PROJECT_NAME, slug:env.FYSO_PROJECT, env:env.FYSO_ENV || 'local', engine:env.FYSO_FRAMEWORK_ENGINE || null, urls, framework, brand}));
   fs.writeFileSync('.data/panel/apps.json', JSON.stringify(apps));

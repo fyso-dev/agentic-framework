@@ -61,7 +61,9 @@ else {
 }
 JS
 }
-from=$(answer _commit "$answers"); origin=$(answer _src_path "$answers")
+# A commit is shown by its first 12 digits.
+short() { [[ $1 =~ ^[0-9a-f]{40}$ ]] && printf '%s' "${1:0:12}" || printf '%s' "$1"; }
+from=$(short "$(answer _commit "$answers")"); origin=$(answer _src_path "$answers")
 # Resolve both saved and override local sources from the project, before cd.
 src=${src:-$origin}
 if [[ -d $src ]]; then src=$(cd "$src" && pwd); fi
@@ -83,7 +85,7 @@ if [[ -f framework-pin.json ]]; then
   [[ $(answer framework_dist "$answers") == archive && ! -e framework ]] \
     || fail "the target template does not preserve archive mode"
 fi
-to=$(answer _commit "$answers")
+recorded=$(answer _commit "$answers"); to=$(short "$recorded")
 # framework/ belongs to the template: local edits there are replaced by the target revision,
 # never merged. Copier has already removed the files the target dropped; every file the
 # target renders under framework/ is now written as rendered, from the same answers alone.
@@ -96,7 +98,7 @@ if [[ ! -f framework-pin.json ]]; then
   answer _src_path "$render/$answers" "$src"
   node "$auth" -- uvx --python 3.12.7 --from copier==9.19.1 copier recopy --trust --defaults \
     --skip-answered --skip-tasks --quiet ${ref:+--vcs-ref "$ref"} "$render" >&2
-  [[ $(answer _commit "$render/$answers") == "$to" ]] \
+  [[ $(answer _commit "$render/$answers") == "$recorded" ]] \
     || fail "the template moved during the update; run it again"
   [[ ! -d framework ]] || find framework -name '*.rej' -type f -delete
   if [[ -d $render/framework ]]; then

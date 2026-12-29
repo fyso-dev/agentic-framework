@@ -12,8 +12,12 @@ linked worktree, discards the main checkout's uncommitted edits to those files s
 fast-forward is not blocked; they are kept first in .data/framework-edits/<time>/ (staged and
 unstaged patches, and every untracked file) in case the update still stops later. An update script that already does this sets
 FYSO_UPDATE_REPLACES_FRAMEWORK=1, and an archive install (framework-pin.json) has no framework/.
+
+First it brings the files outside framework/ up to date when the project had recorded a tag that
+moves, whatever the update script (framework-root.py).
 """
 import contextlib
+import importlib.util
 import json
 import os
 import shutil
@@ -118,8 +122,19 @@ def discard_in_checkout(dst, owned):
     print(f"framework/: local edits discarded; kept in {keep.relative_to(checkout).as_posix()}", file=sys.stderr)
 
 
+def repair_root(src, commit, dst):
+    spec = importlib.util.spec_from_file_location("framework_root", Path(__file__).with_name("framework-root.py"))
+    root = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(root)
+    changed = root.repair(src, commit, dst)
+    if changed:
+        print(f"files an earlier update missed: {', '.join(changed)}", file=sys.stderr)
+
+
 def main(src, commit):
     dst = Path.cwd()
+    if (dst / ANSWERS).is_file() and not (dst / "framework-pin.json").exists():
+        repair_root(src, commit, dst)
     if os.environ.get("FYSO_UPDATE_REPLACES_FRAMEWORK") or (dst / "framework-pin.json").exists():
         return
     if (dst / "framework").is_symlink() or not (dst / "framework").is_dir() or not (dst / ANSWERS).is_file():
