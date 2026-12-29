@@ -137,6 +137,22 @@ jobs:
           fi
           rm -rf "$data" || echo "::warning::could not remove the reload driver's profile $data"
           exit "$rc"
+      # The panel's sign-in in real Electron against an older gateway, a local one and a managed one
+      # (driver/old-gateway.ts).
+      - name: Panel sign-in in Electron
+        timeout-minutes: 5
+        run: |
+          data=$(mktemp -d)
+          export FYSO_OLD_GATEWAY_DATA="$data"
+          if [ "$RUNNER_OS" = Windows ]; then FYSO_OLD_GATEWAY_DATA=$(cygpath -w "$data"); fi
+          rc=0
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a npx --no-install electron --no-sandbox driver/old-gateway.ts || rc=$?
+          else
+            npx --no-install electron driver/old-gateway.ts || rc=$?
+          fi
+          rm -rf "$data" || echo "::warning::could not remove the sign-in driver's profile $data"
+          exit "$rc"
       - name: Stage install.py and its workflow
         if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: |
