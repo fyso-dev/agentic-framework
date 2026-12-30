@@ -118,6 +118,18 @@ export function isBizConnectionLogin(url: string, panelUrl: string): boolean {
   return target.hostname === `biz.${panel.hostname.slice("panel.".length)}` && target.pathname === "/login";
 }
 
+/**
+ * Where the panel's window goes after a Biz sign-in that was asked to return somewhere: only inside
+ * the environment's site, and never back to a sign-in route. Null otherwise.
+ */
+export function bizReturnTarget(returnTo: string | null, panelUrl: string): string | null {
+  if (!returnTo || !URL.canParse(returnTo, panelUrl)) return null;
+  const target = new URL(returnTo, panelUrl);
+  if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) return null;
+  if (!inPanelSite(target.href, panelUrl) || isBizConnectionLogin(target.href, panelUrl)) return null;
+  return /^\/(api\/ext|extensions)\/biz\//.test(target.pathname) ? null : target.href;
+}
+
 const ok = (status: number) => status >= 200 && status < 300;
 
 function sameHost(a: string, b: string): boolean {
