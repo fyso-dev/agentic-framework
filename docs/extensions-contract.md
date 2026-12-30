@@ -135,6 +135,8 @@ It learns of a change through `extensions/<ext>/bots.cjs`:
   longer than 60 seconds, is a warning (`warnings` in the Bot Architect or panel
   result, a line on stderr for `bots:apply`); it runs again after the next change.
   Empty required secrets defer it with a notice.
+- **Bounded.** A hook has 60 seconds; then it gets SIGTERM and, 5 seconds later, its
+  process tree is killed (at once on native Windows). The change still succeeds, with a warning.
 - **No process gating.** Unlike a connection hook it does not wait for readiness. It
   copes with its own service being down; `connect.cjs` converges it on start.
 - **Environment.** As any extension command: `FYSO_*`, its declared secrets, `PATH`,

@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {glob, missing, launcher, PENDING_SECRETS} = require('./extensions.cjs');
+const {glob, missing, launcher, PENDING_SECRETS, TIMED_OUT} = require('./extensions.cjs');
 const ready = require('./extension-ready.cjs');
 
 /** The hooks to run, in extension order: [id, program, file]. */
@@ -27,7 +27,7 @@ function hooks({root = process.cwd(), windows = process.platform === 'win32'} = 
  * down. Its output goes to stderr (stdout is the caller's result), and a change it makes itself
  * does not run the hooks again.
  */
-function botHooks({env = process.env, timeoutMs = 60000, log = console.error} = {}) {
+function botHooks({env = process.env, timeoutMs = 60000, graceMs = 5000, log = console.error} = {}) {
   if (env.FYSO_BOTS_HOOK) return [];
   const warnings = [];
   for (const file of glob('extensions/*/bots.cjs')) {
@@ -35,8 +35,11 @@ function botHooks({env = process.env, timeoutMs = 60000, log = console.error} = 
     let failure;
     try {
       const [command, args] = launcher(id, 'node', file);
-      const result = spawnSync(command, args, {stdio: ['ignore', 2, 2], timeout: timeoutMs, windowsHide: true, env: {...env, FYSO_BOTS_HOOK: '1'}});
-      if (result.error?.code === 'ETIMEDOUT') failure = 'timed out';
+      // The launcher enforces the deadline on the hook's process tree; this later forced stop only
+      // covers a launcher that is itself stuck.
+      const result = spawnSync(command, args, {stdio: ['ignore', 2, 2], timeout: timeoutMs + graceMs + 30000, killSignal: 'SIGKILL', windowsHide: true,
+        env: {...env, FYSO_BOTS_HOOK: '1', FYSO_HOOK_TIMEOUT_MS: String(timeoutMs), FYSO_HOOK_GRACE_MS: String(graceMs)}});
+      if (result.error?.code === 'ETIMEDOUT' || result.status === TIMED_OUT) failure = 'timed out';
       else if (result.error) failure = `could not start (${result.error.code})`;
       // The caller's environment need not hold the secrets; the launcher reads them and says so.
       else if (result.status === PENDING_SECRETS) log(`${id}: bots hook pending required secrets`);

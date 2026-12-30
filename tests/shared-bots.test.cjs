@@ -136,6 +136,20 @@ test('list and read carry the same per-bot revision; only that bot\'s changes mo
   assert.notEqual((await p.bot('Bot Architect')).botRevision,rev('Bot Architect'));
 });
 
+test('roster: ${HOME} file references are read and are part of the revision',async t=>{
+  const p=await project(t),{roster}=require(path.join(SCRIPTS,'bot-roster.cjs'));
+  const read=()=>roster({root:p.root,home:path.join(p.root,'home'),protectedNames:new Set(),
+    live:[{id:'sell',name:'Seller',section:'Sales'}],
+    native:{teams:[],bots:[{name:'Seller',team:'Sales',soul:'Old runtime text.'}]},
+    projectText:'teams:\n  - {name: Sales, brief: {file: ${HOME}/brief.md}}\nbots:\n  - {name: Seller, team: Sales, soul: {file: ${HOME}/soul.md}}\n'});
+  p.put('home/soul.md','From home.\n');p.put('home/brief.md','Brief.\n');
+  const before=read();
+  assert.equal(before.bots[0].instructions,'From home.\n');
+  assert.equal(before.teams[0].brief,'Brief.\n');
+  p.put('home/soul.md','Edited.\n');
+  assert.notEqual(read().bots[0].botRevision,before.bots[0].botRevision);
+});
+
 test('list still answers when team.yaml cannot be parsed for revisions',async t=>{
   const p=await project(t);
   p.put('project/bots/team.yaml','bots: [');
@@ -217,7 +231,25 @@ test('bots hook: a failing or hanging hook is a warning and the change stays',as
   hooked(p,'alpha','setTimeout(()=>{},60000);');fs.rmSync(path.join(p.root,'extensions/beta'),{recursive:true});
   const cwd=process.cwd();process.chdir(p.root);t.after(()=>process.chdir(cwd));
   const env={...p.env};delete env.FYSO_BOTS_HOOK;
-  assert.deepEqual(botHooks({env,timeoutMs:300,log:()=>{}}),['alpha: bots hook timed out; it runs again after the next bot change']);
+  assert.deepEqual(botHooks({env,timeoutMs:2000,log:()=>{}}),['alpha: bots hook timed out; it runs again after the next bot change']);
+});
+
+test('bots hook: one that ignores SIGTERM is stopped with its process tree',{skip:process.platform==='win32'},async t=>{
+  const p=await project(t);
+  hooked(p,'alpha',`process.on('SIGTERM',()=>{});
+const child=require('node:child_process').spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setTimeout(()=>{},60000)"],{stdio:'ignore'});
+fs.writeFileSync('pids',process.pid+' '+child.pid);setTimeout(()=>{},60000);`);
+  const {botHooks}=require(path.join(SCRIPTS,'connect-extensions.cjs'));
+  const cwd=process.cwd();process.chdir(p.root);t.after(()=>process.chdir(cwd));
+  const env={...p.env};delete env.FYSO_BOTS_HOOK;
+  const started=Date.now();
+  assert.deepEqual(botHooks({env,timeoutMs:2000,graceMs:200,log:()=>{}}),['alpha: bots hook timed out; it runs again after the next bot change']);
+  assert.ok(Date.now()-started<20000);
+  const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
+  const pids=fs.readFileSync(path.join(p.root,'pids'),'utf8').split(' ').map(Number);
+  // The orphaned grandchild is reaped by the system a moment after it is killed.
+  for(let i=0;i<50&&pids.some(alive);i++)await new Promise(resolve=>setTimeout(resolve,100));
+  assert.deepEqual(pids.filter(alive),[]);
 });
 
 test('bots hook: skipped without its secrets, and never from inside a hook',async t=>{

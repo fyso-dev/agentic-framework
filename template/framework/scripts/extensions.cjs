@@ -178,6 +178,8 @@ function extensionSocket(id, port = process.env.FYSO_HTTP_PORT) {
   return `/tmp/fyso-ext-${id}-${port}.sock`;
 }
 const PENDING_SECRETS = 75;
+// A command that outlived FYSO_HOOK_TIMEOUT_MS (as timeout(1) reports it).
+const TIMED_OUT = 124;
 const WINDOWS_BASICS = ['SystemRoot','SystemDrive','ComSpec','PATHEXT','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA',
   'HOMEDRIVE','HOMEPATH','ProgramData','ProgramFiles','windir','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE',
   'MISE_DATA_DIR','MISE_CACHE_DIR','MISE_STATE_DIR','MISE_SOPS_ROPS'];
@@ -194,6 +196,8 @@ function run(id, command) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FYSO_AUTH_') && (names.has(windows ? k.toUpperCase() : k) || k.startsWith('FYSO_'))));
   // Which conversation this server works for (turn-origin.cjs), without the token file's path.
   delete env.FYSO_TURN_KEY;
+  // This launcher's own deadline (bots hooks); a launcher the command starts does not inherit it.
+  delete env.FYSO_HOOK_TIMEOUT_MS; delete env.FYSO_HOOK_GRACE_MS;
   const key = require('./turn-origin.cjs').turnKey();
   if (key) env.FYSO_TURN_KEY = key;
   // The private socket behind /api/ext/<id>/ (D79); the extension creates it with mode 0600.
@@ -209,8 +213,23 @@ function run(id, command) {
     try {if (windows) throw Error('no process groups'); process.kill(-child.pid,signal);} catch {try {child.kill(signal);} catch {/* already gone */}}
   };
   for (const signal of ['SIGTERM','SIGINT','SIGHUP']) process.on(signal,() => forward(signal));
+  // Only this launcher holds the group, so it enforces the deadline: SIGTERM, then a forced stop
+  // of the whole tree for a command that does not exit.
+  let timedOut = false;
+  const timeoutMs = Number(process.env.FYSO_HOOK_TIMEOUT_MS);
+  if (timeoutMs > 0) setTimeout(() => {
+    timedOut = true;
+    if (windows) return require('node:child_process').spawnSync('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true});
+    forward('SIGTERM');
+    setTimeout(() => forward('SIGKILL'),Number(process.env.FYSO_HOOK_GRACE_MS) || 5000);
+  },timeoutMs);
   child.on('error',error => {console.error(error.message); process.exit(1);});
   child.on('exit',(code,signal) => {
+    if (timedOut) {
+      // What the command left behind in its group goes too.
+      if (!windows) forward('SIGKILL');
+      process.exit(TIMED_OUT);
+    }
     // Mirror the child's status: re-raise its terminating signal, or exit with its code.
     if (signal) {
       for (const name of ['SIGTERM','SIGINT','SIGHUP']) process.removeAllListeners(name);
@@ -246,7 +265,7 @@ function doctor(id, {windows = process.platform === 'win32', stdio = 'ignore', s
   const result = spawn(command, args, {stdio, windowsHide: true});
   return !result.error && result.status === 0 ? 'ok' : 'failed';
 }
-module.exports = {PENDING_SECRETS, read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, waitingProcesses, waitingOverride, extensionSocket, launcher, doctorScript, doctor};
+module.exports = {PENDING_SECRETS, TIMED_OUT,read, parse, setSource, glob, validId, pages, secrets, missing, setup, switcher, workflows, inventory, check, pending, waitingProcesses, waitingOverride, extensionSocket, launcher, doctorScript, doctor};
 if (require.main === module) {
   try {
     if (process.argv[2] === 'run') run(process.argv[3],process.argv.slice(4));
