@@ -49,6 +49,10 @@ The app owns only what nothing else has: the first-run choice, one environment r
 
 This is custom code beyond the panel and glue scripts, which is why it is recorded here. The 100 to 150 MB runtime that ADR 0003 objected to is accepted as the price of one codebase.
 
+### Notifications (D126)
+
+2026-12-28. The app outlives its window in the tray, so it is where a person can learn what reached them in Fyso Business with nothing open. It asks each running environment's extension, as it does for `/access`; it holds no Fyso Business token and never asks Fyso Business itself. [How it works](../../installer/desktop/README.md#notifications).
+
 ## Evidence
 
 A throwaway prototype ran on Ubuntu 24.04 against a local Fyso Business (2026-11-26). Details: [desktop-app-plan.md](../desktop-app-plan.md#f0-prototype-and-decision-record) and `artifacts/delivery-evidence/desktop-app/`.

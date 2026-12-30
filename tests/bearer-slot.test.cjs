@@ -20,7 +20,7 @@ async function gateway(withExtension,fn) {
   // The web login (Tinyauth) always refuses; the extension accepts only one token; the app echoes what it receives.
   const login=await listen((req,res)=>{seen.push('login');res.statusCode=401;res.end();});
   const ext=await listen((req,res)=>{
-    if (req.url==='/native/check') {
+    if (req.url.split('?')[0]==='/native/check') {
       if (req.headers.authorization==='Bearer good-token') {res.writeHead(200,{'Remote-User':'sub-1','Remote-Name':'Ana','Remote-Email':'a@x','Remote-Groups':'org'});}
       else res.writeHead(401);
       return res.end();
@@ -38,7 +38,7 @@ async function gateway(withExtension,fn) {
     put('extensions/fake/native-sign-in.caddy','@fakeNative path /.well-known/fyso-native-sign-in /extensions/fake/native/token\nroute @fakeNative {\n reverse_proxy 127.0.0.1:'+ext.address().port+'\n}\n');
   }
   const env={...process.env,FYSO_ROOT:root,FYSO_DATA:path.join(root,'.data'),FYSO_CADDY_ADMIN_PORT:String(admin),FYSO_HTTP_PORT:String(port),FYSO_WEB_DOMAIN:'t.localhost',
-    FYSO_AUTH_UPSTREAM:'127.0.0.1:'+login.address().port,FYSO_MCP_SOCKET:'mcp.sock',FYSO_DAGU_PORT:'1',FYSO_OMB_PORT:'2',FYSO_OMB_TOKEN:'t',FYSO_DAGU_AUTH:'b',FYSO_BIND:'127.0.0.1'};
+    FYSO_AUTH_UPSTREAM:'127.0.0.1:'+login.address().port,FYSO_MCP_SOCKET:'mcp.sock',FYSO_DAGU_PORT:'1',FYSO_OMB_PORT:String(app.address().port),FYSO_OMB_TOKEN:'t',FYSO_DAGU_AUTH:'b',FYSO_BIND:'127.0.0.1'};
   const child=spawn(caddy,['run','--config',path.join(root,'Caddyfile'),'--adapter','caddyfile'],{env,stdio:['ignore','ignore',process.env.FYSO_TEST_DEBUG?'inherit':'ignore']});
   try {
     for (let i=0;i<100;i++) {
@@ -73,4 +73,13 @@ test('bearer slot: accepted token reaches the app with identity and no Authoriza
   const d=await request(port,'panel.t.localhost',{},'/.well-known/fyso-native-sign-in');
   assert.equal(d.status,200);assert.equal(JSON.parse(d.body).version,1);
   const t=await request(port,'panel.t.localhost',{},'/extensions/fake/native/token');assert.equal(t.status,404,'the fake extension answers its own path');
+}));
+test('the page that opens the chat on an agent is on the chat\'s address, behind the same login',{skip:!available},()=>gateway(true,async({port,seen})=>{
+  const omb='omb.t.localhost', page='/_fyso/open-agent.html?bot=b1', signed={Authorization:'Bearer good-token'};
+  for (const at of [page,'/','/_fyso/other']) assert.equal((await request(port,omb,{},at)).status,401,at);
+  assert.deepEqual(seen,['login','login','login']);
+  const opened=await request(port,omb,signed,page);
+  assert.equal(opened.status,200);assert.match(opened.body,/openmausbot\.lastConversation\.v1/);
+  const chat=await request(port,omb,signed,'/');
+  assert.equal(JSON.parse(chat.body).authorization,'Bearer t','everything else still reaches OpenMausBot with the gateway session');
 }));

@@ -23,6 +23,8 @@ export type TrayItem =
   | { readonly kind: "environment"; readonly id: string; readonly label: string; readonly submenu: readonly TrayAction[] }
   | TrayAction
   | { readonly kind: "new" | "show" | "quit"; readonly label: string }
+  /** The one checkbox: whether system notifications show. */
+  | { readonly kind: "notifications"; readonly label: string; readonly checked: boolean }
   /** The app's own update (D105): download a newer version, or restart into the downloaded one. */
   | { readonly kind: "update"; readonly command: UpdateCommand; readonly label: string };
 
@@ -55,7 +57,8 @@ function updateItem(update: UpdateView, t: Translate): TrayItem[] {
   return [];
 }
 
-export function trayMenuModel(snapshot: Snapshot, t: Translate, update: UpdateView = { kind: "none" }): TrayItem[] {
+/** `notifications`: the person's choice, or null where the desktop shows none. */
+export function trayMenuModel(snapshot: Snapshot, t: Translate, update: UpdateView = { kind: "none" }, notifications: boolean | null = null): TrayItem[] {
   const items: TrayItem[] = [];
   if (snapshot.error) items.push({ kind: "label", label: t("error.registry") });
   else if (snapshot.environments.length === 0) items.push({ kind: "label", label: t("list.empty") });
@@ -68,6 +71,7 @@ export function trayMenuModel(snapshot: Snapshot, t: Translate, update: UpdateVi
     { kind: "separator" },
     { kind: "new", label: t("action.new") },
     { kind: "show", label: t("tray.show") },
+    ...(notifications === null ? [] : [{ kind: "notifications", label: t("tray.notifications"), checked: notifications } as const]),
     { kind: "separator" },
     ...updateItem(update, t),
     { kind: "quit", label: t("tray.quit") },

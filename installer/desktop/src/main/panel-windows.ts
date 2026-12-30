@@ -13,11 +13,12 @@
 // password login, whatever the registry remembers about it.
 import { screen, session, shell, WebContentsView, type BrowserWindow, type WebContents } from "electron";
 import { loopback } from "../biz/oauth.ts";
-import { bizPanelSession, isBizProfileLogin, type BizPanelSession } from "../environments/panel-biz-session.ts";
+import { bizPanelSession, bizSignInForm, bizSignInPage, isBizWebAuthorization, type BizPanelSession, type BizSignInForm } from "../environments/panel-biz-session.ts";
 import { finishBizCallback } from "../environments/panel-biz-session.ts";
-import { inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
+import { bizReturnTarget, inPanelSite, isBizConnectionLogin, signInToPanel, type PanelSignIn } from "../environments/panel-sign-in.ts";
 import type { PasswordRead } from "../environments/password.ts";
 import { overlayBounds, overlayPage, type OverlayLabels } from "./panel-overlay.ts";
+import { signInRequests } from "./panel-requests.ts";
 import { browserUrl, forceReload, loadFresh, type PanelToolbar } from "./panel-toolbar.ts";
 
 export type PanelTarget = {
@@ -34,6 +35,8 @@ export type PanelTarget = {
    * origin the environment was brought from, when the app knows it.
    */
   readonly biz?: { readonly bizUrl: string | null } | undefined;
+  /** Where in the panel to go once it is open (`#/…`), when it was opened for something in it. */
+  readonly hash?: string | undefined;
 };
 
 /** How long the browser sign-in may take, as the Biz sign-in of the create form. */
@@ -47,6 +50,25 @@ const external = (url: string) => {
 
 function panelOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
+}
+
+/**
+ * Page script that submits again the form that was heading to `url`, so it keeps its method and
+ * body. A GET form's address carries its fields in place of the action's query.
+ */
+const submitAgain = (url: string) => `{
+  const form = [...document.forms].find((form) => {
+    const to = new URL(form.action);
+    if (form.method === "get") to.search = new URLSearchParams(new FormData(form)).toString();
+    return to.href === ${JSON.stringify(url)};
+  });
+  form?.requestSubmit();
+} undefined`;
+
+/** Whether a page is the panel itself, wherever its own hash routing is; not a sign-in or an embedded app. */
+function atPanel(url: string, panelUrl: string): boolean {
+  if (!panelOrigin(url, panelUrl)) return false;
+  return new URL(url).pathname === new URL(panelUrl).pathname;
 }
 
 /** An opening environment's load after signing in; `fresh` once a reload replaced it. */
@@ -80,6 +102,8 @@ export class PanelWindows {
   #overlay: WebContentsView | null = null;
   /** Panels whose gateway reported managed access at the last sign-in (D117). */
   readonly #managed = new Set<string>();
+  /** Panels whose extension has no browser hand-off: their own sign-in pages are left as they are. */
+  readonly #noHandoff = new Set<string>();
   #shown = false;
   readonly #window: () => BrowserWindow;
   readonly #appTitle: () => string;
@@ -197,8 +221,11 @@ export class PanelWindows {
     // Another switch may have started meanwhile, or the window closed: only the latest one loads.
     const stale = () => view.webContents.isDestroyed() || this.#target !== target || this.#view !== view;
     if (stale()) return result;
+    // A page still loading, or that is not the panel's own, cannot be told where to go.
+    if (target.hash && (view.webContents.isLoadingMainFrame() || !atPanel(view.webContents.getURL(), target.panelUrl))) reload = true;
     const loaded = await this.#loadOpening(view, target, reload, stale);
     if (loaded === "stale") return result;
+    if (target.hash) this.#goTo(view, target, target.hash);
     this.#show();
     return loaded === "loaded" ? result : "shown";
   }
@@ -214,7 +241,12 @@ export class PanelWindows {
     this.#load = load;
     try {
       if (this.#reloadOpening === target) this.#loadFresh(view, load);
-      else if (reload) load.promise = this.#loading(view.webContents.loadURL(target.panelUrl), target);
+      else if (reload) {
+        // An address that differs only in its hash moves the page without loading it: the panel's
+        // plain address loads then, and #goTo does the rest.
+        const at = target.hash && !atPanel(view.webContents.getURL(), target.panelUrl) ? new URL(target.hash, target.panelUrl).href : target.panelUrl;
+        load.promise = this.#loading(view.webContents.loadURL(at), target);
+      }
       while (load.promise) {
         const current = load.promise;
         await current;
@@ -225,6 +257,13 @@ export class PanelWindows {
       if (this.#load === load) this.#load = null;
     }
     return reload || load.fresh ? "loaded" : "kept";
+  }
+
+  /** Move the loaded panel to one of its own pages, without loading it again. */
+  #goTo(view: WebContentsView, target: PanelTarget, hash: string): void {
+    const url = view.webContents.getURL();
+    if (!atPanel(url, target.panelUrl) || new URL(url).hash === hash) return;
+    view.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}; undefined`).catch((error) => console.error(`panel ${target.id}: ${(error as Error).message}`));
   }
 
   /** Load the opening environment's address without any cache now (panel-toolbar.ts), replacing its load. */
@@ -288,24 +327,15 @@ export class PanelWindows {
   async #signIn(view: WebContentsView, target: PanelTarget): Promise<PanelSignIn> {
     const ses = view.webContents.session;
     const result = await signInToPanel(target.panelUrl, target.user, {
-      read: async (url) => {
-        const response = await ses.fetch(url, { credentials: "include", redirect: "manual", bypassCustomProtocolHandlers: true });
-        return { status: response.status, body: await response.text() };
-      },
-      check: async (url) => {
-        const response = await ses.fetch(url, { credentials: "include", bypassCustomProtocolHandlers: true });
-        return { status: response.status, url: response.url };
-      },
+      ...signInRequests(ses),
       password: () => this.#target === target ? target.password() : Promise.resolve({ kind: "failed" }),
-      login: async (url, body) =>
-        (await ses.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", bypassCustomProtocolHandlers: true })).status,
     });
     if (result === "managed") this.#managed.add(target.panelUrl);
     else if (result !== "unreachable") this.#managed.delete(target.panelUrl);
     return result;
   }
 
-  #signInToBiz(view: WebContentsView, target: PanelTarget, reauthorize = false): Promise<BizPanelSession> {
+  #signInToBiz(view: WebContentsView, target: PanelTarget, { reauthorize = false, consent = false } = {}): Promise<BizPanelSession> {
     const pending = this.#bizSignIns.get(target.panelUrl);
     if (pending) return pending;
     const ses = view.webContents.session;
@@ -327,20 +357,28 @@ export class PanelWindows {
       }),
       loopback: (expected) => loopback({ state: expected, timeoutMs: BIZ_SIGN_IN_TIMEOUT, page: this.#loopbackPage }),
       openBrowser: (url) => shell.openExternal(url),
-    }, { reauthorize }).finally(() => this.#bizSignIns.delete(target.panelUrl));
+    }, { reauthorize, consent }).then((result) => {
+      if (result === "unsupported") this.#noHandoff.add(target.panelUrl);
+      // A session that was already there says nothing about the hand-off.
+      else if (result !== "already") this.#noHandoff.delete(target.panelUrl);
+      return result;
+    }).finally(() => this.#bizSignIns.delete(target.panelUrl));
     this.#bizSignIns.set(target.panelUrl, signIn);
     return signIn;
   }
 
-  async #resumeBizSignIn(view: WebContentsView, target: PanelTarget): Promise<void> {
-    const result = await this.#signInToBiz(view, target, true);
+  async #resumeBizSignIn(view: WebContentsView, target: PanelTarget, form: BizSignInForm, url: string): Promise<void> {
+    const result = await this.#signInToBiz(view, target, { reauthorize: true, consent: form.consent });
     if (this.#view !== view || this.#target !== target || view.webContents.isDestroyed() || !this.#shown) return;
     if (result === "already" || result === "claimed" || result === "signed-in") {
-      await view.webContents.loadURL(target.panelUrl).catch(() => console.warn("Fyso Business: could not reload the signed-in panel"));
+      const back = bizReturnTarget(form.returnTo, target.panelUrl) ?? new URL(target.hash ?? "", target.panelUrl).href;
+      await view.webContents.loadURL(back).catch(() => console.warn("Fyso Business: could not reload the signed-in panel"));
       return;
     }
     console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);
-    if (result === "logout-failed" && await this.#retryBizSignIn()) await this.#resumeBizSignIn(view, target);
+    // No hand-off in this extension: the form goes where it was going (will-navigate lets it through now).
+    if (result === "unsupported") await view.webContents.executeJavaScript(submitAgain(url)).catch(() => console.warn("Fyso Business: could not submit the sign-in form"));
+    if (result === "logout-failed" && await this.#retryBizSignIn()) await this.#resumeBizSignIn(view, target, form, url);
   }
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
@@ -471,16 +509,42 @@ export class PanelWindows {
       else external(url);
       return { action: "deny" };
     });
-    contents.on("will-navigate", (event, url) => {
+    const bizTarget = () => {
       const target = this.#target;
-      if (target && (target.biz || this.#managed.has(target.panelUrl)) && panelOrigin(contents.getURL(), target.panelUrl) && isBizProfileLogin(url, target.panelUrl)) {
+      return target && (target.biz || this.#managed.has(target.panelUrl)) ? target : null;
+    };
+    contents.on("will-navigate", (event, url) => {
+      const target = bizTarget();
+      const form = target && panelOrigin(contents.getURL(), target.panelUrl) ? bizSignInForm(url, target.panelUrl) : null;
+      if (target && form && !this.#noHandoff.has(target.panelUrl)) {
         event.preventDefault();
-        void this.#resumeBizSignIn(view, target);
+        void this.#resumeBizSignIn(view, target, form, url);
         return;
       }
       if (staysInPanel(url)) return;
       event.preventDefault();
       external(url);
+    });
+    // A server redirect raises no will-navigate. The address before it says where the person was going.
+    let hop = "";
+    contents.on("did-start-navigation", (details) => {
+      if (details.isMainFrame) hop = details.url;
+    });
+    contents.on("will-redirect", (event) => {
+      if (!event.isMainFrame) return;
+      const from = hop;
+      hop = event.url;
+      const target = bizTarget();
+      if (!target || this.#noHandoff.has(target.panelUrl) || !isBizWebAuthorization(event.url, target.panelUrl, target.biz?.bizUrl ?? null)) return;
+      event.preventDefault();
+      const returnTo = panelOrigin(from, target.panelUrl) ? new URL(from).searchParams.get("return_to") : null;
+      const page = bizSignInPage(target.panelUrl, returnTo);
+      // A page that redirects even when held is not loaded again.
+      if (from === page) return;
+      setImmediate(() => {
+        if (this.#view !== view || this.#target !== target || contents.isDestroyed()) return;
+        void this.#loading(contents.loadURL(page), target);
+      });
     });
     return view;
   }

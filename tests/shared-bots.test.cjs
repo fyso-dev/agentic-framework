@@ -246,7 +246,7 @@ test('bots.sh apply runs the hook and a failing one does not fail it; plan and c
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-bots-sh-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const put=(file,content,mode)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),content,mode&&{mode});};
-  for(const file of ['bots.sh','lib.sh','connect-extensions.cjs','extensions.cjs','extension-ready.cjs','which.cjs'])put(`framework/scripts/${file}`,fs.readFileSync(path.join(SCRIPTS,file)),0o755);
+  for(const file of ['bots.sh','lib.sh','connect-extensions.cjs','extensions.cjs','extension-ready.cjs','which.cjs','turn-origin.cjs'])put(`framework/scripts/${file}`,fs.readFileSync(path.join(SCRIPTS,file)),0o755);
   for(const file of ['team-models.cjs','render-team.cjs','accounts-sync.cjs','bot-appearance.cjs'])put(`framework/scripts/${file}`,'');
   put('framework/scripts/run-ext.sh','#!/bin/sh\nexec node framework/scripts/extensions.cjs run "$@"\n',0o755);
   put('extensions/alpha/bots.cjs',"require('fs').appendFileSync('hook.log','x');process.exit(1);");

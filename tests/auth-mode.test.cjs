@@ -128,3 +128,30 @@ test('the readiness check passes against a healthy local gateway and refuses a m
   const wrong=await checkWebAuth(port,'managed');
   assert.notEqual(wrong.code,0);assert.match(wrong.stderr,/runs in local mode/);
 }));
+
+// process-compose restarts the gateway while `health.sh caddy` fails, so it must know both refusals.
+function healthCaddy(port,mode) {
+  const script=path.join(template,'framework/scripts/health.sh');
+  const env={...process.env,FYSO_HTTP_PORT:String(port),FYSO_WEB_DOMAIN:'t.localhost',FYSO_AUTH_MODE:mode};
+  return new Promise(resolve=>require('node:child_process').execFile('bash',[script,'caddy'],{env},error=>resolve(error?error.code:0)));
+}
+
+test('the gateway health check accepts the sign-in redirect only in managed mode',async()=>{
+  let status;
+  const server=require('node:http').createServer((req,res)=>res.writeHead(status,{Location:'/extensions/biz/sign-in'}).end());
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try {
+    const {port}=server.address();
+    for (const [mode,answer,healthy] of [
+      ['local',401,true],['local',303,false],['local',200,false],
+      ['managed',303,true],['managed',401,true],['managed',200,false],['managed',302,false],['managed',502,false],
+    ]) {
+      status=answer;
+      assert.equal(await healthCaddy(port,mode)===0,healthy,`${mode} ${answer}`);
+    }
+  } finally {server.close();}
+});
+
+test('the gateway health check passes against a real managed gateway',{skip:!available},()=>gateway({mode:'managed',extension:true},async({port})=>{
+  assert.equal(await healthCaddy(port,'managed'),0);
+}));

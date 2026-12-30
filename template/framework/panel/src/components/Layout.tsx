@@ -123,20 +123,21 @@ function MoreMenu(props: ThemeProps & { agents: boolean }) {
   );
 }
 
-/** What extension pages marked as needing attention are counting, e.g. "Pendientes: 3". */
+/** What extension pages marked as needing attention are counting, e.g. "Pendientes: 3". On a phone the bottom menu already shows it. */
 function Attention({ visible }: { visible: (id: string) => boolean }) {
   const { t, i18n } = useTranslation();
   const s = useStore();
   const extensions = s.extensions.data ?? [];
   const badges = useExtensionBadges(extensions, !s.mock);
+  const shown = useExtensionVisibility(extensions, !s.mock);
   return (
     <>
       {extensions.flatMap((ext) =>
-        (ext.pages ?? []).filter((page) => page.badge?.attention && visible(`extension:${ext.id}:${page.id}`)).map((page) => {
+        (ext.pages ?? []).filter((page) => (page.badge ?? page.counter)?.attention && visible(`extension:${ext.id}:${page.id}`) && shown(ext.id, page.id, !!page.visible)).map((page) => {
           const badge = badges[`extension:${ext.id}:${page.id}`];
           if (!badge || badge.count === 0) return null;
           return (
-            <a key={`${ext.id}:${page.id}`} href={href.extension(ext.id, page.id)} role="status" className={`state-pill pill-${badge.warn ? "warn" : "unk"} attention-pill`}>
+            <a key={`${ext.id}:${page.id}`} href={href.extension(ext.id, page.id)} role="status" className={`state-pill pill-${badge.warn ? "warn" : "unk"} attention-pill ${page.topbar ? "" : "only-desktop"}`}>
               <span aria-hidden="true" className="glyph">!</span>
               {t("top.attention", { name: localized(i18n.language, page.name, page.name_i18n), count: badge.count })}
             </a>

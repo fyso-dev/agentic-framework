@@ -117,6 +117,19 @@ test("opening a panel says how it signs in, so a Fyso Business panel also opens 
   assert.deepEqual(w.panels, [["l1", "password"], ["b1", "biz"]]);
 });
 
+test("a running Biz environment is where notices are asked; a stopped or a local one is not", { skip: process.platform === "win32" && "a Unix socket of this machine; on Windows the sockets are inside WSL (wsl.test.ts)" }, async () => {
+  const w = await world();
+  const stacks = [await runningStack(`${w.tag}b`, 10580), await runningStack(`${w.tag}l`, 10560)];
+  try {
+    await w.envs.refresh();
+    assert.deepEqual(w.envs.bizPlaces().map((p) => [p.id, p.socket, p.distribution]), [["b1", bizSocket(10580), undefined]]);
+  } finally {
+    for (const stack of stacks) stack.close();
+  }
+  await w.envs.refresh();
+  assert.deepEqual(w.envs.bizPlaces(), []);
+});
+
 test("a folder that vanished is shown missing and kept until the person removes it", async () => {
   const w = await world();
   await rm(w.local, { recursive: true });

@@ -10,6 +10,10 @@ export type DesktopTraits = {
   readonly desktopEntry: boolean;
   /** Refuse to run a package without Chromium's sandbox: only the AppImage launcher adds --no-sandbox. */
   readonly sandboxGuard: boolean;
+  /**
+   * Notifications follow the freedesktop specification: the body may be read as markup.
+   */
+  readonly freedesktopNotifications: boolean;
 };
 
 const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
@@ -18,6 +22,7 @@ const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
     appMenu: false,
     desktopEntry: true,
     sandboxGuard: true,
+    freedesktopNotifications: true,
   },
   // A menu bar item: a template image (macOS takes its shape and draws it for the bar's colour), no title.
   darwin: {
@@ -25,13 +30,15 @@ const TRAITS: Readonly<Record<"linux" | "darwin" | "win32", DesktopTraits>> = {
     appMenu: true,
     desktopEntry: false,
     sandboxGuard: false,
+    freedesktopNotifications: false,
   },
-  // The notification area is light or dark: the coloured mark reads on both.
+  // The notification area is light or dark: the coloured mark reads on both. Windows shrinks it to the screen's scale.
   win32: {
-    trayIcon: { file: "fyso-mark.png", height: 16, template: false },
+    trayIcon: { file: "fyso-mark.png", height: 32, template: false },
     appMenu: false,
     desktopEntry: false,
     sandboxGuard: false,
+    freedesktopNotifications: false,
   },
 };
 

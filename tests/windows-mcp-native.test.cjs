@@ -33,7 +33,7 @@ test('Windows engine starts a Biz-style MCP over stdio with real mise', {skip: p
     fs.mkdirSync(path.dirname(path.join(cwd, file)), {recursive:true});
     fs.writeFileSync(path.join(cwd, file), text);
   };
-  for (const file of ['extensions.cjs','mcp-config.cjs','which.cjs']) {
+  for (const file of ['extensions.cjs','mcp-config.cjs','turn-origin.cjs','which.cjs']) {
     put('framework/scripts/' + file, fs.readFileSync(path.join(__dirname, '../template/framework/scripts', file)));
   }
   put('mise.toml', '[tools]\n"npm:yaml" = "2.8.1"\n');

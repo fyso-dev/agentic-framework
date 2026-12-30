@@ -100,13 +100,48 @@ export async function finishBizCallback(
   return { status, cookieChanged: Boolean(after && after !== before) };
 }
 
-/** The profile sign-in form targets this route on the panel's own origin. */
-export function isBizProfileLogin(url: string, panelUrl: string): boolean {
-  if (!URL.canParse(url)) return false;
+/** What a form of the extension's sign-in page asks for. */
+export type BizSignInForm = {
+  /**
+   * Biz must show its consent screen: a renewal, or another account. Without it Biz approves the
+   * desktop's loopback redirect on the browser's live session, handing back the same account.
+   */
+  readonly consent: boolean;
+  /** Where the person was sent from, not validated (panel-sign-in.ts `bizReturnTarget`). */
+  readonly returnTo: string | null;
+};
+
+/**
+ * The sign-in page's forms (sign in, renew, use another account) target these routes on the panel's
+ * own origin. Null for any other address, or a query the app would not carry to the browser sign-in.
+ */
+export function bizSignInForm(url: string, panelUrl: string): BizSignInForm | null {
+  if (!URL.canParse(url)) return null;
   const target = new URL(url);
-  return target.origin === new URL(panelUrl).origin
-    && target.pathname === "/api/ext/biz/profile/login"
-    && !target.search;
+  const route = /^\/api\/ext\/biz\/profile\/(login|switch-account)$/.exec(target.pathname)?.[1];
+  if (!route || target.origin !== new URL(panelUrl).origin) return null;
+  for (const [name, value] of target.searchParams) {
+    if (name !== "return_to" && !(name === "consent" && value === "1" && route === "login")) return null;
+  }
+  const consent = route === "switch-account" || target.searchParams.get("consent") === "1";
+  return { consent, returnTo: target.searchParams.get("return_to") };
+}
+
+/**
+ * The extension's own web sign-in heading to Biz (its callback is the panel's): the sign-in page
+ * redirects there by itself in a managed environment. Inside the app's window it is a dead end,
+ * since Google refuses embedded browsers. The web login's authorization has another callback.
+ */
+export function isBizWebAuthorization(url: string, panelUrl: string, bizUrl: string | null): boolean {
+  const page = authorizePage(url, bizUrl);
+  return !!page && new URL(page).searchParams.get("redirect_uri") === `${new URL(panelUrl).origin}/extensions/biz/oauth/callback`;
+}
+
+/** The extension's sign-in page, held on its button: with an `error` it never goes on to Biz by itself. */
+export function bizSignInPage(panelUrl: string, returnTo: string | null): string {
+  const page = new URL("/extensions/biz/sign-in?error=desktop_sign_in", panelUrl);
+  if (returnTo) page.searchParams.set("return_to", returnTo);
+  return page.href;
 }
 
 function json(text: string): Record<string, unknown> | null {
@@ -134,7 +169,7 @@ function authorizePage(value: unknown, bizUrl: string | null): string | null {
 type BrowserHandoff = { state: string; code: string } |
   { failure: "failed" | "unsupported" | "unreachable" | "cancelled" };
 
-async function browserHandoff(origin: string, bizUrl: string | null, deps: BizSessionDeps): Promise<BrowserHandoff> {
+async function browserHandoff(origin: string, bizUrl: string | null, deps: BizSessionDeps, consent: boolean): Promise<BrowserHandoff> {
   let expected: string | null = null;
   const listener = await deps.loopback(() => expected).catch(() => null);
   if (!listener) return { failure: "failed" };
@@ -148,13 +183,16 @@ async function browserHandoff(origin: string, bizUrl: string | null, deps: BizSe
     return { failure: [404, 405].includes(started.status) ? "unsupported" : "failed" };
   }
   expected = answer.state;
-  await deps.openBrowser(page).catch(() => listener.cancel());
+  // The hand-off takes no consent parameter: the app adds what the extension adds to its own redirect.
+  const destination = new URL(page);
+  if (consent) destination.searchParams.set("prompt", "consent");
+  await deps.openBrowser(destination.href).catch(() => listener.cancel());
   const result = await listener.result;
   return result.kind === "code" ? { state: answer.state, code: result.code } : { failure: "cancelled" };
 }
 
 export async function bizPanelSession(
-  panelUrl: string, bizUrl: string | null, deps: BizSessionDeps, { reauthorize = false } = {},
+  panelUrl: string, bizUrl: string | null, deps: BizSessionDeps, { reauthorize = false, consent = false } = {},
 ): Promise<BizPanelSession> {
   let origin: string;
   try {
@@ -197,7 +235,7 @@ export async function bizPanelSession(
     if (claimed?.status === 204 && connected(await readStatus())) return "claimed";
   }
 
-  const handoff = await browserHandoff(origin, bizUrl, deps);
+  const handoff = await browserHandoff(origin, bizUrl, deps, consent);
   if ("failure" in handoff) return handoff.failure;
   const query = new URLSearchParams({ state: handoff.state, code: handoff.code }).toString();
   const finished = await deps.finishCallback(`${origin}/extensions/biz/oauth/callback?${query}`).catch(() => null);

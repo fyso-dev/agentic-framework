@@ -51,9 +51,11 @@ export type ExtensionSecret = {
 
 /** Counter an extension page declares (extensions-contract §9): the panel counts matching Dagu runs. */
 export type ExtensionPageBadge = { dagu_runs: { status: "waiting"; labels: string[] }; warn_labels?: string[]; attention?: boolean };
+/** Counter an extension page reads from its own API (D125): GET `url` answers `{[field]: <whole number>}`. */
+export type ExtensionPageCounter = { url: string; field: string; attention?: true };
 /** Listed only while GET `url` (the extension's own API) answers `{[field]: true}` (D95). */
 export type ExtensionPageVisibility = { url: string; field: string };
-export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; topbar?:true; visible?:ExtensionPageVisibility; herdr?:string};
+export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; counter?:ExtensionPageCounter; topbar?:true; beside?:'agent'; visible?:ExtensionPageVisibility; herdr?:string};
 
 export type Extension = {
   id: string;

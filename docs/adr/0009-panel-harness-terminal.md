@@ -30,11 +30,13 @@ questions a browser terminal raises.
 - **Conversation.** `#/agents/<bot id>` embeds the project's own `omb` app (`apps.json`,
   `embed: true`, D92), the only origin the gateway lets the panel frame, under a header with the
   agent's mascot, name and state. A reload reopens it.
-- **Known limit.** OpenMausBot 0.1.141 has no URL that selects a bot in its web app (its UI reads only
-  `connect` and `desktop-settings`; `openmausbot://bot/<id>` links work only inside its own chat).
-  The embed therefore opens the chat app and the header tells the person which agent to pick.
-  When OMB gains such a URL, only the frame `src` changes. Adding our own bridge or proxy into OMB's
-  UI would be custom code against the principle.
+- **Opening on the agent (D127).** OpenMausBot 0.1.141 has no URL that selects a bot in its web app (its UI
+  reads only `connect` and `desktop-settings`; `openmausbot://bot/<id>` links work only inside its own
+  chat). It does open on the bot its own `localStorage` names (`openmausbot.lastConversation.v1`), so the
+  frame loads a static page the gateway serves on the chat's address
+  (`framework/caddy/open-agent.html`), which writes that key and goes to the app. The first version of
+  this section left the choice to the person, and clicking one agent showed another. When OMB gains such
+  a URL, only the frame `src` changes and the page goes away.
 
 ## Open decisions for the terminal
 

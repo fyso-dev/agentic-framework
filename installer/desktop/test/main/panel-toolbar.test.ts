@@ -223,6 +223,15 @@ test("a switch whose project read ends after a later one does not open its panel
   assert.deepEqual(app.opened, ["a"], "B's read ended last, but A was chosen after it");
 });
 
+test("a switch asked for one page of the panel passes it on, and the next switch does not", async () => {
+  const app = registry(environment("a", "running", "local"));
+  const hashes: (string | undefined)[] = [];
+  const switchTo = latestSwitch({ ...app.deps, openPanel: async (_id, _latest, hash) => void hashes.push(hash) });
+  await switchTo("a", "#/extensions/biz/colaboracion");
+  await switchTo("a");
+  assert.deepEqual(hashes, ["#/extensions/biz/colaboracion", undefined]);
+});
+
 test("while a switch is under way, reload and the browser target the environment chosen last", async () => {
   const app = registry(environment("a", "running", "local"), environment("b", "stopped", "local"));
   const starting = deferred<void>();
