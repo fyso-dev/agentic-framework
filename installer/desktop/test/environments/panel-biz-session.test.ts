@@ -13,7 +13,9 @@ test("every form of the extension's sign-in page is recognized, with what it ask
   assert.deepEqual(form("api/ext/biz/profile/login?return_to=%2Fwork%3Fa%3D1"), { consent: false, returnTo: "/work?a=1" });
   assert.deepEqual(form("api/ext/biz/profile/login?consent=1"), { consent: true, returnTo: null });
   assert.deepEqual(form("api/ext/biz/profile/login?consent=1&return_to=%2Fwork"), { consent: true, returnTo: "/work" });
-  assert.deepEqual(form("api/ext/biz/profile/switch-account?return_to=%2Fwork"), { consent: false, returnTo: "/work" });
+  // Another account needs Biz's consent screen, where the person can leave the browser's account.
+  assert.deepEqual(form("api/ext/biz/profile/switch-account"), { consent: true, returnTo: null });
+  assert.deepEqual(form("api/ext/biz/profile/switch-account?return_to=%2Fwork"), { consent: true, returnTo: "/work" });
 });
 
 test("a callback, another origin or an unknown query is not a sign-in form", () => {

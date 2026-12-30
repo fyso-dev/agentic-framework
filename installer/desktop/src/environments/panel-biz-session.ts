@@ -102,7 +102,10 @@ export async function finishBizCallback(
 
 /** What a form of the extension's sign-in page asks for. */
 export type BizSignInForm = {
-  /** A renewal: Biz must ask for consent again. */
+  /**
+   * Biz must show its consent screen: a renewal, or another account. Without it Biz approves the
+   * desktop's loopback redirect on the browser's live session, handing back the same account.
+   */
   readonly consent: boolean;
   /** Where the person was sent from, not validated (panel-sign-in.ts `bizReturnTarget`). */
   readonly returnTo: string | null;
@@ -120,7 +123,8 @@ export function bizSignInForm(url: string, panelUrl: string): BizSignInForm | nu
   for (const [name, value] of target.searchParams) {
     if (name !== "return_to" && !(name === "consent" && value === "1" && route === "login")) return null;
   }
-  return { consent: target.searchParams.get("consent") === "1", returnTo: target.searchParams.get("return_to") };
+  const consent = route === "switch-account" || target.searchParams.get("consent") === "1";
+  return { consent, returnTo: target.searchParams.get("return_to") };
 }
 
 /**
