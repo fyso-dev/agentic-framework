@@ -19,9 +19,9 @@ const skip=!available||!electron||!fs.existsSync(electron);
  * Runs the panel window against the gateway on `port`; `onStep(step)` checks each reported state
  * (opened, signed-out, reopened) and may change the fakes before the window goes on.
  */
-function panelWindow(port,{adminCookie=false,form=false}={},onStep) {
+function panelWindow(port,{adminCookie=false,bizCookie=null,form=false}={},onStep) {
   return new Promise((resolve,reject)=>{
-    const env={...process.env,ELECTRON_ENABLE_LOGGING:'',FYSO_TEST_DESKTOP:JSON.stringify({panelUrl:`http://panel.t.localhost:${port}`,password:PASSWORD,adminCookie,form})};
+    const env={...process.env,ELECTRON_ENABLE_LOGGING:'',FYSO_TEST_DESKTOP:JSON.stringify({panelUrl:`http://panel.t.localhost:${port}`,password:PASSWORD,adminCookie,bizCookie,form})};
     delete env.ELECTRON_RUN_AS_NODE;
     const child=spawn(electron,[harness],{env,stdio:['pipe','pipe',process.env.FYSO_TEST_DEBUG?'inherit':'ignore']});
     const steps=[];let failure=null;
@@ -93,6 +93,21 @@ test('Desktop window, managed environment: the sign-in page never goes on to Biz
   });
   assert.deepEqual(steps,['opened','returned']);
 }));
+
+// Twice: the app learns there is no hand-off while opening, or only once a form is submitted.
+for (const [when,bizCookie] of [['known since the opening',null],['found out on submit','ana']]) {
+  test(`Desktop window, managed environment whose extension has no browser hand-off (${when}): its form still submits`,{skip},()=>gateway({mode:'managed',extension:true,browser:'ana'},async({port,seen,state})=>{
+    state.noHandoff=true;
+    const steps=await panelWindow(port,{bizCookie,form:true},async(step)=>{
+      if (step.step==='opened') return;
+      assert.equal(new URL(step.url).pathname,'/work','back to where the form says');
+      assert.equal(step.session.status,200,JSON.stringify(step.session));
+      assert.equal(step.opened.length,0,'no browser without a hand-off');
+    });
+    assert.deepEqual(steps,['opened','returned']);
+    assert.ok(seen.ext.includes('POST /profile/login?consent=1&return_to=%2Fwork'),'the form keeps its method and query');
+  }));
+}
 
 test('Desktop window, managed environment without a Biz session: the Admin cookie opens nothing and the window shows the Biz sign-in, not the local login',{skip},()=>gateway({mode:'managed',extension:true},async({port,seen})=>{
   // No browser sign-in completes (the fake Biz has no person for the callback).

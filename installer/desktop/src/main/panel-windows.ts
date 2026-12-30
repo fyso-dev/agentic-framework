@@ -52,6 +52,19 @@ function panelOrigin(url: string, panelUrl: string): boolean {
   return URL.canParse(url) && new URL(url).origin === new URL(panelUrl).origin;
 }
 
+/**
+ * Page script that submits again the form that was heading to `url`, so it keeps its method and
+ * body. A GET form's address carries its fields in place of the action's query.
+ */
+const submitAgain = (url: string) => `{
+  const form = [...document.forms].find((form) => {
+    const to = new URL(form.action);
+    if (form.method === "get") to.search = new URLSearchParams(new FormData(form)).toString();
+    return to.href === ${JSON.stringify(url)};
+  });
+  form?.requestSubmit();
+} undefined`;
+
 /** Whether a page is the panel itself, wherever its own hash routing is; not a sign-in or an embedded app. */
 function atPanel(url: string, panelUrl: string): boolean {
   if (!panelOrigin(url, panelUrl)) return false;
@@ -346,14 +359,15 @@ export class PanelWindows {
       openBrowser: (url) => shell.openExternal(url),
     }, { reauthorize, consent }).then((result) => {
       if (result === "unsupported") this.#noHandoff.add(target.panelUrl);
-      else this.#noHandoff.delete(target.panelUrl);
+      // A session that was already there says nothing about the hand-off.
+      else if (result !== "already") this.#noHandoff.delete(target.panelUrl);
       return result;
     }).finally(() => this.#bizSignIns.delete(target.panelUrl));
     this.#bizSignIns.set(target.panelUrl, signIn);
     return signIn;
   }
 
-  async #resumeBizSignIn(view: WebContentsView, target: PanelTarget, form: BizSignInForm): Promise<void> {
+  async #resumeBizSignIn(view: WebContentsView, target: PanelTarget, form: BizSignInForm, url: string): Promise<void> {
     const result = await this.#signInToBiz(view, target, { reauthorize: true, consent: form.consent });
     if (this.#view !== view || this.#target !== target || view.webContents.isDestroyed() || !this.#shown) return;
     if (result === "already" || result === "claimed" || result === "signed-in") {
@@ -362,7 +376,9 @@ export class PanelWindows {
       return;
     }
     console.warn(`panel ${target.id}: Fyso Business sign-in (${result})`);
-    if (result === "logout-failed" && await this.#retryBizSignIn()) await this.#resumeBizSignIn(view, target, form);
+    // No hand-off in this extension: the form goes where it was going (will-navigate lets it through now).
+    if (result === "unsupported") await view.webContents.executeJavaScript(submitAgain(url)).catch(() => console.warn("Fyso Business: could not submit the sign-in form"));
+    if (result === "logout-failed" && await this.#retryBizSignIn()) await this.#resumeBizSignIn(view, target, form, url);
   }
 
   /** Back to the app's list: the panel stays loaded, so showing it again is immediate. */
@@ -500,9 +516,9 @@ export class PanelWindows {
     contents.on("will-navigate", (event, url) => {
       const target = bizTarget();
       const form = target && panelOrigin(contents.getURL(), target.panelUrl) ? bizSignInForm(url, target.panelUrl) : null;
-      if (target && form) {
+      if (target && form && !this.#noHandoff.has(target.panelUrl)) {
         event.preventDefault();
-        void this.#resumeBizSignIn(view, target, form);
+        void this.#resumeBizSignIn(view, target, form, url);
         return;
       }
       if (staysInPanel(url)) return;

@@ -37,7 +37,7 @@ async function gateway({mode,extension,claim=null,browser=null},fn) {
   const put=(file,text)=>{const p=path.join(root,file);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,text);};
   const seen={login:[],ext:[]};
   // `reauthorize`: people whose consent Biz asks to renew (until a new callback); `denied`: people without access.
-  const state={claim,browser,reauthorize:new Set(),denied:new Set()};
+  const state={claim,browser,noHandoff:false,reauthorize:new Set(),denied:new Set()};
   const handoffs=new Map();
   const port=await freePort(), admin=await freePort();
   const login=await listen((req,res)=>{
@@ -71,7 +71,7 @@ async function gateway({mode,extension,claim=null,browser=null},fn) {
     if (!extension&&req.url.startsWith('/profile/')) {res.writeHead(404);return res.end();}
     if (req.url.split('?')[0]==='/session/check') {
       if (PEOPLE[who]) res.writeHead(200,PEOPLE[who]);
-      else if (/^\/api\/ext\/biz\/profile\/(status|handoff)/.test(uri)||uri.startsWith('/extensions/biz/')) res.writeHead(200,{'X-Fyso-Session-Public':'biz'});
+      else if (/^\/api\/ext\/biz\/profile\/(status|handoff|login)/.test(uri)||uri.startsWith('/extensions/biz/')) res.writeHead(200,{'X-Fyso-Session-Public':'biz'});
       else if (uri==='/api/claims-other') res.writeHead(200,{'X-Fyso-Session-Public':'other'});
       else if (uri.startsWith('/api/')) return json(401,{state:'sign-in'});
       // The real extension answers a page with 303 See Other to its sign-in.
@@ -88,6 +88,15 @@ async function gateway({mode,extension,claim=null,browser=null},fn) {
     if (req.url==='/profile/handoff/claim'&&req.method==='POST') {
       if (!state.claim) {res.writeHead(404);return res.end();}
       res.writeHead(204,{'Set-Cookie':`fyso_biz_profile=${state.claim}; Domain=t.localhost; Path=/; HttpOnly`});state.claim=null;return res.end();
+    }
+    // With `state.noHandoff` the extension predates the hand-off: its own form signs in, inside the window.
+    if (state.noHandoff) {
+      const route=req.url.split('?')[0];
+      if (route==='/profile/handoff') {res.writeHead(404);return res.end();}
+      if (route==='/profile/sign-in') {res.writeHead(200,{'content-type':'text/html'});return res.end('<form method="post" action="/api/ext/biz/profile/login?consent=1&amp;return_to=%2Fwork"><button>Continue</button></form>');}
+      if (route==='/profile/login'&&req.method==='POST') {
+        res.writeHead(303,{Location:new URL(req.url,'http://ext').searchParams.get('return_to'),'Set-Cookie':`fyso_biz_profile=${state.browser}; Domain=t.localhost; Path=/; HttpOnly`});return res.end();
+      }
     }
     // The browser hand-off (fyso-ext-biz docs/integration.md): the sign-in address with a loopback
     // redirect, then the callback that redeems the code for the person who signed in to Biz.

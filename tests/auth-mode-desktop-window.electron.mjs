@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const desktop = resolve(import.meta.dirname, "../installer/desktop");
-const { panelUrl, password, adminCookie, form } = JSON.parse(process.env.FYSO_TEST_DESKTOP);
+const { panelUrl, password, adminCookie, bizCookie, form }= JSON.parse(process.env.FYSO_TEST_DESKTOP);
 // Never the person's own Chromium profile.
 app.setPath("userData", mkdtempSync(join(tmpdir(), "fyso-desktop-window-")));
 
@@ -50,6 +50,9 @@ async function main() {
   if (adminCookie) {
     await ses.cookies.set({ url: panel.origin, name: "tinyauth-session-abc", value: "admin-session", domain: panel.hostname.replace(/^panel\./, ""), path: "/" });
   }
+  if (bizCookie) {
+    await ses.cookies.set({ url: panel.origin, name: "fyso_biz_profile", value: bizCookie, domain: panel.hostname.replace(/^panel\./, ""), path: "/" });
+  }
   let passwordReads = 0;
   const target = { id: "env-1", name: "Env", panelUrl, user: "admin", password: async () => (passwordReads++, { kind: "read", password }) };
 
@@ -80,6 +83,11 @@ async function main() {
     const result = await panels.open(target);
     // The sign-in page's form (#283): the window holds that page, and its button goes to the browser.
     if (form) {
+      // Already signed in, the window shows the panel: the person goes to the sign-in page from there.
+      if (bizCookie) {
+        const shown = await at("/");
+        await shown.loadURL(new URL("/extensions/biz/sign-in", panel).href);
+      }
       const view = await at("/extensions/biz/sign-in");
       await report("opened", { result, ...(await state()) });
       await view.executeJavaScript("document.querySelector('form button').click()", true);
