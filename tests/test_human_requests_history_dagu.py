@@ -1,4 +1,4 @@
-"""Exercise human-request history against an explicitly selected Dagu 2.24.0.
+"""Exercise human-request history against an explicitly selected Dagu 2.25.2.
 
 FYSO_TEST_DAGU must point to the pinned binary. The test creates its own home,
 loopback server and data; no existing Dagu or OpenMausBot is accessed.
@@ -19,13 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / 'template/framework/extensions/human-requests/project/workflows/ext-human-requests-request.yaml'
 
 
-@unittest.skipUnless(os.environ.get('FYSO_TEST_DAGU') and WORKFLOW.exists(), 'requires Dagu 2.24.0 and human-requests extension')
+@unittest.skipUnless(os.environ.get('FYSO_TEST_DAGU') and WORKFLOW.exists(), 'requires Dagu 2.25.2 and human-requests extension')
 class HumanRequestsHistory(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.binary = os.environ['FYSO_TEST_DAGU']
-        if subprocess.check_output([cls.binary, 'version'], text=True).strip() != '2.24.0':
-            raise unittest.SkipTest('requires Dagu 2.24.0')
+        if subprocess.check_output([cls.binary, 'version'], text=True).strip() != '2.25.2':
+            raise unittest.SkipTest('requires Dagu 2.25.2')
         cls.temp = tempfile.TemporaryDirectory(prefix='fyso-hr-history-')
         cls.addClassCleanup(cls.temp.cleanup)
         root = Path(cls.temp.name)

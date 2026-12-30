@@ -335,7 +335,7 @@ async function createAndOperate(): Promise<unknown> {
 
     const a = answers(await readFile(join(folder, ".copier-answers.yml"), "utf8"));
     out.copierAnswers = { _commit: a.get("_commit"), _src_path: a.get("_src_path"), port_base: a.get("port_base"), project_slug: a.get("project_slug") };
-    assert.equal(a.get("_commit"), described, "the project carries this checkout's commit");
+    assert.equal(a.get("_commit"), ref, "the project carries this checkout's commit");
 
     const t1 = performance.now();
     const doctor = await run("mise", ["run", "doctor"], { cwd: folder, env: { ...process.env, XDG_STATE_HOME: r.state }, maxBuffer: 1 << 24 }).then(

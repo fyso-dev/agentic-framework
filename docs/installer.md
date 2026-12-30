@@ -8,7 +8,7 @@ The current macOS prototype provides an end-user installer: a disk image with **
 |---|---|---|
 | Window | **[swiftDialog](https://github.com/swiftDialog/swiftDialog)** (MIT, notarized by its author), bundled inside the app: no `.pkg`, no admin password. The installer drives it through its command file (`listitem`, `progress`, `message`, `button1text`) | 3.1.1 (`build.sh`, sha256-checked); **needs macOS 15+** |
 | mise | `mise generate install-script`: downloads a pinned mise, sha256-checked, into `~/.local/bin/mise` (skipped when mise is already on `PATH`) | 2026.11.2 |
-| Engine | **Dagu CLI** (`dagu start --dagu-home …`): runs the installation workflow with no server, no ports and no UI | 2.24.0 |
+| Engine | **Dagu CLI** (`dagu start --dagu-home …`): runs the installation workflow with no server, no ports and no UI | 2.25.2 |
 | Steps | `Resources/fyso-install.yaml`, **generated at build time** from `template/mise.toml.jinja`: one step per pinned tool, all started at once (npm tools after Node), plus generate (Copier 9.19.1 via `uvx`), trust, web login (`web_auth`), setup, git, start ([D87](#timings--d87)) | template pins |
 | Web login | **Tinyauth** is downloaded from the versioned Fyso release. The macOS installer verifies both Mach-O binaries against the release checksums, combines them with `lipo` and bundles the result in `Contents/Helpers/tinyauth`. The license and source notice are in `Resources/third-party/tinyauth/` | template pin (5.2.0) |
 | GitHub login | Only when plain `git ls-remote` cannot read the source (a private repository): `gh auth login --web` (device code shown in the window) + `gh auth setup-git`. A public source shows "not needed" and never installs GitHub CLI | GitHub CLI 2.95.0 |

@@ -10,6 +10,7 @@ import { projectInfo, readProjectInfo, type ProjectInfo, type SignIn } from "../
 import { buildSnapshot, type Observed } from "../environments/snapshot.ts";
 import { askSocketsInWsl, localFolder, runningDistributions } from "../environments/wsl.ts";
 import type { Activity } from "../environments/state.ts";
+import type { NoticePlace } from "../notices/poller.ts";
 import type { ActionKind, Snapshot } from "../shared/api.ts";
 
 const POLL_MS = 2000;
@@ -19,7 +20,8 @@ export const ACCESS_TTL_MS = 60_000;
 export type Shell = {
   /** Open the environment's panel in the app, signed in (panel-windows.ts). */
   /** `latest`: false once a later switch started (panel-toolbar.ts); then the panel does not open. */
-  readonly panel: (environment: Environment, name: string, panelUrl: string, signIn: SignIn, latest?: () => boolean) => Promise<void>;
+  /** `hash`: the panel's own address to show once it is open (a clicked notification). */
+  readonly panel: (environment: Environment, name: string, panelUrl: string, signIn: SignIn, latest?: () => boolean, hash?: string) => Promise<void>;
   readonly folder: (folder: string) => Promise<void>;
   /** Ask the person before taking an environment off the list; true to go ahead. */
   readonly confirmRemove: (name: string, folder: string) => Promise<boolean>;
@@ -180,6 +182,17 @@ export class Environments {
     }
   }
 
+  /**
+   * The Fyso Business environments with something running, and where each one's extension answers.
+   * One that is coming up or partly down counts: its extension may well answer, and a stack that
+   * misses one check must not lose what it said.
+   */
+  bizPlaces(): NoticePlace[] {
+    return this.#snapshot.environments
+      .filter((e) => e.origin === "biz" && (e.state === "running" || e.state === "starting" || e.state === "failed"))
+      .map((e) => ({ id: e.id, socket: bizSocket(e.port), distribution: this.#distributions.get(e.id), folder: e.folder }));
+  }
+
   /** Poll the stacks until stop(); each round starts after the previous one ends. */
   start(): void {
     const tick = async () => {
@@ -205,12 +218,12 @@ export class Environments {
 
   /**
    * "Copy password" is the main process's own (main.ts): it touches the clipboard. `latest`
-   * reaches the panel opening of a switch (panel-toolbar.ts).
+   * reaches the panel opening of a switch (panel-toolbar.ts), and so does `hash`.
    */
-  async act(kind: Exclude<ActionKind, "copy-password">, id: string, latest?: () => boolean): Promise<void> {
+  async act(kind: Exclude<ActionKind, "copy-password">, id: string, latest?: () => boolean, hash?: string): Promise<void> {
     const project = await this.#project(id);
     if (!project) return;
-    if (kind === "open-panel") return this.shell.panel(project.environment, project.name, project.info.panelUrl, project.info.signIn, latest);
+    if (kind === "open-panel") return this.shell.panel(project.environment, project.name, project.info.panelUrl, project.info.signIn, latest, hash);
     if (kind === "open-folder") return this.shell.folder(localFolder(project.environment));
     if (kind === "remove") return this.#remove(id, project);
     const activity = this.#activities.get(id);

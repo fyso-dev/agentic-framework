@@ -52,13 +52,16 @@ export const DESKTOP_OMB_PORTS: readonly string[] = ["8799", "18799", "28799"];
 
 /**
  * The URL the conversation embed loads: the project's own OMB from its configuration
- * (`apps.json` / `project.json`, served by the gateway), never a desktop OMB port.
+ * (`apps.json` / `project.json`, served by the gateway), never a desktop OMB port. The gateway's page there
+ * (framework/caddy/open-agent.html) opens the chat on the bot `id`.
  */
-export function agentFrameUrl(projectOmb: string | undefined | null): string | null {
+export function agentFrameUrl(projectOmb: string | undefined | null, id: string): string | null {
   if (!projectOmb) return null;
   let url: URL;
   try { url = new URL(projectOmb); } catch { return null; }
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null;
   if (DESKTOP_OMB_PORTS.includes(url.port)) return null;
+  url.pathname = "/_fyso/open-agent.html";
+  url.search = new URLSearchParams({ bot: id }).toString();
   return url.href;
 }

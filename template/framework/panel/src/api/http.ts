@@ -49,7 +49,7 @@ export function toRun(d: DaguRunDetails, fallbackId = ""): Run {
 }
 
 
-// D80: Dagu 2.24.0 scans its queue at most every 3 s, so every enqueued action waits 0–3 s
+// D80 (rechecked on 2.25.2, D122): Dagu scans its queue at most every 3 s, so every enqueued action waits 0–3 s
 // before it starts. `start` begins at once but ignores `max_active_runs` (even with
 // `singleton`, concurrent starts all run), so it is used only for workflows that declare
 // they may overlap (`max_active_runs` other than 1). The answer is cached per page load.

@@ -40,7 +40,7 @@ Removal uses `mise run ext:remove <id>`; runtime data and secrets survive.
 Files: `.config/mise/conf.d/ext-office-docs.toml`, four `skills/*/SKILL.md`,
 `doctor.sh`, `xlsx-check.sh`, and `project/workflows/ext-office-docs-xlsx.yaml`.
 Word and PowerPoint use Pandoc **3.13**; PDF uses that Pandoc with Typst **0.15.1**;
-Excel uses pinned Dagu **2.24.0**'s `xlsx.write` and its other spreadsheet actions.
+Excel uses pinned Dagu **2.25.2**'s `xlsx.write` and its other spreadsheet actions.
 Optional project-owned reference documents carry the company's styles. Output is
 runtime data under `.data/ext/office-docs/`; deliverables is an optional companion.
 
@@ -171,7 +171,7 @@ workflow definition alone does not authorize external writes during testing.
 
 Files: three `skills/*/SKILL.md`, `notify.sh`, `doctor.sh`, and native ask/notify
 workflow examples. No credentials, process or notification service is added.
-Pinned Dagu 2.24.0's schema and CLI offer `human.task` and `human-task complete`;
+The pinned Dagu's schema and CLI offer `human.task` and `human-task complete`;
 values flow through `outputs.write`. Human tasks must be in a root workflow.
 Bots can pass the person's actual answer with native approval tools; they never
 invent or approve an answer for them. Read the pinned authoring reference first.

@@ -1,7 +1,7 @@
 // Whether a running Fyso Business environment still has its access, as fyso-ext-biz tells it:
 // GET /access on the extension's panel socket (D79; authenticated loopback on native Windows),
 // which asks Biz with the environment's own connection. The app holds no Biz token and never calls Biz itself.
-import { askSocket, askWindowsExtension } from "./probe.ts";
+import { askSocket, askWindowsExtension, type Asked } from "./probe.ts";
 import { askSocketsInWsl } from "./wsl.ts";
 
 /**
@@ -33,15 +33,17 @@ export function bizSocket(port: number): string {
 const TIMEOUT_MS = 20_000;
 
 /**
+ * GET `path` on the extension's private API, the one way the app reaches it. Never throws.
  * `distribution`: the WSL distribution the environment runs in (Windows), where its socket is.
  * `folder`: the project, for one that runs natively on Windows, where the extension answers on
  * authenticated loopback instead of its socket.
  */
+export async function askBiz(path: string, timeoutMs: number, socket: string, distribution?: string, folder?: string, platform: NodeJS.Platform = process.platform): Promise<Asked> {
+  if (distribution) return (await askSocketsInWsl(distribution, [socket], path, timeoutMs))[0] ?? { kind: "absent" };
+  return platform === "win32" && folder ? askWindowsExtension(folder, "biz", path, timeoutMs) : askSocket(socket, path, timeoutMs);
+}
+
 export async function checkAccess(socket: string, distribution?: string, folder?: string, platform: NodeJS.Platform = process.platform): Promise<Access> {
-  const asked = distribution
-    ? ((await askSocketsInWsl(distribution, [socket], "/access", TIMEOUT_MS))[0] ?? { kind: "absent" })
-    : platform === "win32" && folder
-      ? await askWindowsExtension(folder, "biz", "/access", TIMEOUT_MS)
-      : await askSocket(socket, "/access", TIMEOUT_MS);
+  const asked = await askBiz("/access", TIMEOUT_MS, socket, distribution, folder, platform);
   return asked.kind === "json" ? parseAccess(asked.body) : "unknown";
 }

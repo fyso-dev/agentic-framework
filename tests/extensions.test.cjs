@@ -40,10 +40,10 @@ test('MCP duplicate reports both owners and leaves previous output intact',()=>f
 }));
 test('run-ext filters ambient variables and preserves declared multiline secrets and argv',()=>fixture(({put,run})=>{
   put('extensions/sample/secrets.yaml','- name: SAMPLE_TOKEN\n  required: true\n');
-  const result=run(['bash','framework/scripts/run-ext.sh','sample','--',process.execPath,'-e','console.log(JSON.stringify({env:process.env,args:process.argv.slice(1)}))','a b'],{SAMPLE_TOKEN:'private\nvalue',AMBIENT_SECRET:'hidden',FYSO_AUTH_USERS:'private-auth-canary',FYSO_AUTH_FUTURE_SECRET:'private-provider-canary',FYSO_EXT_SAMPLE_PORT:'19410'});
+  const result=run(['bash','framework/scripts/run-ext.sh','sample','--',process.execPath,'-e','console.log(JSON.stringify({env:process.env,args:process.argv.slice(1)}))','a b'],{SAMPLE_TOKEN:'private\nvalue',AMBIENT_SECRET:'hidden',FYSO_AUTH_USERS:'private-auth-canary',FYSO_AUTH_FUTURE_SECRET:'private-provider-canary',FYSO_EXT_SAMPLE_PORT:'19410',CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH:'10000'});
   assert.equal(result.status,0,result.stderr);const data=JSON.parse(result.stdout);
   assert.equal(data.env.SAMPLE_TOKEN,'private\nvalue');assert.equal(data.env.AMBIENT_SECRET,undefined);assert.equal(data.env.FYSO_AUTH_USERS,undefined);assert.equal(data.env.FYSO_AUTH_FUTURE_SECRET,undefined);
-  assert.equal(data.env.USER,undefined);assert.equal(data.env.FYSO_EXT_SAMPLE_PORT,'19410');assert.deepEqual(data.args,['a b']);
+  assert.equal(data.env.USER,undefined);assert.equal(data.env.CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH,'10000');assert.equal(data.env.FYSO_EXT_SAMPLE_PORT,'19410');assert.deepEqual(data.args,['a b']);
   // D79: the private socket behind /api/ext/sample/, derived like the framework's other sockets.
   assert.equal(data.env.FYSO_EXT_SOCKET,'/tmp/fyso-ext-sample-19400.sock');
 }));
@@ -169,6 +169,45 @@ test('remove keeps workflows of an installed extension whose id extends the remo
   assert.ok(!fs.existsSync(path.join(root,'project/workflows/ext-sample-check.yaml')));
   assert.ok(fs.existsSync(path.join(root,'project/workflows/ext-sample-other-check.yaml')));
 }));
+// `ext:remove` in a terminal: a fake process-compose records what the running supervisor is asked.
+async function removal({running,providers},check) {
+  await fixture(async({root,put,env})=>{
+    const project=`remove-test-${process.pid}`,socket=`/tmp/fyso-${project}-19400.sock`;
+    for(const file of ['.copier-answers.ext-sample.yml','.config/mise/conf.d/ext-sample.toml','extensions/other/app.yaml'])put(file,'_src_path: x\n');
+    put('extensions/sample/process.yaml','version: "0.5"\nprocesses:\n  ext-sample: {command: "true"}\n');
+    if(providers)put('extensions/sample/tinyauth.providers.yaml','providers: []\n');
+    put('framework/scripts/connect-extensions.cjs','require("fs").writeFileSync("connected","");\n');
+    put('bin/process-compose','#!/bin/sh\nmkdir -p .data; echo "$*" >> .data/pc.log\n');fs.chmodSync(path.join(root,'bin/process-compose'),0o755);
+    const server=require('node:net').createServer();
+    fs.rmSync(socket,{force:true});
+    if(running)await new Promise(resolve=>server.listen(socket,resolve));
+    try {
+      const result=spawnSync(process.execPath,['framework/scripts/ext.cjs','remove','sample'],{cwd:root,env:{...env,FYSO_PROJECT:project},encoding:'utf8'});
+      assert.equal(result.status,0,result.stderr);
+      assert.ok(!fs.existsSync(path.join(root,'extensions/sample')));
+      const log=path.join(root,'.data/pc.log');
+      const raw=fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n'):[];
+      // What it was asked, without the configuration files and the socket.
+      check(raw.map(line=>line.replace(/-f \S+ /g,'').replace(` --unix-socket ${socket}`,'')),raw);
+      assert.ok(!fs.existsSync(path.join(root,'connected')),'no connection hook runs on removal');
+    } finally {
+      if(running)await new Promise(resolve=>server.close(resolve));
+      fs.rmSync(socket,{force:true});
+    }
+  });
+}
+const unix={skip:process.platform==='win32'};
+test('ext:remove with the stack running drops the extension processes and its gateway routes',unix,()=>removal({running:true},(calls,raw)=>{
+  assert.deepEqual(calls,['process list','project update','process restart caddy']);
+  assert.doesNotMatch(raw[1],/extensions\/sample\//,'the removed extension is not loaded again');
+}));
+test('ext:remove of an extension with login providers restarts the login before the gateway',unix,()=>removal({running:true,providers:true},calls=>{
+  assert.deepEqual(calls,['process list','project update','process restart web-auth','process restart caddy']);
+}));
+test('ext:remove with the stack stopped leaves the supervisor alone',unix,()=>removal({running:false,providers:true},calls=>{
+  assert.deepEqual(calls,[]);
+}));
+
 test('process-compose startup merges all fragments and clients address the same socket',()=>fixture(({root,put,run})=>{
   put('project/apps/test/process.yaml','');put('extensions/sample/process.yaml','');
   put('bin/process-compose','#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n');fs.chmodSync(path.join(root,'bin/process-compose'),0o755);
@@ -270,6 +309,41 @@ test('a page may be listed only while its own extension API says so; anything el
     'visible: {api: /etc/passwd, field: x}\n','visible: {api: ../other/status, field: x}\n','visible: {api: "https://evil.test/x", field: x}\n',
     'visible: {api: status, field: "a.b"}\n','visible: {api: status}\n','visible: {api: status, field: x, url: /x}\n','visible: true\n',
   ]) { page(invalid); result=invoke(); assert.equal(result.status,1,invalid); assert.match(result.stderr,/invalid page visibility/); }
+}));
+
+test('a page may count a number of its own extension API; anything else is refused',()=>fixture(({put,run})=>{
+  put('.copier-answers.ext-alpha.yml','_src_path: fixture\n');
+  put('extensions/alpha/panel/inbox.html','<!doctype html>');
+  const page=text=>put('extensions/alpha/pages/inbox.yaml',`name: Inbox\nurl: /extensions/alpha/panel/inbox.html\n${text}`);
+  const invoke=()=>run(['node','-e','console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").inventory([])))']);
+  const listed=()=>{const result=invoke();assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout)[0].pages[0];};
+  page('counter: {api: inbox/state, field: pending, attention: true}\nvisible: {api: status, field: ready}\n');
+  assert.deepEqual(listed().counter,{url:'/api/ext/alpha/inbox/state',field:'pending',attention:true});
+  assert.deepEqual(listed().visible,{url:'/api/ext/alpha/status',field:'ready'});
+  page('counter: {api: state, field: pending, attention: false}\n');assert.deepEqual(listed().counter,{url:'/api/ext/alpha/state',field:'pending'});
+  page('');assert.equal('counter' in listed(),false);
+  for (const invalid of [
+    'counter: {api: ../other/state, field: x}\n','counter: {api: /state, field: x}\n','counter: {api: "https://evil.test/x", field: x}\n',
+    'counter: {api: "state?x=1", field: x}\n','counter: {api: state, field: "a.b"}\n','counter: {api: state}\n','counter: {field: x}\n',
+    'counter: {api: state, field: x, attention: "yes"}\n','counter: {api: state, field: x, warn: true}\n','counter: 3\n','counter: [state, x]\n','counter:\n',
+  ]) { page(invalid);const result=invoke();assert.equal(result.status,1,invalid);assert.match(result.stderr,/invalid page counter/); }
+  page('counter: {api: state, field: x}\nbadge:\n  dagu_runs: {status: waiting, labels: [x]}\n');
+  const result=invoke();assert.equal(result.status,1);assert.match(result.stderr,/badge or counter, not both/);
+}));
+
+test('a page may ask for a place beside the agent conversation; any other placement is refused',()=>fixture(({put,run})=>{
+  put('.copier-answers.ext-alpha.yml','_src_path: fixture\n');
+  put('extensions/alpha/panel/notes.html','<!doctype html>');
+  const page=text=>put('extensions/alpha/pages/notes.yaml',`name: Notes\nurl: /extensions/alpha/panel/notes.html\n${text}`);
+  const invoke=()=>run(['node','-e','console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").inventory([])))']);
+  page('beside: agent\nvisible: {api: status, field: ready}\n');
+  let result=invoke();assert.equal(result.status,0,result.stderr);
+  const [listed]=JSON.parse(result.stdout)[0].pages;
+  assert.equal(listed.beside,'agent');assert.deepEqual(listed.visible,{url:'/api/ext/alpha/status',field:'ready'});
+  page('');result=invoke();assert.equal(result.status,0,result.stderr);assert.equal('beside' in JSON.parse(result.stdout)[0].pages[0],false);
+  for (const invalid of ['beside: bots\n','beside: true\n','beside: [agent]\n','beside: ""\n','beside:\n']) {
+    page(invalid);result=invoke();assert.equal(result.status,1,invalid);assert.match(result.stderr,/invalid page placement/);
+  }
 }));
 
 test('a confined extension apply explains an older connector service; other errors are unchanged',()=>fixture(async({root,env})=>{

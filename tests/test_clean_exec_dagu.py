@@ -1,6 +1,6 @@
 """Optional native Dagu integration for the clean_exec XDG boundary.
 
-Set FYSO_TEST_DAGU_BIN to the pinned Dagu 2.24.0 binary. This creates only
+Set FYSO_TEST_DAGU_BIN to the pinned Dagu 2.25.2 binary. This creates only
 temporary data and loopback listeners and runs a stub, never the mise CLI.
 """
 import base64
@@ -31,7 +31,7 @@ def free_port():
 class DaguCleanExecXdg(unittest.TestCase):
     def test_server_step_inherits_only_explicit_isolation_and_project_environment(self):
         version = subprocess.run([DAGU, 'version'], capture_output=True, text=True, check=True).stdout.strip()
-        self.assertEqual(version, '2.24.0')
+        self.assertEqual(version, '2.25.2')
         with tempfile.TemporaryDirectory(prefix='fyso-dagu-xdg-') as directory:
             root = Path(directory)
             dags = root / 'project/workflows'

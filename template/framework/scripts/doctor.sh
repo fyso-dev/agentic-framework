@@ -84,6 +84,9 @@ login claude claude auth status
 login codex codex login status
 login pi pi auth check --provider openai-codex --no-refresh
 [ "$signed" -gt 0 ] || bad "no coding engine is signed in: run 'claude' and /login, 'codex login --device-auth', or 'mise run engine:pi' followed by 'pi auth login openai-codex'"
+if command -v claude >/dev/null; then
+  while read -r line; do warn "$line"; done < <(node framework/scripts/claude-trust.cjs)
+fi
 
 echo "Isolation"
 [ "${OPENMAUSBOT_URL:-}" = "http://127.0.0.1:$FYSO_OMB_PORT" ] \

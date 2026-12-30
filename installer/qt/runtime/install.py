@@ -23,7 +23,7 @@ import threading
 import unicodedata
 
 RES = Path(__file__).resolve().parent
-DAGU = 'aqua:dagucloud/dagu@2.24.0'
+DAGU = 'aqua:dagucloud/dagu@2.25.2'
 GH = 'aqua:cli/cli@2.95.0'
 INSTALL_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
 BUNDLE_STEPS = ('trust', 'web_auth', 'setup', 'git', 'start')
@@ -185,7 +185,7 @@ def attempt_password(path, password, *, pipe):
 
 
 def dagu_status(home, install_id, workflow_digest):
-    """Read the last snapshot of the latest attempt written by pinned Dagu 2.24.0."""
+    """Read the last snapshot of the latest attempt written by the pinned Dagu."""
     runs = home / 'data/dag-runs/fyso-install/dag-runs'
     attempts = sorted(runs.glob(f'*/*/*/dag-run_*_{install_id}/a_*'))
     if not attempts:

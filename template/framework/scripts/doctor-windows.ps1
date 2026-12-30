@@ -43,6 +43,10 @@ foreach ($line in @(& node.exe (Join-Path $PSScriptRoot 'extensions.cjs') doctor
     if ($state -eq 'ok') { Write-Host "$check ok" } else { Write-Host "$check failed"; $failed++ }
 }
 
+if (Get-Command claude -ErrorAction SilentlyContinue) {
+    foreach ($line in @(& node.exe (Join-Path $PSScriptRoot 'claude-trust.cjs'))) { Write-Host $line }
+}
+
 if ($env:FYSO_WEB_SCHEME -eq 'https') {
     & node.exe (Join-Path $PSScriptRoot 'gateway-probe.cjs')
     if ($LASTEXITCODE -ne 0) { $failed++ }

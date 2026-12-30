@@ -30,7 +30,7 @@
 (allow network-inbound (local ip (param "PORT3")))
 (allow network-inbound (local ip (param "PORT4")))
 
-;; Dagu 2.24 hard-codes /tmp for its per-run socket. Permit exactly this
+;; Dagu (2.24 and 2.25) hard-codes /tmp for its per-run socket. Permit exactly this
 ;; precomputed fictional run path; never grant a directory-wide exception.
 (allow network-inbound (local unix-socket (literal (param "SOCKET"))))
 (allow network-outbound (remote unix-socket (literal (param "SOCKET"))))
