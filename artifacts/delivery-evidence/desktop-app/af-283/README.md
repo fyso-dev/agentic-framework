@@ -34,4 +34,10 @@ Submitting the form with `return_to` left the fixture's identity page inside the
 - Check the ordinary sign-in and the session restored after the callback. Check cancellation and untrusted destinations.
 - In a test environment, sign out of Biz in the browser, open the managed environment and choose Google. Confirm that the system browser handles sign-in and Desktop returns to the intended account and environment.
 
+## Fix
+
+Desktop now carries every form of the sign-in page (with `return_to`, `consent=1` or switch-account) to the system browser. It also holds the redirect the page makes by itself in a managed environment, which loaded the Biz login inside the window without any click. `tests/auth-mode-desktop-window.test.cjs` covers this with the real `PanelWindows` in Electron, a real gateway and a fake Biz. The captures above are from before the fix.
+
+## Limits
+
 The local captures establish how an embedded login is reached. They do not establish which query the reporter used or what happened inside Google's widget. A real Google account was not used for the baseline.

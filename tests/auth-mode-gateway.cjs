@@ -109,6 +109,17 @@ async function gateway({mode,extension,claim=null,browser=null},fn) {
       if (state.reauthorize.has(who)) return json(200,{capabilities:[],reauthorizeRequired:true});
       return json(200,{capabilities:state.denied.has(who)?[]:['app:panel']});
     }
+    // With `state.autoRedirect` the page behaves as the extension's in a managed environment: without an `error` it
+    // goes straight on to Biz; with one it stays, with its form (return destination and renewed consent).
+    if (state.autoRedirect&&req.url.split('?')[0]==='/profile/sign-in') {
+      const q=new URL(req.url,'http://ext').searchParams;
+      if (!q.has('error')) {
+        const callback=`http://${req.headers['x-forwarded-host']}/extensions/biz/oauth/callback`;
+        res.writeHead(303,{Location:`https://biz.test/oauth/authorize?redirect_uri=${encodeURIComponent(callback)}&state=web`});return res.end();
+      }
+      res.writeHead(200,{'content-type':'text/html'});
+      return res.end('<form method="post" action="/api/ext/biz/profile/login?consent=1&amp;return_to=%2Fwork"><button>Continue</button></form>');
+    }
     if (req.url==='/profile/sign-in') {res.writeHead(200,{'content-type':'text/html'});return res.end('biz sign-in');}
     json(200,{ext:true,url:req.url,user:req.headers['remote-user']||null});
   });

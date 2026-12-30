@@ -1,17 +1,54 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loopback } from "../../src/biz/oauth.ts";
-import { bizPanelSession, isBizProfileLogin, type BizSessionDeps } from "../../src/environments/panel-biz-session.ts";
+import { bizPanelSession, bizSignInForm, bizSignInPage, isBizWebAuthorization, type BizSessionDeps } from "../../src/environments/panel-biz-session.ts";
 
 const PANEL = "http://panel.demo-8520.localhost:8520/";
 const BIZ = "https://fyso.biz";
 const CLAIM_SECRET = "s".repeat(43);
 
-test("desktop handles the panel's profile login without intercepting a callback or a consent request", () => {
-  assert.equal(isBizProfileLogin(`${PANEL}api/ext/biz/profile/login`, PANEL), true);
-  assert.equal(isBizProfileLogin(`${PANEL}api/ext/biz/profile/login?consent=1`, PANEL), false);
-  assert.equal(isBizProfileLogin(`${PANEL}extensions/biz/oauth/callback`, PANEL), false);
-  assert.equal(isBizProfileLogin(`${BIZ}/api/ext/biz/profile/login`, PANEL), false);
+test("every form of the extension's sign-in page is recognized, with what it asks for", () => {
+  const form = (path: string) => bizSignInForm(`${PANEL}${path}`, PANEL);
+  assert.deepEqual(form("api/ext/biz/profile/login"), { consent: false, returnTo: null });
+  assert.deepEqual(form("api/ext/biz/profile/login?return_to=%2Fwork%3Fa%3D1"), { consent: false, returnTo: "/work?a=1" });
+  assert.deepEqual(form("api/ext/biz/profile/login?consent=1"), { consent: true, returnTo: null });
+  assert.deepEqual(form("api/ext/biz/profile/login?consent=1&return_to=%2Fwork"), { consent: true, returnTo: "/work" });
+  assert.deepEqual(form("api/ext/biz/profile/switch-account?return_to=%2Fwork"), { consent: false, returnTo: "/work" });
+});
+
+test("a callback, another origin or an unknown query is not a sign-in form", () => {
+  for (const url of [
+    `${PANEL}extensions/biz/oauth/callback`, `${BIZ}/api/ext/biz/profile/login`, `${PANEL}api/ext/biz/profile/login?consent=0`,
+    `${PANEL}api/ext/biz/profile/login?other=1`, `${PANEL}api/ext/biz/profile/switch-account?consent=1`, "not a url",
+  ]) assert.equal(bizSignInForm(url, PANEL), null, url);
+});
+
+test("only the extension's own authorization at the environment's Biz is held back", () => {
+  const callback = encodeURIComponent(`${new URL(PANEL).origin}/extensions/biz/oauth/callback`);
+  const webLogin = encodeURIComponent("http://auth.demo-8520.localhost:8520/callback");
+  assert.equal(isBizWebAuthorization(`${BIZ}/oauth/authorize?redirect_uri=${callback}&state=s`, PANEL, BIZ), true);
+  assert.equal(isBizWebAuthorization(`${BIZ}/oauth/authorize?redirect_uri=${callback}`, PANEL, null), true);
+  // The web login's authorization, another Biz, another page.
+  assert.equal(isBizWebAuthorization(`${BIZ}/oauth/authorize?redirect_uri=${webLogin}`, PANEL, BIZ), false);
+  assert.equal(isBizWebAuthorization(`https://evil.test/oauth/authorize?redirect_uri=${callback}`, PANEL, BIZ), false);
+  assert.equal(isBizWebAuthorization(`${BIZ}/login?redirect_uri=${callback}`, PANEL, BIZ), false);
+});
+
+test("the held sign-in page keeps the return destination", () => {
+  assert.equal(bizSignInPage(PANEL, null), `${PANEL}extensions/biz/sign-in?error=desktop_sign_in`);
+  assert.equal(new URL(bizSignInPage(PANEL, "/work?a=1")).searchParams.get("return_to"), "/work?a=1");
+});
+
+test("a renewal asks Biz for consent again in the browser", async () => {
+  for (const consent of [false, true]) {
+    const pages: string[] = [];
+    const w = world(
+      { status: { status: 200, body: '{"connected":false}' }, afterCallback: { status: 200, body: '{"connected":true}' }, handoff: handoff("s1"), callback: { status: 200 } },
+      async (page, redirect) => { pages.push(page); await signsIn("s1")(page, redirect); },
+    );
+    assert.equal(await bizPanelSession(PANEL, BIZ, w.deps, { reauthorize: true, consent }), "signed-in");
+    assert.equal(new URL(pages[0]!).searchParams.get("prompt"), consent ? "consent" : null);
+  }
 });
 
 type Reply = { status: number; body?: string; cookieChanged?: boolean };
