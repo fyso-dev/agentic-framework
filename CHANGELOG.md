@@ -7,6 +7,10 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Changed
 
+- Fyso Desktop signs in to a Fyso Business-managed environment with Google in your browser, and
+  returns to the signed-in panel. The Fyso Business login no longer loads inside the app's window,
+  where Google refuses to work.
+
 - Clicking an agent in the panel's menu opens the chat on that agent. It used to open on the last
   one used and ask the person to pick it (D127).
 - Dagu moves from 2.24.0 to 2.25.2 in the template and both installers; it brings a redesigned

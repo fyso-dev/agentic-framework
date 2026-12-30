@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authMode, authOrigin, inPanelSite, isBizConnectionLogin, signInToPanel, type SignInDeps } from "../../src/environments/panel-sign-in.ts";
+import { authMode, authOrigin, bizReturnTarget, inPanelSite, isBizConnectionLogin, signInToPanel, type SignInDeps } from "../../src/environments/panel-sign-in.ts";
 import type { PasswordRead } from "../../src/environments/password.ts";
 
 const PANEL = "http://panel.demo-8500.localhost:8500";
@@ -42,6 +42,16 @@ test("the Biz connection starts in the external browser, separate from the panel
   assert.equal(isBizConnectionLogin("http://auth.demo-8500.localhost:8500/login", PANEL), false);
   assert.equal(isBizConnectionLogin("http://biz.demo-8500.localhost:8500/callback", PANEL), false);
   assert.equal(isBizConnectionLogin("http://biz.demo-8500.localhost:8501/login", PANEL), false);
+});
+
+test("a Biz sign-in returns only to the environment's own pages", () => {
+  assert.equal(bizReturnTarget("/work?a=1#/b", PANEL), `${PANEL}/work?a=1#/b`);
+  assert.equal(bizReturnTarget("http://omb.demo-8500.localhost:8500/chat", PANEL), "http://omb.demo-8500.localhost:8500/chat");
+  for (const value of [
+    null, "", "//evil.test/x", "https://evil.test/", "javascript:alert(1)", "http://user:pw@panel.demo-8500.localhost:8500/",
+    "http://panel.demo-8500.localhost:8501/", "/extensions/biz/sign-in", "/api/ext/biz/profile/login",
+    "http://biz.demo-8500.localhost:8500/login",
+  ]) assert.equal(bizReturnTarget(value, PANEL), null, String(value));
 });
 
 test("a session the panel already accepts is used as it is, without reading the password", async () => {
