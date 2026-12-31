@@ -403,7 +403,7 @@ counter: {api: inbox/state, field: pending, attention: true}   # GET /api/ext/ex
 | `counter.field` | A top-level field of that JSON answer: a whole number, shown while it is above zero |
 | `counter.attention` | Optional. `true` adds the same top bar notice as `badge.attention` |
 
-In the web panel it appears in the same places as `badge`; the Herdr shell shows `badge` only for now. It is read at the same times: every 30 seconds while the tab is visible, when the person changes screen, and when a page calls `refreshBadges()`. A failed request, an answer that takes over 10 seconds, or anything other than a whole number from zero up shows no counter. The request carries the person's own session, so the extension can answer each person differently. Keep that answer cheap: every open panel asks for it.
+It appears in the same places as `badge` and is read at the same times: every 30 seconds while the tab is visible, when the person changes screen, and when a page calls `refreshBadges()`. A failed request, an answer that takes over 10 seconds, or anything other than a whole number from zero up shows no counter. The request carries the person's own session, so the extension can answer each person differently. Keep that answer cheap: every open panel asks for it.
 
 A page declares `badge` or `counter`; both together, or an invalid `counter`, fail configuration generation. A page that `visible` keeps out of the menus gives no top bar notice, whichever counter it declares. There is no new panel API version: an older framework ignores the field and shows the page without a counter.
 
@@ -520,79 +520,11 @@ An extension's own Caddy files (`authorize.caddy`, its routes) reach the API thr
 
 Use it for reads and small, idempotent actions. Keep changes that people review, that need run history or that write to the repository on Dagu workflows. The socket is private to the project user. Trust the identity headers only on this socket, never on a TCP port.
 
-### Herdr view (slot C, D112)
+### Removed: native Herdr views (D129)
 
-Herdr has no web view, so an extension may ship a native view for one of its pages. The shell host
-is generic: it contains no extension-specific code and never branches on an extension id.
-
-```text
-extensions/<ext>/herdr/<page>/   a standard Herdr mod folder: mod.json, main.js, locales/, icons/ …
-```
-
-declared in the same page file, next to the panel URL:
-
-```yaml
-# extensions/<ext>/pages/<page>.yaml
-name: Fyso Biz
-url: /extensions/<ext>/panel/index.html
-herdr: herdr/<page>     # optional; relative to extensions/<ext>/, must hold a mod.json
-```
-
-`herdr` must be exactly `herdr/<page>` (the page's own ID) and the folder must contain `mod.json` and
-`main.js`; `extensions.cjs` refuses anything else and lists it in the inventory as `pages[].herdr`.
-The folder is Herdr's own mod format as-is; there is no Fyso UI schema, and no panel (`panel/**`)
-code is reused.
-
-**Install.** The Herdr shell syncs the folder into the Herdr app home as
-`mods/fyso-x-<ext>-<page>-<key>/` (`<key>`: the first 12 hex digits of the SHA-256 of the JSON tuple
-`[environment id, ext, page]`, so environments that install the same extension keep separate copies and
-`sales/ops-board` never shares a folder with `sales-ops/board`; `<ext>-<page>` is only a readable label) whenever it reads the project's
-extensions (every 30 s and when the person opens the page), taking the pages the project's inventory
-(`extensions.cjs`) accepts, so the lifecycle needs no extra step: `ext:add`, `ext:update` and the
-panel's installer all end in the same files. The copy is replaced only when its content differs, and a
-`.fyso-extension.json` marker (`{ext, page, version, project}`) records where it came from. When the
-extension is removed from the project, the shell removes its copies on the next read. Herdr hot-reloads
-mods, so no restart is needed. Pages without `herdr` stay a native stub with *open in the browser*
-(or, once Herdr has a web view, a web tab).
-
-**Opening.** The page's sidebar entry opens the mod as a tab of the environment's space with props:
-
-| Prop | Value |
-|---|---|
-| `ext`, `page` | The extension and page IDs |
-| `project` | `{id, name, folder}` of the environment |
-| `panelUrl` | The panel URL (for links such as `#/extensions/<ext>/<page>`) |
-| `lang` | `es` or `en` |
-| `host` | The command prefix of the host CLI (below), ending in the extension ID |
-
-**The only road to the project is the host CLI.** The view runs
-`exec(host[0], [...host.slice(1), <op>, ...], { cwd: project.folder })` and reads one JSON line:
-
-| Op | Answer |
-|---|---|
-| `access` | `{state: "unmanaged"}` (everything allowed), `{state: "signed-in", capabilities, admin, departments, policy}`, or `{state: "signed-out" \| "no-access" \| "unreachable"}` (everything denied: fail closed) |
-| `api <METHOD> <path> [bodyFile]` | `{status, json?, text?}` of the gateway's answer |
-| `run <dag> <outputKey> [paramsFile] [timeoutSeconds]` | Starts the workflow, waits and answers `{status: "succeeded" \| "failed" \| "timeout" \| "denied" \| "unavailable", id, output?, error?}`; `output` is the parsed value of that Dagu output |
-
-Bodies and workflow parameters (a JSON object) go in a file the view writes under
-`<app home>/data/fyso/tmp/`, never in argv; the host reads and deletes it. Every call travels through
-the gateway with the person's own session, so the gateway's login and the project's access policy
-(`authorize.caddy`) decide it exactly as for the web page. On top of that the host narrows what a view
-may name to its own extension: `/api/ext/<ext>/**`; the workflows the project's inventory lists for
-the extension (`extensions.cjs` `workflows`, matched exactly, so a longer installed id keeps its own
-`ext-<ext>-other-*` files) and the framework's
-`fyso-bots-plan` / `fyso-bots-apply`; `GET /api/panel-access`, `GET /api/omb/bots` and
-`GET /config/project.json`. Anything else exits with an error. The view never receives the
-cookie jar, the extension socket, a token or a decrypted secret.
-
-**The view enforces the same capabilities as the page.** It reads `access` when it opens and every
-30 s, hides what it may not see and shows a locked control with the reason for what it may not do
-(`action:<ext>:*`, `workflow:<dag>:run`, …); the gateway still refuses the request regardless.
-`page:extension:<ext>` is checked by the shell, which hides the entry without it.
-
-Mods are trusted code in Herdr, the same trust level as `connect.cjs` hooks; the host CLI is a
-narrowing and a convenience, not a sandbox for hostile code. Mod runtime limits to keep in mind:
-no `Array.prototype.at`, no `Intl`.
+Earlier releases let a page file declare `herdr: herdr/<page>`. The key is ignored now, like any
+other unknown page key: an installed extension that still declares it keeps working, and its
+`herdr/` folder is never read.
 
 ## 10. HTTPS provider (D62)
 
@@ -635,7 +567,8 @@ instance to its Biz organization (and, only for an older Biz, to a project). The
 
 ### Bearer authorization and native sign-in slots (D113)
 
-Decision: [ADR 0008](adr/0008-herdr-remote-environments-ssh.md). A managed-access extension may
+Decision: D113, in [ADR 0008](adr/0008-herdr-remote-environments-ssh.md) (superseded). The slots stay:
+a managed-access extension may
 ship two files; `framework/panel/access-api.json` version 3 marks gateways that have both, and an
 extension that uses them should require that version at install.
 
@@ -655,9 +588,9 @@ extension that uses them should require that version at install.
   blocks for its public native paths: `GET /.well-known/fyso-native-sign-in` (discovery), and the
   token and logout paths the discovery names. Discovery is a JSON document (`version`, `issuer`,
   `authorization_endpoint`, `client_id`, `scope`, `token_path`, `logout_path`, and optionally
-  `organization`, which a client adds to the authorization request) that a native client such as the
-  Herdr shell uses to sign the person in with PKCE and a loopback redirect. Without the file the
-  discovery path answers 404, which the client reads as "no native sign-in".
+  `organization`, which a client adds to the authorization request) that a native client uses to sign
+  the person in with PKCE and a loopback redirect. Without the file the discovery path answers 404,
+  which the client reads as "no native sign-in". The framework ships no such client since D129.
 
 ### Managed session slots (D117)
 
@@ -714,11 +647,6 @@ provider. Each row is a core action that would call it.
 | `framework:mcp_servers:catalog`, `framework:mcp_servers:any` | Adding project MCP servers (`project/mcp.json`) and panel-created connectors | Not gated by policy |
 | `framework:bots:create` | Bot Architect `create` | Existing managed-bot lock only |
 | `framework:machine:read`, `framework:machine:write`, `:ask` | File access by agents outside `project/` | Sandbox only |
-
-The Herdr shell (D112) reads these strings from the permission report and applies
-`framework:machine:read|write` (start, stop, restart, logs) and `framework:shell`
-(terminals, coding agents) in its UI, the click being the `:ask` confirmation. That is
-display policy for actions that never reach the gateway, not enforcement.
 
 Open decisions before any enforcement: whether the check is a synchronous call to the
 provider or a cached permission report, how a `:ask` confirmation reaches the person,

@@ -220,7 +220,7 @@ When `accounts.yaml` exists, `observability.json` gains (additive, still version
 windows, `monthUsd`, `cap`, `resetsAt`), `usage.byAccount`, and alerts that carry an
 `account` (`subscription` against the account's own cap, `accountApiBudget`,
 `accountsAllOverCap`). See [observability.md](observability.md#account-pool-additive-version-stays-2).
-The panel's Consumo screen and Herdr's Consumo page show a Cuentas / Accounts section in routing
+The panel's Consumo screen shows a Cuentas / Accounts section in routing
 order: priority, status, origin and kind pills, percent meters with the cap marked, the
 month's USD for `api` accounts and per-account turns and tokens. Engines with no pooled
 account keep the plain subscription block. `mise run accounts:status` prints the same in

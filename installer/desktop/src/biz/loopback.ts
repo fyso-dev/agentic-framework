@@ -1,7 +1,5 @@
 // The one-shot loopback redirect listener of a native sign-in (RFC 8252 §7.3). Shared: the
-// desktop app's Biz sign-in (oauth.ts) and panel hand-off (../main/panel-windows.ts) use it, and
-// the Herdr shell's session helper (installer/herdr/mods/fyso/session.mjs) runs this same file.
-// Keep it dependency-free: Node built-ins and type-only imports, nothing else.
+// desktop app's Biz sign-in (oauth.ts) and panel hand-off (../main/panel-windows.ts) use it.
 import { createServer } from "node:http";
 
 /** Why a loopback sign-in did not bring back a code. */

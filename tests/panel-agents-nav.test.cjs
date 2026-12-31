@@ -12,7 +12,7 @@ const access = () => import('../template/framework/panel/src/lib/access.ts');
 
 const bot = (id, name, live = {}) => ({id, name, color: 'blue', mascotBody: 'drop', ...live});
 
-test('states follow the OMB live fields, as in the Herdr shell', async () => {
+test('states follow the OMB live fields', async () => {
   const {agentState} = await agents();
   assert.equal(agentState(bot('a', 'A', {activity: 'waiting-on-you', busy: true})), 'blocked');
   assert.equal(agentState(bot('a', 'A', {busy: true})), 'working');
