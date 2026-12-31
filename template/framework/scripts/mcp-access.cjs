@@ -8,7 +8,7 @@ const http = require('node:http');
 const ID = /^[a-z][a-z0-9-]{1,30}$/;
 const SWITCH = 'project/mcp-relay.json';
 // Operate: see the project, talk to its agents, read Dagu and answer a waiting step.
-const OPERATE_TOOLS = ['fyso_context', 'fyso_project', 'fyso_status', 'fyso_bots_list', 'fyso_bot_run', 'dagu_read', 'dagu_execute'];
+const OPERATE_TOOLS = ['fyso_context', 'fyso_project', 'fyso_status', 'fyso_bots_list', 'fyso_bot_run', 'fyso_bot_wait', 'dagu_read', 'dagu_execute'];
 const OPERATE_METHODS = ['initialize', 'ping', 'tools/list', 'tools/call'];
 // Everything else dagu_execute takes (inline specs, run parameters, a queue) stays closed.
 const DECISION_ARGUMENTS = ['action', 'name', 'dagRunId', 'subDAGRunId', 'stepName', 'attemptId', 'inputs', 'reason'];

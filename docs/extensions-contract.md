@@ -97,7 +97,8 @@ clients are the extension's.
 - **Switch:** off until `project/mcp-relay.json` holds exactly
   `{"extension":"<ext>","level":"operate"}`. It names one extension. A missing or malformed
   file, another level or another extension means off. It is read on every request, so
-  deleting it applies to the next call. Distributions never carry it. It is written only
+  deleting it applies to the next call. Distributions never carry it and the project's
+  `.gitignore` excludes it (an already committed one needs `git rm --cached`). It is written only
   when the person turns remote access on, by the extension or by the panel's `#/mcp` page,
   which also turns it off and lists the recent relayed calls
   ([panel contract](panel-contract.md#fyso-agent-connect--assistant-mcp-registration)).
@@ -109,8 +110,13 @@ clients are the extension's.
   operation. It never receives tool arguments. Every installed `mcp-authorize` policy must
   also agree.
 - **Operate only**, enforced by the core also when HTTPS is on: `fyso_context`,
-  `fyso_project`, `fyso_status`, `fyso_bots_list`, `fyso_bot_run`, `dagu_read`, and
-  `dagu_execute` with `action` `approve` or `reject`. No inline specs, starts or changes.
+  `fyso_project`, `fyso_status`, `fyso_bots_list`, `fyso_bot_run`, `fyso_bot_wait`,
+  `dagu_read`, and `dagu_execute` with `action` `approve` or `reject`. No inline specs, starts
+  or changes.
+- **Bounded waits:** the core limits `fyso_bot_run` and `fyso_bot_wait` to 25 seconds on
+  relayed calls, whatever `wait_seconds` asks. A longer job answers `running: true` with
+  `task` and `since`, and `fyso_bot_wait` collects it. A policy that grants tools by name must
+  also grant `fyso_bot_wait`.
 - **Refusals:** off answers 403 with the reason; a wrong credential, or an extension that
   does not answer, 401.
 - **Audit:** each relayed tool call that passed the credential check adds one line to

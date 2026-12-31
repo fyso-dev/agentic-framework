@@ -33,6 +33,7 @@ On startup and live extension changes, `project-mcp.cjs` checks the local OpenMa
 | `fyso_bots_list`, `fyso_bot_read` | native bots, one profile + revision | `fyso-bot-architect` `OP=list\|read` |
 | `fyso_feedback` | record a problem for review as a new project wiki page | Dagu's native `dagu_change` wiki operation |
 | `fyso_bot_run` | send a message to a bot and wait for its reply; optionally continue a task | native `openmausbot run` on the explicit project port |
+| `fyso_bot_wait` | wait again for a run reported as `running`, without sending a message (`wait_seconds`, 25 by default) | native `openmausbot wait` on the explicit project port |
 | `fyso_bot_plan` | preview create/update/delete of one bot → `planId` | `fyso-bot-architect` `OP=plan` |
 | `fyso_bot_apply` | apply a plan by `planId` (snapshot, apply, commit) | `fyso-bot-architect` `OP=apply` |
 | `fyso_bot_import` | version a native-only bot | `fyso-bot-architect` `OP=import` |
@@ -238,7 +239,7 @@ codex mcp add fyso-<slug> --url https://panel.<web_domain>/mcp --bearer-token-en
 | Credential | `FYSO_MCP_TOKEN` (random, 32 bytes) in `secrets.enc.yaml`; compared in constant time by the endpoint; printed only by the terminal task (`raw = true`, because mise redacts secrets in task output) |
 | Refused | no or wrong token (401), any request with `Origin` (403), methods other than POST (405), bodies over 1 MB (413) |
 | Off (404 with the reason) | public scheme is not `https`, or the token is missing |
-| Tools | platform tools, `fyso_bot_run`, and Dagu's forwarded tools (D74) |
+| Tools | platform tools, `fyso_bot_run`, `fyso_bot_wait`, and Dagu's forwarded tools (D74) |
 
 One token per project: whoever holds it can manage the project, invoke its agents and run
 commands on the host through Dagu. Treat it as a password with that authority. A bot run
@@ -288,6 +289,13 @@ to. The panel's `#/mcp` page turns the switch on and off and shows those recent 
 relay extension is installed. `mise run doctor` says whether the relay is off, enabled or refused (not on Windows,
 where the relay is always off). No extension ships the relay yet.
 [Contract](extensions-contract.md#mcp-relay-d130).
+
+Long runs do not hold a relayed request open. `fyso_bot_run` and `fyso_bot_wait` wait at most
+25 seconds there, then answer `running: true` with `task` and `since`; the client calls
+`fyso_bot_wait` until the result arrives. Direct callers opt in with `wait_seconds`.
+
+New projects ignore `project/mcp-relay.json` in Git. A project that already committed it
+untracks it with `git rm --cached project/mcp-relay.json`.
 
 ### OAuth sign-in (D90)
 

@@ -13,6 +13,16 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
   the relay yet.
 - **MCP relay switch in the panel (D130).** When a relay extension is installed, `#/mcp` allows or
   turns off the relay on this machine and lists the recent relayed calls.
+- **Long agent runs over MCP (D130).** `fyso_bot_run` accepts `wait_seconds`, and relayed calls
+  wait at most 25 seconds. A job that is still going returns `running: true` with `task` and
+  `since`, and the new `fyso_bot_wait` collects its result without sending the message again.
+
+### Changed
+
+- A `fyso_bot_run` that outlives its wait (30 minutes by default) now returns that `running`
+  result instead of an error.
+- Projects ignore `project/mcp-relay.json` in Git, so a clone never starts with the relay
+  allowed. If it is already committed, run `git rm --cached project/mcp-relay.json`.
 
 ### Removed
 
