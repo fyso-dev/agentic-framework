@@ -1,6 +1,6 @@
 # ADR 0007: The Herdr shell talks only through the gateway, with a per-person session
 
-Status: accepted (2026-12-07, D112). Amends D110 and D111. Step 2 amended by D117: an environment has one authority, so a managed environment uses only the Biz session and never the web login with the project password ([web authentication](../web-auth.md#one-authority-per-environment-d117)).
+Status: **superseded** (2026-12-31, D129): the product owner no longer maintains the Herdr integration, so it was removed from the framework. Previously accepted (2026-12-07, D112). Amends D110 and D111. Step 2 amended by D117: an environment has one authority, so a managed environment uses only the Biz session and never the web login with the project password ([web authentication](../web-auth.md#one-authority-per-environment-d117)).
 
 ## Context
 
@@ -46,7 +46,7 @@ silently and stopped the poll loop during this work).
 7. **Extension views in Herdr (slot C).** An extension may ship an optional native Herdr
    view for a page at `extensions/<ext>/herdr/<page>/` (a standard Herdr mod folder). Contract
    only in this decision; the installer step and the host are a later phase
-   ([extensions contract §9](../extensions-contract.md#herdr-view-slot-c-d112)).
+   ([extensions contract §9](https://github.com/fyso-dev/agentic-framework/blob/32fab08475b4f3da3df1f43d3e9d8b8a5b2d45c8/docs/extensions-contract.md#herdr-view-slot-c-d112)).
 
 ## Consequences
 

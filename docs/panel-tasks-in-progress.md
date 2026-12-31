@@ -1,13 +1,19 @@
 # Panel app: tasks in progress
 
+> **Herdr was removed on 2026-12-31 (D129).** This design was written against it: every mention of
+> Herdr below describes what existed then. `task-history.js` and its test are no longer in the tree;
+> recover them from
+> [the last commit that had them](https://github.com/fyso-dev/agentic-framework/blob/32fab08475b4f3da3df1f43d3e9d8b8a5b2d45c8/installer/herdr/mods/fyso/task-history.js)
+> ([test](https://github.com/fyso-dev/agentic-framework/blob/32fab08475b4f3da3df1f43d3e9d8b8a5b2d45c8/tests/herdr-task-history.test.cjs)) before implementing. The Herdr Expert
+> review, the parity check against Herdr and open question 2 need a new decision.
+
 Status: **design gate, awaiting reviews.** This is the first step of the task: a written design
 that Herdr Expert (data, correlation, reuse) and Design Advisor (UX) must review, with a recorded
 verdict, **before** any implementation commit. No implementation code may land in the same
 commit as this document before both verdicts.
 
 The shared code this design reuses, `installer/herdr/mods/fyso/task-history.js` and
-`tests/herdr-task-history.test.cjs`, is already present on current `main` from #198 and remains
-available in this integration. The earlier note about waiting for the `main` → `canary` sync was
+`tests/herdr-task-history.test.cjs`, was present on `main` from #198 until D129. The earlier note about waiting for the `main` → `canary` sync was
 specific to a stale canary snapshot. The design gate still applies: implementation waits for both
 review verdicts above.
 
@@ -68,7 +74,7 @@ fields `color`, `mascotBody` and `mascotFaceColor`. No conversation messages are
 Read-only, through the local `gh` CLI using its own account, configured by
 `data/fyso/github-project.json` (an explicit `github.com` project/view URL) in the Herdr profile.
 It runs on the **Herdr host only** (`github-project.mjs`). See
-[herdr-github-project.md](herdr-github-project.md). The panel has no equivalent: the server has no
+[herdr-github-project.md](https://github.com/fyso-dev/agentic-framework/blob/32fab08475b4f3da3df1f43d3e9d8b8a5b2d45c8/docs/herdr-github-project.md). The panel has no equivalent: the server has no
 `gh` credential and must not get one for this task.
 
 ## Correlation rules (exact)

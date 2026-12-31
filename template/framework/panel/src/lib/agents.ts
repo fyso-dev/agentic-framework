@@ -17,7 +17,7 @@ export type LiveBot = RuntimeBot & {
 /** How many agents the expanded menu lists before "Ver todos" (#/bots). */
 export const NAV_AGENT_LIMIT = 8;
 
-/** The same states the Herdr shell derives from the same fields (installer/herdr/mods/fyso/lib.js). */
+/** An agent's state from OpenMausBot's live fields. */
 export function agentState(bot: LiveBot): AgentState {
   if (bot.activity === "waiting-on-you") return "blocked";
   if (bot.busy === true) return "working";

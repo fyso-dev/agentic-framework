@@ -1,6 +1,6 @@
 # ADR 0008: Remote environments in the Herdr shell, over SSH, with a credential obtained locally
 
-Status: accepted for a testable beta (2026-12-07, D113); decisions 4 and 6 refined the same day (see them). Extends D110 and D112. Needs a change in fyso-ext-biz (upstream).
+Status: **superseded** (2026-12-31, D129): the product owner no longer maintains the Herdr integration, so it was removed from the framework. Previously accepted for a testable beta (2026-12-07, D113); decisions 4 and 6 refined the same day (see them). Extends D110 and D112. Needs a change in fyso-ext-biz (upstream).
 
 ## Context
 

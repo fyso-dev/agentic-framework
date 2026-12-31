@@ -55,7 +55,7 @@ export type ExtensionPageBadge = { dagu_runs: { status: "waiting"; labels: strin
 export type ExtensionPageCounter = { url: string; field: string; attention?: true };
 /** Listed only while GET `url` (the extension's own API) answers `{[field]: true}` (D95). */
 export type ExtensionPageVisibility = { url: string; field: string };
-export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; counter?:ExtensionPageCounter; topbar?:true; beside?:'agent'; visible?:ExtensionPageVisibility; herdr?:string};
+export type ExtensionPageRegistration = {id:string; name:string; name_i18n?:Record<string,string>; url:string; icon?:string; badge?:ExtensionPageBadge; counter?:ExtensionPageCounter; topbar?:true; beside?:'agent'; visible?:ExtensionPageVisibility};
 
 export type Extension = {
   id: string;

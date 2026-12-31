@@ -3,6 +3,9 @@
 Status: proposed (2026-12-10, D118). The agents menu is accepted and shipped; T1–T4 are open.
 No terminal code exists until they are decided.
 
+Note (2026-12-31, D129): the Herdr integration was removed. Option (b) of T1 is now the desktop app
+alone, and the Herdr references below describe what existed then.
+
 ## Context
 
 Issue #204 asks for two things in the panel:

@@ -1,5 +1,4 @@
-// Account pool view for the Observability screen: pure helpers, same rules as the Herdr Consumo screen
-// (installer/herdr/mods/fyso/pages/usage-data.js). Unknown stays null, never 0.
+// Account pool view for the Observability screen: pure helpers. Unknown stays null, never 0.
 import type { PoolAccount, SubscriptionWindow, Usage } from "../api/observability";
 
 export type Level = "ok" | "warn" | "down" | "over" | "unknown";
