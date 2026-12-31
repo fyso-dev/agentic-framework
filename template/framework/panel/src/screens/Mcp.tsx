@@ -13,6 +13,7 @@ import { DAGS } from "../api/types";
 import { ActionError } from "../components/Action";
 import { IconChat, IconCheck, IconCode, IconInfo, IconPlay, IconPlug, IconSparkle, IconTerminal, Spinner } from "../components/Icons";
 import { CopyLine } from "../components/ui";
+import { useTimeFormat } from "../lib/time";
 import { useDaguAction, type Action } from "../lib/useDaguAction";
 import { useStore } from "../store";
 
@@ -220,6 +221,82 @@ function RemoteConnect() {
   );
 }
 
+type RelayCall = { time: string; extension: string; credential: string; tool: string; outcome: "ok" | "error" | "refused" };
+type Relay = {
+  mode: string; supported: boolean; state: "off" | "enabled" | "misconfigured";
+  reason?: string; extension?: string; available: string[]; calls: RelayCall[];
+};
+
+/** The machine's MCP relay switch (D130). The panel cannot see the extension's link, so it never says "online". */
+function RelayAccess() {
+  const { t } = useTranslation();
+  const { backend } = useStore();
+  const time = useTimeFormat();
+  const action = useDaguAction<Relay>(backend, DAGS.agentConnect, "result");
+  const [relay, setRelay] = useState<Relay | null>(null);
+  const run = async (params: Record<string, string>) => {
+    const result = await action.start(params);
+    if (result) setRelay(result);
+  };
+  useEffect(() => { void run({ MODE: "relay-status" }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const busy = action.phase === "running";
+  // Shown only where a relay extension is installed or a switch file was left behind.
+  if (relay && !relay.available.length && relay.state === "off") return null;
+  if (!relay) {
+    return action.phase === "failed" ? (
+      <div role="alert" className="banner banner-down">
+        <p className="grow"><strong style={{ color: "var(--fy-down)" }}>{t("mcp.relay.error")}</strong> {action.error}</p>
+        <button type="button" className="btn btn-sm btn-soft" onClick={() => void run({ MODE: "relay-status" })}>{t("common.retry")}</button>
+      </div>
+    ) : null;
+  }
+  const state = !relay.supported && relay.state === "enabled" ? "off" : relay.state;
+  return (
+    <section className="as-remote" aria-labelledby="as-relay-t">
+      <div className="grow as-remote-run">
+        <div className="as-run">
+          <h2 id="as-relay-t">{t("mcp.relay.title")}</h2>
+          <span className={`ap-tag${state === "enabled" ? " ok" : state === "misconfigured" ? " down" : ""}`}>{t(`mcp.relay.state.${state}`)}</span>
+        </div>
+        <p className="mute">{t("mcp.relay.body")}</p>
+        {relay.reason && <p className="action-error">{relay.reason}</p>}
+        {!relay.supported ? <p className="as-hint"><IconInfo size={14} />{t("mcp.relay.unsupported")}</p>
+          : state !== "enabled" && relay.available.length > 0 && <p className="as-hint"><IconInfo size={14} />{t("mcp.relay.warning")}</p>}
+        <div className="as-run">
+          {relay.supported && state !== "enabled" && relay.available.map((id) => (
+            <button key={id} type="button" className="btn btn-pri ap-btn" disabled={busy} onClick={() => void run({ MODE: "relay-on", TARGET: id })}>
+              <IconPlug size={16} />{t("mcp.relay.allow", { extension: id })}
+            </button>
+          ))}
+          {relay.state !== "off" && (
+            <button type="button" className="btn btn-soft ap-btn" disabled={busy} onClick={() => void run({ MODE: "relay-off" })}>
+              <IconUnplug />{t("mcp.relay.turnOff")}
+            </button>
+          )}
+          <button type="button" className="btn btn-sm btn-soft" disabled={busy} onClick={() => void run({ MODE: "relay-status" })}>{t("mcp.relay.refresh")}</button>
+          {busy && <span className="ap-tag acc" role="status"><Spinner />{t("mcp.remoteRunning")}</span>}
+        </div>
+        <ActionError action={action as Action<unknown>} />
+        <h3>{t("mcp.relay.calls")}</h3>
+        {relay.calls.length ? (
+          <ul className="as-calls">
+            {relay.calls.map((call, at) => (
+              <li key={at}>
+                <span className="mono">{call.tool}</span>
+                <span className={`ap-tag${call.outcome === "ok" ? " ok" : " down"}`}>{t(`mcp.relay.outcome.${call.outcome}`)}</span>
+                <span className="sub">{call.extension} · {call.credential}</span>
+                <span className="grow" />
+                <time className="sub" dateTime={call.time} title={time.exact(call.time)}>{time.relative(call.time)}</time>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mute">{t("mcp.relay.noCalls")}</p>}
+      </div>
+    </section>
+  );
+}
+
 export function Mcp() {
   const { t } = useTranslation();
   const { project, mock } = useStore();
@@ -250,6 +327,8 @@ export function Mcp() {
           )}
         </section>
       )}
+
+      <RelayAccess />
 
       <section className="as-try" aria-labelledby="as-try-t">
         <span aria-hidden="true" className="as-logo"><IconCheck size={22} /></span>

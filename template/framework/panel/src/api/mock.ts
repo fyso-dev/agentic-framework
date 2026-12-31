@@ -330,6 +330,7 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
   const installed = new Set(scenario === "empty" ? [] : ["sample"]);
   const skills = new Map<string, ThirdPartySkill>(scenario === "empty" ? [] : [["brand-guidelines", mockSkill("brand-guidelines", "ready")]]);
   const agentsOn = new Set(scenario === "empty" ? [] : ["claude-desktop"]);
+  let relayOn: string | null = null;
   const versions = new Map(scenario === "empty" ? [] : [["sample", "v1.2.0"]]);
 
   const check = (): SetupCheck => {
@@ -392,6 +393,15 @@ export function createMockBackend(scenario: Scenario): Backend & { initialDraft:
     if (mode === "remote") {
       add({ dag, id, createdAt, duration: 1200, outcome: "succeeded", outputs: () => ({ result: JSON.stringify({
         mode, server: `fyso-${PROJECT.slug}`, url: `${location.origin}/mcp`, created: false }) }) });
+      return;
+    }
+    if (mode.startsWith("relay-")) {
+      if (mode === "relay-on") relayOn = target;
+      if (mode === "relay-off") relayOn = null;
+      add({ dag, id, createdAt, duration: 900, outcome: "succeeded", outputs: () => ({ result: JSON.stringify({
+        mode, supported: true, state: relayOn ? "enabled" : "off", ...(relayOn && { extension: relayOn }), available: ["biz"],
+        calls: [{ time: new Date(createdAt - 120_000).toISOString(), extension: "biz", credential: "0123456789ab", tool: "fyso_status", outcome: "ok" }],
+      }) }) });
       return;
     }
     const failed = scenario === "failed" && mode === "connect";

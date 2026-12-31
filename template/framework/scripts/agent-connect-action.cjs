@@ -2,13 +2,30 @@
 // MODE status reports every agent (TARGET is ignored); open starts a new conversation
 // in a desktop app (Codex, Claude Desktop) on the Dagu host. MODE remote makes sure
 // the remote MCP has its token (D63) and reports the address, never the token.
+// MODE relay-status, relay-on (TARGET is the extension) and relay-off read and write the
+// machine's MCP relay switch (D130).
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
+const relay = require('./mcp-access.cjs');
 const TARGETS = ['claude-desktop', 'codex', 'claude-code'];
 const OPENABLE = ['claude-desktop', 'codex'];
-function main(env = process.env) {
+const RELAY = ['relay-status', 'relay-on', 'relay-off'];
+function relayAction(mode, env, platform) {
+  const root = path.resolve(__dirname, '../..');
+  // The extension sockets do not exist on Windows, so the relay stays off there.
+  const supported = platform !== 'win32';
+  if (mode === 'relay-on') {
+    if (!supported) throw Error('The MCP relay is not available on Windows');
+    relay.enableRelay(root, env.TARGET || '');
+  }
+  if (mode === 'relay-off') relay.disableRelay(root);
+  return { mode, supported, ...relay.relaySwitch(root), available: relay.relayExtensions(root),
+    calls: relay.relayCalls(relay.auditFile(root, env)) };
+}
+function main(env = process.env, platform = process.platform) {
   const target = env.TARGET;
   const mode = env.MODE || 'connect';
+  if (RELAY.includes(mode)) return console.log(JSON.stringify(relayAction(mode, env, platform)));
   if (!['connect', 'disconnect', 'open', 'status', 'remote'].includes(mode)) throw Error('Invalid connection mode');
   if (mode === 'remote') {
     const ensured = spawnSync(path.join(__dirname, 'agent-remote.sh'), ['--ensure'], { env, encoding: 'utf8' });

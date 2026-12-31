@@ -97,8 +97,10 @@ clients are the extension's.
 - **Switch:** off until `project/mcp-relay.json` holds exactly
   `{"extension":"<ext>","level":"operate"}`. It names one extension. A missing or malformed
   file, another level or another extension means off. It is read on every request, so
-  deleting it applies to the next call. Distributions never carry it. The extension writes
-  it only when the person turns remote access on.
+  deleting it applies to the next call. Distributions never carry it. It is written only
+  when the person turns remote access on, by the extension or by the panel's `#/mcp` page,
+  which also turns it off and lists the recent relayed calls
+  ([panel contract](panel-contract.md#fyso-agent-connect--assistant-mcp-registration)).
 - **Call:** `POST /mcp` on the MCP socket (`/tmp/fyso-mcp-<port>.sock`) with
   `Authorization: Bearer fyso-ext-<ext>.<secret>`, where `<secret>` is 43 base64url
   characters the extension issues. Without HTTPS the endpoint accepts only this credential.

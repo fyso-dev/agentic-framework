@@ -11,6 +11,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
   an instance without HTTPS. It is off until `project/mcp-relay.json` turns it on, limited to the
   Operate tools, and logged on the machine. `mise run doctor` reports its state. No extension ships
   the relay yet.
+- **MCP relay switch in the panel (D130).** When a relay extension is installed, `#/mcp` allows or
+  turns off the relay on this machine and lists the recent relayed calls.
 
 ### Removed
 
