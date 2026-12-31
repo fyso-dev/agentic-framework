@@ -62,6 +62,121 @@ test('a private extension policy filters discovery and blocks direct remote tool
   assert.equal((await execute('fyso_context')).body.error.code,-32001);
 });
 
+test('an enabled relay reaches the Operate tools without HTTPS, and nothing else',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-mcp-relay-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const source=path.join(root,'framework/scripts');
+  fs.cpSync(scripts,source,{recursive:true});
+  fs.copyFileSync(path.resolve(scripts,'../agent-context.md'),path.join(root,'framework/agent-context.md'));
+  for(const id of ['relayfixture','otherrelay'])fs.mkdirSync(path.join(root,'extensions',id),{recursive:true});
+  for(const id of ['relayfixture','otherrelay'])fs.writeFileSync(path.join(root,'extensions',id,'mcp-relay'),'');
+  fs.mkdirSync(path.join(root,'project'));
+  const file=path.join(root,'project/mcp-relay.json');
+  const enable=value=>fs.writeFileSync(file,typeof value==='string'?value:JSON.stringify(value));
+  const on={extension:'relayfixture',level:'operate'};
+  const port='48838';
+  const socketPath=`/tmp/fyso-ext-relayfixture-${port}.sock`;
+  const secret='r'.repeat(43);
+  const digest=require('node:crypto').createHash('sha256').update(secret).digest('hex');
+  const seen=[];
+  const issuer=http.createServer(async(req,res)=>{
+    const chunks=[];
+    for await (const chunk of req) chunks.push(chunk);
+    const operation=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    seen.push(operation);
+    res.writeHead(operation.principal.digest===digest?204:403).end();
+  });
+  fs.rmSync(socketPath,{force:true});
+  await new Promise((resolve,reject)=>issuer.once('error',reject).listen(socketPath,resolve));
+  t.after(()=>{if(issuer.listening)issuer.close();});
+  const dagu=http.createServer((req,res)=>{let body='';req.on('data',c=>body+=c);req.on('end',()=>{
+    const m=JSON.parse(body); res.setHeader('Content-Type','application/json');
+    if(m.method==='initialize')res.setHeader('Mcp-Session-Id','test');
+    if(m.id===undefined){res.statusCode=202;return res.end();}
+    const result=m.method==='initialize'?{}:m.method==='tools/list'?{tools:['dagu_read','dagu_execute','dagu_change'].map(name=>({name,inputSchema:{type:'object'}}))}:{content:[{type:'text',text:JSON.stringify(m.params)}]};
+    res.end(JSON.stringify({jsonrpc:'2.0',id:m.id,result}));
+  });});
+  await new Promise(resolve=>dagu.listen(0,'127.0.0.1',resolve));t.after(()=>dagu.close());
+  const data=path.join(root,'.data');
+  const server=await start(t,{FYSO_MCP_TOKEN:TOKEN,FYSO_HTTP_PORT:port,FYSO_DATA:data,FYSO_DAGU_PORT:String(dagu.address().port),DAGU_MCP_AUTH:'Basic fixture'},source);
+  const relay={Authorization:`Bearer fyso-ext-relayfixture.${secret}`};
+  const call=(name,args,id=7)=>server.call('POST','/mcp',relay,{jsonrpc:'2.0',...(id!==null&&{id}),method:'tools/call',params:{name,arguments:args}});
+
+  // Off by default, and off for anything but the exact switch.
+  for(const value of [null,'{broken',{extension:'relayfixture',level:'manage'},{...on,extra:true},{extension:'otherrelay',level:'operate'},{extension:'missing',level:'operate'}]) {
+    if(value===null)fs.rmSync(file,{force:true});else enable(value);
+    const refused=await server.call('POST','/mcp',relay,init);
+    assert.equal(refused.status,403,JSON.stringify(value));assert.match(refused.body.error,/relay is off/);
+  }
+  assert.equal(seen.length,0);
+
+  enable(on);
+  assert.equal((await server.call('POST','/mcp',relay,init)).status,200);
+  assert.equal((await server.call('POST','/mcp',{Authorization:`Bearer fyso-ext-relayfixture.${'x'.repeat(43)}`},init)).status,401);
+  const project=await server.call('POST','/mcp',server.auth,init);
+  assert.equal(project.status,404);assert.match(project.body.error,/no HTTPS provider/);
+  const list=await server.call('POST','/mcp',relay,{jsonrpc:'2.0',id:2,method:'tools/list'});
+  assert.deepEqual(list.body.result.tools.map(({name})=>name).sort(),['dagu_execute','dagu_read','fyso_bot_run','fyso_bots_list','fyso_context','fyso_project','fyso_status']);
+  assert.ok((await call('fyso_context',{})).body.result.structuredContent.guide);
+  assert.ok((await call('dagu_read',{target:'dags'})).body.result);
+  for(const action of ['approve','reject'])
+    assert.ok((await call('dagu_execute',{action,name:'orders',dagRunId:'r',stepName:'s'})).body.result,action);
+  for(const [name,args] of [['dagu_change',{mode:'apply'}],['fyso_ext_install',{id:'x'}],['fyso_file_read',{path:'AGENTS.md'}],
+    ['dagu_execute',{action:'start',name:'orders'}],['dagu_execute',{action:'approve',name:'orders',spec:'steps: []'}],
+    ['dagu_execute',{action:'approve'}],['dagu_execute',undefined]])
+    assert.equal((await call(name,args)).body.error.code,-32001,name);
+  const batch=await server.call('POST','/mcp',relay,[{jsonrpc:'2.0',id:1,method:'ping'},{jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'dagu_change',arguments:{}}}]);
+  assert.deepEqual(batch.body[0].result,{});assert.equal(batch.body[1].error.code,-32001);
+  assert.equal((await call('fyso_context',{},null)).status,202);   // unanswered calls never run
+
+  const log=fs.readFileSync(path.join(data,'logs/mcp-relay.jsonl'),'utf8');
+  const entries=log.trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(Object.keys(entries[0]),['time','extension','credential','tool','outcome']);
+  assert.equal(entries[0].credential,digest.slice(0,12));
+  assert.ok(entries.some(e=>e.tool==='fyso_context'&&e.outcome==='ok'));
+  assert.ok(entries.some(e=>e.tool==='dagu_change'&&e.outcome==='refused'));
+  for(const hidden of [secret,digest,'orders','steps: []'])assert.ok(!log.includes(hidden),hidden);
+  assert.ok(!JSON.stringify(seen).includes('steps: []'),'arguments are not sent to the extension');
+
+  // The project policy still has to agree.
+  const policyDir=path.join(root,'extensions/strict');
+  fs.mkdirSync(policyDir);fs.writeFileSync(path.join(policyDir,'mcp-authorize'),'');
+  assert.equal((await call('fyso_context',{})).body.error.code,-32001);
+  fs.rmSync(policyDir,{recursive:true});
+
+  fs.rmSync(file);   // no restart
+  const off=await call('fyso_context',{});
+  assert.equal(off.status,403);assert.match(off.body.error,/relay is off/);
+  enable(on);
+  await new Promise(resolve=>issuer.close(resolve));
+  assert.equal((await call('fyso_context',{})).status,401);
+});
+
+test('a relay credential stays limited to Operate when HTTPS is on',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-mcp-relay-https-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const source=path.join(root,'framework/scripts');
+  fs.cpSync(scripts,source,{recursive:true});
+  fs.copyFileSync(path.resolve(scripts,'../agent-context.md'),path.join(root,'framework/agent-context.md'));
+  const extension=path.join(root,'extensions/relaytls');
+  fs.mkdirSync(extension,{recursive:true});
+  for(const marker of ['mcp-relay','mcp-authorize'])fs.writeFileSync(path.join(extension,marker),'');
+  fs.mkdirSync(path.join(root,'project'));
+  const port='48839';
+  const socketPath=`/tmp/fyso-ext-relaytls-${port}.sock`;
+  const issuer=http.createServer((req,res)=>{req.resume();req.on('end',()=>res.writeHead(204).end());});
+  fs.rmSync(socketPath,{force:true});
+  await new Promise((resolve,reject)=>issuer.once('error',reject).listen(socketPath,resolve));
+  t.after(()=>issuer.close());
+  const server=await start(t,{FYSO_WEB_SCHEME:'https',FYSO_MCP_TOKEN:TOKEN,FYSO_HTTP_PORT:port,FYSO_DATA:path.join(root,'.data')},source);
+  const relay={Authorization:`Bearer fyso-ext-relaytls.${'r'.repeat(43)}`};
+  const install={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'fyso_ext_install',arguments:{id:'x'}}};
+  assert.equal((await server.call('POST','/mcp',relay,init)).status,403);   // marker alone, switch off
+  fs.writeFileSync(path.join(root,'project/mcp-relay.json'),JSON.stringify({extension:'relaytls',level:'operate'}));
+  assert.equal((await server.call('POST','/mcp',relay,install)).body.error.code,-32001);
+  assert.equal((await server.call('POST','/mcp',server.auth,init)).status,200);
+});
+
 test('the project token grants remote Dagu tools and an OpenMausBot conversation',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-remote-fixture-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

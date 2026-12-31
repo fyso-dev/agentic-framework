@@ -10,6 +10,7 @@
 // With `--http <unix socket>` it serves the same tools over MCP Streamable HTTP for remote
 // clients (D63): stateless JSON answers behind the gateway's /mcp route, a bearer token,
 // only when the project has an HTTPS provider. The project token grants Dagu access too.
+// An enabled extension relay (D130) needs no provider and is limited to the Operate tools.
 // Started by the project's .mcp.json: `mise exec -- node framework/scripts/fyso-mcp.cjs --no-dagu`.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -418,7 +419,20 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
   const oauth = require('./mcp-oauth.cjs');
   const token = env.FYSO_MCP_TOKEN || '';
   const withOAuth = oauth.enabled(env);
-  const access = require('./mcp-access.cjs').remoteAccess(ROOT, env);
+  const {remoteAccess, operateArguments} = require('./mcp-access.cjs');
+  const access = remoteAccess(ROOT, env, {relaySupported: !loopback});
+  // The relay's local hop needs no public address, so it does not depend on `off`.
+  const relayOff = 'The MCP relay is off on this project\'s machine.';
+  const auditFile = path.join(env.FYSO_DATA || path.join(ROOT, '.data'), 'logs/mcp-relay.jsonl');
+  // What was called and how it ended: never arguments, results or the credential.
+  const audit = (actor, tool, outcome) => {
+    const entry = {time: new Date().toISOString(), extension: actor.extension, credential: actor.digest.slice(0, 12),
+      tool: typeof tool === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(tool) ? tool : 'invalid', outcome};
+    try {
+      fs.mkdirSync(path.dirname(auditFile), {recursive: true});
+      fs.appendFileSync(auditFile, `${JSON.stringify(entry)}\n`, {mode: 0o600});
+    } catch (e) { console.error(`MCP relay audit not written: ${e.code || 'error'}`); }
+  };
   const off = env.FYSO_WEB_SCHEME !== 'https' ? 'Remote MCP is off: this project has no HTTPS provider extension.'
     : token.length < 32 && !withOAuth && !access.enabled() ? 'Remote MCP is off: run "mise run agent:remote" on the project\'s machine to create its token.' : null;
   const expected = token.length < 32 ? null : Buffer.from(`Bearer ${token}`);
@@ -427,26 +441,36 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
     return !!expected && given.length === expected.length && crypto.timingSafeEqual(given, expected);
   };
   const checkOAuth = withOAuth ? oauth.verifier(env, fetchImpl) : async () => null;
-  const principal = async header => {
+  const DELEGATED = /^Bearer fyso-ext-([a-z][a-z0-9-]{1,30})\.([A-Za-z0-9_-]{43})$/;
+  const principal = async (header, relayed) => {
     if (projectToken(header)) return {kind: 'project'};
-    const delegated = /^Bearer fyso-ext-([a-z][a-z0-9-]{1,30})\.([A-Za-z0-9_-]{43})$/.exec(String(header || ''));
+    const delegated = DELEGATED.exec(String(header || ''));
     if (delegated) {
       const [, extension, secret] = delegated;
       const digest = crypto.createHash('sha256').update(secret).digest('hex');
-      return await access.authenticate(extension, digest) ? {kind: 'delegated', extension, digest} : null;
+      return await access.authenticate(extension, digest, {relayed}) ? {kind: 'delegated', extension, digest} : null;
     }
     const user = await checkOAuth(header);
     return user ? {kind: 'user', user} : null;
   };
-  async function answerRemote(msg, actor) {
-    const check = operation => access.authorize({principal: actor, ...operation});
+  async function answerRemote(msg, actor, relayed) {
+    const check = operation => access.authorize({principal: actor, ...operation}, {relayed});
+    const called = relayed && msg?.method === 'tools/call';
+    const refuse = message => {
+      if (called) audit(actor, msg.params?.name, 'refused');
+      return msg?.id === undefined ? undefined : {jsonrpc: '2.0', id: msg.id, error: {code: -32001, message}};
+    };
     try {
       const {method, params} = msg ?? {};
-      if (!await check({method, tool: method === 'tools/call' ? params?.name : undefined})) {
-        return msg?.id === undefined ? undefined :
-          {jsonrpc: '2.0', id: msg.id, error: {code: -32001, message: 'Access denied by project policy.'}};
+      // A relayed call without an id gets no answer, so it must not run unseen either.
+      if (called && msg.id === undefined) return refuse();
+      if (relayed && !access.relayAllowed(actor.extension)) return refuse(relayOff);
+      if (!await check({method, tool: method === 'tools/call' ? params?.name : undefined}) ||
+          (called && !operateArguments(params?.name, params?.arguments))) {
+        return refuse(relayed ? 'Access denied: the MCP relay allows only the Operate level, and the project policy must agree.' : 'Access denied by project policy.');
       }
       const reply = await answer(msg);
+      if (called) audit(actor, params?.name, reply?.error || reply?.result?.isError ? 'error' : 'ok');
       if (method === 'tools/list' && Array.isArray(reply?.result?.tools)) {
         const entries = reply.result.tools;
         const visible = await Promise.all(entries.map(({name}) => check({method: 'tools/call', tool: name})));
@@ -454,8 +478,7 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
       }
       return reply;
     } catch {
-      return msg?.id === undefined ? undefined :
-        {jsonrpc: '2.0', id: msg.id, error: {code: -32001, message: 'Project policy unavailable.'}};
+      return refuse('Project policy unavailable.');
     }
   }
   const challenge = withOAuth ? oauth.challenge(env) : 'Bearer';
@@ -506,9 +529,12 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
       return reply(status, body);
     }
     if (url !== '/mcp') return reply(404, {error: 'not found'});
-    if (off) return reply(404, {error: off});
+    const extension = DELEGATED.exec(String(req.headers.authorization || ''))?.[1];
+    const relayed = !!extension && access.isRelay(extension);
+    if (off && !relayed) return reply(404, {error: off});
     if (req.headers.origin) return reply(403, {error: 'This endpoint is for MCP clients, not browsers.'});
-    const actor = await principal(req.headers.authorization).catch(() => null);
+    if (relayed && !access.relayAllowed(extension)) return reply(403, {error: relayOff});
+    const actor = await principal(req.headers.authorization, relayed).catch(() => null);
     if (!actor) return reply(401, {error: 'Missing or wrong bearer token.'}, {'WWW-Authenticate': challenge});
     if (req.method !== 'POST') return reply(405, {error: 'Use POST.'}, {Allow: 'POST'});
     let size = 0;
@@ -524,7 +550,7 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply(400, {jsonrpc: '2.0', id: null, error: {code: -32700, message: 'parse error'}}); }
       const batch = Array.isArray(body);
-      const replies = (await Promise.all((batch ? body : [body]).map(msg => answerRemote(msg, actor)))).filter(Boolean);
+      const replies = (await Promise.all((batch ? body : [body]).map(msg => answerRemote(msg, actor, relayed)))).filter(Boolean);
       if (!replies.length) return reply(202);
       reply(200, batch ? replies : replies[0]);
     });

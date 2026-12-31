@@ -104,7 +104,8 @@ function bizSetupIncludes(file,dest,departmentBots) {
 
 /** Where a committed project file goes in the distribution, or null when it stays here. */
 function target(file) {
-  if(file===CONFIG||file.startsWith('project/auth/'))return null;
+  // The relay switch (D130) is each machine's own: a publisher never turns it on elsewhere.
+  if(file===CONFIG||file==='project/mcp-relay.json'||file.startsWith('project/auth/'))return null;
   if(file.startsWith('project/')||file.startsWith('state/bots/')||file.startsWith('extensions/'))return file;
   if(/^\.copier-answers\.ext-[a-z][a-z0-9-]{1,30}\.yml$/.test(file))return file;
   if(/^\.config\/mise\/conf\.d\/ext-[^/]+\.toml$/.test(file))return file;

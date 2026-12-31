@@ -68,6 +68,7 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Browser sign-in page | `GET /extensions/<ext>/sign-in` | Caddy routes this navigation to `GET /profile/sign-in` on the extension's private socket after web authentication and authorization, outside the cross-site `/api/*` guard. A policy that redirects a person to its sign-in page uses this path: Firefox labels the redirect from the panel root `Sec-Fetch-Site: cross-site`. The page must have no side effects and refuse framing. Requires `access-api.json` version 2. |
 | Panel permission report | `extensions/<ext>/panel-access.caddy` | A provider serves `GET /api/panel-access` after gateway authentication. HTTP 204 means unmanaged access. HTTP 200 with `{"capabilities":[]}` reports the current principal's effective permissions. The panel uses these for navigation and the gateway still checks protected requests. |
 | Remote MCP authorization | `extensions/<ext>/mcp-authorize` | An empty marker enables checks on the extension's private socket. `POST /mcp-access/check` receives `principal`, `method`, and the optional `tool`; only HTTP 204 grants access. A principal may be a project credential, a validated local user, or a delegated credential of the form `fyso-ext-<ext>.<secret>`. For delegated authentication the issuing extension receives the SHA-256 digest with method `authenticate`. Only that extension receives the digest. |
+| Remote MCP relay (D130) | `extensions/<ext>/mcp-relay` | An empty marker lets the extension carry MCP calls to this machine, also without HTTPS. Every delegated credential it issues becomes a relay credential. See [MCP relay](#mcp-relay-d130). |
 | OAuth provider definitions | `extensions/<ext>/tinyauth.providers.yaml` | Native Tinyauth provider map, loaded only for extensions with a Copier answers file. Project provider IDs take precedence. Missing `${FYSO_AUTH_*}` values leave a provider pending. Project-owned app access rules still apply. |
 | Page declarations | `extensions/<ext>/pages/*.yaml` | Generic panel navigation (§9) |
 | Public page assets | `extensions/<ext>/panel/**` | Authenticated Caddy static file server (§9) |
@@ -84,6 +85,42 @@ An extension writes **only** these paths. It never edits a file that another tem
 | Workflows | `project/workflows/ext-<ext>-*.yaml` | Dagu (flat file; see §6 for subdirectories). Files matching a longer installed id (`ext-<ext>-other-*` when `<ext>-other` is installed) belong to that extension. Native Windows runs steps in PowerShell, with no Bash, and does not expand `${FYSO_ROOT}` in `working_dir`: a workflow that must run there uses `working_dir: ../..` (Dagu resolves it from the workflow file on every system) and starts its programs through the launcher's Node entry, `mise exec -- node framework/scripts/extensions.cjs run <ext> -- node <script>` |
 | Ignore rules | `extensions/<ext>/.gitignore` | git (nested ignore files) |
 | Runtime data | `.data/ext/<ext>/` | the extension's own process (never committed) |
+
+### MCP relay (D130)
+
+An extension that keeps an outbound link to a public service can carry MCP calls back to
+the platform server, so the machine needs no HTTPS provider, DNS name or open port. The
+core only provides the local end; the link, the public endpoint and the sign-in of its
+clients are the extension's.
+
+- **Declare:** an empty `extensions/<ext>/mcp-relay`.
+- **Switch:** off until `project/mcp-relay.json` holds exactly
+  `{"extension":"<ext>","level":"operate"}`. It names one extension. A missing or malformed
+  file, another level or another extension means off. It is read on every request, so
+  deleting it applies to the next call. Distributions never carry it. The extension writes
+  it only when the person turns remote access on.
+- **Call:** `POST /mcp` on the MCP socket (`/tmp/fyso-mcp-<port>.sock`) with
+  `Authorization: Bearer fyso-ext-<ext>.<secret>`, where `<secret>` is 43 base64url
+  characters the extension issues. Without HTTPS the endpoint accepts only this credential.
+- **Check:** the extension answers `POST /mcp-access/check` on its private socket, as for
+  `mcp-authorize`: first `authenticate` with the secret's SHA-256 digest, then each
+  operation. It never receives tool arguments. Every installed `mcp-authorize` policy must
+  also agree.
+- **Operate only**, enforced by the core also when HTTPS is on: `fyso_context`,
+  `fyso_project`, `fyso_status`, `fyso_bots_list`, `fyso_bot_run`, `dagu_read`, and
+  `dagu_execute` with `action` `approve` or `reject`. No inline specs, starts or changes.
+- **Refusals:** off answers 403 with the reason; a wrong credential, or an extension that
+  does not answer, 401.
+- **Audit:** each relayed tool call that passed the credential check adds one line to
+  `.data/logs/mcp-relay.jsonl` when it ends: `time`, `extension`, `credential` (first 12 hex
+  digits of the digest), `tool`, `outcome` (`ok`, `error`, `refused`). No arguments, results
+  or secrets. A call that the process does not survive leaves no line.
+- **Windows:** the relay stays off; its MCP endpoint is a loopback port and the extension
+  sockets do not exist there.
+
+**Operate is not a sandbox.** `fyso_bot_run` carries whatever authority the chosen agent
+has, approving a step can start host work that workflow already defines, and `dagu_read`
+shows logs and workflow definitions. Enable it only for a relay you trust with that.
 
 ### `secrets.yaml`
 

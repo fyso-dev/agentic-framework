@@ -58,6 +58,26 @@ for(const [state,expected,authMode,sessions,output] of cases) {
   });
 }
 
+// D130: the doctor says whether an extension may relay MCP calls to this machine.
+test('doctor reports the MCP relay as off, enabled or refused',{skip:process.platform==='win32'},t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-doctor-relay-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const scripts=path.join(root,'framework/scripts'),bin=path.join(root,'bin');
+  fs.mkdirSync(scripts,{recursive:true}); fs.mkdirSync(bin);
+  for(const name of ['doctor.sh','mcp-access.cjs'])
+    fs.copyFileSync(path.join(__dirname,'../template/framework/scripts',name),path.join(scripts,name));
+  write(path.join(scripts,'lib.sh'),'stack_running() { false; }; block_ports() { :; }; auth_mode() { printf local; }');
+  fs.symlinkSync(process.execPath,path.join(bin,'node'));
+  const run=()=>spawnSync('bash',['framework/scripts/doctor.sh'],{cwd:root,encoding:'utf8',
+    env:{PATH:`${bin}:/usr/bin:/bin`,HOME:root,FYSO_ROOT:root,FYSO_OMB_PORT:'8410'}}).stdout;
+  assert.match(run(),/✓ MCP relay is off/);
+  write(path.join(root,'extensions/relayfixture/mcp-relay'),'');
+  write(path.join(root,'project/mcp-relay.json'),{extension:'relayfixture',level:'operate'});
+  assert.match(run(),/✓ MCP relay is enabled for the relayfixture extension/);
+  write(path.join(root,'project/mcp-relay.json'),{extension:'relayfixture',level:'manage'});
+  assert.match(run(),/✗ MCP relay is refused: .*only the level "operate"/);
+});
+
 // Claude Code silently ignores permissions.allow of a folder nobody trusted. The expectations
 // below were observed with the Claude Code CLI itself (2.1.357).
 const TRUST=path.join(__dirname,'../template/framework/scripts/claude-trust.cjs');

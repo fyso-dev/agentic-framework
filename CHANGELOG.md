@@ -5,6 +5,13 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ## Unreleased
 
+### Added
+
+- **MCP relay slot (D130).** An installed extension that declares `mcp-relay` can carry MCP calls to
+  an instance without HTTPS. It is off until `project/mcp-relay.json` turns it on, limited to the
+  Operate tools, and logged on the machine. `mise run doctor` reports its state. No extension ships
+  the relay yet.
+
 ### Removed
 
 - **The Herdr integration (D129).** The Fyso shell for Herdr desktop (`installer/herdr/`: mod,
