@@ -116,7 +116,7 @@ test('an enabled relay reaches the Operate tools without HTTPS, and nothing else
   const project=await server.call('POST','/mcp',server.auth,init);
   assert.equal(project.status,404);assert.match(project.body.error,/no HTTPS provider/);
   const list=await server.call('POST','/mcp',relay,{jsonrpc:'2.0',id:2,method:'tools/list'});
-  assert.deepEqual(list.body.result.tools.map(({name})=>name).sort(),['dagu_execute','dagu_read','fyso_bot_run','fyso_bots_list','fyso_context','fyso_project','fyso_status']);
+  assert.deepEqual(list.body.result.tools.map(({name})=>name).sort(),['dagu_execute','dagu_read','fyso_bot_run','fyso_bot_wait','fyso_bots_list','fyso_context','fyso_project','fyso_status']);
   assert.ok((await call('fyso_context',{})).body.result.structuredContent.guide);
   assert.ok((await call('dagu_read',{target:'dags'})).body.result);
   for(const action of ['approve','reject'])
@@ -299,6 +299,84 @@ test('the project token grants remote Dagu tools and an OpenMausBot conversation
   assert.equal(result.input,'hello');
   const batch=await s.call('POST','/mcp',s.auth,[{jsonrpc:'2.0',id:4,method:'ping'},{jsonrpc:'2.0',method:'notifications/initialized'}]);
   assert.deepEqual(batch.body,[{jsonrpc:'2.0',id:4,result:{}}]);
+});
+
+test('a relayed bot run is bounded and its result is collected without sending the message again',posixOnly,async t=>{
+  const p=project(t);
+  const log=path.join(p.root,'cli.jsonl'), mode=path.join(p.root,'mode');
+  // Records each start and answers as `mode` says: the exit code, then the JSON output.
+  fs.writeFileSync(path.join(p.root,'openmausbot'),`#!/usr/bin/env node
+const fs=require('node:fs');let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
+  fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv.slice(2),input})+'\\n');
+  const {code,output}=JSON.parse(fs.readFileSync(${JSON.stringify(mode)},'utf8'));
+  console.log(JSON.stringify(output));process.exitCode=code;
+});\n`,{mode:0o755});
+  const answers=(code,output)=>fs.writeFileSync(mode,JSON.stringify({code,output}));
+  const starts=()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line)):[];
+  const port='48841';
+  const socketPath=`/tmp/fyso-ext-relayfixture-${port}.sock`;
+  const issuer=http.createServer((req,res)=>{req.resume();req.on('end',()=>res.writeHead(204).end());});
+  fs.rmSync(socketPath,{force:true});
+  await new Promise((resolve,reject)=>issuer.once('error',reject).listen(socketPath,resolve));
+  t.after(()=>issuer.close());
+  const server=await start(t,{FYSO_WEB_SCHEME:'https',FYSO_MCP_TOKEN:TOKEN,FYSO_HTTP_PORT:port,FYSO_OMB_PORT:'19444',PATH:`${p.root}:${process.env.PATH}`},p.source);
+  p.ok('relay-on','relayfixture');
+  const relay={Authorization:`Bearer fyso-ext-relayfixture.${'r'.repeat(43)}`};
+  const call=async(name,args,auth=relay)=>(await server.call('POST','/mcp',auth,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})).body.result;
+  const list=await server.call('POST','/mcp',relay,{jsonrpc:'2.0',id:2,method:'tools/list'});
+  assert.ok(list.body.result.tools.some(({name})=>name==='fyso_bot_wait'));
+
+  const run={bot_id:'bot-1',message:'hello'};
+  const running={ok:true,running:true,bot_id:'bot-1',task:'conversation-1',since:1700000000000};
+  answers(4,{ok:false,threadId:'conversation-1',since:1700000000000});
+  for(const extra of [{},{wait_seconds:1800},{wait_seconds:5}])
+    assert.deepEqual((await call('fyso_bot_run',{...run,...extra})).structuredContent,running);
+  assert.deepEqual(starts().map(({args})=>args[args.indexOf('--timeout')+1]),['25s','25s','5s']);
+  // Only relayed calls are bounded.
+  assert.deepEqual((await call('fyso_bot_run',{...run,wait_seconds:1800},server.auth)).structuredContent,running);
+  assert.ok(starts().at(-1).args.includes('1800s'));
+  // Without what is needed to collect the job, a timeout stays an error.
+  for(const output of [{since:1},{threadId:'conversation-1'},{threadId:'conversation-1',since:'1'}]) {
+    answers(4,output);
+    assert.equal((await call('fyso_bot_run',run)).isError,true,JSON.stringify(output));
+  }
+  answers(3,{ok:false,threadId:'conversation-1',since:1});
+  assert.equal((await call('fyso_bot_run',run)).isError,true);
+
+  const job={bot_id:'bot-1',task:'conversation-1',since:1700000000000};
+  const before=starts().length;
+  answers(4,{});
+  assert.deepEqual((await call('fyso_bot_wait',{...job,wait_seconds:1800})).structuredContent,running);
+  assert.deepEqual(starts().at(-1),{input:'',args:['wait','--bot','bot-1','--task','conversation-1','--since','1700000000000','--port','19444','--json','--timeout','25s','--on-input','exit','--on-timeout','leave']});
+  assert.deepEqual((await call('fyso_bot_wait',job,server.auth)).structuredContent,running);
+  assert.ok(starts().at(-1).args.includes('25s'),'direct waits default to 25 seconds');
+  answers(0,{reply:'done'});
+  assert.deepEqual((await call('fyso_bot_wait',job)).structuredContent,{reply:'done'});
+  answers(1,{error:'failed'});
+  const failed=await call('fyso_bot_wait',job);
+  assert.equal(failed.isError,true);assert.match(failed.content[0].text,/wait ended with exit 1/);
+  assert.ok(starts().slice(before).every(({args,input})=>args[0]==='wait'&&input===''));
+
+  const spawned=starts().length;
+  for(const [name,args] of [
+    ...[0,-1,1.5,'5',null].map(wait_seconds=>['fyso_bot_run',{...run,wait_seconds}]),
+    ['fyso_bot_wait',{...job,wait_seconds:0}],
+    ...[0,-1,1.5,'1',1e20].map(since=>['fyso_bot_wait',{...job,since}]),
+    ['fyso_bot_wait',{bot_id:'bot-1',task:'conversation-1'}],
+    ['fyso_bot_wait',{...job,bot_id:'--port'}],['fyso_bot_wait',{...job,task:'-x'}],['fyso_bot_run',{...run,task:'-x'}],
+    ['fyso_bot_wait',{...job,message:'again'}],
+  ]) assert.equal((await call(name,args)).isError,true,`${name} ${JSON.stringify(args)}`);
+  assert.equal((await call('fyso_bot_run',{...run,wait_seconds:1801},server.auth)).isError,true);
+  assert.equal(starts().length,spawned);
+
+  p.ok('relay-off');
+  assert.equal((await server.call('POST','/mcp',relay,{jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'fyso_bot_wait',arguments:job}})).status,403);
+  assert.equal(starts().length,spawned);
+});
+
+test('new projects keep the relay switch out of Git',()=>{
+  const ignored=fs.readFileSync(path.resolve(scripts,'../../.gitignore.jinja'),'utf8').split('\n');
+  assert.ok(ignored.includes('/project/mcp-relay.json'));
 });
 
 test('the token is required, browsers are refused and only POST is served',async t=>{

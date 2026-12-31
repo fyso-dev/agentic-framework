@@ -47,6 +47,42 @@ const str = (description, extra = {}) => ({type: 'string', description, ...extra
 const bool = description => ({type: 'boolean', description});
 const obj = (properties = {}, required = []) => ({type: 'object', properties, required, additionalProperties: false});
 
+const MAX_WAIT = 1800;
+// Relayed chat clients drop a request long before a bot run ends. 25 seconds is a chosen limit.
+const RELAY_WAIT = 25;
+const BOUNDED_TOOLS = ['fyso_bot_run', 'fyso_bot_wait'];
+const waitSeconds = () => ({type: 'integer', minimum: 1, maximum: MAX_WAIT, description: `Seconds to wait, 1 to ${MAX_WAIT}; relayed calls wait at most ${RELAY_WAIT}`});
+
+// Runs the native CLI on this project's port and returns how it ended.
+function openmausbot({bot_id, task, wait_seconds}, command, input) {
+  return new Promise((resolve, reject) => {
+    const port = process.env.FYSO_OMB_PORT || '';
+    if (!/^\d+$/.test(port) || +port < 1 || +port > 65535) return reject(new Error('explicit project FYSO_OMB_PORT required'));
+    const unsafe = id => id.startsWith('-') || /[\x00-\x1f]/.test(id);
+    if (unsafe(bot_id) || (task && unsafe(task))) return reject(new Error('invalid bot or task id'));
+    if (wait_seconds !== undefined && (wait_seconds < 1 || wait_seconds > MAX_WAIT)) return reject(new Error(`wait_seconds must be from 1 to ${MAX_WAIT}`));
+    const child = spawn('openmausbot', command(port), {stdio: ['pipe', 'pipe', 'pipe']});
+    let stdout = '', stderr = '', overflow = false;
+    const collect = (which, chunk) => {
+      if (stdout.length + stderr.length + chunk.length > 4 * 1024 * 1024) { overflow = true; child.kill(); return; }
+      if (which === 'out') stdout += chunk; else stderr += chunk;
+    };
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => collect('out', chunk)); child.stderr.on('data', chunk => collect('err', chunk));
+    child.on('error', reject);
+    child.on('close', (code, signal) => {
+      if (overflow) return reject(new Error('OpenMausBot output exceeded the limit; the job may still be running'));
+      let result;
+      try { result = JSON.parse(stdout); } catch { return reject(new Error(`OpenMausBot returned an invalid result (${signal || `exit ${code}`}); work may still be running. ${stderr.slice(-4000)}`)); }
+      resolve({code, ended: signal || `exit ${code}`, result});
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+// What a caller needs to collect a job that outlived its wait.
+const stillRunning = (bot_id, task, since) => ({ok: true, running: true, bot_id, task, since});
+
 // name → {description, inputSchema, annotations, run(args)}
 const TOOLS = {
   fyso_context: {
@@ -128,33 +164,37 @@ const TOOLS = {
     run: () => architect({OP: 'list'}),
   },
   fyso_bot_run: {
-    description: 'Send a message to a project OpenMausBot agent and wait for its reply and delegated work. Get the exact bot_id from fyso_bots_list. A new conversation is created by default; pass task to continue an existing conversation. The agent can use its configured tools and permissions. A timeout can leave work running; do not blindly retry.',
-    inputSchema: obj({bot_id: str('Exact native bot id'), message: str('Message for the agent'), task: str('Optional conversation id, or current')}, ['bot_id', 'message']),
+    description: 'Send a message to a project OpenMausBot agent and wait for its reply and delegated work. Get the exact bot_id from fyso_bots_list. A new conversation is created by default; pass task to continue an existing conversation. The agent can use its configured tools and permissions. When the wait ends first the result has running: true with task and since: collect it with fyso_bot_wait and do not send the message again. A timeout or interruption can leave work running; do not blindly retry.',
+    inputSchema: obj({bot_id: str('Exact native bot id'), message: str('Message for the agent'), task: str('Optional conversation id, or current'), wait_seconds: waitSeconds()}, ['bot_id', 'message']),
     annotations: {destructiveHint: true, openWorldHint: true},
-    run: ({bot_id, message, task}) => new Promise((resolve, reject) => {
-      const port = process.env.FYSO_OMB_PORT || '';
-      if (!/^\d+$/.test(port) || +port < 1 || +port > 65535) return reject(new Error('explicit project FYSO_OMB_PORT required'));
-      if (bot_id.startsWith('-') || /[\x00-\x1f]/.test(bot_id) || (task && (task.startsWith('-') || /[\x00-\x1f]/.test(task)))) return reject(new Error('invalid bot or task id'));
-      const args = ['run', '--bot', bot_id, '-', '--port', port, '--json', '--timeout', '30m', '--on-input', 'exit', '--on-timeout', 'leave', ...(task ? ['--task', task] : [])];
-      const child = spawn('openmausbot', args, {stdio: ['pipe', 'pipe', 'pipe']});
-      let stdout = '', stderr = '', overflow = false;
-      const collect = (which, chunk) => {
-        if (stdout.length + stderr.length + chunk.length > 4 * 1024 * 1024) { overflow = true; child.kill(); return; }
-        if (which === 'out') stdout += chunk; else stderr += chunk;
-      };
-      child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
-      child.stdout.on('data', chunk => collect('out', chunk)); child.stderr.on('data', chunk => collect('err', chunk));
-      child.on('error', reject);
-      child.on('close', (code, signal) => {
-        if (overflow) return reject(new Error('OpenMausBot output exceeded the limit; the job may still be running'));
-        let result;
-        try { result = JSON.parse(stdout); } catch { return reject(new Error(`OpenMausBot returned an invalid result (${signal || `exit ${code}`}); work may still be running. ${stderr.slice(-4000)}`)); }
-        if (code !== 0 || result.ok !== true) return reject(new Error(`OpenMausBot run ended with ${signal || `exit ${code}`}; work may still be running. ${JSON.stringify(result)}`));
-        resolve(result);
-      });
-      child.stdin.on('error', () => {});
-      child.stdin.end(message);
-    }),
+    async run({bot_id, message, task, wait_seconds}) {
+      const timeout = wait_seconds === undefined ? '30m' : `${wait_seconds}s`;
+      const {code, ended, result} = await openmausbot({bot_id, task, wait_seconds}, port =>
+        ['run', '--bot', bot_id, '-', '--port', port, '--json', '--timeout', timeout, '--on-input', 'exit', '--on-timeout', 'leave', ...(task ? ['--task', task] : [])], message);
+      // Exit 4: the CLI stopped waiting and left the work running.
+      if (code === 4 && typeof result?.threadId === 'string' && result.threadId && Number.isSafeInteger(result.since)) return stillRunning(bot_id, result.threadId, result.since);
+      if (code !== 0 || result?.ok !== true) throw new Error(`OpenMausBot run ended with ${ended}; work may still be running. ${JSON.stringify(result)}`);
+      return result;
+    },
+  },
+  fyso_bot_wait: {
+    description: 'Wait again for a job that fyso_bot_run, or this tool, reported as running, and return its result. Pass the same bot_id, task and since. Never sends a message. A result with running: true means call it again.',
+    inputSchema: obj({
+      bot_id: str('Exact native bot id'),
+      task: str('task from the running result'),
+      since: {type: 'integer', description: 'since from the running result'},
+      wait_seconds: waitSeconds(),
+    }, ['bot_id', 'task', 'since']),
+    annotations: {readOnlyHint: true},
+    async run({bot_id, task, since, wait_seconds}) {
+      if (!Number.isSafeInteger(since) || since < 1) throw new Error('since must be a positive integer');
+      const {code, ended, result} = await openmausbot({bot_id, task, wait_seconds}, port =>
+        ['wait', '--bot', bot_id, '--task', task, '--since', String(since), '--port', port, '--json', '--timeout', `${wait_seconds ?? RELAY_WAIT}s`, '--on-input', 'exit', '--on-timeout', 'leave']);
+      if (code === 4) return stillRunning(bot_id, task, since);
+      // Unlike run, the native wait result has no ok field: the exit code decides.
+      if (code !== 0) throw new Error(`OpenMausBot wait ended with ${ended}; work may still be running. ${JSON.stringify(result)}`);
+      return result;
+    },
   },
   fyso_bot_read: {
     description: 'Read one bot\'s native profile by its exact id (from fyso_bots_list), plus the revision a later plan is based on.',
@@ -453,6 +493,14 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
     const user = await checkOAuth(header);
     return user ? {kind: 'user', user} : null;
   };
+  // Neither the extension nor its client can lift the relayed wait. Invalid values pass on to be refused.
+  const bounded = msg => {
+    const args = msg.params?.arguments || {};
+    if (!BOUNDED_TOOLS.includes(msg.params?.name) || typeof args !== 'object' || Array.isArray(args)) return msg;
+    const asked = args.wait_seconds;
+    if (asked !== undefined && !(Number.isInteger(asked) && asked > RELAY_WAIT)) return msg;
+    return {...msg, params: {...msg.params, arguments: {...args, wait_seconds: RELAY_WAIT}}};
+  };
   async function answerRemote(msg, actor, relayed) {
     const check = operation => access.authorize({principal: actor, ...operation}, {relayed});
     const called = relayed && msg?.method === 'tools/call';
@@ -469,7 +517,7 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
           (called && !operateArguments(params?.name, params?.arguments))) {
         return refuse(relayed ? 'Access denied: the MCP relay allows only the Operate level, and the project policy must agree.' : 'Access denied by project policy.');
       }
-      const reply = await answer(msg);
+      const reply = await answer(called ? bounded(msg) : msg);
       if (called) audit(actor, params?.name, reply?.error || reply?.result?.isError ? 'error' : 'ok');
       if (method === 'tools/list' && Array.isArray(reply?.result?.tools)) {
         const entries = reply.result.tools;
