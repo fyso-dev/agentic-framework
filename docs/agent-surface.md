@@ -284,7 +284,8 @@ Without an HTTPS provider, an installed extension may relay calls over its own o
 link. It is off by default, turned on per machine by `project/mcp-relay.json`, and limited
 to the Operate tools; the project token and OAuth keep requiring HTTPS. Every relayed tool
 call is logged on the machine. Operate still carries the authority of the agents it talks
-to. `mise run doctor` says whether the relay is off, enabled or refused (not on Windows,
+to. The panel's `#/mcp` page turns the switch on and off and shows those recent calls when a
+relay extension is installed. `mise run doctor` says whether the relay is off, enabled or refused (not on Windows,
 where the relay is always off). No extension ships the relay yet.
 [Contract](extensions-contract.md#mcp-relay-d130).
 

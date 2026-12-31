@@ -1120,6 +1120,28 @@
     "trouble1": "Check that the app and the project tools are installed for the user that runs the project.",
     "trouble2": "Connect again and open a new conversation.",
     "trouble3": "Check the error and the log of the fyso-agent-connect workflow in Automations.",
+    "relay": {
+      "title": "Remote access through an extension",
+      "body": "An extension can bring calls to this machine without HTTPS. They are limited to the Operate tools. This page cannot tell whether the extension's link is connected.",
+      "state": {
+        "off": "Off",
+        "enabled": "Allowed on this machine",
+        "misconfigured": "Refused"
+      },
+      "warning": "Before allowing it: your agents keep their full authority. Whoever reaches them through the extension can ask them for anything they can do, and can approve waiting steps.",
+      "unsupported": "Not available on Windows.",
+      "allow": "Allow {{extension}}",
+      "turnOff": "Turn off",
+      "refresh": "Refresh",
+      "error": "Could not read the remote access state.",
+      "calls": "Recent relayed calls",
+      "noCalls": "No relayed calls yet.",
+      "outcome": {
+        "ok": "OK",
+        "error": "Error",
+        "refused": "Refused"
+      }
+    },
     "setupTitle": "Run the project from your AI",
     "setupBody": "Optional: connect Claude or Codex to configure the project by chatting.",
     "setupLink": "Connect",

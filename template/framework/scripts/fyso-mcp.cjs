@@ -419,18 +419,18 @@ function serveHttp(endpoint, env = process.env, fetchImpl = fetch) {
   const oauth = require('./mcp-oauth.cjs');
   const token = env.FYSO_MCP_TOKEN || '';
   const withOAuth = oauth.enabled(env);
-  const {remoteAccess, operateArguments} = require('./mcp-access.cjs');
+  const {remoteAccess, operateArguments, auditFile, TOOL} = require('./mcp-access.cjs');
   const access = remoteAccess(ROOT, env, {relaySupported: !loopback});
   // The relay's local hop needs no public address, so it does not depend on `off`.
   const relayOff = 'The MCP relay is off on this project\'s machine.';
-  const auditFile = path.join(env.FYSO_DATA || path.join(ROOT, '.data'), 'logs/mcp-relay.jsonl');
+  const relayLog = auditFile(ROOT, env);
   // What was called and how it ended: never arguments, results or the credential.
   const audit = (actor, tool, outcome) => {
     const entry = {time: new Date().toISOString(), extension: actor.extension, credential: actor.digest.slice(0, 12),
-      tool: typeof tool === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(tool) ? tool : 'invalid', outcome};
+      tool: typeof tool === 'string' && TOOL.test(tool) ? tool : 'invalid', outcome};
     try {
-      fs.mkdirSync(path.dirname(auditFile), {recursive: true});
-      fs.appendFileSync(auditFile, `${JSON.stringify(entry)}\n`, {mode: 0o600});
+      fs.mkdirSync(path.dirname(relayLog), {recursive: true});
+      fs.appendFileSync(relayLog, `${JSON.stringify(entry)}\n`, {mode: 0o600});
     } catch (e) { console.error(`MCP relay audit not written: ${e.code || 'error'}`); }
   };
   const off = env.FYSO_WEB_SCHEME !== 'https' ? 'Remote MCP is off: this project has no HTTPS provider extension.'

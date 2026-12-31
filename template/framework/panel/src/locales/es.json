@@ -1120,6 +1120,28 @@
     "trouble1": "Comprueba que la app y las herramientas del proyecto estén instaladas para el usuario que ejecuta el proyecto.",
     "trouble2": "Vuelve a conectar y abre una conversación nueva.",
     "trouble3": "Revisa el error y el registro del flujo fyso-agent-connect en Automatizaciones.",
+    "relay": {
+      "title": "Acceso remoto mediante una extensión",
+      "body": "Una extensión puede traer llamadas a este equipo sin HTTPS. Se limitan a las herramientas de operación. Esta página no puede saber si el enlace de la extensión está conectado.",
+      "state": {
+        "off": "Desactivado",
+        "enabled": "Permitido en este equipo",
+        "misconfigured": "Rechazado"
+      },
+      "warning": "Antes de permitirlo: tus agentes conservan toda su autoridad. Quien llegue a ellos mediante la extensión puede pedirles cualquier cosa que puedan hacer, y puede aprobar pasos en espera.",
+      "unsupported": "No disponible en Windows.",
+      "allow": "Permitir {{extension}}",
+      "turnOff": "Desactivar",
+      "refresh": "Actualizar",
+      "error": "No se pudo leer el estado del acceso remoto.",
+      "calls": "Llamadas remotas recientes",
+      "noCalls": "Todavía no hay llamadas remotas.",
+      "outcome": {
+        "ok": "Correcta",
+        "error": "Error",
+        "refused": "Rechazada"
+      }
+    },
     "setupTitle": "Maneja el proyecto desde tu IA",
     "setupBody": "Opcional: conecta Claude o Codex para configurar el proyecto conversando.",
     "setupLink": "Conectar",

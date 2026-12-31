@@ -177,6 +177,98 @@ test('a relay credential stays limited to Operate when HTTPS is on',async t=>{
   assert.equal((await server.call('POST','/mcp',server.auth,init)).status,200);
 });
 
+const project=t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-mcp-switch-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const source=path.join(root,'framework/scripts');
+  fs.cpSync(scripts,source,{recursive:true});
+  fs.copyFileSync(path.resolve(scripts,'../agent-context.md'),path.join(root,'framework/agent-context.md'));
+  for(const id of ['relayfixture','unmarked'])fs.mkdirSync(path.join(root,'extensions',id),{recursive:true});
+  fs.writeFileSync(path.join(root,'extensions/relayfixture/mcp-relay'),'');
+  const adapter=path.join(source,'agent-connect-action.cjs');
+  const action=(MODE,TARGET='')=>spawnSync(process.execPath,[adapter],{encoding:'utf8',env:{PATH:process.env.PATH,HOME:process.env.HOME,MODE,TARGET}});
+  const ok=(mode,target)=>{const r=action(mode,target);assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);};
+  return {root,source,adapter,action,ok,file:path.join(root,'project/mcp-relay.json'),log:path.join(root,'.data/logs/mcp-relay.jsonl')};
+};
+const posixOnly={skip:process.platform==='win32'?'the relay is not available on Windows':false};
+
+test('the panel adapter turns the relay on and off, only for an extension that declares it',posixOnly,t=>{
+  const p=project(t);
+  assert.deepEqual(p.ok('relay-status'),{mode:'relay-status',supported:true,state:'off',available:['relayfixture'],calls:[]});
+  for(const target of ['','unmarked','missing','../relayfixture','relayfixture/../unmarked','relayfixture;id','$(id)']){
+    const refused=p.action('relay-on',target);
+    assert.notEqual(refused.status,0,target);assert.match(refused.stderr,/declares mcp-relay/);
+    assert.ok(!fs.existsSync(p.file),target);
+  }
+  const on=p.ok('relay-on','relayfixture');
+  assert.equal(on.state,'enabled');assert.equal(on.extension,'relayfixture');
+  assert.deepEqual(JSON.parse(fs.readFileSync(p.file,'utf8')),{extension:'relayfixture',level:'operate'});
+  assert.deepEqual(fs.readdirSync(path.dirname(p.file)),['mcp-relay.json']);
+  assert.equal(p.ok('relay-status').state,'enabled');
+  assert.equal(p.ok('relay-off').state,'off');assert.ok(!fs.existsSync(p.file));
+  fs.writeFileSync(p.file,'{broken');
+  const broken=p.ok('relay-status');
+  assert.equal(broken.state,'misconfigured');assert.match(broken.reason,/not readable JSON/);
+  assert.equal(p.ok('relay-off').state,'off');assert.ok(!fs.existsSync(p.file));
+  fs.writeFileSync(p.file,'{broken');
+  assert.equal(p.ok('relay-on','relayfixture').state,'enabled');
+});
+
+test('the panel adapter returns only the newest well-formed audit fields',posixOnly,t=>{
+  const p=project(t);
+  fs.mkdirSync(path.dirname(p.log),{recursive:true});
+  const entry=n=>({time:new Date(Date.UTC(2026,0,1,0,0,n)).toISOString(),extension:'relayfixture',credential:'0123456789ab',tool:'fyso_status',outcome:'ok'});
+  const old=Array.from({length:2000},()=>JSON.stringify({...entry(0),tool:'dagu_read'}));
+  const recent=Array.from({length:25},(_,n)=>JSON.stringify({...entry(n),arguments:{secret:'hidden-value'}}));
+  const bad=['not json','null','[]',JSON.stringify({...entry(30),outcome:'maybe'}),JSON.stringify({...entry(30),credential:'x'.repeat(64)}),
+    JSON.stringify({...entry(30),tool:['fyso_status']}),JSON.stringify({time:entry(30).time})];
+  fs.writeFileSync(p.log,[...old,...recent,...bad,'{"time":'].join('\n'));
+  const {calls}=p.ok('relay-status');
+  assert.equal(calls.length,20);
+  assert.deepEqual(calls[0],entry(24));assert.deepEqual(calls[19],entry(5));
+  assert.ok(!JSON.stringify(calls).includes('hidden-value'));
+  // Only a bounded tail is read: a call buried under 64 KiB of other bytes is not reached.
+  fs.writeFileSync(p.log,`${JSON.stringify(entry(1))}\n${'x'.repeat(70000)}\n`);
+  assert.deepEqual(p.ok('relay-status').calls,[]);
+  fs.rmSync(p.log);fs.mkdirSync(p.log);
+  assert.deepEqual(p.ok('relay-status').calls,[]);
+});
+
+test('on Windows the panel adapter reports the relay unsupported and will not turn it on',t=>{
+  const p=project(t);
+  const {main}=require(p.adapter);
+  const printed=[];
+  t.mock.method(console,'log',line=>printed.push(line));
+  assert.throws(()=>main({MODE:'relay-on',TARGET:'relayfixture'},'win32'),/not available on Windows/);
+  assert.ok(!fs.existsSync(p.file));
+  main({MODE:'relay-status'},'win32');
+  assert.equal(JSON.parse(printed[0]).supported,false);
+});
+
+test('a running server follows the switch the panel adapter writes',posixOnly,async t=>{
+  const p=project(t);
+  const port='48840';
+  const socketPath=`/tmp/fyso-ext-relayfixture-${port}.sock`;
+  const issuer=http.createServer((req,res)=>{req.resume();req.on('end',()=>res.writeHead(204).end());});
+  fs.rmSync(socketPath,{force:true});
+  await new Promise((resolve,reject)=>issuer.once('error',reject).listen(socketPath,resolve));
+  t.after(()=>issuer.close());
+  const server=await start(t,{FYSO_HTTP_PORT:port},p.source);
+  const relay={Authorization:`Bearer fyso-ext-relayfixture.${'r'.repeat(43)}`};
+  const ping={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'fyso_context',arguments:{}}};
+  p.ok('relay-on','relayfixture');
+  assert.equal((await server.call('POST','/mcp',relay,ping)).status,200);
+  assert.equal(p.ok('relay-status').calls[0].tool,'fyso_context');
+  p.ok('relay-off');
+  assert.equal((await server.call('POST','/mcp',relay,ping)).status,403);
+});
+
+test('the panel relay strings exist in both languages',()=>{
+  const keys=(value,prefix='')=>Object.entries(value).flatMap(([key,child])=>typeof child==='object'?keys(child,`${prefix}${key}.`):[prefix+key]);
+  const relay=language=>keys(require(path.resolve(scripts,`../panel/src/locales/${language}.json`)).mcp.relay).sort();
+  assert.deepEqual(relay('es'),relay('en'));
+});
+
 test('the project token grants remote Dagu tools and an OpenMausBot conversation',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fyso-remote-fixture-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

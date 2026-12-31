@@ -31,6 +31,63 @@ function relaySwitch(root) {
   return {state: 'enabled', extension: value.extension};
 }
 
+const relayExtensions = root => {
+  const directory = path.join(root, 'extensions');
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory).filter(id => marked(root, id, 'mcp-relay')).sort();
+};
+
+// Replaced in one step: the MCP server reads the switch on every request.
+function enableRelay(root, extension) {
+  if (!relayExtensions(root).includes(extension)) throw Error('No installed extension with that name declares mcp-relay.');
+  const file = path.join(root, SWITCH), temporary = `${file}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify({extension, level: 'operate'})}\n`, {flag: 'wx'});
+    fs.renameSync(temporary, file);
+  } finally { fs.rmSync(temporary, {force: true}); }
+}
+
+// Also removes a malformed switch.
+const disableRelay = root => fs.rmSync(path.join(root, SWITCH), {force: true});
+
+const auditFile = (root, env) => path.join(env.FYSO_DATA || path.join(root, '.data'), 'logs/mcp-relay.jsonl');
+
+const TOOL = /^[a-z][a-z0-9_]{0,63}$/;
+const AUDIT_FIELDS = {
+  time: value => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value),
+  extension: value => ID.test(value),
+  credential: value => /^[0-9a-f]{12}$/.test(value),
+  tool: value => TOOL.test(value),
+  outcome: value => ['ok', 'error', 'refused'].includes(value),
+};
+const AUDIT_TAIL = 64 * 1024;
+
+// The newest relayed calls, newest first. Only the end of the log is read, and only the
+// documented fields of well-formed lines leave it.
+function relayCalls(file, limit = 20) {
+  let text, start;
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile()) return [];
+    start = Math.max(0, stat.size - AUDIT_TAIL);
+    const buffer = Buffer.alloc(stat.size - start);
+    const handle = fs.openSync(file, 'r');
+    try { text = buffer.toString('utf8', 0, fs.readSync(handle, buffer, 0, buffer.length, start)); }
+    finally { fs.closeSync(handle); }
+  } catch { return []; }
+  const calls = [];
+  // A tail that starts mid-file starts mid-line.
+  for (const line of text.split('\n').slice(start ? 1 : 0).reverse()) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (!Object.entries(AUDIT_FIELDS).every(([key, valid]) => typeof entry?.[key] === 'string' && valid(entry[key]))) continue;
+    calls.push(Object.fromEntries(Object.keys(AUDIT_FIELDS).map(key => [key, entry[key]])));
+    if (calls.length === limit) break;
+  }
+  return calls;
+}
+
 function operateAllows({method, tool}) {
   if (typeof method === 'string' && method.startsWith('notifications/')) return true;
   return OPERATE_METHODS.includes(method) && (method !== 'tools/call' || OPERATE_TOOLS.includes(tool));
@@ -104,7 +161,7 @@ function remoteAccess(root, env, {relaySupported = true} = {}) {
   };
 }
 
-module.exports = {remoteAccess, relaySwitch, operateArguments, SWITCH};
+module.exports = {remoteAccess, relaySwitch, relayExtensions, enableRelay, disableRelay, relayCalls, auditFile, operateArguments, TOOL, SWITCH};
 
 // For the doctor: one line, "<off|enabled|misconfigured> <text>".
 if (require.main === module) {

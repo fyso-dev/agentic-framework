@@ -1197,6 +1197,12 @@ a.ap-tile:hover .ap-go, a.ap-tile:focus-visible .ap-go { opacity: 1; }
 .as-clients li { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .as-clients h3 { margin: 0; font-size: 13px; font-weight: 700; }
 .as-clients .copyline code { white-space: pre; }
+
+/* MCP relay switch and its recent calls (D130). */
+.as-remote-run h3 { margin: 0; font-size: 13px; font-weight: 700; }
+.as-calls { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.as-calls li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.as-calls .sub { font-size: 12px; color: var(--fy-mute); }
 .sk-chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; }
 .sk-facts dd { min-width: 0; }
 .modal-foot:has(.sk-read) { flex-wrap: wrap; }
