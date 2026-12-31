@@ -7,8 +7,6 @@
 // window received (fyso-ext-biz docs/integration.md, "Fyso desktop app"). Before that, the window
 // claims the grant the person gave in the create's browser tab, when the app left one: the first
 // open of a new environment needs no browser at all.
-// Shared: the Herdr shell's session helper (installer/herdr/mods/fyso/session.mjs) runs this same
-// file. Keep it dependency-free: Node built-ins and type-only imports, nothing else.
 
 export type BizPanelSession =
   /** The window already had a panel session. */
@@ -61,7 +59,7 @@ function trustedPanelUrl(value: string): URL | null {
   } catch { return null; }
 }
 
-/** A cookie the panel origin receives, as the window's session lists it (Electron's, or a curl jar line). */
+/** A cookie the panel origin receives, as the window's session lists it (Electron's). */
 export type PanelCookie = {
   readonly name: string;
   readonly value: string;
@@ -88,7 +86,6 @@ export function bizSessionCookie(cookies: readonly PanelCookie[], panelUrl: stri
 /**
  * The `finishCallback` of BizSessionDeps for a client that lists its cookies: completes the
  * extension's callback in the panel session and checks that it replaced the session cookie.
- * Shared by the desktop panel window and the Herdr shell's cookie jar.
  */
 export async function finishBizCallback(
   url: string, panelUrl: string, managed: boolean,

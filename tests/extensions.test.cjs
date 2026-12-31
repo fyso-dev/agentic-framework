@@ -405,17 +405,17 @@ test('native Windows launches the Biz stdio MCP through the extension runner wit
   assert.deepEqual(JSON.parse(reply.stdout),{jsonrpc:'2.0',id:1,result:{capabilities:{tools:{}}}});
 }));
 
-test('a page may ship a native Herdr view at herdr/<page>; any other value or a missing mod is refused',()=>fixture(({put,run})=>{
+test('a herdr key left in an installed extension page is ignored, whatever it holds (D129)',()=>fixture(({put,run})=>{
   put('.copier-answers.ext-biz.yml','_src_path: fixture\n');
   put('extensions/biz/panel/index.html','<!doctype html>');
-  put('extensions/biz/herdr/overview/mod.json','{}');put('extensions/biz/herdr/overview/main.js','');
-  const page=herdr=>put('extensions/biz/pages/overview.yaml',`name: Biz\nurl: /extensions/biz/panel/index.html\n${herdr}`);
+  const page=extra=>put('extensions/biz/pages/overview.yaml',`name: Biz\nurl: /extensions/biz/panel/index.html\n${extra}`);
   const invoke=()=>run(['node','-e','console.log(JSON.stringify(require("./framework/scripts/extensions.cjs").inventory([])))']);
-  page('herdr: herdr/overview\n');
-  let result=invoke();assert.equal(result.status,0,result.stderr);
-  assert.equal(JSON.parse(result.stdout)[0].pages[0].herdr,'herdr/overview');
-  page('');result=invoke();assert.equal('herdr' in JSON.parse(result.stdout)[0].pages[0],false);
-  for (const invalid of ['herdr: herdr/other\n','herdr: ../x\n','herdr: /etc\n','herdr: true\n']) {
-    page(invalid);result=invoke();assert.equal(result.status,1,invalid);assert.match(result.stderr,/invalid herdr view/);
+  page('');let result=invoke();assert.equal(result.status,0,result.stderr);
+  const plain=JSON.parse(result.stdout)[0].pages;
+  // Without the mod folder, with it, and values the earlier contract refused: the same page as without the key.
+  for (const [extra,files] of [['herdr: herdr/overview\n',[]],['herdr: herdr/overview\n',['mod.json','main.js']],['herdr: ../x\n',[]],['herdr: true\n',[]]]) {
+    for (const file of files) put(`extensions/biz/herdr/overview/${file}`,'{}');
+    page(extra);result=invoke();assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout)[0].pages,plain,extra);
   }
 }));

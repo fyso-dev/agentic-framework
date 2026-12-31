@@ -1,5 +1,5 @@
 // A real Caddy with the template's Caddyfile in either authority mode (D115), for direct requests
-// and for the Desktop and Herdr sign-in entry points. Fakes: the web login (Tinyauth's routes) and
+// and for the Desktop sign-in entry points. Fakes: the web login (Tinyauth's routes) and
 // a managed-access extension with id `biz` (session.caddy, session-end.caddy, bearer.caddy,
 // panel-access.caddy and the profile routes the clients use). Like the web login's, its session
 // cookie covers every host of the environment (Domain=<web domain>), so OpenMausBot gets it too. Set FYSO_TEST_CADDY to the pinned

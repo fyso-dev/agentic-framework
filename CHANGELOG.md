@@ -1,9 +1,28 @@
 # Changelog
 
-Notable changes to the Fyso Agentic Framework template, its Desktop app and its Herdr shell.
+Notable changes to the Fyso Agentic Framework template and its Desktop app.
 Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions-log).
 
 ## Unreleased
+
+### Removed
+
+- **The Herdr integration (D129).** The Fyso shell for Herdr desktop (`installer/herdr/`: mod,
+  layout, themes, toast and GitHub project mods) is no longer part of the framework, and neither is
+  the native Herdr view of the extensions contract. An installed extension that still declares
+  `herdr:` in a page keeps working: the key is ignored. The gateway's bearer and native sign-in
+  slots (D113) stay. Fyso Desktop, the panel and `herdr` as a development tool are not affected.
+- **This change does not uninstall an existing local Herdr installation**, and the installer had no
+  uninstall command. The installed mods are copies and stay as they are, unmaintained; after a
+  project updates, they no longer find extension views in it. To remove them by hand:
+  1. In the Fyso mod, remove every remote environment (this signs out and revokes its grant), then
+     switch Herdr to another layout.
+  2. In the Herdr app home (`$HERDR_APP_HOME`, else `${XDG_CONFIG_HOME:-~/.config}/herdr-app`),
+     delete `mods/fyso`, `mods/fyso-toast`, `mods/fyso-github-project`, any `mods/fyso-x-*`,
+     `layouts/fyso.json`, `themes/fyso-dark.json`, `themes/fyso-light.json` and `data/fyso` (session
+     cookies and sign-in grants).
+  3. Delete the `layout:fyso` section of `keys.json` there. herdr-chat, installed separately or
+     with `--with-herdr-chat`, is not part of this.
 
 ### Changed
 

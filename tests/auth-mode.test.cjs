@@ -76,7 +76,7 @@ test('managed mode: the Biz session opens the panel and OpenMausBot under the sa
   // Switching account: another Biz session is another identity, nothing of the previous one.
   const other=JSON.parse((await request(port,panel,{path:'/api/session',headers:{Cookie:BIZ_OTHER}})).body).auth;
   assert.equal(other.username,'biz|sub-bruno');assert.equal(other.email,'');
-  // The native token (Herdr remote, D113) is the same subject; a bad one is not rescued by a local cookie.
+  // The native token (D113) is the same subject; a bad one is not rescued by a local cookie.
   const bearer=await request(port,omb,{path:'/api/bots',headers:{Authorization:'Bearer good-token'}});
   assert.equal(JSON.parse(bearer.body).headers['remote-user'],'biz|sub-ana');
   assert.equal((await request(port,omb,{path:'/api/bots',headers:{Authorization:'Bearer stolen',Cookie:ADMIN}})).status,401);

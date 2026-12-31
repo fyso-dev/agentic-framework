@@ -95,8 +95,8 @@ behind HTTPS.
 ## One authority per environment (D117)
 
 Each environment has exactly one sign-in authority, chosen by its trusted configuration and
-enforced by the gateway. Clients (browser, Fyso Desktop, the Herdr shell, OpenMausBot through
-the gateway) follow it; none of them decides it.
+enforced by the gateway. Clients (browser, Fyso Desktop, OpenMausBot through the gateway) follow
+it; none of them decides it.
 
 | | `local` (default) | `managed` |
 |---|---|---|
@@ -118,8 +118,8 @@ back to the local login. A managed environment without a session slot refuses ev
 mode.
 
 **Discovery.** `GET /.well-known/fyso-auth` on the panel host, public, answers
-`{"version":1,"mode":"local"|"managed"}`. Fyso Desktop and the Herdr shell read it before
-signing in (`installer/desktop/src/environments/panel-sign-in.ts`, shared by both). Managed: the
+`{"version":1,"mode":"local"|"managed"}`. Fyso Desktop reads it before signing in
+(`installer/desktop/src/environments/panel-sign-in.ts`). Managed: the
 local password is never read and no local login is posted, not even silently on expiry; the
 client goes straight to the Biz session (claim of the creation grant, or the browser hand-off),
 and the panel window shows the extension's sign-in page when there is none. A gateway older than
@@ -144,11 +144,10 @@ as today.
 
 **Switching account.** Signing out ends the extension's session (`/api/session/logout`); the
 next person signs in anew. The panel reloads whenever `providerId:username` changes, so no
-identity or permission state of the previous person is reused. The Herdr shell deletes its
-cookie jar on sign-out. A client never treats a Biz session as valid just because its cookie is
+identity or permission state of the previous person is reused. A client never treats a Biz session as valid just because its cookie is
 there: when `/api/panel-access` answers `reauthorizeRequired` (consent expired), or when the person
-signs in again from a denied, revoked or expired state (Herdr's sign-in, the Desktop window's Biz
-sign-in form), the client first revokes the previous Biz session (`POST
+signs in again from a denied, revoked or expired state (the Desktop window's Biz sign-in form), the
+client first revokes the previous Biz session (`POST
 /api/ext/biz/profile/logout`) and then runs a new browser hand-off. The new account brings its own
 identity and permissions; the callback never sees the previous subject.
 
@@ -162,23 +161,21 @@ only.
 Verified with real Caddy 2.11.9 and direct requests (`tests/auth-mode.test.cjs`): local mode
 unchanged; managed mode refuses an Admin cookie on the panel, its APIs and OpenMausBot, never
 asks Tinyauth, accepts the Biz session and the native bearer as the same subject, keeps public
-routes inside the extension's prefix and fails closed without the extension. Through the clients'
-own entry points (`tests/auth-mode-clients.test.cjs`): the Herdr helper `session.mjs` and the
-Desktop sign-in modules sign in locally with the password in a local environment, and in a
-managed one never read it, show the Biz identity with email, open OpenMausBot as the same
-subject, and require a new sign-in to switch account. Both clients also sign in without a pending
-grant, through the browser hand-off and the extension's callback (`finishBizCallback` in
-`panel-biz-session.ts`, which `panel-windows.ts` and the Herdr cookie jar share): an existing Admin
+routes inside the extension's prefix and fails closed without the extension. Through the client's
+own entry points (`tests/auth-mode-clients.test.cjs`): the Desktop sign-in modules sign in locally
+with the password in a local environment, and in a managed one never read it, show the Biz identity
+with email, open OpenMausBot as the same subject, and require a new sign-in to switch account. They
+also sign in without a pending grant, through the browser hand-off and the extension's callback
+(`finishBizCallback` in `panel-biz-session.ts`, which `panel-windows.ts` runs): an existing Admin
 cookie is refused, and the person's Biz sign-in opens `/api/session` and OpenMausBot as the same
-subject, then switches account. The Herdr flow also renews an expired consent in the browser and
-switches from a denied account to an authorized one. `check-web-auth.cjs` (doctor and the Windows
-start) passes against a healthy gateway in both modes; a managed one answers a signed-out page with
-`303` to the extension's sign-in. The same holds from the apps' own entry points: the Desktop
-panel window (`PanelWindows` in Electron, `tests/auth-mode-desktop-window.test.cjs`, which needs
-Electron installed in `installer/desktop`) and the Herdr mod's flow (`project.js` running
-`session.mjs` and `services.mjs`, `tests/auth-mode-herdr-flow.test.cjs`) open a local environment
-with the password and a managed one with Biz, refuse the Admin cookie, and read the same subject
-from `/api/session` and OpenMausBot. The extension in these tests is a fake that follows this contract.
+subject, then switches account. They also renew an expired consent in the browser and switch from a
+denied account to an authorized one. `check-web-auth.cjs` (doctor and the Windows start) passes
+against a healthy gateway in both modes; a managed one answers a signed-out page with `303` to the
+extension's sign-in. The same holds from the app's own entry point: the Desktop panel window
+(`PanelWindows` in Electron, `tests/auth-mode-desktop-window.test.cjs`, which needs Electron
+installed in `installer/desktop`) opens a local environment with the password and a managed one
+with Biz, refuses the Admin cookie, and reads the same subject from `/api/session` and OpenMausBot.
+The extension in these tests is a fake that follows this contract.
 Not verified here: the packaged Electron window, and the configuration fyso-ext-biz generates.
 That repo has to ship the extension's side (`FYSO_AUTH_MODE = "managed"` in its conf.d file
 when it manages an organization, plus `session.caddy` and `session-end.caddy`). Until it does, a
