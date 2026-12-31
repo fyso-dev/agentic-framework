@@ -34,6 +34,16 @@ elif [ "$mode" = managed ]; then
 fi
 [ "${FYSO_BIND:-127.0.0.1}" = 127.0.0.1 ] || bad "HTTP web login must remain bound to loopback"
 
+if [ -f "$FYSO_ROOT/project/mcp-relay.json" ]; then
+  relay=$(node framework/scripts/mcp-access.cjs 2>/dev/null) || relay="misconfigured could not check the MCP relay switch"
+  case "$relay" in
+    enabled\ *) ok "${relay#* }" ;;
+    *) bad "${relay#* }" ;;
+  esac
+else
+  ok "MCP relay is off"
+fi
+
 echo "Confinement"
 if [ "${FYSO_CONFINE:-off}" = off ]; then
   warn "OMB and Dagu are not confined (FYSO_CONFINE=off; set it to strict to confine them)"

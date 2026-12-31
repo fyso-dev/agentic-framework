@@ -278,6 +278,16 @@ with `Origin`, and `initialize` plus `tools/list` (26 tools, none `dagu_*`) with
 right one; `claude mcp add --transport http …` then showed the server as connected.
 Not verified: a Codex client, and tool calls that change the project through this path.
 
+### Through an extension relay (D130)
+
+Without an HTTPS provider, an installed extension may relay calls over its own outbound
+link. It is off by default, turned on per machine by `project/mcp-relay.json`, and limited
+to the Operate tools; the project token and OAuth keep requiring HTTPS. Every relayed tool
+call is logged on the machine. Operate still carries the authority of the agents it talks
+to. `mise run doctor` says whether the relay is off, enabled or refused (not on Windows,
+where the relay is always off). No extension ships the relay yet.
+[Contract](extensions-contract.md#mcp-relay-d130).
+
 ### OAuth sign-in (D90)
 
 Claude Desktop and claude.ai take remote connectors over OAuth, not a pasted header. `/mcp`

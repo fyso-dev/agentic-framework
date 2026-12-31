@@ -303,6 +303,7 @@ class DistributionTests(DistBase):
         write(p, "project/bots/extra.md", "to be removed in v2\n")
         write(p, "project/wiki/index.md", "# Cliente\nv1\n")
         write(p, "project/auth/tinyauth.yaml", "users: publisher-only\n")
+        write(p, "project/mcp-relay.json", '{"extension":"wiki","level":"operate"}\n')
         write(p, "state/memory/Ventas/MEMORY.md", "- fact one\n")
         write(p, "state/memory/Ventas/memory/log/2026-11-10.md", "user said something private\n")
         write(p, "project/distribution.yaml", f"repo: {self.repo}\nsecrets: [API_KEY]\nrecipients: [{self.client_key}]\n")
@@ -338,6 +339,7 @@ class DistributionTests(DistBase):
         self.assertEqual((c / "project/wiki/index.md").read_text(), "# Cliente\nv1\n")
         self.assertIn("Ventas", (c / "project/bots/team.yaml").read_text())   # the distribution wins
         self.assertFalse((c / "project/auth/tinyauth.yaml").exists())         # instance login stays home
+        self.assertFalse((c / "project/mcp-relay.json").exists())             # so does the relay switch
         self.assertFalse((c / "project/distribution.yaml").exists())
         self.assertEqual((c / "state/memory/Ventas/MEMORY.md").read_text(), "- fact one\n")
         self.assertFalse((c / "state/memory/Ventas/memory/log").exists())    # no conversations
