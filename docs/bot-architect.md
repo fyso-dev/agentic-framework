@@ -6,8 +6,9 @@ registry. The manual panel remains a supported fallback.
 
 ## Contract
 
-The workflow accepts `OP=list|read|connections|plan|apply`, `ACTION=create|update|delete`,
-`BOT_ID`, `BOT_B64` (base64 JSON for one native OMB team bot entry) and `PLAN_ID`.
+The workflow accepts `OP=list|roster|read|connections|plan|apply`, `ACTION=create|update|delete`,
+`BOT_ID`, `BOT_B64` (base64 JSON for one native OMB team bot entry) and `PLAN_ID`;
+`plan` also takes `BOT_REVISION`, `ORIGIN` and `ACTOR` ([shared bots](#shared-bots-d123)).
 List/read use native identities. This surface requires unique bot names across
 teams; duplicate names are rejected rather than resolved by guesswork. Plans for create/update are OMB native partial
 team files: bots absent from the file are kept. Deletion always uses the exact
@@ -40,6 +41,65 @@ Known host paths are normalized only in the versioned copy; live data is untouch
 Instruction placeholders are preserved rather than expanded as file paths. The snapshot before deletion is the recovery point; retained
 memory is not automatically restored unless the bot exists in the selected config.
 A failed operation is reported as failed; no implicit rollback or success claim.
+
+## Shared bots (D123)
+
+What an extension needs to show the project's bots in another tool and edit them
+there. Every parameter is optional and empty by default.
+
+### `OP=roster`
+
+Read-only. `RESULT` is one JSON object; no lock is taken.
+
+```json
+{
+  "version": 1,
+  "teams": [{"name": "Sales", "brief": "Sell well.", "briefFromFile": false}],
+  "bots": [{
+    "id": "…", "name": "Seller", "title": "Sells", "team": "Sales",
+    "model": "claude/claude-sonnet-5",
+    "instructions": "…", "instructionsFromFile": false,
+    "declared": true, "renamable": true, "locked": null,
+    "botRevision": "64 hex characters"
+  }]
+}
+```
+
+- `bots`: every running bot, in OMB's order. `id` is the `BOT_ID` of `read` and `plan`.
+- `title`, `team`: `""` when the bot has none. `model`: `engine/model` or `null`;
+  a pool account instance is written as its engine.
+- `instructions`: the bot's `soul` as text. When `team.yaml` declares it as a file,
+  `instructionsFromFile` is `true` and the text is that file's content.
+- `declared`: `false` for a bot that exists only in OpenMausBot.
+- `renamable`: `false` for framework and chief identities.
+- `locked`: `null`, or `{"code", "reason"}` when `plan` cannot or should not change the
+  bot. Codes: `managed` (an extension's, `managed.json`), `bot-architect`, `ambiguous`
+  (a repeated name), `unavailable` (missing from the native export).
+- `botRevision`: `null` only when the bot is `unavailable`.
+- `teams`: only teams that have a bot, each `brief` once (`""` when it has none).
+
+### Per-bot revision
+
+`botRevision` is a digest of the bot's declared entry (including the content of the
+files it names) and its native profile: name, team, title, description, model, soul,
+approval, computer, cwd and tools. `list`, `read` and `roster` return the same value;
+`list` returns `null` if the export or `team.yaml` cannot be read. `plan` with
+`BOT_REVISION` (update and delete) refuses a bot that changed since it was read, with
+an error that starts `bot changed: `. The whole-team stale check of `apply` stays.
+
+### Origin
+
+`plan` accepts `ORIGIN` (`^[a-z][a-z0-9-]{0,31}$`) and `ACTOR` (one printable line, at
+most 80 characters). They are part of the plan, so of `planId`, and `apply` writes them
+as the `Fyso-Origin` and `Fyso-Actor` trailers of the `team.yaml` commit. A plan that
+changes nothing in `team.yaml` makes no commit. They record what the caller says; they
+authorize nothing.
+
+### Extensions
+
+After a successful `apply`, `import` or `team-import`, each extension's
+[`bots.cjs` hook](extensions-contract.md#shared-bots-d123) runs. A hook that fails adds
+`warnings` to the result; the change stays.
 
 ## Conversation entry point
 

@@ -37,6 +37,8 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Fixed
 
+- Extension commands started by a workflow open the project's secrets when the age key is not at
+  its default path (`run-ext.sh`).
 - A framework update from a project that had recorded a tag that moves (`desktop-latest`,
   `desktop-preview`) reported success and left `Caddyfile`, `mise.toml` and `README.md` as they
   were. Projects now record the exact commit, and the next update completes the ones left halfway,
@@ -60,6 +62,9 @@ Decisions and their reasons live in the [decisions log](docs/PLAN.md#2-decisions
 
 ### Added
 
+- Shared bots (D123): Bot Architect `OP=roster`, a per-bot `botRevision` that `plan` can require,
+  `ORIGIN`/`ACTOR` commit trailers, and the optional extension hook `bots.cjs`, run after the
+  project's bots change. [Extensions contract](docs/extensions-contract.md#shared-bots-d123)
 - An extension page can show a counter from its own API: `counter: {api, field, attention}` in the
   page file. [Contract](docs/extensions-contract.md#counters-from-the-extensions-own-api-d125) (D125).
 - Extension pages can open beside an agent's conversation: `beside: agent` in the page file adds a

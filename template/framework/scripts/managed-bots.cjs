@@ -12,6 +12,9 @@ const ROOT_VAR = '${FYSO_ROOT}';
 // Team files write `${FYSO_ROOT}` unquoted inside flow maps, which YAML cannot parse;
 // parse with a marker (as render-team.cjs does) and restore the variable in every string.
 const MARKER = '__FYSO_PATH_ROOT__';
+// `${HOME}` (the account's home, as render-team.cjs reads it) needs the same treatment.
+const HOME_VAR = '${HOME}';
+const HOME_MARKER = '__FYSO_PATH_HOME__';
 const key = name => String(name ?? '').trim().toLowerCase();
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 
@@ -26,15 +29,21 @@ function yamlModule() {
 }
 
 function restore(value) {
-  if (typeof value === 'string') return value.replaceAll(MARKER, ROOT_VAR);
+  if (typeof value === 'string') return value.replaceAll(MARKER, ROOT_VAR).replaceAll(HOME_MARKER, HOME_VAR);
   if (Array.isArray(value)) return value.map(restore);
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, restore(v)]));
 }
 
-/** The declared bots of a team file, with `${FYSO_ROOT}` kept as written. */
+/** A team file as declared, with `${FYSO_ROOT}` and `${HOME}` kept as written. */
+function declaredTeam(teamText) {
+  const text = String(teamText).replaceAll(ROOT_VAR, MARKER).replaceAll(HOME_VAR, HOME_MARKER);
+  return restore(yamlModule().parse(text) || {});
+}
+
+/** The declared bots of a team file. */
 function declaredBots(teamText) {
-  const team = restore(yamlModule().parse(String(teamText).replaceAll(ROOT_VAR, MARKER)) || {});
+  const team = declaredTeam(teamText);
   return Array.isArray(team.bots) ? team.bots : [];
 }
 
@@ -44,11 +53,18 @@ function sorted(value) {
   return Object.fromEntries(Object.keys(value).sort().map(k => [k, sorted(value[k])]));
 }
 
+/** A declared path with its placeholders resolved, as render-team.cjs resolves them. */
+function resolveRef(value, {root, home}) {
+  const text = value.replaceAll(ROOT_VAR, root);
+  return home ? text.replaceAll(HOME_VAR, home) : text;
+}
+
 /**
  * Digest of one declared bot entry. Paths stay as declared (portable across machines);
  * a referenced `file` also contributes its content, so editing a soul file is a change.
+ * `home` also reads `${HOME}/…` files; without it (the managed record) they count as absent.
  */
-function entryDigest(entry, {root, base = path.join(root, 'project/bots')} = {}) {
+function entryDigest(entry, {root, base = path.join(root, 'project/bots'), home} = {}) {
   const withFiles = value => {
     if (Array.isArray(value)) return value.map(withFiles);
     if (!value || typeof value !== 'object') return value;
@@ -56,7 +72,7 @@ function entryDigest(entry, {root, base = path.join(root, 'project/bots')} = {})
     for (const [k, v] of Object.entries(value)) {
       if (k === 'was') continue;
       if (k === 'file' && typeof v === 'string') {
-        const text = v.replaceAll(ROOT_VAR, root), file = path.isAbsolute(text) ? text : path.resolve(base, text);
+        const text = resolveRef(v, {root, home}), file = path.isAbsolute(text) ? text : path.resolve(base, text);
         let content = null;
         try { content = sha(fs.readFileSync(file)); } catch { /* a missing file is part of the digest */ }
         out[k] = {path: v, sha256: content};
@@ -144,7 +160,7 @@ function record({root, owner, teamYaml, departments = [], bots = [], git = (...a
   catch { git('commit', '-q', '-m', `bots: record ${owner} managed bots`, '--', FILE); return git('rev-parse', 'HEAD').trim(); }
 }
 
-module.exports = {FILE, entryDigest, read, ownerOfBot, ownerOfDepartment, guardBot, guardDepartment, checkTeam, record};
+module.exports = {FILE, declaredTeam, sorted, resolveRef, entryDigest, read, ownerOfBot, ownerOfDepartment, guardBot, guardDepartment, checkTeam, record};
 
 // CLI for the panel's shell actions: `managed-bots.cjs check <team.yaml>`.
 if (require.main === module) {
